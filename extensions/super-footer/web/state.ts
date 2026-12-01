@@ -1,0 +1,201 @@
+/**
+ * What the browser page is sent: the settings in use, every module it can place, each drawn as a chip in the
+ * look, the footer as the terminal draws it now, and the words. The page keeps nothing of its own: after each change it
+ * is sent this again.
+ */
+import type { Theme } from "@earendil-works/pi-coding-agent";
+
+import { moduleForms } from "../compose.ts";
+import type { Words } from "../copy.ts";
+import { EFFECT_CHOICES, EFFECT_NAMES } from "../effects.ts";
+import { FORMAT_MOST } from "../format.ts";
+import { ALWAYS_SHOWN, isStatusId, MODULES, OTHERS } from "../modules/index.ts";
+import { MODULE_GROUPS, type Snapshot, THINKING_LEVELS } from "../modules/types.ts";
+import { SAMPLE } from "../preview.ts";
+import { COLOR_TONES, COLORS, MOODS, PALETTE_MOODS, PALETTE_NAMES, PI_COLORS, sourceOf } from "../palettes.ts";
+import { PRESET_NAMES } from "../presets.ts";
+import type { Segment } from "../protocol.ts";
+import { CUSTOM, type Settings } from "../settings.ts";
+import { FILLS } from "../skins.ts";
+import { PADDINGS, roomForRow, SKINS } from "./actions.ts";
+import { chipsOf, type Drawing, frameOf, type Frame, paletteSwatches, samplesOf, surroundOf, variantsOf } from "./render.ts";
+
+export interface Inputs {
+  readonly theme: Theme;
+  /** The settings in use, the Nerd Font guess made (`withGlyphs`). */
+  readonly settings: Settings;
+  readonly words: Words;
+  /** The session as it is, with sample data where it has nothing, so every module has something to show. */
+  readonly snapshot: Snapshot;
+  readonly segments: readonly Segment[];
+  /** The columns the footer is drawn in: the terminal's, so the page shows what the terminal shows. */
+  readonly width: number;
+  readonly at: number;
+  /** Why the settings file is not in use, when it is not. */
+  readonly problem: string | undefined;
+  /** Whether the page's last change can be taken back. */
+  readonly canUndo?: boolean;
+}
+
+/**
+ * The session as it is, and the preview's sample where the session has nothing (no git outside a trusted folder, no
+ * cost yet): every module has something to show, so every one can be seen and dragged.
+ */
+export function withSample(live: Snapshot): Snapshot {
+  const filled: Record<string, unknown> = { ...live };
+  for (const [key, value] of Object.entries(SAMPLE)) if (filled[key] === undefined) filled[key] = value;
+  return filled as unknown as Snapshot;
+}
+
+/** What Pi does in a turn, one after another, so each effect is seen while Pi is idle (breath was never seen). */
+const DEMO: readonly Snapshot["activity"][] = [
+  { tools: [["bash", 2]] },
+  { tools: [], phase: "waiting" },
+  { tools: [], phase: "thinking" },
+  { tools: [], phase: "writing" },
+  { tools: [], phase: "compacting" },
+];
+/** How full the context is at each step: it fills up to the compaction, and the next turn starts low again. */
+const DEMO_FILL: readonly number[] = [20, 45, 70, 90, 97];
+/** How long each step of the demo lasts. */
+export const DEMO_STEP = 3000;
+
+/** While Pi is idle, the page shows a turn going on, step by step; while Pi works, what it does. */
+export function withDemo(snapshot: Snapshot, at: number): Snapshot {
+  if (snapshot.busy) return snapshot;
+  const step = Math.floor(at / DEMO_STEP) % DEMO.length;
+  const window = snapshot.context?.window;
+  const percent = DEMO_FILL[step]!;
+  return {
+    ...snapshot,
+    busy: true,
+    activity: DEMO[step]!,
+    ...(window ? { context: { percent, tokens: Math.round((percent / 100) * window), window } } : {}),
+  };
+}
+
+/** The sample at the demo's first step: what the cards of `samplesOf` show, one object so they are drawn once. */
+const STILL_SAMPLE = withDemo(SAMPLE, 0);
+
+/** Where the page lists a module among those not shown: other extensions' items and status texts, `*`, the user's own. */
+const GROUPS = [...MODULE_GROUPS, "extensions", "custom"] as const;
+const groupOf = (id: string): (typeof GROUPS)[number] => MODULES.get(id)?.group ?? (id.startsWith(CUSTOM) ? "custom" : "extensions");
+
+/** What is drawn at `at`: the session, with the demo's step of that moment while Pi is idle. */
+const drawingOf = (inputs: Inputs, at = inputs.at): Drawing => ({ theme: inputs.theme, settings: inputs.settings, words: inputs.words, snapshot: withDemo(inputs.snapshot, at), segments: inputs.segments, width: inputs.width, at });
+
+/** Every module the page can place: the built-in ones, the user's own, other extensions' items and status texts, and `*`. */
+function moduleIds(inputs: Inputs): string[] {
+  const placed = inputs.settings.rows.flatMap((row) => [...row.left, ...row.right]);
+  return [...new Set([
+    ...placed,
+    ...MODULES.keys(),
+    ...Object.keys(inputs.settings.custom).map((name) => `${CUSTOM}${name}`),
+    ...inputs.segments.map((segment) => segment.id),
+    ...inputs.snapshot.statuses.map((one) => `status.${one.key}`),
+    ...inputs.settings.hide.filter(isStatusId),
+    OTHERS,
+  ])];
+}
+
+/**
+ * The page's words: its own (`web`), and those it shares with the terminal pages. They are the same for the whole
+ * session, so a panel that draws them is never drawn again because of them. The text that
+ * takes a value that changes is in the state (`widthSaid`): JSON carries no functions.
+ */
+function wordsOf(words: Words) {
+  const menu = words.menu;
+  const { opened: _opened, notOpened: _notOpened, failed: _failed, remote: _remote, row: _row, width: _width, notSaved: _notSaved, ...plain } = words.web;
+  return {
+    ...plain,
+    presetNames: Object.fromEntries(PRESET_NAMES.map((name) => [name, menu.presets[name].label])),
+    presetHelp: Object.fromEntries(PRESET_NAMES.map((name) => [name, menu.presets[name].help])),
+    customHelp: menu.customRow.help,
+    switches: Object.fromEntries(EFFECT_NAMES.map((name) => [name, menu.effect[name]])),
+    colorNames: menu.colorChoice,
+    effectNames: menu.effectChoice,
+    asFooter: menu.asFooter,
+    piTheme: menu.piTheme,
+  };
+}
+
+const helpOf = (words: Words, id: string): string =>
+  words.menu.moduleHelp[id] ?? (id === OTHERS ? words.web.othersHelp : isStatusId(id) ? words.menu.statusHelp(id.slice(id.indexOf(".") + 1)) : id.startsWith(CUSTOM) ? words.menu.customHelp : words.menu.segmentHelp);
+
+/**
+ * Everything but the moving footer: sent only when something changed. The chips are drawn at one fixed moment, so a
+ * moving effect does not make the state new on every frame; the footer itself comes as frames (`frameNow`).
+ */
+export function stateOf(inputs: Inputs) {
+  const { settings } = inputs;
+  const still = drawingOf(inputs, 0);
+  const ids = moduleIds(inputs);
+  return {
+    // Built-in modules with nothing to show in this session now: drawn from the sample (`compose`'s fallback).
+    sampled: [...MODULES.values()].filter((module) => !moduleForms(module, inputs.snapshot, inputs.words, settings.styles[module.id] ?? {})).map((module) => module.id),
+    words: wordsOf(inputs.words),
+    widthSaid: inputs.words.web.width(inputs.width),
+    surround: surroundOf(inputs.theme, settings),
+    width: inputs.width,
+    problem: inputs.problem && inputs.words.web.notSaved(inputs.problem),
+    canUndo: inputs.canUndo ?? false,
+    use: settings.use,
+    from: settings.from,
+    customStarted: settings.customStarted,
+    rows: settings.rows,
+    hide: settings.hide,
+    styles: settings.styles,
+    skin: settings.skin,
+    fill: settings.fill,
+    palette: settings.palette,
+    effects: settings.effects,
+    rowGap: settings.rowGap,
+    padding: settings.padding,
+    roomForRow: roomForRow(settings),
+    others: OTHERS,
+    alwaysShown: [...ALWAYS_SHOWN],
+    // A built-in module's values for a format and the settings only it has.
+    modules: ids.map((id) => {
+      const module = MODULES.get(id);
+      // Each value with what it shows now, so its name is not all the page has to go by.
+      const values = module && Object.entries(module.values).map(([name, value]) => ({ name, label: inputs.words.web.valueNames[id]?.[name] ?? name, now: (value(inputs.snapshot, inputs.words, settings.styles[id] ?? {}) ?? []).map((piece) => piece.text).join("") }));
+      return { id, group: groupOf(id), help: helpOf(inputs.words, id), ...(module ? { values, options: module.options ?? [], stateEffects: module.stateEffects ?? [] } : {}) };
+    }),
+    chips: chipsOf(still, ids.filter((id) => id !== OTHERS)),
+    swatches: paletteSwatches(still, PALETTE_NAMES),
+    samples: samplesOf({ ...still, snapshot: STILL_SAMPLE }, PALETTE_NAMES, SKINS),
+    // Each set's sample stands on that set's own background, as the terminal's would.
+    palettes: Object.fromEntries(PALETTE_NAMES.map((name) => [name, { moods: PALETTE_MOODS[name], source: sourceOf(name), ground: surroundOf(inputs.theme, { ...settings, palette: name }).ground }])),
+    choices: {
+      presets: PRESET_NAMES, skins: SKINS, fills: FILLS, palettes: PALETTE_NAMES, switches: EFFECT_NAMES, colors: COLORS, tones: COLOR_TONES, piColors: PI_COLORS, effects: EFFECT_CHOICES,
+      paddings: PADDINGS, levels: THINKING_LEVELS, formatMost: FORMAT_MOST, groups: GROUPS, moods: MOODS,
+    },
+  };
+}
+
+/** The footer alone, for each frame of a moving effect. */
+export const frameNow = (inputs: Inputs): Frame => frameOf(drawingOf(inputs));
+
+/** One module in each color and each effect, as the choices show them. */
+export function variantsNow(inputs: Inputs, id: string) {
+  const own = inputs.settings.styles[id] ?? {};
+  const drawing = drawingOf(inputs, 0);
+  // Each color, then its tones, as the choices show them.
+  const colors = [undefined, ...COLORS, ...COLORS.flatMap((color) => COLOR_TONES.map((tone) => `${color}-${tone}` as const)), ...PI_COLORS];
+  const effects = [undefined, ...EFFECT_CHOICES];
+  // Each choice drawn with the module's other choices as they are: only the one being chosen changes.
+  const { color: _color, effect: _effect, text: _text, ...rest } = own;
+  const byColor = variantsOf(drawing, id, colors.map((color) => ({ ...rest, ...(own.effect ? { effect: own.effect } : {}), ...(own.text ? { text: own.text } : {}), ...(color ? { color } : {}) })));
+  const byEffect = variantsOf(drawing, id, effects.map((effect) => ({ ...rest, ...(own.color ? { color: own.color } : {}), ...(own.text ? { text: own.text } : {}), ...(effect ? { effect } : {}) })));
+  const byText = variantsOf(drawing, id, colors.map((text) => ({ ...rest, ...(own.color ? { color: own.color } : {}), ...(own.effect ? { effect: own.effect } : {}), ...(text ? { text } : {}) })));
+  // A block is its own key: the others stay as they are.
+  const { block: _block, ...unblocked } = own;
+  const blocks = [undefined, ...FILLS];
+  const byBlock = variantsOf(drawing, id, blocks.map((block) => ({ ...unblocked, ...(block ? { block } : {}) })));
+  return {
+    colors: Object.fromEntries(colors.map((color, at) => [color ?? "default", byColor[at]])),
+    effects: Object.fromEntries(effects.map((effect, at) => [effect ?? "default", byEffect[at]])),
+    texts: Object.fromEntries(colors.map((text, at) => [text ?? "default", byText[at]])),
+    blocks: Object.fromEntries(blocks.map((block, at) => [block ?? "default", byBlock[at]])),
+  };
+}

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Super Footer</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="page.css">
+<script src="page.js" defer></script>
+</head>
+<body>
+<div id="app" class="app" hidden>
+  <div id="lost" class="banner" role="status" hidden></div>
+  <header class="bar">
+    <div class="brand"><img class="brand-mark" src="icon.svg" alt=""><span id="title"></span></div>
+    <div id="presets" class="segmented" role="radiogroup"></div>
+    <div class="bar-end">
+      <span id="saved" class="saved"></span>
+      <button id="undo" class="button ghost" type="button"></button>
+      <button id="restore" class="button ghost" type="button"></button>
+    </div>
+  </header>
+  <div id="problem" class="problem" hidden></div>
+  <div class="columns">
+    <section class="stage">
+      <div class="stage-head">
+        <div><h2 id="layout-title"></h2><p id="layout-help" class="help"></p></div>
+        <span id="previewing" class="previewing" hidden></span>
+        <span id="width" class="meta"></span>
+      </div>
+      <div id="screen" class="screen">
+        <div class="screen-scroll">
+          <div id="above" class="rows"></div>
+          <div class="input"><div id="input-top" class="input-line"></div><div id="input" class="input-text"></div><div id="input-line" class="input-line"></div></div>
+          <div id="below" class="rows"></div>
+        </div>
+      </div>
+      <div class="row-tools">
+        <button id="add-above" class="button" type="button"></button>
+        <button id="add-below" class="button" type="button"></button>
+      </div>
+    </section>
+    <main class="main">
+      <section id="tray" class="tray card">
+        <div class="tray-head">
+          <h2 id="tray-title"></h2><span id="tray-count" class="count"></span>
+          <input id="search" class="text-input search" type="text" spellcheck="false" autocomplete="off">
+        </div>
+        <p id="tray-help" class="help"></p>
+        <div id="tray-chips" class="groups"></div>
+      </section>
+      <section class="card settings">
+        <div class="field"><div class="label" id="effects-label"></div><div id="switches" class="switches"></div><p id="effects-help" class="help"></p></div>
+        <div class="field"><div id="gap" class="switches"></div></div>
+        <div class="field"><div class="label" id="padding-label"></div><div id="paddings" class="segmented" role="radiogroup"></div><p id="padding-help" class="help"></p></div>
+      </section>
+    </main>
+    <div class="side-cell"><div class="side-track">
+    <aside id="side" class="side card">
+      <div id="panel" class="panel">
+        <div class="field"><div class="label" id="look-label"></div><div id="skins" class="tiles" role="radiogroup"></div><p id="look-help" class="help"></p></div>
+        <div class="field"><div class="label" id="fill-label"></div><div id="fills" class="segmented wide" role="radiogroup"></div><p id="fill-help" class="help"></p></div>
+        <div class="field">
+          <div class="label" id="colors-label"></div>
+          <div id="moods" class="moods" role="radiogroup"></div>
+          <div id="palettes" class="palettes" role="radiogroup"></div>
+          <p id="colors-help" class="help"></p>
+        </div>
+      </div>
+      <div id="inspector" class="inspector" hidden></div>
+    </aside>
+    </div></div>
+  </div>
+</div>
+<div id="toast" class="toast" role="status" hidden><span id="toast-text"></span><button id="toast-undo" class="toast-undo" type="button" hidden></button></div>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+</body>
+</html>

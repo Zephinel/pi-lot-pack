@@ -1,0 +1,26 @@
+# gitleaks' own rules, and the made-up secrets the tests of hiding them use. Only these exact values are let through,
+# wherever they are: any other secret is still found. (No `paths`: gitleaks skips a file that matches one whatever the
+# allowlist's condition, so a real secret in a test would go unseen.)
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up secrets in the tests of hiding them"
+regexes = [
+  '''^ghp_0123456789abcdefABCDEF0123456789abcd$''',
+  '''^ghp_syntheticsecret1234$''',
+  '''^AKIAZ7Q2MN4KX5RT3WEY$''',
+  '''^wJalrXUtnFEMI/K7MDENG/bPxRfiCYzz1Qw2Er3T$''',
+  '''^kT9/xQ2\+mVb7/Lp8Rn3Wd6Ys1==$''',
+  '''^\.SentinelDotQ7x$''',
+  '''^4b825dc642cb6eb9a060e54bf8d69288fbee4904$''',
+  '''^hunter2\w*$''',
+  '''^a8Kx9QmZ2pLr7Tn4Vb6W$''',
+  '''^synthetic-secret-123$''',
+  '''^exampleSecret42$''',
+  '''^SYNTHETIC_(?:TOKEN|PW)_\d$''',
+  '''^demo:SYNTHETIC_PW_\d$''',
+  '''^(?:alice|bob|app):(?:Pa55word|production|hunter2\w*|pw1)$''',
+  '''^["']?alice:(?:correct horse battery staple|spring&summer2026)["']?$''',
+  '''^-----BEGIN OPENSSH PRIVATE KEY-----\\n\$\{S\}AAAAB3NzaC1yc2E''',
+]

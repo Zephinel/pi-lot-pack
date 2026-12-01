@@ -1,0 +1,100 @@
+/** Every word of the notifier's command and settings page. How to write them: Plain words, one word for one thing, and no name of the extension's own that the user would have to learn. */
+import type { EventChannel, NotifyEvent } from "./notifier-types.ts";
+import type { SoundName } from "./sounds.ts";
+
+export const words = {
+  commandHelp: "Choose which notifications are sent, or turn them on or off",
+  commands: {
+    status: "Show whether notifications are enabled.",
+    enable: "Enable notifications.",
+    disable: "Disable notifications.",
+    toggle: "Toggle notifications on or off.",
+  },
+  usage: (command: string) => `Usage: /${command} <command>`,
+  commandsHeading: "Commands:",
+  /** Default desktop notification titles. Uses suffix tokens so empty values leave no trailing separator. */
+  defaultTitles: {
+    complete: "Done{promptSuffix}",
+    subagent_complete: "Subagent done{promptSuffix}",
+    error: "Pi error{promptSuffix}",
+    permission: "Pi permission{toolNameSuffix}",
+    question: "Question{promptSuffix}",
+  } satisfies Record<NotifyEvent, string>,
+  /** What a desktop notification says when the event gives nothing better. */
+  fallback: { permission: "Permission required", question: "Pi asked a question", complete: "Ready for input", subagent: "Subagent complete" },
+  enabled: "Notifications are enabled.",
+  disabled: "Notifications are disabled.",
+  title: "Notifications",
+  all: "All notifications",
+  allHelp: "Turns sounds, notifications, bells and commands on or off together.",
+  on: "on",
+  off: "off",
+  eventsGroup: "Events",
+  events: {
+    complete: { name: "Pi finished", help: "Pi finished and is ready for your next message.", when: "Pi finishes" },
+    subagent_complete: { name: "Subagent finished", help: "A subagent finished its work.", when: "a subagent finishes" },
+    error: { name: "Error", help: "Pi stopped because of an error.", when: "Pi stops because of an error" },
+    permission: { name: "Permission question", help: "Pi asks whether to allow a command or tool.", when: "Pi asks whether to allow a command or tool" },
+    question: { name: "Question from Pi", help: "Pi asks you a question.", when: "Pi asks a question" },
+  } satisfies Record<NotifyEvent, { name: string; help: string; when: string }>,
+  channels: { sound: "Sound", notification: "Desktop notification", bell: "Terminal bell" } satisfies Record<EventChannel, string>,
+  channelHelp: {
+    sound: "Plays a sound for this event.",
+    notification: "Shows a desktop notification using the system chosen in the settings file.",
+    bell: "Rings the terminal bell.",
+  } satisfies Record<EventChannel, string>,
+  /** A channel that can send nothing here, whatever its switch says. */
+  notAvailable: "not available",
+  whyNotAvailable: {
+    sound: "Sounds cannot play on this computer. Set soundCommand in the settings file.",
+    notification: "Desktop notifications are not available here. Set notificationSystem in the settings file.",
+    bell: "",
+  } satisfies Record<EventChannel, string>,
+  allOff: "All notifications are off, so this event sends nothing.",
+  /** In the row of an event: what happens for it, in a short list. */
+  inRow: { sound: "sound", notification: "desktop notification", bell: "terminal bell", command: "command" } satisfies Record<EventChannel | "command", string>,
+  eventTitle: (event: NotifyEvent) => `How should you be notified when ${words.events[event].when}?`,
+  commandRuns: "A command from the settings file also runs for this event.",
+  tone: { label: "Sound to play", help: "Which sound plays for this event. Each sound plays when you choose it." },
+  toneTitle: (event: NotifyEvent) => `Which sound should play when ${words.events[event].when}?`,
+  inUse: "in use",
+  /** On the row of another event's sounds, when the sound in use is one of them. */
+  soundInUse: (name: string) => `${name} in use`,
+  otherSounds: {
+    group: "Sounds made for other events",
+    help: (event: NotifyEvent) => `The sounds made for when ${words.events[event].when}.`,
+    title: (event: NotifyEvent, from: NotifyEvent) => `Which sound should play when ${words.events[event].when}? These were made for when ${words.events[from].when}.`,
+  },
+  /** The sounds that come with the notifier: a name, and what it sounds like. */
+  sounds: {
+    kalimba: { name: "Kalimba", help: "Four notes going up, on a thumb piano." },
+    bloom: { name: "Synth pad", help: "A chord that opens slowly and closes again." },
+    coin: { name: "Coin", help: "Two quick notes, like an old video game." },
+    drops: { name: "Water drops", help: "Four drops of water, each one higher." },
+    steel: { name: "Steel drum", help: "Three notes on a steel drum, the last one rolled." },
+    swoosh: { name: "Whoosh and bell", help: "A rising whoosh that ends on a glass bell." },
+    tick: { name: "Tick", help: "Two soft taps on wood." },
+    bubble: { name: "Bubble", help: "One bubble of water." },
+    pluck: { name: "Plucked strings", help: "Two plucked strings, a fifth apart." },
+    sparkle: { name: "Sparkle", help: "A quick shower of high notes." },
+    echo: { name: "Echo", help: "One soft note and its echo." },
+    thud: { name: "Drum", help: "Two muffled drum hits, the second one lower." },
+    nope: { name: "Low buzz", help: "Two low buzzes that say no." },
+    trombone: { name: "Sad trombone", help: "Four notes sliding down." },
+    deflate: { name: "Deflate", help: "A balloon that loses its air." },
+    glitch: { name: "Glitch", help: "A short burst of broken game sounds." },
+    minor: { name: "Falling strings", help: "Three plucked notes going down, in a minor key." },
+    knock: { name: "Knock", help: "Three knocks on a door." },
+    bell: { name: "Desk bell", help: "A desk bell, rung two times." },
+    trill: { name: "Phone trill", help: "Two short rings, like a phone." },
+    pulse: { name: "Pulses", help: "Three pulses, each one brighter." },
+    harp: { name: "Harp", help: "A quick run of notes up a harp." },
+    hum: { name: "Hum", help: "A hummed \"hm?\" that goes up." },
+    piano: { name: "Electric piano", help: "Two notes, the last one bends up." },
+    sonar: { name: "Sonar", help: "Two pings with an echo." },
+    whistle: { name: "Whistle", help: "A short whistle, then one that slides up." },
+    marimba: { name: "Marimba", help: "Three quick notes going up, on a marimba." },
+    vibes: { name: "Vibraphone", help: "Two notes with a slow shimmer." },
+  } satisfies Record<SoundName, { name: string; help: string }>,
+  notSaved: (file: string) => `The change was not saved. Check ${file}, then try again.`,
+};

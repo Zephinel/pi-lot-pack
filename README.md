@@ -1,0 +1,87 @@
+# Pi-lot Pack
+
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) [![Node >=22.19.0](https://img.shields.io/badge/node-%3E%3D22.19.0-339933.svg)](package.json) [![Pi package](https://img.shields.io/badge/pi-package-7c3aed.svg)](https://github.com/earendil-works/pi)
+
+**Permission guardrails, a status footer you can lay out in the browser, desktop notifications and a copy shortcut for [Pi](https://github.com/earendil-works/pi), the coding agent.**
+
+[Install](#install) · [Extensions](#extensions) · [Configuration](#configuration) · [Documentation](#documentation) · [Development](#development) · [License](#license)
+
+![Pi asks before a push that no rule covers](extensions/permissions/images/question.png)
+
+## Install
+
+```bash
+pi install npm:pi-lot-pack
+```
+
+Then `/reload` in Pi. `pi update` brings a newer version, and Pi shows what changed. From GitHub instead of npm: `pi install git:github.com/Zephinel/pi-lot-pack`. From a local checkout, `pi install /path/to/pi-lot-pack`; to try a checkout without installing it, start Pi with its entries: `pi -ne -e /path/to/pi-lot-pack/extensions/permissions/index.ts` (one `-e` per extension).
+
+Each extension is also a package of its own, for when you want only some: `pi-lot-pack-permissions`, `pi-lot-pack-super-footer`, `pi-lot-pack-notifier`, `pi-lot-pack-copy-shortcut` (`pi install npm:pi-lot-pack-super-footer`). Install either `pi-lot-pack` or single ones: with both, an extension loads twice. With `pi-lot-pack` installed, `pi config` also switches each extension off and on.
+
+Requirements: the Node.js that Pi itself needs (`>=22.19.0`). Pi provides `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui`; the package declares them as peers. The sandbox is macOS only.
+
+## Extensions
+
+| Extension | Commands & keys | What it does |
+|---|---|---|
+| [`permissions`](extensions/permissions/README.md) | `/permissions`, `/toolset`, `ctrl+alt+t` | Asks before a tool call that no rule covers, remembers your answer by scope, keeps secret files closed, can run macOS `bash` in a sandbox, and can let a model answer routine questions for you |
+| [`super-footer`](extensions/super-footer/README.md) | `/super-footer`, `/super-footer web`, `/super-footer preset <name>`, `/super-footer check`, `/skill:super-footer` | Replaces Pi's footer with rows of built-in and custom modules, four looks, 17 palettes, moving effects, a status protocol for other extensions, and a live settings page in the browser |
+| [`pi-notifier`](extensions/pi-notifier/README.md) | `/pi-notifier`, `/pi-notifier status\|enable\|disable\|toggle` | Desktop notifications (Ghostty OSC 777, `terminal-notifier`, `osascript`), sounds, terminal bells or command hooks when Pi finishes, fails, asks a question or waits on a permission question |
+| [`copy-shortcut`](extensions/copy-shortcut/README.md) | `ctrl+alt+y` (default), `/copy-shortcut [shortcut]` | Copies the last assistant message, with OSC 52 over SSH and Mosh |
+
+![Super Footer's four looks, with every effect on](extensions/super-footer/images/looks.webp)
+
+The extensions are independent: turning one off does not change the others. `pi-notifier` hears permission questions through Pi's event bus (`workflow-permission:prompt` and `workflow-permission:decision`).
+
+The permission extension is a guardrail against ordinary mistakes and ordinary prompt injection, not a security boundary: it does not defend against code that already runs inside Pi's process. Its [known limits](docs/permissions/limits.md) are listed.
+
+## Configuration
+
+Every extension keeps its files in one folder, `~/.pi/agent/pi-lot-pack/`. Rules that allow something are read only from there, never from a project. Which file is whose, and which ones you may edit by hand: [configuration](docs/configuration.md).
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [Permissions and tool sets](extensions/permissions/README.md) | Permission modes, the settings page, commands, tool sets, files |
+| [Known limits of the permissions](docs/permissions/limits.md) | What the permission extension and the sandbox do not do |
+| [Super Footer](extensions/super-footer/README.md) | Modules, presets, custom modules, settings, the protocol for other extensions |
+| [Super Footer: looks and effects](docs/super-footer/looks.md) | Every look, fill, color set, effect and module style |
+| [Super Footer: the settings page](docs/super-footer/settings-page.md) | The page in the browser |
+| [pi-notifier](extensions/pi-notifier/README.md) and [its settings](docs/pi-notifier/settings.md) | Events, channels, templates, sounds and the command hook |
+| [copy-shortcut](extensions/copy-shortcut/README.md) | What is copied, shortcuts, clipboard programs |
+| [Configuration](docs/configuration.md) | Where each extension keeps its files |
+
+## Development
+
+Use the Node.js version in [`.node-version`](.node-version) for local checks; `scripts/check_node_version.mjs` checks it before the tests.
+
+```bash
+npm run bootstrap         # checks Node, runs npm ci, checks runtime dependencies
+npm test                  # all tests
+npm run test:permissions  # permission and tool-set tests only
+npm run test:dialogs      # every dialog of /permissions against changes made by another window (slow)
+npm run typecheck         # TypeScript check
+npm run check             # runtime dependencies, tests, typecheck, git diff --check
+npm run mutation:changed  # Stryker mutation check on the changed lines of the safety core
+npm run mutation          # incremental mutation run across the decision core (hours)
+node scripts/readme-images.mjs  # draws the README pictures again (needs Google Chrome, img2webp and MesloLGS NF)
+node scripts/packages.mjs dist  # builds the npm packages into dist/ and checks them
+```
+
+```text
+extensions/        one folder per extension; shared/ holds the terminal views they share, toolsets/ is loaded by permissions
+src/permissions/   permission evaluation, rules, sandbox and storage
+src/toolsets/      tool-set presets, storage and model
+src/investigation/ store and folder scope for reading a tool's code
+src/redact/        hides secrets in text sent to a model and in the log
+test/              tests; test/permissions/corpus/ holds the expected decisions
+scripts/           bootstrap, Node and dependency checks, offline evaluations, mutation testing, README pictures, npm packages
+docs/              documents for users: configuration, known limits, references too long for a guide
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, [SECURITY.md](SECURITY.md) to report a way around the guardrails, and [CHANGELOG.md](CHANGELOG.md) for releases.
+
+## License
+
+Copyright 2026 Zephinel. Licensed under the [Apache License 2.0](LICENSE). pi-notifier started from opencode-notifier (MIT); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
