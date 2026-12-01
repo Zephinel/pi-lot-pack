@@ -6,7 +6,7 @@ import { endsAfter, settled, stays, tick, until } from "../support/time.mjs";
 
 import { evaluate } from "../../src/permissions/evaluate/index.ts";
 import { createReadOnlyFilter } from "../../src/permissions/sandbox/network.ts";
-import { BASIC_DOMAINS, alwaysOutside, neverOpened, sandboxAllows, sandboxConfig, writesRemote } from "../../src/permissions/sandbox/policy.ts";
+import { BASIC_DOMAINS, alwaysOutside, neverOpened, sandboxAllows, sandboxConfig, writesRemote, xcrunCache } from "../../src/permissions/sandbox/policy.ts";
 import { HOME, PROJECT, fakeEnvironment, rulesFor } from "./support/corpus-fixture.mjs";
 import { layoutOf, putSandbox, readSandbox, readSettings, writeSettings } from "./support/settings.mjs";
 import { settingsText } from "../../src/permissions/storage/settings.ts";
@@ -98,6 +98,18 @@ test("the network layer lets a sandboxed command read and not write", async () =
 
 /** The entries of a list as text: a literal path as `=path`, a pattern as it is. */
 const shown = (list) => list.map((entry) => (typeof entry === "string" ? entry : `=${entry.path}`));
+
+test("Apple's tools may keep their cache in the user's own temporary folder, under its two names only", () => {
+  const userTemp = "/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/";
+  const config = sandboxConfig(rulesFor("balanced"), { home: HOME, scratch: "/tmp", userTemp });
+  const writes = shown(config.filesystem.allowWrite);
+  const folder = userTemp.replace(/\/$/, "");
+  assert.ok(writes.includes(`=${folder}/xcrun_db`) && writes.includes(`${folder}/xcrun_db-*`), writes.join("\n"));
+  assert.deepEqual(writes.filter((entry) => entry.includes(folder)).sort(), [`${folder}/xcrun_db-*`, `=${folder}/xcrun_db`].sort(), "nothing else in that folder, not the folder itself");
+  assert.ok(!shown(sandboxConfig(rulesFor("balanced"), { home: HOME, scratch: "/tmp" }).filesystem.allowWrite).some((entry) => entry.includes("xcrun")), "none where the folder is not known");
+  // A folder whose name a pattern could not hold safely gets the exact name only.
+  assert.deepEqual(shown(xcrunCache("/odd [x]/T")), ["=/odd [x]/T/xcrun_db"]);
+});
 
 test("A/B run: the copy is writable when a rule names it with ~ and the session adds its own folder read-only", () => {
   // What the store hands over when the policy file lists no directory: the working folder read-only (store.ts),
@@ -677,6 +689,39 @@ test("macOS, the real package, as in the A/B run: no directories in the policy, 
     assert.match(output, /wrote/, output);
     assert.doesNotMatch(output, /Operation not permitted/, output);
   } finally { await pi.permissions.sandbox.stop(); }
+});
+
+test("macOS, the real package: a command may write Apple's tool cache in the user's own temporary folder, and nothing else there", { skip: realSkip }, async () => {
+  const { randomBytes } = await import("node:crypto");
+  const { rmSync } = await import("node:fs");
+  const box = await machine();
+  putSandbox(box.runtimeDir, { enabled: true });
+  const pi = await startPi(box, { sandbox: { temporary: box.temporary } });
+  const folder = execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" }).trim().replace(/\/+$/, "");
+  const tag = randomBytes(6).toString("hex");
+  // A name of the cache as xcrun writes it, never the real `xcrun_db`, and another name beside it.
+  const cache = join(folder, `xcrun_db-plp${tag}`);
+  const other = join(folder, `plp-other-${tag}`);
+  try {
+    await pi.permissions.rules.apply({ kind: "add", scope: "global", rule: { type: "directory", path: join(box.project, ".."), access: "read-and-change" } });
+    pi.fire("session_start", { reason: "new" });
+    await pi.permissions.sandbox.whenStarted();
+    await pi.settle();
+    assert.equal(pi.permissions.sandbox.state().ready, true, pi.permissions.sandbox.state().failure);
+    // The paths are in the script only: the sandbox decides, not a rule.
+    await writeFile(join(box.project, "x.sh"), `touch '${cache}' && echo cache-written\ntouch '${other}' 2>/dev/null && echo other-written || echo other-refused\n`);
+    const command = "bash x.sh";
+    assert.equal(await pi.bash(command), undefined);
+    const result = await pi.registered[0].execute("call-1", { command }, undefined, undefined, pi.context);
+    const output = result.content.map((part) => part.text ?? "").join("");
+    assert.match(output, /cache-written/, output);
+    assert.match(output, /other-refused/, output);
+    assert.equal(existsSync(other), false);
+  } finally {
+    await pi.permissions.sandbox.stop();
+    rmSync(cache, { force: true });
+    rmSync(other, { force: true });
+  }
 });
 
 test("macOS, the real package, protected configuration and secrets of a sibling project stay closed under a read-and-change parent", { skip: realSkip }, async () => {

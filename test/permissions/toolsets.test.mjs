@@ -408,7 +408,10 @@ test("with the default temporary folder, a project in /tmp is not writable in re
     await pi.registered[0].execute("c1", { command: "printf changed > notes.txt" }, undefined, undefined, pi.context);
     const { allowWrite } = backend.wrapped.at(-1).filesystem;
     assert.equal(allowWrite.filter((entry) => project === entry.path || project.startsWith(`${entry.path}/`)).length, 0, JSON.stringify(allowWrite));
-    assert.equal(allowWrite.length, 1);
+    // Its own folder, and on macOS the cache of Apple's tools in the user's temporary folder (xcrunCache), nothing else.
+    const cache = (entry) => /\/xcrun_db(?:-\*)?$/.test(typeof entry === "string" ? entry : entry.path);
+    assert.equal(allowWrite.filter((entry) => !cache(entry)).length, 1, JSON.stringify(allowWrite));
+    assert.ok(allowWrite.filter(cache).length <= 2, JSON.stringify(allowWrite));
     await pi.permissions.sandbox.stop();
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
