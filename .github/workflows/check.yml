@@ -1,0 +1,52 @@
+# One run of the checks on macOS, where the sandbox runs, called by the workflows beside it: the repository at the
+# commit that started the run, the Node.js asked for, and a command of the package. With `pi: latest`, the newest Pi
+# replaces the one in the lock file before the command, to find a Pi release that breaks the extensions.
+name: check
+
+on:
+  workflow_call:
+    inputs:
+      node:
+        description: Node.js version
+        type: string
+        required: true
+      run:
+        description: npm script to run
+        type: string
+        required: true
+      pi:
+        description: "`locked` for the lock file's Pi, `latest` for the newest release"
+        type: string
+        default: locked
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: ${{ inputs.run }} (Node ${{ inputs.node }}, Pi ${{ inputs.pi }})
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      # The repository's objects are SHA-256. actions/checkout fetches into a SHA-1 repository it made itself and finds
+      # no such commit; a plain clone takes the format from the remote. A pull request's GITHUB_REF is its merge ref.
+      - name: Check out
+        run: |
+          git clone --quiet --no-checkout --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" .
+          git fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node }}
+          cache: npm
+      # Before a search, the permission extension lists what it would open with ripgrep, as Pi's own grep does. Pi
+      # brings its own copy; the tests run with an agent folder of their own, so the runner needs one on the PATH.
+      - run: brew install ripgrep
+      - run: npm ci --no-audit --no-fund
+      - name: Newest Pi
+        if: inputs.pi == 'latest'
+        run: |
+          npm install --no-save --no-audit --no-fund @earendil-works/pi-coding-agent@latest @earendil-works/pi-tui@latest @earendil-works/pi-ai@latest
+          npm ls @earendil-works/pi-coding-agent @earendil-works/pi-tui
+      - run: npm run ${{ inputs.run }}

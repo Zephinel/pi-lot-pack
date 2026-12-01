@@ -1,6 +1,5 @@
-# Every push and pull request: install from the lock file, then the checks a contributor runs (`npm run check`: the
-# type check, every test and `git diff --check`). On macOS, where the sandbox runs; with the oldest Node.js the package
-# allows and the one in `.node-version`.
+# Every push and pull request: the checks a contributor runs (`npm run check`: the type check, every test and
+# `git diff --check`), with the oldest Node.js the package allows and the one in `.node-version`.
 name: CI
 
 on:
@@ -17,28 +16,12 @@ concurrency:
 
 jobs:
   check:
-    name: check (macOS, Node ${{ matrix.node }})
-    runs-on: macos-latest
-    timeout-minutes: 30
+    name: check
     strategy:
       fail-fast: false
       matrix:
         node: ["22.19.0", "24.19.0"]
-    steps:
-      # The repository's objects are SHA-256. actions/checkout fetches into a SHA-1 repository it made itself and finds
-      # no such commit; a plain clone takes the format from the remote. A pull request's GITHUB_REF is its merge ref.
-      - name: Check out
-        run: |
-          git clone --quiet --no-checkout --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" .
-          git fetch --quiet --depth 1 origin "$GITHUB_REF"
-          git checkout --quiet --detach FETCH_HEAD
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-      # Before a search, the permission extension lists what it would open with ripgrep, as Pi's own grep does. Pi
-      # brings its own copy; the tests run with an agent folder of their own, so the runner needs one on the PATH.
-      - run: brew install ripgrep
-      - run: npm ci --no-audit --no-fund
-      - run: npm run check
+    uses: ./.github/workflows/check.yml
+    with:
+      node: ${{ matrix.node }}
+      run: check

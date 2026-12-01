@@ -1,0 +1,43 @@
+# The settings pages against a change from another window, every dialog in turn (`npm run test:dialogs`). It takes
+# minutes, so it runs only when what it covers changes: the permission pages, the shared dialog and the stores
+# they read and write.
+name: Dialogs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - extensions/permissions/pages/**
+      - extensions/shared/dialog.ts
+      - extensions/shared/list-view.ts
+      - src/permissions/rules/**
+      - src/permissions/storage/**
+      - test/permissions/on-demand/**
+      - package-lock.json
+      - .github/workflows/dialogs.yml
+      - .github/workflows/check.yml
+  pull_request:
+    paths:
+      - extensions/permissions/pages/**
+      - extensions/shared/dialog.ts
+      - extensions/shared/list-view.ts
+      - src/permissions/rules/**
+      - src/permissions/storage/**
+      - test/permissions/on-demand/**
+      - package-lock.json
+      - .github/workflows/dialogs.yml
+      - .github/workflows/check.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dialogs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dialogs:
+    uses: ./.github/workflows/check.yml
+    with:
+      node: "24.19.0"
+      run: test:dialogs

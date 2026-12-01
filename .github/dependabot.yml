@@ -1,0 +1,23 @@
+# Updates of what the package and its workflows use, once a month, grouped so that a month brings few pull requests.
+# Pi's packages move together; the workflows' actions are pinned to a commit, which this keeps current.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    groups:
+      pi:
+        patterns: ["@earendil-works/*"]
+      development:
+        dependency-type: development
+      runtime:
+        dependency-type: production
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
