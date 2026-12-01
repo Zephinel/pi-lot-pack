@@ -1,0 +1,25 @@
+# Once a week, and on demand: the checks and the dialogs with the newest Pi instead of the one in the lock file, so
+# that a Pi release that breaks the extensions shows here before users meet it.
+name: Newest Pi
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+    with:
+      node: "24.19.0"
+      run: check
+      pi: latest
+  dialogs:
+    uses: ./.github/workflows/check.yml
+    with:
+      node: "24.19.0"
+      run: test:dialogs
+      pi: latest
