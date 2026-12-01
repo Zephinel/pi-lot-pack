@@ -7,6 +7,11 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 3
+    ignore:
+      # Node's types follow the Node.js the package runs on (`engines` and `.node-version`), not the newest: types of a
+      # newer Node would let code pass the type check with an API that users' Node does not have.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       pi:
         patterns: ["@earendil-works/*"]
