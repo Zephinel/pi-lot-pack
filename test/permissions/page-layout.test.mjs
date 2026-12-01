@@ -1,0 +1,591 @@
+// The pages and lists of the terminal view, each as what must hold, drawn with the real views.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { nextTurn, stays, until } from "../support/time.mjs";
+
+import { initTheme } from "@earendil-works/pi-coding-agent";
+import { CURSOR_MARKER } from "@earendil-works/pi-tui";
+
+import { frame, roomOf } from "../../extensions/shared/frame.ts";
+import { showList } from "../../extensions/shared/list-view.ts";
+import { showPrompt } from "../../extensions/shared/prompt-view.ts";
+import { HELP, why } from "../../extensions/permissions/copy.ts";
+import { sandboxText } from "../../extensions/permissions/sandbox-copy.ts";
+import { machine, startPi, trusting } from "./support/fake-pi.mjs";
+import { underMutation } from "../support/mutation.mjs";
+
+try { initTheme(); } catch { /* already */ }
+const plain = { fg: (_color, text) => text, bold: (text) => text };
+const strip = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b_[^\x07]*\x07/g, "");
+const open = (title, items, actions, options = {}, rows = 24) => {
+  let view;
+  const picked = showList({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows } }, plain, {}, resolve); }) }, title, items, actions, options);
+  return { view, picked, screen: () => view.render(80).map(strip).join("\n") };
+};
+
+const roundOf = (...looks) => ({ looks: () => looks, watch: () => () => undefined });
+test("a page's room on a 24-line screen under Pi's own footer is 19 lines: Pi keeps a line of the conversation, the blank line above the input box and three of footer", () => {
+  // Pi 1.5.0: chat-viewport.js keeps the conversation at least one line; footer.js draws two lines and one for statuses.
+  // Pages below are checked against roomOf, so this number is what keeps them from being a line too tall.
+  assert.equal(roomOf({ terminal: { rows: 24 } }), 19);
+  assert.equal(roomOf({ terminal: { rows: 10 } }), 5);
+});
+
+test("frame: blank lines and borders go before the text scrolls", () => {
+  const border = "─".repeat(10);
+  const text = ["a", "b", "c", "d"];
+  const fitted = frame([border, "Title"], text, ["→ item", "keys", border], 7, 0, () => "position");
+  assert.deepEqual(fitted.lines, ["Title", ...text, "→ item", "keys"]);
+  assert.equal(fitted.shown, 4);
+});
+
+test("the question, the options and the keys stay however long the text is", () => {
+  const body = Array.from({ length: 40 }, (_, index) => `line ${index + 1}`).join("\n");
+  const { view, screen } = open(`Agree?\n${body}`, ["Let it answer", "Cancel"], []);
+  for (let step = 0; step < 12; step++) {
+    const shown = screen();
+    assert.ok(shown.split("\n").length <= roomOf({ terminal: { rows: 24 } }), shown);
+    for (const part of ["Agree?", "Let it answer", "Cancel", "back", "scroll"]) assert.ok(shown.includes(part), `${part} in:\n${shown}`);
+    view.handleInput("\x1b[6~");
+  }
+  assert.match(screen(), /line 40/);
+});
+
+test("the wheel moves the text when it scrolls, else the cursor", () => {
+  const long = open(`Agree?\n${Array.from({ length: 40 }, (_, index) => `line ${index + 1}`).join("\n")}`, ["Yes"], []);
+  long.screen();
+  assert.equal(long.view.handleMouse({ type: "wheel", wheelDelta: 1 }).handled, true);
+  assert.match(long.screen(), /Lines 2–/);
+  const short = open("Pick", ["one", "two"], []);
+  short.screen();
+  short.view.handleMouse({ type: "wheel", wheelDelta: 1 });
+  assert.match(short.screen(), /→ two/);
+});
+
+test("frame: what can be answered stays on the shortest screens", () => {
+  const { lines } = frame(["─", " title", ""], Array(30).fill("text"), ["", "→ yes", " keys", "─"], 6, 0, () => "where");
+  assert.ok(lines.length <= 6);
+  assert.ok(lines.includes("→ yes") && lines.includes(" keys") && lines.includes("text"));
+});
+
+test("a search that finds nothing says so, keeps away from what acts on the ticked rows, and Esc clears it first", async () => {
+  let acted = false;
+  const { view, picked, screen } = open("Tools", ["alpha", "beta"], [], { search: true, batch: (chosen) => [{ label: `With selected (${chosen.length})…` }] });
+  view.handleInput(" ");
+  for (const key of "zz") view.handleInput(key);
+  assert.match(screen(), /No matching items/);
+  assert.match(screen(), /With selected \(1\)… \(1 hidden by the search\)/);
+  assert.doesNotMatch(screen(), /→/, "no row has the cursor");
+  view.handleInput("\r");
+  void picked.then(() => { acted = true; });
+  await stays(() => !acted, "Enter acts on nothing unseen", 20);
+  view.handleInput("\x1b");
+  assert.match(screen(), /alpha/, "the first Esc clears the search");
+  view.handleInput("\x1b");
+  assert.equal(await picked, undefined, "the second leaves");
+});
+
+test("in a search the terminal's cursor is in the text field, not on a row", () => {
+  const { view } = open("Tools", ["alpha", "beta"], [], { search: true });
+  view.focused = true;
+  view.handleInput("a");
+  const lines = view.render(80);
+  const at = lines.findIndex((line) => line.includes(CURSOR_MARKER));
+  assert.ok(at !== -1 && strip(lines[at]).includes("> a"), lines.map(strip).join("\n"));
+  assert.equal(lines.filter((line) => line.includes(CURSOR_MARKER)).length, 1);
+});
+
+test("a switch is a box, and Space and Enter both choose it", async () => {
+  for (const key of [" ", "\r"]) {
+    const { view, picked, screen } = open("Sites", ["Go", "Ruby"], [], { toggles: [true, false] });
+    assert.match(screen(), /\[x\] Go/);
+    assert.match(screen(), /\[ \] Ruby/);
+    assert.match(screen(), /turn on or off/);
+    view.handleInput(key);
+    assert.deepEqual(await picked, { item: 0, key: "0" });
+  }
+});
+
+test("d takes a row away where the list says so, and nowhere else", async () => {
+  const { view, picked, screen } = open("Rules", ["make", "npm"], [], { removable: [true, false], keys: ["r1", "r2"] });
+  assert.match(screen(), /d remove/);
+  view.handleInput("\x1b[B");
+  assert.doesNotMatch(screen(), /d remove/);
+  view.handleInput("d");
+  view.handleInput("\x1b[A");
+  view.handleInput("d");
+  assert.deepEqual(await picked, { remove: "r1" });
+});
+
+test("digits answer a question, not a dangerous one; options hold no text that a long path can cut", async () => {
+  const ask = (category) => { let view; const answer = showPrompt({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows: 24 } }, plain, {}, resolve); }) }, { title: "T", why: "w", summary: "x", cwd: "/a", category, options: [{ choice: "once", label: "Allow once" }, { choice: "deny", label: "Deny" }] }); return { view, answer }; };
+  const usual = ask("command");
+  usual.view.handleInput("2");
+  assert.equal(await usual.answer, "deny");
+  const danger = ask("dangerous");
+  danger.view.handleInput("2");
+  danger.view.handleInput("\r");
+  assert.equal(await danger.answer, "once", "the digit did nothing; Enter took the first");
+  const box = await machine();
+  await trusting(box);
+  const pi = await startPi(box, { answer: () => undefined });
+  await pi.call("write", { path: "/Users/someone/Library/Application Support/Some Very Long Application Name/config/x.json", content: "" });
+  assert.ok(pi.ui.selects[0].options.every((option) => option.length < 40 && !option.includes("Some Very")), pi.ui.selects[0].options.join("\n"));
+  assert.match(pi.ui.selects[0].title, /Some Very Long Application Name/);
+});
+
+test("one list of tools, and one row for what can be done with the ticked ones", async () => {
+  const box = await machine();
+  await trusting(box);
+  const tools = ["alpha", "beta"].map((name) => ({ name, description: name, parameters: { type: "object", properties: {} }, sourceInfo: { source: `npm:${name}`, path: "/x" } }));
+  const pi = await startPi(box, { mode: "tui", tools });
+  const screens = [];
+  let lists = 0;
+  pi.ui.custom = Object.assign((factory) => new Promise((resolve) => {
+    lists += 1;
+    const view = factory({ requestRender() {}, terminal: { rows: 30 } }, plain, {}, resolve);
+    screens.push(view.render(90).map(strip).join("\n"));
+    for (const key of lists === 1 ? [" ", "\t", "\r"] : ["\x1b"]) view.handleInput(key);
+  }), { lists: true });
+  await pi.command("tools");
+  assert.match(screens[0], /With selected \(0\) +›/);
+  assert.doesNotMatch(screens[0], /Done \(|Change selected/);
+  assert.match(screens[1], /Choose what to do with the selected item\s*$/m);
+  assert.match(screens[1], /Change selected \(1\) +›/);
+});
+
+test("what the words say holds", () => {
+  assert.doesNotMatch(why("dangerous-command"), /^This command can delete or overwrite many files\.$/);
+  assert.doesNotMatch(JSON.stringify(sandboxText.page.help) + sandboxText.guide.confirm([], [], 0), /temporary folder for this session/);
+  assert.match(sandboxText.site.escape, /pause the sandbox/);
+  assert.doesNotMatch(HELP, / {4,}/, "no columns made of spaces, which a narrow screen breaks");
+});
+
+test("a variable name that cannot be one is said to be, and is not dropped without a word", async () => {
+  const box = await machine();
+  await trusting(box);
+  const pi = await startPi(box);
+  pi.ui.typed.push("1 bad");
+  await pi.page("", "Rules for commands", "Environment variables", "Add a variable");
+  assert.match(pi.ui.notices.at(-1).message, /is not a valid variable name/);
+});
+
+test("a list shows ten items where the screen has room, and a rule that would be stored can be read in full on a short screen", async () => {
+  const { screen } = open("Names", Array.from({ length: 17 }, (_, index) => `NAME_${index + 1}`), ["Add…"], {}, 40);
+  assert.equal(screen().split("\n").filter((line) => /NAME_/.test(line)).length, 10);
+  const path = "/Users/someone/Library/Application Support/Some Very Long Application Name/config/settings";
+  let view;
+  void showPrompt({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows: 10 } }, plain, {}, resolve); }) }, { title: "T", why: "w", summary: "x", cwd: "/a", remember: [`reading and changing files in ${path}`], options: [{ choice: "once", label: "Allow once" }, { choice: "deny", label: "Deny" }] });
+  const pages = [];
+  for (let page = 0; page < 12; page++) { pages.push(view.render(80).map(strip).join("\n")); view.handleInput("\x1b[6~"); }
+  for (const part of ["reading and changing files in", "Some Very Long Application", "config/settings"]) assert.ok(pages.join("\n").includes(part), part);
+});
+
+/** A page's list on the model of Pi's screen: what it shows, and the keys. */
+const onScreen = async () => {
+  const { piScreen } = await import("./support/pi-screen.mjs");
+  const { dialogs } = await import("../../extensions/shared/dialog.ts");
+  const terminal = piScreen();
+  const notices = [];
+  const ui = Object.create(terminal.ui, { notify: { value: (message) => notices.push(message) } });
+  const shown = () => (terminal.frames.at(-1)?.lines ?? []).map(strip).join("\n");
+  return { terminal, notices, shown, dialogs: (seen) => dialogs({ mode: "tui", ui }, { fresh: async () => undefined, seen }) };
+};
+
+test("d does not take away a rule another window changed since it was shown, and says so; the cursor goes to the next row", async () => {
+  const { terminal, notices, shown, dialogs } = await onScreen();
+  let rows = ["aaa ask", "bbb ask", "ccc ask"];
+  const removed = [];
+  const visit = dialogs(() => rows.join()).list(() => ({ title: "Rules", items: rows.map((label) => ({ id: label.split(" ")[0], label, opens: true, act: () => undefined, remove: () => { removed.push(label); rows = rows.filter((row) => row !== label); } })) }));
+  await until(() => /→ aaa ask/.test(shown()), "the list is drawn");
+  rows = ["aaa ask", "bbb ask", "ccc deny"];
+  terminal.press("\x1b[B", "\x1b[B", "d");
+  await until(() => notices.length > 0 && /→ ccc deny/.test(shown()), "told, and the page shows the rule as it is now");
+  assert.deepEqual(removed, [], "the rule that changed stays");
+  assert.equal(notices.length, 1);
+  assert.match(shown(), /→ ccc deny/, "the page shows it as it is now");
+  terminal.press("\x1b[A", "d");
+  await until(() => removed.length > 0 && /→ ccc deny/.test(shown()), "the row above is taken away");
+  assert.deepEqual(removed, ["bbb ask"]);
+  assert.match(shown(), /→ ccc deny/, "the next row after a removal");
+  terminal.press("\x1b");
+  await visit;
+});
+
+test("an answer's words match where its rules go when a command and a folder are remembered together", async () => {
+  const { options } = await import("../../extensions/permissions/copy.ts");
+  const command = { kind: "command", prefix: ["frob"] };
+  const folder = { kind: "directory", path: "/x", access: "read-only" };
+  assert.ok(options("path", command, undefined, [folder]).some((option) => option.choice === "always" && /commands: this project only/.test(option.label)));
+  assert.ok(options("path", folder, undefined, [command]).some((option) => option.choice === "always" && /commands: this project only/.test(option.label)));
+  assert.ok(options("command", command, undefined, [{ kind: "command", prefix: ["zap"] }]).some((option) => option.label === "Always allow in this project"));
+});
+
+test("the folder of a scripts answer is named above the options", async () => {
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const box = await machine();
+  await trusting(box);
+  await mkdir(join(box.project, "tools", "deep"), { recursive: true });
+  await writeFile(join(box.project, "tools", "deep", "x.sh"), "#!/bin/sh\n");
+  const pi = await startPi(box, { answer: () => undefined });
+  await pi.bash("bash tools/deep/x.sh");
+  assert.ok(pi.ui.selects[0].options.some((option) => /scripts from this folder/.test(option)));
+  assert.match(pi.ui.selects[0].title, /the scripts in \S*tools\/deep/);
+});
+
+test("with nothing the ticked rows can use, With selected says why and opens nothing", async () => {
+  const { terminal, shown, dialogs } = await onScreen();
+  const no = { label: () => "x", unusable: () => "You cannot change these.", act: async () => [] };
+  const visit = dialogs(() => undefined).list(() => ({ title: "T", items: [{ id: "a", label: "a", opens: true, act: () => undefined }, { id: "b", label: "b", opens: true, act: () => undefined }], batch: [{ ...no, id: "one" }, { ...no, id: "two" }] }));
+  await until(() => /→/.test(shown()), "the list is drawn");
+  terminal.press(" ", "\t", "\r");
+  await until(() => /You cannot change these\./.test(shown()), "why nothing can be done");
+  terminal.press("\x1b");
+  await visit;
+});
+
+test("with nothing found no key puts the cursor on a row but Tab", () => {
+  const { view, screen } = open("Tools", ["alpha", "beta"], [], { search: true, batch: () => [{ label: "With selected…" }] });
+  view.handleInput("z");
+  view.handleInput("\x1b[B");
+  assert.doesNotMatch(screen(), /→/);
+  view.handleMouse({ type: "wheel", wheelDelta: 1 });
+  assert.doesNotMatch(screen(), /→/);
+});
+
+test("on a short screen the row the cursor is on stays in view with text above it", () => {
+  const { view, screen } = open(`T\n${Array.from({ length: 10 }, (_, index) => `line ${index}`).join("\n")}`, ["alpha", "beta", "gamma"], ["a1", "a2", "a3", "a4", "a5", "a6"], {}, 12);
+  assert.match(screen(), /→ alpha/);
+  view.handleInput("\x1b[B");
+  assert.match(screen(), /→ beta/);
+});
+
+test("on 24 rows the main page keeps its groups, ten rows, its help and its keys", () => {
+  const items = Array.from({ length: 10 }, (_, i) => `Row ${i}`);
+  const { screen } = open("Permissions", items, [], { groups: items.map((_, i) => (i % 3 ? undefined : `Group ${i}`)).map((group, i) => (i < 9 ? group : undefined)), descriptions: items.map(() => "What it is for."), columns: items.map((item) => [item, "x"]) });
+  const lines = screen().split("\n");
+  assert.ok(lines.length <= roomOf({ terminal: { rows: 24 } }), screen());
+  for (const part of ["Group 0", "Group 6", "Row 9", "What it is for.", "back"]) assert.ok(screen().includes(part), `${part}:\n${screen()}`);
+});
+
+test("the wait in the live view does not draw itself in a loop", async () => {
+  const { showLook } = await import("../../extensions/permissions/pages/look-view.ts");
+  let renders = 0;
+  let view;
+  const transcript = { tool: "t", model: "m", state: "reading", fromToolSets: false, events: [], definitions: {}, cwd: "/", subscribe: () => () => undefined };
+  void showLook({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() { renders += 1; }, terminal: { rows: 24 } }, plain, {}, resolve); }) }, roundOf(transcript));
+  renders = 0;
+  for (let frame = 0; frame < 5; frame++) view.render(80);
+  assert.ok(renders <= 1, `${renders} requests for five frames`);
+  view.handleInput("\x1b");
+});
+
+test("as narrowed: a digit gives only Allow once or Deny; what lasts longer takes the arrows and Enter", async () => {
+  const ask = () => { let view; const answer = showPrompt({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows: 24 } }, plain, {}, resolve); }) }, { title: "T", why: "w", summary: "x", cwd: "/a", category: "command", options: [{ choice: "once", label: "Allow once" }, { choice: "session", label: "Allow for this session" }, { choice: "always", label: "Always allow" }, { choice: "scripts", label: "Always allow scripts" }, { choice: "deny", label: "Deny" }] }); return { view, answer }; };
+  const once = ask();
+  const shown = once.view.render(80).map(strip).join("\n");
+  assert.match(shown, /1 {2}Allow once/);
+  assert.match(shown, /2 {2}Deny/);
+  assert.doesNotMatch(shown, /\d {2}Allow for this session|\d {2}Always allow/);
+  once.view.handleInput("1");
+  assert.equal(await once.answer, "once");
+  const deny = ask();
+  deny.view.handleInput("2");
+  assert.equal(await deny.answer, "deny");
+  const none = ask();
+  for (const key of ["3", "4", "5"]) none.view.handleInput(key);
+  none.view.handleInput("\x1b[B");
+  none.view.handleInput("\r");
+  assert.equal(await none.answer, "session", "the digits did nothing");
+});
+
+// D against another window, on the real stores; the walker of open-dialogs drives Pi's own dialog,
+// which has no d, so this is where d meets another window.
+test("d against another window: a rule whose label hides the change stays, the user is told; another change is kept", async () => {
+  const { text } = await import("../../extensions/permissions/copy.ts");
+  for (const [scope, rows] of [["session", "Allowed for this session only"], ["project", "Rules for commands"]]) {
+    const box = await machine();
+    await trusting(box);
+    const pi = await startPi(box, { mode: "tui" });
+    const other = await startPi(box, { sessionId: "s1" });
+    for (const prefix of ["make", "zz"]) await pi.permissions.rules.apply({ kind: "add", scope, rule: { type: "command", prefix: [prefix], decision: "allow" } });
+    let step = 0;
+    pi.ui.custom = Object.assign((factory) => new Promise((resolve) => {
+      const view = factory({ requestRender() {}, terminal: { rows: 40 } }, plain, {}, resolve);
+      const now = step++;
+      nextTurn(async () => {
+        if (now === 0) { for (let i = 0; i < 12 && !view.render(90).map(strip).some((line) => line.includes(`→ ${rows}`)); i++) view.handleInput("\x1b[B"); view.handleInput("\r"); return; }
+        if (now === 1) {
+          await other.permissions.rules.apply({ kind: "add", scope, rule: { type: "command", prefix: ["make"], decision: "deny" } });
+          await other.permissions.rules.apply({ kind: "add", scope: "global", rule: { type: "command", prefix: ["other"], decision: "ask" } });
+          view.handleInput("d");
+          return;
+        }
+        view.handleInput("\x1b"); view.handleInput("\x1b");
+      });
+    }), { lists: true });
+    await pi.command("");
+    const commands = pi.permissions.rules.current().entries.filter((entry) => entry.rule.type === "command").map((entry) => `${entry.scope}:${entry.rule.prefix.join(" ")}:${entry.rule.decision}`);
+    assert.ok(commands.includes(`${scope}:make:deny`), `${scope}: the other window's deny stays: ${commands}`);
+    assert.ok(commands.includes("global:other:ask"), `${scope}: and its other rule`);
+    assert.ok(pi.ui.notices.some((notice) => notice.message.startsWith(text.page.changed)), `${scope}: the user is told`);
+  }
+});
+
+test("a result not saved while watched is said in the view; each heading names only the options that store what it lists", async () => {
+  const { text } = await import("../../extensions/permissions/copy.ts");
+  assert.match(text.investigation.notKept("t"), /could not be saved/);
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const box = await machine();
+  await trusting(box);
+  await mkdir(join(box.project, "tools", "deep"), { recursive: true });
+  await writeFile(join(box.project, "tools", "deep", "x.sh"), "#!/bin/sh\n");
+  const pi = await startPi(box, { answer: () => undefined });
+  await pi.bash("bash tools/deep/x.sh");
+  const title = pi.ui.selects[0].title;
+  const scripts = title.slice(title.indexOf("“Always allow scripts"));
+  assert.match(scripts, /^“Always allow scripts from this folder in this project” covers:\n {2}- the scripts in \S*tools\/deep/);
+  const general = title.slice(0, title.indexOf("“Always allow scripts"));
+  assert.doesNotMatch(general, /the scripts in/, "not under the heading of the other answers");
+  await pi.call("edit", { path: join(box.home, ".zshrc"), oldText: "a", newText: "b" });
+  const config = pi.ui.selects.at(-1).title;
+  assert.match(config, /“Allow changes to this file for this session” covers:/);
+  assert.doesNotMatch(config, /Always allow/);
+});
+
+// No digit where one key goes past the usual guards: a file that controls what runs later, a command
+// run outside the sandbox, a site question whose no pauses the sandbox.
+test("narrowed again: no digit on protected configuration, outside the sandbox, or a site question", async () => {
+  const { join } = await import("node:path");
+  const box = await machine();
+  await trusting(box);
+  const asked = [];
+  const { createAsker } = await import("../../extensions/permissions/asker.ts");
+  const asker = createAsker(async () => ({ showPrompt: async (_ui, request) => { asked.push(request); return "deny"; } }));
+  const pi = await startPi(box, { mode: "tui", responders: [asker] });
+  pi.ui.custom = () => undefined;
+  await pi.call("edit", { path: join(box.home, ".zshrc"), oldText: "a", newText: "b" });
+  const draw = (request) => { let view; void showPrompt({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows: 30 } }, plain, {}, resolve); }) }, request); return view; };
+  const config = draw(asked[0]);
+  assert.doesNotMatch(config.render(80).map(strip).join("\n"), /1 {2}Allow once|1\/2/, "configuration");
+  const outside = draw({ ...asked[0], category: "command", careful: true });
+  assert.doesNotMatch(outside.render(80).map(strip).join("\n"), /1 {2}Allow once/, "outside the sandbox");
+  // What the source says, read as text: not in Stryker's runs, whose copy of the source is changed.
+  if (underMutation) return;
+  const { readFile } = await import("node:fs/promises");
+  const gate = await readFile(new URL("../../extensions/permissions/question.ts", import.meta.url), "utf8");
+  const sites = await readFile(new URL("../../extensions/permissions/sites.ts", import.meta.url), "utf8");
+  assert.match(gate, /runsOutside\) \{[^}]*careful = true/, "the gate marks a run outside the sandbox");
+  assert.match(sites, /careful: true/, "the site question is marked");
+});
+
+// With six options, on 10 to 13 rows the question and the command went off the screen while
+// Enter still answered. The options give way first: as many as fit, around the chosen one, with where it is.
+test("short screens: the title and the command stay with six options; the options scroll", async () => {
+  for (const rows of [10, 11, 12, 13, 16, 24]) {
+    let view;
+    const answer = showPrompt({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows } }, plain, {}, resolve); }) }, { title: "Pi wants to run a command", why: "No rule covers this command yet.", summary: "make deploy-everything", tool: "bash", cwd: "/a", category: "command", options: ["once", "session", "always", "scripts", "assignable", "deny"].map((choice) => ({ choice, label: `Option ${choice}` })) });
+    const lines = view.render(80).map(strip);
+    const shown = lines.join("\n");
+    assert.ok(lines.length <= roomOf({ terminal: { rows } }), `${rows} rows: ${lines.length} lines\n${shown}`);
+    for (const part of ["Pi wants to run a command", "make deploy-everything", "→", "choose"]) assert.ok(shown.includes(part), `${rows} rows: ${part}\n${shown}`);
+    for (let step = 0; step < 5; step++) { view.handleInput("\x1b[B"); assert.match(view.render(80).map(strip).join("\n"), /→ .*Option/); }
+    view.handleInput("\r");
+    assert.equal(await answer, "deny", `${rows} rows: the last one was chosen, in view`);
+  }
+});
+
+// The edges of fitting a list to the screen.
+// A grid of screen sizes, kept as the property every list holds on every screen.
+test("on every screen size a list draws its keys once, keeps the cursor's row, and fits", () => {
+  const failures = [];
+  for (const rows of [8, 10, 12, 16, 24]) for (const width of [40, 100]) for (const body of [0, 2, 40]) for (const count of [0, 2, 12]) for (const acts of [0, 3, 8]) for (const flags of [{}, { batch: true }, { search: true }, { groups: true }]) {
+    const items = Array.from({ length: count }, (_, i) => `item ${i}`);
+    if (!count && !acts) continue;
+    const title = ["Title", ...(body ? ["", ...Array.from({ length: body }, (_, i) => `line ${i}`)] : [])].join("\n");
+    const options = { ...(flags.batch ? { batch: () => [{ label: "With selected…" }] } : {}), ...(flags.search ? { search: true } : {}), ...(flags.groups ? { groups: items.map((_, i) => (i % 4 ? undefined : `G${i}`)) } : {}) };
+    let view;
+    void showList({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows } }, plain, {}, resolve); }) }, title, items, Array.from({ length: acts }, (_, i) => `act ${i}`), options);
+    for (let step = 0; step < Math.min(count + acts + 2, 16); step++) {
+      const lines = view.render(width).map(strip);
+      const name = JSON.stringify({ rows, width, body, count, acts, ...flags, step });
+      if (lines.length > roomOf({ terminal: { rows } })) failures.push(`too many lines ${name}`);
+      if (!lines.some((line) => line.includes("→ "))) failures.push(`no cursor ${name}`);
+      if (lines.filter((line) => /escape\/ctrl/.test(line)).length !== 1) failures.push(`keys not once ${name}`);
+      if (!body && lines.some((line) => /pageDown/.test(line))) failures.push(`a key to scroll with no text ${name}`);
+      view.handleInput("\x1b[B");
+    }
+  }
+  const kinds = [...new Set(failures.map((failure) => failure.split(" {")[0]))];
+  assert.deepEqual(kinds.map((kind) => `${kind}: ${failures.filter((failure) => failure.startsWith(kind)).length}, first ${failures.find((failure) => failure.startsWith(kind))}`), []);
+});
+
+test("on 24 rows the main page keeps its groups with a line of its own above them", () => {
+  const items = Array.from({ length: 10 }, (_, i) => `Row ${i}`);
+  const { screen } = open("Permissions\nFor this session only: Strict mode", items, [], { groups: items.map((_, i) => (i % 3 || i === 9 ? undefined : `Group ${i}`)), descriptions: items.map(() => "What it is for."), columns: items.map((item) => [item, "x"]) });
+  for (const part of ["Group 0", "Group 3", "Group 6", "Row 9", "back"]) assert.ok(screen().includes(part), `${part}:\n${screen()}`);
+});
+
+test("a list without groups gives up its blank lines before its help: on 24 rows the help stays whole", () => {
+  const items = Array.from({ length: 5 }, (_, i) => `item ${i}`);
+  const { screen } = open(`Title\n${Array.from({ length: 4 }, (_, i) => `line ${i}`).join("\n")}`, items, [], { descriptions: items.map((_, i) => `Help for item ${i} that says what it is.`) });
+  const lines = screen().split("\n");
+  assert.ok(lines.length <= roomOf({ terminal: { rows: 24 } }), screen());
+  for (const part of ["Title", "line 3", "item 4", "Help for item 0 that says what it is.", "back"]) assert.ok(screen().includes(part), `${part}:\n${screen()}`);
+  assert.doesNotMatch(screen(), /…/, "nothing cut");
+});
+
+test("a text longer than a scrolling one shows is counted the same at every step: its help is not cut on a page with room for it", () => {
+  const items = ["item 0", "item 1"];
+  let view;
+  void showList({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows: 24 } }, plain, {}, resolve); }) }, `Title\n${Array.from({ length: 6 }, (_, i) => `line ${i}`).join("\n")}`, items, [], { descriptions: items.map((_, i) => `Help for item ${i} that says what it is.`) });
+  const lines = view.render(40).map(strip);
+  assert.ok(lines.length <= roomOf({ terminal: { rows: 24 } }), lines.join("\n"));
+  for (const part of ["Title", "line 5", "item 1", "Help for item 0", "back"]) assert.ok(lines.join("\n").includes(part), `${part}:\n${lines.join("\n")}`);
+});
+
+test("a text that is shown whole says no line numbers and no key to scroll", () => {
+  const items = Array.from({ length: 10 }, (_, i) => `Row ${i}`);
+  for (const rows of [12, 14, 16]) {
+    const { screen } = open("Permissions\nFor this session only: Strict mode", items, [], { groups: items.map((_, i) => (i % 3 ? undefined : `Group ${i}`)), descriptions: items.map(() => "What it is for."), columns: items.map((item) => [item, "x"]) }, rows);
+    assert.doesNotMatch(screen(), /Lines 1–1 of 1|pageDown/, `${rows} rows:\n${screen()}`);
+  }
+});
+
+test("d that cannot be saved says so", async () => {
+  const { chmod } = await import("node:fs/promises");
+  const box = await machine();
+  await trusting(box);
+  const pi = await startPi(box, { mode: "tui" });
+  await pi.permissions.rules.apply({ kind: "add", scope: "project", rule: { type: "command", prefix: ["make"], decision: "allow" } });
+  let step = 0;
+  pi.ui.custom = Object.assign((factory) => new Promise((resolve) => {
+    const view = factory({ requestRender() {}, terminal: { rows: 40 } }, plain, {}, resolve);
+    const now = step++;
+    nextTurn(() => {
+      if (now === 0) { for (let i = 0; i < 12 && !view.render(90).map(strip).some((line) => line.includes("→ Rules for commands")); i++) view.handleInput("\x1b[B"); view.handleInput("\r"); }
+      else if (now === 1) view.handleInput("d");
+      else { view.handleInput("\x1b"); view.handleInput("\x1b"); }
+    });
+  }), { lists: true });
+  const { join } = await import("node:path");
+  const { readdir } = await import("node:fs/promises");
+  // Project rules are kept in grants.json, in the extension's own folder.
+  const folder = join(box.runtimeDir, "permissions", "state");
+  const files = (await readdir(folder)).filter((name) => name.endsWith(".json")).map((name) => join(folder, name));
+  for (const file of files) await chmod(file, 0o444);
+  await chmod(folder, 0o555);
+  try { await pi.command(""); } finally { await chmod(folder, 0o755); for (const file of files) await chmod(file, 0o644); }
+  assert.ok(pi.ui.notices.some((notice) => notice.type === "warning" && /not saved/.test(notice.message)), pi.ui.notices.map((notice) => notice.message).join("\n"));
+});
+
+// One option fewer adds the line that says which one is chosen, and saves nothing.
+test("short screens: options are never hidden for nothing", () => {
+  for (const rows of [6, 7, 8, 9, 10]) for (const count of [2, 3, 4]) {
+    let view;
+    void showPrompt({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows } }, plain, {}, resolve); }) }, { title: "T", why: "w", summary: "x", cwd: "/a", category: "command", options: Array.from({ length: count }, (_, i) => ({ choice: i ? "deny" : "once", label: `Option ${i}` })) });
+    const lines = view.render(40).map(strip);
+    const shown = lines.filter((line) => /Option \d/.test(line)).length;
+    assert.ok(shown !== count - 1, `${rows} rows, ${count} options: ${shown} shown\n${lines.join("\n")}`);
+  }
+});
+
+// Nor where a call may be allowed only once, or is one Approve for me did not allow.
+test("narrowed once more: no digit on a once-only question", async () => {
+  const box = await machine();
+  await trusting(box);
+  const asked = [];
+  const { createAsker } = await import("../../extensions/permissions/asker.ts");
+  const asker = createAsker(async () => ({ showPrompt: async (_ui, request) => { asked.push(request); return "deny"; } }));
+  const pi = await startPi(box, { mode: "tui", responders: [asker] });
+  pi.ui.custom = () => undefined;
+  await pi.bash('echo "$USER" > .env');
+  assert.equal(asked[0].careful, true, JSON.stringify(asked[0]?.reason));
+  // What the source says, read as text: not in Stryker's runs, whose copy of the source is changed.
+  if (underMutation) return;
+  const { readFile } = await import("node:fs/promises");
+  const gate = await readFile(new URL("../../extensions/permissions/question.ts", import.meta.url), "utf8");
+  assert.match(gate, /if \(toUser\) \{[^}]*careful = true|toUser[^\n]*careful/, "and the model's ask about a call Approve for me did not allow");
+});
+
+// With nothing typed yet, the input method's text and window went to the far right of the
+// line: the cursor mark came after the line's padding.
+test("the cursor of an empty search is right after the prompt, where typing starts", () => {
+  const { view } = open("Tools", ["alpha", "beta"], [], { search: true });
+  view.focused = true;
+  const lines = view.render(80);
+  const line = lines.find((text) => text.includes(CURSOR_MARKER));
+  assert.ok(line, "the mark is drawn");
+  assert.equal(strip(line.slice(0, line.indexOf(CURSOR_MARKER))).trimEnd(), " >", JSON.stringify(strip(line)));
+  // An input method's text is the terminal's until it is chosen: nothing here can tell it has begun, so the field holds
+  // no words for it to cover, as in Pi's SettingsList; the keys say that typing searches.
+  assert.equal(strip(line).trim(), ">", JSON.stringify(strip(line)));
+  const keys = lines.map(strip).find((text) => text.includes("escape/ctrl+c"));
+  assert.match(keys, /type to search/);
+});
+
+// The groups of the main page sat too close.
+test("groups have a blank line between them where the screen has room, and give it up first", () => {
+  const items = Array.from({ length: 10 }, (_, i) => `Row ${i}`);
+  const options = { groups: items.map((_, i) => (i % 3 || i === 9 ? undefined : `Group ${i}`)), descriptions: items.map(() => "What it is for."), columns: items.map((item) => [item, "x"]) };
+  const tall = open("Permissions", items, [], options, 40).screen().split("\n").map((line) => line.trim());
+  for (const group of ["Group 3", "Group 6"]) assert.equal(tall[tall.indexOf(group) - 1], "", tall.join("\n"));
+  assert.equal(tall[tall.indexOf("Group 0") - 1], "", "and under the title");
+  const short = open("Permissions", items, [], options, 24).screen().split("\n");
+  assert.ok(short.length <= roomOf({ terminal: { rows: 24 } }), short.join("\n"));
+  for (const part of ["Group 0", "Group 6", "Row 9", "back"]) assert.ok(short.join("\n").includes(part), part);
+});
+
+// What is too close together, on every kind of screen. Blank lines part what differs, as Pi's selector does.
+test("spacing: a question has room inside its frame, between the command and what is said about it, and lines up with the pages", () => {
+  let view;
+  void showPrompt({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows: 40 } }, plain, {}, resolve); }) }, { title: "Pi wants to run a command", why: "No rule covers this.", warning: "It runs outside the sandbox.", said: "Pi says: it must.", summary: "docker ps", tool: "bash", cwd: "/a", category: "command", options: [{ choice: "once", label: "Allow once" }, { choice: "deny", label: "Deny" }] });
+  const lines = view.render(80).map((line) => strip(line).trimEnd());
+  const at = (text) => lines.findIndex((line) => line.includes(text));
+  assert.equal(lines[1], "", "under the border");
+  assert.equal(lines.at(-2), "", "above the border");
+  assert.equal(lines[at("docker ps") + 1], "", "under the command");
+  assert.equal(lines[at("It runs outside") + 1], "", "under what allowing it means");
+  assert.equal(lines[at("Pi says") + 1], "No rule covers this.".padStart(21), "what Pi says and why stay together");
+  assert.match(lines[at("Allow once")], /^ → /, "the options line up with the title");
+});
+
+test("spacing: a search stands apart from what it searches", () => {
+  const lines = open("Log", ["alpha", "beta"], [], { search: true }).screen().split("\n").map((line) => line.trimEnd());
+  assert.equal(lines[lines.findIndex((line) => line.includes("type to search")) + 1], "");
+});
+
+test("spacing: text of several points is in paragraphs", async () => {
+  const { text } = await import("../../extensions/permissions/copy.ts");
+  assert.match(sandboxText.guide.confirm(["~/.npm"], [], 1), /much less\.\n\n/);
+  assert.match(text.investigation.consent(["t"], ["/x"], "m", "off"), /ask each time\.\n\n/);
+  assert.match(text.delegate.consent("p", "m"), /\n\nNo file is read/);
+  assert.match(text.prompt.whyTitle("x"), /continues\.\n\nx$/);
+});
+
+// One mark for a row that leads on, at the end of the line: › and no longer the dots in its words.
+test("a row that opens a page ends in ›, an item, an action or one for the ticked rows; a row that does not has none", () => {
+  const { view, screen } = open("Rules", ["make", "npm"], ["Add a rule…", "Stop reading"], { opens: [true, undefined], actionOpens: [true, false], batch: () => [{ label: "With selected (0)…" }] });
+  const row = (text) => screen().split("\n").find((line) => line.includes(text)).trimEnd();
+  assert.match(row("make"), /›$/);
+  assert.doesNotMatch(row("npm"), /›/);
+  assert.match(row("Add a rule"), /Add a rule +›$/);
+  assert.match(row("With selected"), /With selected \(0\) +›$/);
+  assert.doesNotMatch(row("Stop reading"), /›/);
+  assert.doesNotMatch(screen(), /…/);
+  assert.ok(screen().split("\n").every((line) => line.length <= 80));
+  assert.match(screen(), /enter open/, "on a row that opens");
+  view.handleInput("\x1b[B");
+  assert.match(screen(), /enter choose/, "on one that does not");
+});
+
+test("in Pi's own dialog, which has no such mark, the words keep their dots", async () => {
+  const box = await machine();
+  await trusting(box);
+  const pi = await startPi(box);
+  const [list] = await pi.page("", "Folders");
+  void list;
+  assert.ok(pi.ui.selects.some((dialog) => dialog.options.includes("Add a folder…")));
+});

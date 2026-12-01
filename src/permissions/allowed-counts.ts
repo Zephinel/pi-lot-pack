@@ -1,0 +1,40 @@
+/**
+ * How often the user allowed the same thing one call at a time, read from the log. A question says so from the third
+ * time ("You have allowed … N times"), and a tool allowed so offers a look at its code.
+ * Nothing here is on the path that allows a call. The list of suggestions built on these counts is gone: the
+ * question offers to always allow the first time, and says the count when it asks again.
+ */
+import type { AuditEntry } from "./audit-log.ts";
+import { stillFor, type Offered } from "./rules/model.ts";
+
+/** From how many single answers a question says the count, and a tool offers a look at its code. */
+export const HABIT = 3;
+
+/** What a tool is now; an answer given for a tool of the same name that was something else does not count. */
+export type Identify = (tool: string) => { source: string; schema: string } | undefined;
+
+/** A command counts in the project it was run in; a directory or a tool is the same one everywhere. */
+export function keyOf(offered: Offered, project: string | undefined): string | undefined {
+  if (offered.kind === "command") return project === undefined ? undefined : `command:${project}:${offered.prefix.join(" ")}`;
+  if (offered.kind === "directory") return `directory:${offered.path}`;
+  if (offered.kind === "tool") return `tool:${offered.tool}:${offered.source ?? ""}:${offered.schema ?? ""}`;
+  return undefined;
+}
+
+/** `entries` oldest first: for each rule a question offered, how many times the user allowed that call once. */
+export function allowedCounts(entries: readonly AuditEntry[], identify: Identify): Map<string, { count: number; offered: Offered }> {
+  const counts = new Map<string, { count: number; offered: Offered }>();
+  for (const entry of entries) {
+    if (entry.by !== "user" || entry.outcome !== "allow" || entry.answer !== "once") continue;
+    for (const offered of (Array.isArray(entry.offered) ? entry.offered : []) as Offered[]) {
+      if (typeof offered !== "object" || offered === null || typeof offered.kind !== "string") continue;
+      if (offered.kind === "tool" && (!identify(offered.tool) || !stillFor(offered, identify))) continue;
+      const key = keyOf(offered, entry.project);
+      if (!key) continue;
+      const seen = counts.get(key) ?? { count: 0, offered };
+      seen.count++;
+      counts.set(key, seen);
+    }
+  }
+  return counts;
+}

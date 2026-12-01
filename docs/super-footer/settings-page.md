@@ -1,0 +1,28 @@
+# Super Footer: the settings page in the browser
+
+![The browser settings page: a preset, a look and a color set picked with a click, a module dragged into a row](../../extensions/super-footer/images/web.webp)
+
+**In the browser**: Open settings in browser on the first page, or `/super-footer web`, opens a page that shows Pi with
+its footer, drawn by the same code as in the terminal, in Pi's colors, in the terminal's columns, its letters smaller when the window is narrower, down to 10px, then scrolling sideways. Drag a module to
+another place, or onto Not shown to remove it. Not shown holds every module not drawn now, by group (System, Git,
+Session, Model, Context and cost, other extensions, custom modules): not in a row, hidden, or with no room at this
+width; its search finds a module by name, by what it shows or by group. Any row can be removed while there is more than one; its modules move to Not shown. A module
+with nothing to show in the session now is drawn from sample data on the page, so it can be seen and placed; rest the
+pointer on a module for what it shows. Tab reaches each module and Enter opens its page. While Pi is idle, the page plays a turn step by step (a tool
+running, waiting for the model, thinking, writing, compacting), so every effect is seen; the context fills up over the
+turn and starts low again after the compaction. Each look and color set is a card with a sample row drawn as the
+footer would be, the color sets sorted by mood if you like (vivid, pastel, warm, monochrome); with the pointer on a
+look, a fill, a color set or a preset, the footer is drawn with it, and a click saves it. Click a module for its
+choices in the side panel, in place of Style; Back to Style, Esc or a second click on the module brings Style back.
+The choices: show, its block (the footer's fill, text only, soft or solid), a color
+when it has a block and a text color (one of the nine, each also deep or light, a color of Pi's theme, or any color from
+the picker), how well its text reads, bold, an effect, each choice drawn as it would look; for a built-in module
+its format, with its values to click in; the warning thresholds of `context` and `context.bar`; an effect for each thinking
+level of `thinking`; and per-module switches for the footer effects its states trigger. A format or a threshold is saved with Enter, and one that cannot be used is not saved and says why. The look, fill and colors are on
+the right, effects and spacing under Not shown, the presets at the top. Each change is saved at once and the terminal's footer changes with it.
+Undo, at the top and in the notice after a change, takes back the page's last change, as long as nothing changed the
+settings since, in the terminal, in another window or in the file; Restore defaults acts at once, and can be undone. The page is
+served on `127.0.0.1` at a port the system picks, under a one-time token, only while it is open: it closes a minute
+after the last page is closed, after 30 minutes without a change, or with the session. It is not offered over SSH. Your
+commands are allowed on the Commands page of `/super-footer`, and trusted folders are set in the settings file
+(`trusted`); neither is on the page.

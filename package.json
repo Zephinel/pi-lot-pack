@@ -1,0 +1,87 @@
+{
+  "name": "pi-lot-pack",
+  "version": "0.1.0",
+  "description": "Pi-lot Pack: the permissions, super-footer, notifier and copy-shortcut extensions for Pi.",
+  "keywords": [
+    "pi-package",
+    "pi-lot-pack",
+    "permissions"
+  ],
+  "license": "Apache-2.0",
+  "author": "Zephinel",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Zephinel/pi-lot-pack.git"
+  },
+  "homepage": "https://github.com/Zephinel/pi-lot-pack#readme",
+  "bugs": {
+    "url": "https://github.com/Zephinel/pi-lot-pack/issues"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "bootstrap": "bash scripts/bootstrap.sh",
+    "check:node": "node scripts/check_node_version.mjs",
+    "check:runtime-deps": "node scripts/check_runtime_deps.mjs",
+    "pretest": "npm run check:node",
+    "test": "node --no-warnings --import ./test/support/own-agent-dir.mjs --test --test-concurrency=4 test/permissions/*.test.mjs test/node-version-contract.test.mjs test/tui-one-look.test.mjs test/time-in-tests.test.mjs test/temporary-in-tests.test.mjs test/copy-shortcut-key-contract.test.mjs test/mutation-changed.test.mjs test/internal-references.test.mjs test/own-agent-dir.test.mjs test/packages.test.mjs test/notifier-sounds.test.mjs extensions/copy-shortcut/test/*.test.mjs extensions/pi-notifier/test/*.test.mjs extensions/super-footer/test/*.test.mjs",
+    "test:permissions": "node --no-warnings --import ./test/support/own-agent-dir.mjs --test test/permissions/*.test.mjs",
+    "test:dialogs": "node --no-warnings --import ./test/support/own-agent-dir.mjs --test test/permissions/on-demand/*.test.mjs",
+    "pretypecheck": "npm run check:node",
+    "typecheck": "tsc --noEmit",
+    "mutation": "stryker run",
+    "mutation:changed": "node scripts/mutation-changed.mjs",
+    "mutation:background": "bash scripts/mutation-background.sh",
+    "mutation:status": "grep -E '^Mutation testing|Done in|ERROR' .stryker/run.log | tail -1; cat .stryker/last-result.txt 2>/dev/null || true",
+    "precheck": "npm run check:node",
+    "check": "npm run check:runtime-deps && npm test && npm run typecheck && git diff --check"
+  },
+  "type": "module",
+  "files": [
+    "extensions/",
+    "src/",
+    "!extensions/*/test/",
+    "!extensions/*/images/",
+    "CHANGELOG.md"
+  ],
+  "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.81",
+    "proper-lockfile": "^4.1.2",
+    "unbash": "6.0.3"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "^1.6.0",
+    "@earendil-works/pi-coding-agent": "^1.6.0",
+    "@earendil-works/pi-tui": "^1.6.0",
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/tap-runner": "^10.1.1",
+    "@types/node": "^24.19.2",
+    "@types/proper-lockfile": "^4.1.4",
+    "typescript": "^7.0.2"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/permissions/index.ts",
+      "./extensions/pi-notifier/index.ts",
+      "./extensions/copy-shortcut/index.ts",
+      "./extensions/super-footer/index.ts"
+    ],
+    "skills": [
+      "./extensions/super-footer/skills"
+    ],
+    "image": "https://raw.githubusercontent.com/Zephinel/pi-lot-pack/main/extensions/permissions/images/question.png"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-tui": {
+      "optional": true
+    }
+  }
+}

@@ -1,0 +1,210 @@
+#!/usr/bin/env node
+// The npm packages of Pi-lot Pack, built from the public tree into a folder of their own, one folder each:
+// `pi-lot-pack` with every extension, and one package for each extension alone. All of them have the version of
+// `package.json` and are published together; each is cut from the same folders, so no import is rewritten.
+//
+//   node scripts/packages.mjs <out>          then `npm publish <out>/<name>` for each
+//
+// What a package holds follows the `files` list of `package.json`: its folders, without the tests and pictures there.
+// The README is the package's own (the public one, or the extension's), its relative links made absolute, as the npm
+// page cannot follow a link inside the repository.
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, posix, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const REPOSITORY = "Zephinel/pi-lot-pack";
+const BRANCH = "main";
+const RAW = `https://raw.githubusercontent.com/${REPOSITORY}/${BRANCH}/`;
+const BLOB = `https://github.com/${REPOSITORY}/blob/${BRANCH}/`;
+const PEERS = ["@earendil-works/pi-coding-agent", "@earendil-works/pi-tui"];
+
+/**
+ * Each package alone: its folders (with what they import: `extensions/shared/` for every one, `src/` for the
+ * permission extension), its entries, its README and its gallery picture. `pi-lot-pack` is every extension.
+ */
+export const SINGLES = [
+  {
+    name: "pi-lot-pack-permissions",
+    description: "Pi asks before a tool call that no rule covers, remembers the answer, keeps secrets closed, and can sandbox commands on macOS. With tool sets.",
+    folders: ["extensions/permissions", "extensions/toolsets", "extensions/shared", "src"],
+    extensions: ["./extensions/permissions/index.ts"],
+    readme: "extensions/permissions/README.md",
+    image: "extensions/permissions/images/question.png",
+  },
+  {
+    name: "pi-lot-pack-super-footer",
+    description: "Replaces Pi's footer with configurable rows, four looks, seventeen palettes, moving effects and a live browser settings page.",
+    folders: ["extensions/super-footer", "extensions/shared"],
+    extensions: ["./extensions/super-footer/index.ts"],
+    skills: ["./extensions/super-footer/skills"],
+    readme: "extensions/super-footer/README.md",
+    image: "extensions/super-footer/images/gallery.png",
+  },
+  {
+    name: "pi-lot-pack-notifier",
+    description: "A desktop notification, a sound, the terminal bell or a command of yours when Pi finishes, fails or asks.",
+    folders: ["extensions/pi-notifier", "extensions/shared"],
+    extensions: ["./extensions/pi-notifier/index.ts"],
+    readme: "extensions/pi-notifier/README.md",
+    image: "extensions/pi-notifier/images/settings.png",
+  },
+  {
+    name: "pi-lot-pack-copy-shortcut",
+    description: "Copies the last assistant message to the clipboard with a shortcut of your choice.",
+    folders: ["extensions/copy-shortcut", "extensions/shared"],
+    extensions: ["./extensions/copy-shortcut/index.ts"],
+    readme: "extensions/copy-shortcut/README.md",
+  },
+];
+
+/** The `files` list of `package.json` as what it keeps and what it leaves out: folders, and `*` for one folder name. */
+function filesRule(manifest) {
+  const pattern = (entry) => new RegExp(`^${entry.replace(/\/$/, "").replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]+")}(?:/|$)`);
+  const kept = manifest.files.filter((entry) => !entry.startsWith("!")).map(pattern);
+  const left = manifest.files.filter((entry) => entry.startsWith("!")).map((entry) => pattern(entry.slice(1)));
+  return (path) => kept.some((one) => one.test(path)) && !left.some((one) => one.test(path));
+}
+
+/** Every file under `folder`, as paths from `root` with `/`; not the folder notes macOS's Finder leaves. */
+function walk(root, folder) {
+  const found = [];
+  const visit = (path) => {
+    for (const name of readdirSync(join(root, path))) {
+      if (name === ".DS_Store") continue;
+      const inner = posix.join(path, name);
+      if (statSync(join(root, inner)).isDirectory()) visit(inner);
+      else found.push(inner);
+    }
+  };
+  if (existsSync(join(root, folder))) visit(folder);
+  return found;
+}
+
+/** Relative links and pictures of a README at `at` (a path from the root) as links into the repository on GitHub. */
+export function absoluteLinks(text, at) {
+  const base = posix.dirname(at);
+  const target = (link, picture) => {
+    if (/^(?:[a-z][a-z+.-]*:|#|\/\/)/i.test(link)) return link;
+    const [path, anchor = ""] = link.split(/(?=#)/);
+    const full = posix.normalize(posix.join(base, path));
+    return `${picture ? RAW : BLOB}${full}${anchor}`;
+  };
+  return text
+    .replace(/(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, (_, bang, label, link) => `${bang}[${label}](${target(link, Boolean(bang))})`)
+    .replace(/(<img\b[^>]*\bsrc=")([^"]+)(")/g, (_, before, link, after) => `${before}${target(link, true)}${after}`);
+}
+
+/** Builds every package into `out/<name>/`. `root` is the public tree; in the development repository, its `public/` holds the README, licence and changelog. */
+export function buildPackages(root, out) {
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const top = existsSync(join(root, "public", "LICENSE")) ? join(root, "public") : root;
+  const kept = filesRule(manifest);
+  const everything = [...new Set(manifest.files.filter((entry) => !entry.startsWith("!") && !entry.includes("*")).map((entry) => entry.replace(/\/$/, "")))];
+  const shared = {
+    version: manifest.version,
+    keywords: manifest.keywords,
+    license: "Apache-2.0",
+    author: "Zephinel",
+    repository: { type: "git", url: `git+https://github.com/${REPOSITORY}.git` },
+    homepage: `https://github.com/${REPOSITORY}#readme`,
+    bugs: { url: `https://github.com/${REPOSITORY}/issues` },
+    engines: manifest.engines,
+    type: manifest.type,
+    peerDependencies: manifest.peerDependencies,
+    peerDependenciesMeta: manifest.peerDependenciesMeta,
+  };
+  const all = {
+    name: manifest.name,
+    description: manifest.description,
+    folders: everything.filter((entry) => existsSync(join(root, entry)) && statSync(join(root, entry)).isDirectory()),
+    extensions: manifest.pi.extensions,
+    skills: manifest.pi.skills,
+    readme: "README.md",
+    image: manifest.pi.image?.replace(RAW, ""),
+    dependencies: manifest.dependencies,
+  };
+  rmSync(out, { recursive: true, force: true });
+  const built = [];
+  for (const one of [all, ...SINGLES]) {
+    const folder = join(out, one.name);
+    const files = [...new Set(one.folders.flatMap((entry) => walk(root, entry)))].filter(kept);
+    for (const file of files) {
+      mkdirSync(dirname(join(folder, file)), { recursive: true });
+      cpSync(join(root, file), join(folder, file));
+    }
+    // In the development repository the licence and changelog are in `public/`, the notices at the root, as in the public one.
+    const legal = ["LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md"].filter((file) => existsSync(join(top, file)) || existsSync(join(root, file)));
+    for (const file of legal) cpSync(existsSync(join(top, file)) ? join(top, file) : join(root, file), join(folder, file));
+    writeFileSync(join(folder, "README.md"), absoluteLinks(readFileSync(join(one === all ? top : root, one.readme), "utf8"), one === all ? "README.md" : one.readme));
+    const imports = importsOf(folder, files);
+    const dependencies = Object.fromEntries(Object.entries(manifest.dependencies).filter(([name]) => imports.has(name)));
+    writeFileSync(join(folder, "package.json"), `${JSON.stringify({
+      name: one.name,
+      ...shared,
+      description: one.description,
+      ...(Object.keys(dependencies).length ? { dependencies } : {}),
+      pi: {
+        extensions: one.extensions,
+        ...(one.skills ? { skills: one.skills } : {}),
+        ...(one.image ? { image: `${RAW}${one.image}` } : {}),
+      },
+    }, null, 2)}\n`);
+    built.push({ name: one.name, folder, files: [...files, ...legal, "README.md", "package.json"] });
+  }
+  return built;
+}
+
+/**
+ * Import statements only, not the word in a string: `import`/`export … from "…"` from the start of a line (over
+ * several lines, which hold no quote or semicolon before `from`), `import "…"`, and `import("…")`.
+ */
+const IMPORTS = [/^(?:import|export)\b[^"'`;]*?\bfrom\s*["']([^"']+)["']/gm, /^import\s*["']([^"']+)["']/gm, /\bimport\(\s*["']([^"']+)["']\s*\)/g];
+const specifiersOf = (text) => IMPORTS.flatMap((pattern) => [...text.matchAll(pattern)].map((match) => match[1]));
+
+/** The package names the code of a package imports (`node:` and Pi's own left out). */
+export function importsOf(folder, files) {
+  const names = new Set();
+  for (const file of files.filter((one) => /\.(?:[cm]?[jt]s)$/.test(one))) {
+    for (const specifier of specifiersOf(readFileSync(join(folder, file), "utf8"))) {
+      if (specifier.startsWith(".") || specifier.startsWith("node:")) continue;
+      names.add(specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0]);
+    }
+  }
+  return names;
+}
+
+/** What is wrong with a built package: a relative import that leaves it or finds nothing, an undeclared package, an entry that is not there. */
+export function problemsOf({ folder, files }) {
+  const problems = [];
+  const manifest = JSON.parse(readFileSync(join(folder, "package.json"), "utf8"));
+  const declared = new Set([...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})]);
+  for (const file of files.filter((one) => /\.(?:[cm]?[jt]s)$/.test(one))) {
+    const text = readFileSync(join(folder, file), "utf8");
+    for (const specifier of specifiersOf(text)) {
+      if (specifier.startsWith("node:")) continue;
+      if (!specifier.startsWith(".")) {
+        const name = specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0];
+        if (!declared.has(name)) problems.push(`${manifest.name}: ${file} imports ${name}, which the package does not declare`);
+        continue;
+      }
+      const target = resolve(join(folder, dirname(file)), specifier);
+      if (relative(folder, target).startsWith("..")) problems.push(`${manifest.name}: ${file} imports ${specifier}, outside the package`);
+      else if (!existsSync(target)) problems.push(`${manifest.name}: ${file} imports ${specifier}, which is not in the package`);
+    }
+  }
+  for (const entry of [...manifest.pi.extensions, ...(manifest.pi.skills ?? [])]) if (!existsSync(join(folder, entry))) problems.push(`${manifest.name}: ${entry} is not in the package`);
+  for (const file of files) if (/(?:^|\/)(?:test|images)\//.test(file)) problems.push(`${manifest.name}: ${file} is a test or a picture`);
+  return problems;
+}
+
+// As a URL, so that a path with a space or a letter outside ASCII is the same on both sides.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const out = process.argv[2];
+  if (!out) { console.error("Usage: node scripts/packages.mjs <out>"); process.exit(1); }
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const built = buildPackages(root, resolve(out));
+  const problems = built.flatMap(problemsOf);
+  for (const one of built) console.log(`${one.name}  ${one.files.length} files  ${one.folder}`);
+  for (const problem of problems) console.error(problem);
+  if (problems.length) process.exit(1);
+}
