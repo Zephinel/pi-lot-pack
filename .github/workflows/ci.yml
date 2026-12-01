@@ -25,7 +25,14 @@ jobs:
       matrix:
         node: ["22.19.0", "24.19.0"]
     steps:
-      - uses: actions/checkout@v4
+      # The repository's objects are SHA-256. actions/checkout fetches into a SHA-1 repository it made itself and finds
+      # no such commit; a plain clone takes the format from the remote. A pull request's GITHUB_REF is its merge ref.
+      - name: Check out
+        run: |
+          git clone --quiet --no-checkout --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" .
+          git fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
