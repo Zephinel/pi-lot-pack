@@ -1,6 +1,6 @@
 # Pi-lot Pack
 
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) [![Node >=22.19.0](https://img.shields.io/badge/node-%3E%3D22.19.0-339933.svg)](package.json) [![Pi package](https://img.shields.io/badge/pi-package-7c3aed.svg)](https://github.com/earendil-works/pi)
+[![CI](https://github.com/Zephinel/pi-lot-pack/actions/workflows/ci.yml/badge.svg)](https://github.com/Zephinel/pi-lot-pack/actions/workflows/ci.yml) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) [![Node >=22.19.0](https://img.shields.io/badge/node-%3E%3D22.19.0-339933.svg)](package.json) [![Pi package](https://img.shields.io/badge/pi-package-7c3aed.svg)](https://github.com/earendil-works/pi)
 
 **Permission guardrails, a status footer you can lay out in the browser, desktop notifications and a copy shortcut for [Pi](https://github.com/earendil-works/pi), the coding agent.**
 
