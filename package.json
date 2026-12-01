@@ -1,6 +1,6 @@
 {
   "name": "pi-lot-pack",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Pi-lot Pack: the permissions, super-footer, notifier and copy-shortcut extensions for Pi.",
   "keywords": [
     "pi-package",
