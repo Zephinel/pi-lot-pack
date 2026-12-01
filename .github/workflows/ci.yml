@@ -37,5 +37,8 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      # Before a search, the permission extension lists what it would open with ripgrep, as Pi's own grep does. Pi
+      # brings its own copy; the tests run with an agent folder of their own, so the runner needs one on the PATH.
+      - run: brew install ripgrep
       - run: npm ci --no-audit --no-fund
       - run: npm run check

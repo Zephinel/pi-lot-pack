@@ -222,6 +222,20 @@ export interface Where {
   resolve?: (absolute: string) => string;
   /** The shared temporary folders (the system's, `/tmp`), resolved: they hold no configuration of the user's. */
   temporary?: readonly string[];
+  /** macOS's own temporary folder of the user (`getconf DARWIN_USER_TEMP_DIR`), resolved: see {@link xcrunCache}. */
+  userTemp?: string;
+}
+
+/**
+ * The cache Apple's developer tools keep in the user's own temporary folder, which they take from the system, not from
+ * `TMPDIR`: `xcrun_db`, written as `xcrun_db-<random>` and renamed. Apple's `/usr/bin/git` and the other tools of the
+ * command line tools go through `xcrun`, and without it each call says "couldn't create cache file" (the command still
+ * runs). These two names only; the folder and anything else in it stay closed. A folder whose name is not plain letters,
+ * digits and `/._-` gets the exact name only, as a pattern could not be written for it safely.
+ */
+export function xcrunCache(userTemp: string): Entry[] {
+  const folder = userTemp.replace(/\/+$/, "");
+  return [{ path: `${folder}/xcrun_db`, literal: true }, ...(/^[\w/.-]+$/.test(folder) ? [`${folder}/xcrun_db-*`] : [])];
 }
 
 /** The built-in protections that hold in any folder (`**\/.git/hooks/**`, `**\/.pi/**`). */
@@ -294,7 +308,7 @@ export function sandboxConfig(rules: Rules, where: Where): SandboxConfig & { unt
   return {
     network: { allowedDomains: [...BASIC_DOMAINS], deniedDomains: [] },
     filesystem: {
-      allowWrite: unique([...directories("read-and-change"), literal(where.scratch), ...(where.writable ?? []).map(literal)]),
+      allowWrite: unique([...directories("read-and-change"), literal(where.scratch), ...(where.writable ?? []).map(literal), ...(where.userTemp ? xcrunCache(where.userTemp) : [])]),
       // Not the read-only directories: in the default mode a read-and-change directory around a path makes it writable
       // whatever read-only rule holds it too (zoneOf), and a read-only one alone is outside allowWrite anyway.
       // The package also opens two home directories for convenience; they stay closed (8.7).

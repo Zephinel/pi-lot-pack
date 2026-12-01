@@ -4,7 +4,7 @@
  * as Pi's own does. The switch is read when a session starts, and takes
  * effect at once when changed; the bash is registered before the session's first request.
  */
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +20,7 @@ import type { Decision, PathFact, Rules } from "../../src/permissions/evaluate/t
 import { coordinatorOf, type Hold, type SandboxCoordinator } from "../../src/permissions/sandbox/coordinator.ts";
 import { filterEnvironment, secretKind } from "../../src/permissions/sandbox/environment.ts";
 import { createReadOnlyFilter } from "../../src/permissions/sandbox/network.ts";
-import { alwaysOutside, blockedBy, neverOpened, notAboutTheCommand, protectionsUnder, READ_ONLY_CLOSES, readOnlyHolds, sandboxAllows, sandboxConfig, writesRemote, type Literal, type SandboxConfig } from "../../src/permissions/sandbox/policy.ts";
+import { alwaysOutside, blockedBy, neverOpened, notAboutTheCommand, protectionsUnder, READ_ONLY_CLOSES, readOnlyHolds, sandboxAllows, sandboxConfig, writesRemote, xcrunCache, type Literal, type SandboxConfig } from "../../src/permissions/sandbox/policy.ts";
 import { programsOnPath, secretsProfile, STORED_LOGINS } from "../../src/permissions/sandbox/secrets.ts";
 import { CACHES, RECOMMENDED_SITES, SITE_GROUPS, groupsFor } from "../../src/permissions/sandbox/sites.ts";
 import { holdsAsSeen, type Write } from "../../src/permissions/storage/document.ts";
@@ -212,6 +212,22 @@ function timeLimit(shared: Share, seconds: number | undefined, signal: AbortSign
   };
 }
 
+/**
+ * macOS's own temporary folder of the user, where Apple's developer tools keep their cache whatever `TMPDIR` says;
+ * nothing elsewhere or when it cannot be read. Read once: it does not change while Pi runs.
+ */
+let userTempRead: { value: string | undefined } | undefined;
+function darwinUserTemp(): string | undefined {
+  if (process.platform !== "darwin") return undefined;
+  if (!userTempRead) {
+    try {
+      const value = execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8", timeout: 2000 }).trim();
+      userTempRead = { value: value.startsWith("/") ? value : undefined };
+    } catch { userTempRead = { value: undefined }; }
+  }
+  return userTempRead.value;
+}
+
 export function createSandbox(options: SandboxOptions) {
   const store = options.settings ?? createSettingsStore(layoutOf(options.runtimeDir));
   let settings: SandboxSettings = { enabled: false };
@@ -331,10 +347,12 @@ export function createSandbox(options: SandboxOptions) {
   /** The sandbox's configuration for the rules now: paths resolved as the default mode resolves them. */
   const configFor = (directory: string, writable?: readonly string[]) => {
     const env = environmentFor(options.home, options.home);
+    const userTemp = darwinUserTemp();
+    const xcrun = userTemp ? xcrunCache(resolveAbsolute(userTemp, env)) : [];
     // A cache that is really the home folder, a folder around it or one with keys, written so by hand, is left out,
     // judged as the sandbox will take it.
     const extra = (writable ?? []).filter((path) => !tooBroad(asTaken(path), asTaken("~")));
-    const { untranslatable, closedInShared, ...config } = sandboxConfig(options.rules(), { home: options.home, scratch: directory, writable: extra, resolve: (path) => resolveAbsolute(path, env), temporary: [tmpdir(), "/tmp"].map((path) => resolveAbsolute(path, env)) });
+    const { untranslatable, closedInShared, ...config } = sandboxConfig(options.rules(), { home: options.home, scratch: directory, writable: extra, resolve: (path) => resolveAbsolute(path, env), temporary: [tmpdir(), "/tmp"].map((path) => resolveAbsolute(path, env)), ...(userTemp ? { userTemp: resolveAbsolute(userTemp, env) } : {}) });
     // The groups of sites, the full list and the sites the user allowed always, from their own file.
     const current = fresh();
     const sites = [...(current.groups ?? []).flatMap((group) => SITE_GROUPS[group]?.sites ?? []), ...(current.allSites ? RECOMMENDED_SITES : []), ...(current.domains ?? [])];
@@ -342,7 +360,7 @@ export function createSandbox(options: SandboxOptions) {
     // A read-only tool set: a folder of its own and nothing else, not /tmp, where a project can be; the network only if the set says so.
     const limit = options.readOnly?.();
     if (limit) {
-      config.filesystem.allowWrite = [{ path: resolveAbsolute(readOnlyFolder(), env), literal: true }];
+      config.filesystem.allowWrite = [{ path: resolveAbsolute(readOnlyFolder(), env), literal: true }, ...xcrun];
       // Literally, as the package spells them: `/tmp/claude` and its `/private` twin are both on its list.
       config.filesystem.denyWrite = [...config.filesystem.denyWrite, ...READ_ONLY_CLOSES.map((path) => ({ path: path.startsWith("~/") ? join(options.home, path.slice(2)) : path, literal: true as const }))];
       if (!limit.network) config.network.allowedDomains = [];
