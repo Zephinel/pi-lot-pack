@@ -8,8 +8,6 @@
 
 ![The six extensions of Pi-lot Pack in 30 seconds](images/demo.webp)
 
-![Pi asks before a push that no rule covers](extensions/permissions/images/question.png)
-
 ## Install
 
 ```bash
@@ -32,8 +30,6 @@ Requirements: the Node.js that Pi itself needs (`>=22.19.0`). Pi provides `@eare
 | [`notifier`](extensions/notifier/README.md) | `/notifier`, `/notifier status\|enable\|disable\|toggle` | Desktop notifications (OSC 777 in Ghostty and Rex, `terminal-notifier`, `osascript`), sounds, terminal bells or command hooks when Pi finishes, fails, asks a question or waits on a permission question; any other extension's events become notifications through an adapter that `/skill:notifier` writes with Pi or another agent |
 | [`copy-shortcut`](extensions/copy-shortcut/README.md) | `ctrl+alt+y` (default), `/copy-shortcut [shortcut]` | Copies the last assistant message, with OSC 52 over SSH and Mosh |
 | [`sync`](extensions/sync/README.md) | `/sync`, `/sync now` | Keeps Pi's settings and files the same on your computers through a folder or a Git repository; changes on both sides are combined or asked about, and what it removes goes to a trash for 30 days |
-
-![Super Footer's four looks, with every effect on](extensions/super-footer/images/looks.webp)
 
 The extensions are independent: turning one off does not change the others. The permission extension says on Pi's event bus when it asks a question. An adapter that comes with Pi-lot Pack makes that a notification, and `/skill:notifier` writes one for any other extension.
 
@@ -84,6 +80,7 @@ src/redact/        hides secrets in text sent to a model and in the log
 test/              tests; test/permissions/corpus/ holds the expected decisions
 scripts/           bootstrap, Node and dependency checks, offline evaluations, mutation testing, README pictures, npm packages
 docs/              documents for users: configuration, known limits, references too long for a guide
+images/            the demo at the top of this page
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, [SECURITY.md](SECURITY.md) to report a way around the guardrails, and [CHANGELOG.md](CHANGELOG.md) for releases.
