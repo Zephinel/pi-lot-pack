@@ -3,7 +3,7 @@
  * declares, across a run, a switch inside a run and /reload.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -63,7 +63,7 @@ async function session(entries = ORDERS["tool sets first"], { flag, from } = {})
     },
     async end() {
       await stop();
-      rmSync(root, { recursive: true, force: true });
+      // The folder goes when the process ends (`temporarySync`): a session just closed may still be writing a line of its log.
     },
   };
 }

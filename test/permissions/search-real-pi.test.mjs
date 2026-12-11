@@ -117,7 +117,7 @@ test(`real Pi ${VERSION}: grep leaves the secret files out, refuses a glob that 
     assert.match(byName.text, /SENTINEL_EXAMPLE/);
   } finally {
     await pi.end();
-    rmSync(place.root, { recursive: true, force: true });
+    // The folder goes when the process ends (`temporarySync`): a session just closed may still be writing a line of its log.
   }
 });
 

@@ -7,7 +7,7 @@
  * - a step with no message and no switch adds nothing of the tool sets' to the session.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -131,7 +131,7 @@ async function computer({ entries, screen }) {
       await runtime.dispose();
       delete globalThis[PROCESS];
       if (before === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = before;
-      rmSync(root, { recursive: true, force: true });
+      // The folder goes when the process ends (`temporarySync`): a session just closed may still be writing a line of its log.
     },
   };
 }

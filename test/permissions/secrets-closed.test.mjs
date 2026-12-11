@@ -373,6 +373,6 @@ test("real Pi, a scripted model: with the sandbox mode off a command cannot read
   } finally {
     if (session) { await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" }); session.dispose(); }
     if (before === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = before;
-    rmSync(root, { recursive: true, force: true });
+    // The folder goes when the process ends (`temporarySync`): a session just closed may still be writing a line of its log.
   }
 });
