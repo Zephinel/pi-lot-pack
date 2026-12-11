@@ -199,10 +199,11 @@ test("a program name given to a program inside a shell stays a word; deep eval s
   const box = await machine();
   await trusting(box);
   const pi = await startPi(box, { answer: () => undefined });
-  const lasting = () => pi.ui.selects.at(-1).options.some((option) => option.startsWith("Always"));
+  // A dangerous command puts Deny first.
+  const dangerous = () => pi.ui.selects.at(-1).options[0] === "Deny";
   for (const line of ["sh -c 'make reboot'", "sh -c 'pytest -k reboot'", `eval "npm test -- --grep reboot"`]) {
     await pi.bash(line);
-    assert.ok(lasting(), line);
+    assert.ok(!dangerous(), line);
   }
   await quick(1000, () => pi.bash(`${"eval ".repeat(8000)}ls`), "a deep eval, which is not quadratic,");
 });
@@ -211,14 +212,16 @@ test("the program text of eval and a shell is judged as a command, the words in 
   const box = await machine();
   await trusting(box);
   const pi = await startPi(box, { answer: () => undefined });
+  // A dangerous command puts Deny first, and offers nothing that lasts.
+  const dangerous = () => pi.ui.selects.at(-1).options[0] === "Deny";
   const lasting = () => pi.ui.selects.at(-1).options.some((option) => option.startsWith("Always"));
   for (const line of [`eval "su - root"`, `bash -c 'su root'`, `eval "shutdown -h now"`, `sh -c 'reboot'`, `eval "dd of=/dev/disk0"`, `sh -c "cd /; su root"`, `bash -c "bash -c 'su root'"`]) {
     await pi.bash(line);
-    assert.ok(!lasting(), line);
+    assert.ok(dangerous() && !lasting(), line);
   }
   for (const line of [`bash -c 'echo su root'`, `eval "grep reboot docs"`]) {
     await pi.bash(line);
-    assert.ok(lasting(), line);
+    assert.ok(!dangerous(), line);
   }
 });
 

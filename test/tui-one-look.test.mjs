@@ -21,6 +21,7 @@ const VIEWS = new Set([
   "extensions/shared/prompt-view.ts",
   "extensions/shared/screen-view.ts",
   "extensions/shared/list-view.ts",
+  "extensions/shared/note-view.ts",
   "extensions/permissions/pages/look-view.ts",
   // The footer is a scene no other extension has, so it has no shared component.
   "extensions/super-footer/view.ts",
@@ -37,7 +38,7 @@ const SCREEN = "extensions/shared/screen.ts";
 /** What Pi's main package gives that draws nothing. Anything else from it counts as drawing, until it is added here. */
 const NOT_DRAWING = new Set([
   "VERSION", "parseSkillBlock", "createBashToolDefinition", "createLocalBashOperations", "getShellConfig", "getAgentDir",
-  "createAgentSession", "createExtensionRuntime", "defineTool", "ModelRuntime", "SessionManager", "SettingsManager",
+  "createAgentSession", "createExtensionRuntime", "defineTool", "ModelRuntime", "ProjectTrustStore", "SessionManager", "SettingsManager",
   "createEditToolDefinition", "createFindToolDefinition", "createGrepToolDefinition", "createLsToolDefinition", "createReadToolDefinition", "createWriteToolDefinition",
 ]);
 
@@ -72,8 +73,6 @@ const ownerOf = (parts) => {
   if (parts[0] === "src" && (parts[1] === "permissions" || parts[1] === "toolsets")) return parts[1];
   return undefined;
 };
-/** The permission entry loads the tool sets; nothing else crosses. */
-const KNOWN = new Set(["permissions>toolsets"]);
 /** The imports of `file` that break the rule: shared imports no extension and nothing under src/, and an extension reaches another only through shared. */
 const crossings = (file, source) => {
   const owner = file.split("/")[1];
@@ -81,7 +80,7 @@ const crossings = (file, source) => {
     const parts = join(file, "..", target).split("/");
     if (owner === "shared") return parts[0] === "src" || (parts[0] === "extensions" && parts[1] !== "shared");
     const other = ownerOf(parts);
-    return other !== undefined && other !== owner && other !== "shared" && !KNOWN.has(`${owner}>${other}`);
+    return other !== undefined && other !== owner && other !== "shared";
   });
 };
 
@@ -150,7 +149,9 @@ test("the checks catch what they are for", () => {
   assert.deepEqual(crossings("extensions/shared/a.ts", 'import "../permissions/copy.ts";'), ["../permissions/copy.ts"]);
   assert.deepEqual(crossings("extensions/shared/a.ts", 'import { x } from "../../src/permissions/a.ts";'), ["../../src/permissions/a.ts"]);
   assert.deepEqual(crossings("extensions/new/a.ts", 'const m = await import("../../src/permissions/a.ts");'), ["../../src/permissions/a.ts"]);
-  assert.deepEqual(crossings("extensions/new/a.ts", 'import { x } from "../pi-notifier/copy.ts";'), ["../pi-notifier/copy.ts"]);
+  assert.deepEqual(crossings("extensions/new/a.ts", 'import { x } from "../notifier/copy.ts";'), ["../notifier/copy.ts"]);
   assert.deepEqual(crossings("extensions/new/a.ts", 'import { hold } from "../shared/screen.ts";'), []);
-  assert.deepEqual(crossings("extensions/permissions/a.ts", 'import { x } from "../toolsets/copy.ts";'), []);
+  assert.deepEqual(crossings("extensions/permissions/a.ts", 'import { x } from "../toolsets/copy.ts";'), ["../toolsets/copy.ts"]);
+  assert.deepEqual(crossings("extensions/toolsets/a.ts", 'import { x } from "../../src/investigation/store.ts";'), []);
+  assert.deepEqual(crossings("extensions/toolsets/a.ts", 'import type { x } from "../permissions/sandbox.ts";'), ["../permissions/sandbox.ts"]);
 });

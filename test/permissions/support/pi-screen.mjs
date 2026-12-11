@@ -93,6 +93,16 @@ export function piScreen({ rows = 40, width = 100 } = {}) {
       screen.requestRender();
       return () => { place = editor; focus(editor); screen.requestRender(); };
     },
+    /**
+     * Whether `message` (a text or a pattern) was drawn in a view, as a page shows what was said with `notify` above its keys: matched across
+     * the lines it wraps onto, without the frame's borders.
+     */
+    saw(message) {
+      const plain = (lines) => lines.join(" ").replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "").replace(/[│╭╮╰╯─]/g, " ");
+      if (message instanceof RegExp) return frames.some((frame) => message.test(plain(frame.lines).replace(/\s+/g, " ")));
+      const flat = (text) => text.replace(/\s/g, "");
+      return frames.some((frame) => flat(plain(frame.lines)).includes(flat(message)));
+    },
     /** What is drawn now. */
     shown() { const top = overlays.at(-1) ?? place; return top === editor ? [] : top.render(width); },
     get editorShown() { return place === editor && !overlays.length; },

@@ -83,7 +83,7 @@ export function showLook(ui: unknown, round: LookRound, over = false, first?: st
         if (!streaming) { streaming = new AssistantMessageComponent(); chat.addChild(streaming); }
         // How the look failed, in the words of its title. What the model read stays as it read it: this is its record.
         const said = event.message as { errorMessage?: string } | undefined;
-        streaming.updateContent((said?.errorMessage ? { ...said, errorMessage: words.why(said.errorMessage) } : said) as never, event.type !== "message_end");
+        streaming.updateContent((said?.errorMessage ? { ...said, errorMessage: words.reasonAlone(words.why(said.errorMessage)) } : said) as never, event.type !== "message_end");
         for (const part of event.message?.content ?? []) if (part.type === "toolCall" && part.id && part.name) tool(part.id, part.name, part.arguments).updateArgs(part.arguments);
         if (event.type === "message_end") { for (const component of pending.values()) component.setArgsComplete(); streaming = undefined; }
       } else if (event.type === "tool_execution_start" && event.toolCallId && event.toolName) tool(event.toolCallId, event.toolName, event.args).markExecutionStarted();

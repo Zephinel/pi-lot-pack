@@ -71,13 +71,23 @@ test("list: a long list shows ten items at a time around the chosen one, says wh
   const { screens, picked } = await open("Settings", names, ["Add a name…"], [...Array(12).fill(DOWN), "\r"]);
   const first = screens[0].filter((line) => /NAME_/.test(line));
   assert.ok(first.length >= 9, "as many as a 24-line screen has room for, ten at most");
-  assert.match(screens[0].join("\n"), /\(1\/17\)/);
+  // Where it is: at the right, on the line above the actions, not as a row of the list.
+  const at = screens[0].findIndex((line) => line.trimEnd().endsWith("1 of 17"));
+  assert.ok(at !== -1 && screens[0][at + 1].includes("Add a name") && screens[0][at].trimEnd().length > 70, screens[0].join("\n"));
   assert.ok(screens[0].some((line) => line.includes("Add a name")), "the action is on the first screen");
   const later = screens[12];
   assert.ok(later.some((line) => /→ NAME_13/.test(line)), later.join("\n"));
   assert.ok(later.filter((line) => /NAME_/.test(line)).length >= 9);
-  assert.match(later.join("\n"), /\(13\/17\)/);
+  assert.ok(later.some((line) => line.trimEnd().endsWith("13 of 17")), later.join("\n"));
   assert.equal(picked, "NAME_13");
+});
+
+// On the actions the cursor is in no place of the list: no place is said, and the line stays.
+test("list: on the actions, the place in the list is not said", async () => {
+  const names = Array.from({ length: 17 }, (_, index) => `NAME_${index + 1}`);
+  const { screens } = await open("Settings", names, ["Add a name…"], ["\t"]);
+  assert.ok(!screens[1].some((line) => / of 17$/.test(line.trimEnd())), screens[1].join("\n"));
+  assert.equal(screens[1].length, screens[0].length, "nothing moves");
 });
 
 // Several at once. Space ticks the item under the cursor; the actions for the ticked ones come first
@@ -182,9 +192,9 @@ test("list: Enter on an item opens that item, ticked or not; space again unticks
 test("list: with no items the search line is not shown and typing does nothing; it comes back with the items", async () => {
   let items = [];
   let listener;
-  const { screens, picked } = await open("Tools", [], ["Done (3)…"], ["x", DOWN, "\r"], { search: true, live: { items: () => items, actions: () => ["Done (3)…"], on: (update) => { listener = update; return () => undefined; } } });
-  assert.ok(!screens[0].some((line) => /type to search|^ *>/.test(line)), screens[0].join("\n"));
-  assert.ok(!screens[1].some((line) => /^ *> x/.test(line)), "typing with nothing listed does nothing");
+  const { screens, picked } = await open("Tools", [], ["Done (3)…"], ["/", "x", DOWN, "\r"], { search: true, live: { items: () => items, actions: () => ["Done (3)…"], on: (update) => { listener = update; return () => undefined; } } });
+  assert.ok(!screens[0].some((line) => /to search|^ *>/.test(line)), screens[0].join("\n"));
+  assert.ok(!screens[2].some((line) => /^ *> x/.test(line)), "typing with nothing listed does nothing");
   assert.equal(picked, "Done (3)…");
   // Items that come into the live list while it is open bring the search line back.
   items = [];
@@ -198,14 +208,14 @@ test("list: with no items the search line is not shown and typing does nothing; 
     drawn.push(component.render(80).map(strip));
     component.handleInput("\x1b");
   }) }, "Tools", [], ["Done (3)…"], { search: true, live: { items: () => items, actions: () => ["Done (3)…"], on: (update) => { listener = update; return () => undefined; } } });
-  assert.ok(!drawn[0].some((line) => /type to search/.test(line)), drawn[0].join("\n"));
-  assert.ok(drawn[1].some((line) => /type to search/.test(line)), drawn[1].join("\n"));
+  assert.ok(!drawn[0].some((line) => /type \/ to search/.test(line)), drawn[0].join("\n"));
+  assert.ok(drawn[1].some((line) => /type \/ to search/.test(line)), drawn[1].join("\n"));
 });
 
 test("list: typing narrows the list; what is ticked is counted in the whole list; Backspace widens it again", async () => {
   const names = ["subagent", "todo", "subagent_supervisor", "web_search"];
-  const { picked, screens } = await open("Tools", names, [], ["s", "u", "b", DOWN, " ", "\x7f", "\x7f", "\x7f", DOWN, DOWN, DOWN, "\r"], { ...batch, search: true });
-  const narrowed = screens[3];
+  const { picked, screens } = await open("Tools", names, [], ["/", "s", "u", "b", DOWN, " ", "\x7f", "\x7f", "\x7f", DOWN, DOWN, DOWN, "\r"], { ...batch, search: true });
+  const narrowed = screens[4];
   assert.ok(narrowed.some((line) => line.includes("> sub")), narrowed.join("\n"));
   assert.equal(narrowed.filter((line) => /subagent|todo|web_search/.test(line)).length, 2);
   assert.ok(screens.at(-2).some((line) => /todo/.test(line)), "Backspace shows all again");
@@ -232,25 +242,47 @@ test("list: a label of several lines is drawn on one line, and picking it gives 
 
 test("list: the search takes spaces where nothing is ticked, other scripts, and pasted text", async () => {
   const items = ["12:01  ran  git status", "12:02  ran  gitstatus-helper", "12:03  ran  cat 报告/说明.md", "12:04  ran  npm run build"];
-  const spaced = await open("Recent", items, [], [..."git status", "\r"], { search: true });
+  const spaced = await open("Recent", items, [], ["/", ..."git status", "\r"], { search: true });
   assert.ok(spaced.screens.at(-2).some((line) => line.includes("> git status")), spaced.screens.at(-2).join("\n"));
   assert.equal(spaced.picked, items[0]);
-  const chinese = await open("Recent", items, [], ["报告", "\r"], { search: true });
+  const chinese = await open("Recent", items, [], ["/", "报告", "\r"], { search: true });
   assert.equal(chinese.picked, items[2]);
-  const pasted = await open("Recent", items, [], ["\x1b[200~npm run\x1b[201~", "\r"], { search: true });
+  const pasted = await open("Recent", items, [], ["/", "\x1b[200~npm run\x1b[201~", "\r"], { search: true });
   assert.equal(pasted.picked, items[3]);
 });
 
 // Keys as Pi reads them where the terminal speaks the Kitty keyboard protocol.
 test("list: letters, Space and Backspace sent the Kitty way are typed, ticked and erased as any others", async () => {
   const items = ["bash", "abc", "zzz"];
-  const typed = await open("Recent", items, [], ["\x1b[98u", "\x1b[97u", "\r"], { search: true });
-  assert.ok(typed.screens[2].some((line) => line.includes("> ba")), typed.screens[2].join("\n"));
+  const typed = await open("Recent", items, [], ["\x1b[47u", "\x1b[98u", "\x1b[97u", "\r"], { search: true });
+  assert.ok(typed.screens[3].some((line) => line.includes("> ba")), typed.screens[3].join("\n"));
   assert.equal(typed.picked, "bash");
-  const erased = await open("Recent", items, [], ["\x1b[122u", "\x1b[127u", DOWN, DOWN, "\r"], { search: true });
+  const erased = await open("Recent", items, [], ["/", "\x1b[122u", "\x1b[127u", DOWN, DOWN, "\r"], { search: true });
   assert.equal(erased.picked, "zzz", "erased again: the whole list");
   const ticked = await open("Rules", items, [], ["\x1b[32u", DOWN, DOWN, DOWN, "\r"], batch);
   assert.deepEqual(ticked.picked, { action: "Remove selected (1)", chosen: [0] });
+});
+
+test("list: on a page of text opened from another, b goes back one and Esc to the first, and the keys say so; on a first one Esc goes back", async () => {
+  try { initTheme(); } catch { /* already */ }
+  const { showList } = await import("../../extensions/shared/list-view.ts");
+  const press = async (key, options) => {
+    const screens = [];
+    const place = await showList({ custom: (factory) => new Promise((resolve) => {
+      const component = factory({ requestRender() {} }, {}, {}, resolve);
+      screens.push(component.render(80).map(strip));
+      component.handleInput(key);
+    }) }, "Nothing here", [], [], options);
+    return { screen: screens[0].join("\n"), place };
+  };
+  // b sent the Kitty way, as a letter.
+  const back = await press("\x1b[98u", { inside: true });
+  assert.ok(back.screen.includes("b back") && back.screen.includes("first page"), back.screen);
+  assert.equal(back.place, undefined);
+  assert.deepEqual((await press("\x1b", { inside: true })).place, { quit: true });
+  const first = await press("\x1b", {});
+  assert.ok(!first.screen.includes("b back") && !first.screen.includes("first page") && first.screen.includes("back"), first.screen);
+  assert.equal(first.place, undefined);
 });
 
 // With many items, Tab goes from the items to the actions and back to where the cursor was.
@@ -258,15 +290,24 @@ test("list: Tab jumps to the first action and back to the item it left; Shift+Ta
   const names = Array.from({ length: 15 }, (_, index) => `item ${index + 1}`);
   const there = await open("Suggestions", names, ["Clear all", "Add…"], [DOWN, DOWN, "\t", "\r"]);
   assert.equal(there.picked, "Clear all");
-  assert.match(there.screens[0].join("\n"), /tab +actions/);
-  assert.match(there.screens[3].join("\n"), /tab +list/);
+  assert.match(there.screens[0].join("\n"), /tab +go to actions/);
+  assert.match(there.screens[3].join("\n"), /tab +back to list/);
   const back = await open("Suggestions", names, ["Clear all"], [DOWN, DOWN, "\t", "\t", "\r"]);
+  assert.match(back.screens[0].join("\n"), /tab +go to Clear all/, "one action: Tab says which");
   assert.equal(back.picked, "item 3");
+  // A ticked action is named without its box; a name too long for the line gives way to "actions", never split.
+  const ticked = await open("Suggestions", names, ["[x] Play a sound"], []);
+  assert.match(ticked.screens[0].join("\n"), /tab +go to Play a sound  /, ticked.screens[0].join("\n"));
+  const goTo = await open("Suggestions", names, ["Go to…"], []);
+  assert.match(goTo.screens[0].join("\n"), /tab +go to actions/, "not \"go to Go to\"");
+  const long = `Connect ${"the extension ".repeat(6)}`;
+  const longer = await open("Suggestions", names, [long], []);
+  assert.match(longer.screens[0].join("\n"), /tab +go to actions/, longer.screens[0].join("\n"));
   const shifted = await open("Suggestions", names, ["Clear all"], ["\x1b[Z", "\r"]);
   assert.equal(shifted.picked, "Clear all");
-  const searching = await open("Recent", ["git status", "ls"], ["Clear"], ["g", "\x1b[9u", "\r"], { search: true });
+  const searching = await open("Recent", ["git status", "ls"], ["Clear"], ["/", "g", "\x1b[9u", "\r"], { search: true });
   assert.equal(searching.picked, "Clear");
-  assert.ok(searching.screens[2].some((line) => line.includes("> g")) && !searching.screens[2].some((line) => line.includes("> g\t")));
+  assert.ok(searching.screens[3].some((line) => line.includes("> g")) && !searching.screens[3].some((line) => line.includes("> g\t")));
   const alone = await open("Settings", ["a", "b"], [], ["\t", "\r"]);
   assert.equal(alone.picked, "a", "no actions: Tab does nothing");
   assert.doesNotMatch(alone.screens[0].join("\n"), /tab/);
@@ -432,7 +473,7 @@ test("list: a long value is cut, not the name, and is shown whole under the list
   try { initTheme(); } catch { /* already */ }
   const { showList } = await import("../../extensions/shared/list-view.ts");
   const caches = "~/.npm, ~/Library/Caches/pip, ~/Library/pnpm/store, ~/.bun/install/cache, ~/.cargo/registry, ~/go/pkg/mod";
-  const columns = [["Sandbox", "off"], ["Cache folders it can change", caches], ["Use your SSH keys (SSH agent)", "off"]];
+  const columns = [["Sandbox", "off"], ["Cache folders it can change", caches], ["Use your SSH agent", "off"]];
   const screens = [];
   await showList({ custom: (factory) => new Promise((resolve) => {
     const component = factory({ requestRender() {} }, {}, {}, resolve);
@@ -614,7 +655,7 @@ test("list: in a live list the cursor stays on its row by its key, whatever come
   assert.equal((await run(["a", "b", "c"], ["x", "a", "b", "c"], [DOWN])).key, "b", "a row comes before it");
   assert.equal((await run(["a", "b", "c"], ["c", "b", "a"], [DOWN])).key, "b", "the rows change order");
   assert.equal((await run(["a", "b", "c"], ["a", "c"], [DOWN])).key, "c", "its own row goes: the one now at its place");
-  assert.equal((await run(["apple", "banana", "blueberry"], ["avocado", "banana", "blueberry"], ["b", DOWN], true)).key, "blueberry", "while the list is searched");
+  assert.equal((await run(["apple", "banana", "blueberry"], ["avocado", "banana", "blueberry"], ["/", "b", DOWN], true)).key, "blueberry", "while the list is searched");
   assert.deepEqual(await run(["a", "b", "c"], ["b", "c"], [DOWN, DOWN, DOWN]), { action: 0 }, "on an action, it stays there");
 });
 

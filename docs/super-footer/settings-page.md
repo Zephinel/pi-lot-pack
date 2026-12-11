@@ -24,5 +24,6 @@ Undo, at the top and in the notice after a change, takes back the page's last ch
 settings since, in the terminal, in another window or in the file; Restore defaults acts at once, and can be undone. The page is
 served on `127.0.0.1` at a port the system picks, under a one-time token, only while it is open: it closes a minute
 after the last page is closed, after 30 minutes without a change, or with the session. It is not offered over SSH. Your
-commands are allowed on the Commands page of `/super-footer`, and trusted folders are set in the settings file
-(`trusted`); neither is on the page.
+commands are allowed on the Commands page of `/super-footer`, and `pr` and `runtime` run only in projects trusted with
+Pi's `/trust`; neither is on the page. A module in the preview that shows sample data, because the session has nothing
+for it now or because it does not run in this project, has a dashed outline, and its tip says which.

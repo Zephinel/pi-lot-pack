@@ -8,7 +8,7 @@ import type { Decision, Reason } from "../../src/permissions/evaluate/types.ts";
 /** Why a call was blocked, as the model reads it: the user is "the user", never "you". */
 export const BECAUSE: Record<Reason, string> = {
   "pass-mode": "The permission mode is You Shall Pass, which lets everything run.",
-  "secret-path": "It touches a file that can hold passwords or keys.",
+  "secret-path": "It uses a file that can hold passwords or keys.",
   "user-deny-rule": "One of the user's rules denies this.",
   "deny-rule-guess": "It looks like it runs a command that one of the user's rules denies.",
   "shared-removal": "It removes files in /tmp, where other programs also keep their files.",
@@ -29,6 +29,7 @@ export const BECAUSE: Record<Reason, string> = {
   "builtin-tool": "It is one of Pi's own tools.",
   "relaxed-simple-command": "It is a simple command that uses only files in the folders that the user lets Pi use.",
   sandbox: "It runs in the sandbox.",
+  "session-folders": "It names only files in the folders that the user lets Pi use, and the user allowed such commands for this session.",
 };
 
 /** What the model is told after the user said no (as ohmyjev and pi-permission-auto-review do): not to get there another way. */
@@ -72,7 +73,10 @@ export function blocked(decision: Decision, how: "denied" | "cancelled" | "unsho
   const base = `This call was blocked. ${BECAUSE[decision.reason]}`;
   if (how === "cancelled") return `${base} The user cancelled the question.${NO_WORKAROUND}`;
   if (how === "unshown") return `${base} The question to the user could not be shown.${NO_WORKAROUND}`;
-  if (how === "denied") return `${base} The user said no.${note ? ` Their reason: ${note}${/[.!?。！？]$/.test(note) ? "" : "."}` : ""}${NO_WORKAROUND}`;
+  if (how === "denied") {
+    const trimmed = note?.trim();
+    return `${base} The user said no.${trimmed ? ` Their reason: ${trimmed}${/[.!?。！？]$/.test(trimmed) ? "" : "."}` : ""}${NO_WORKAROUND}`;
+  }
   if (how === "stopped") return `${base} The user stopped this turn. Do not continue until the user says so.`;
   if (decision.reason === "user-deny-rule" && decision.facts.refusedBelow) return `${base} The folder it searches holds ${decision.facts.refusedBelow}, which the user blocked, and find cannot skip a folder. Search the other folders one at a time, or use grep or ls.`;
   if (decision.reason === "user-deny-rule" && decision.facts.searchGlob) return `${base} The glob picks ${decision.facts.paths.at(-1)?.resolved ?? "a file"}, which is in a folder that the user blocked. Search again with a glob that picks no file in that folder, or search another folder.`;
@@ -81,7 +85,7 @@ export function blocked(decision: Decision, how: "denied" | "cancelled" | "unsho
   if (decision.reason === "unseen-search" && how === "rule") return `${base} Search a smaller folder, or leave more files out with a glob such as !node_modules/**.`;
   if (how === "rule") return base;
   const suggestion = decision.suggestion;
-  const way = suggestion?.kind === "directory" ? ` To allow it later: /permissions trust ${suggestion.path}${suggestion.access === "read-only" ? " --read-only" : ""}`
+  const way = suggestion?.kind === "directory" ? ` To allow it later, run /permissions trust ${suggestion.path}${suggestion.access === "read-only" ? " --read-only" : ""}.`
     : " The user can allow it in an interactive session, where the question offers to remember the answer.";
   return how === "strict" ? `${base} The permission mode is Strict, which denies instead of asking.${way}` : `${base} This session cannot show a question.${way}`;
 }
@@ -90,9 +94,15 @@ export const toModel = {
   /** Passwords and keys kept from the model. */
   hidden: {
     note: "A word that starts with pi_hidden_ and goes on with 16 letters and digits stands for a password or key that is kept from you. Write it exactly as it is in any tool call: the tool receives the real value, and its output shows the word again. Only the path of read, write, edit, ls, find or grep cannot hold such a word. You cannot read the value or work it out; to encode it or measure it, write a command that does so.",
-    gone: "This call uses a pi_hidden_ word that is not known, most likely because Pi was restarted. Nothing ran. Read the value again from where it came from, and use the new word. If the word is meant as plain text, build it in a command from two parts.",
+    gone: "This call uses a pi_hidden_ word that is not known, most likely because Pi was restarted. Nothing ran. Read the value again from its source, and use the new word. If the word is meant as plain text, build it in a command from two parts.",
     path: "This path holds a pi_hidden_ word, which stands for a value that is kept from you. A path with such a value in it cannot be checked, so nothing ran. Write the path without the word.",
     unsafe: "The hidden value in this command holds characters that a shell reads, so it cannot go into a command as text. Nothing ran. Use it through a file: put it in one with the write tool, then have the command read that file.",
+  },
+  /** What the user typed with the yes to a call, sent once the call has run; also shown in the chat. A long call is cut, so that the note stands apart. */
+  note: (call: string, note: string) => {
+    const first = call.split("\n")[0]!;
+    const named = first.length > 120 ? `${first.slice(0, 119)}…` : first === call ? first : `${first} …`;
+    return `The user allowed this call and added a note: ${named}\n\n${note}`;
   },
   /** The ask-for-approval tool: what the model reads about it, and what it is told back. */
   approval: {
@@ -101,7 +111,10 @@ export const toModel = {
     reason: "For the user, in at most two short sentences: what this call does, and how that relates to what Approve for me found. Say only what the call shows.",
     unknown: "No blocked call with that id waits for the user. Only a call Approve for me blocked in this session can be asked about, by the id its block named.",
     noScreen: "This session cannot show a question. Say in your reply what you need and why.",
-    allowed: "The user allowed it. Make the very same call again now. It runs once.",
+    allowed: (note?: string) => {
+      const trimmed = note?.trim();
+      return `The user allowed it. Make the very same call again now. It runs once.${trimmed ? ` The user added this note: ${trimmed}${/[.!?。！？]$/.test(trimmed) ? "" : "."}` : ""}`;
+    },
     refused: (note?: string) => {
       const trimmed = note?.trim();
       return `The user said no.${trimmed ? ` Their reason: ${trimmed}${/[.!?。！？]$/.test(trimmed) ? "" : "."}` : ""} ${SAME_RESULT}`;
@@ -115,15 +128,17 @@ export const toModel = {
   outsideSandbox: "Run this command outside the sandbox, with the user's full access. Only after the sandbox stopped it. It is judged as a command run without the sandbox.",
   /** With it, why, in the model's words: the question shows it to the user. */
   outsideReason: "With outsideSandbox: one short sentence for the user on why this command must run outside the sandbox.",
+  /** A site refused because commands may only read now, and the user turned the network off for them. */
+  readOnlySiteRefused: "The user chose to keep commands from reaching the network.",
   /** The system prompt's section while bash runs in the sandbox (sb-10). */
   sandbox: (writable: readonly string[], domains: readonly string[]) => [
     "Your bash commands run in a sandbox.",
     `They can change files only in: ${writable.join(", ")}. A write anywhere else fails with "Operation not permitted".`,
     "open and osascript do not work in the sandbox: to show the user a file, give its path.",
     `They can reach only these sites, and only read from them (downloads, installs, git fetch): ${domains.join(", ")}. Requests that write to a site (uploads, posts, pushes, publishing) are refused; only reading requests go through: a site is read from, not written to.`,
-    "Only HTTP and HTTPS go through: ssh, and git remotes written as git@host:, cannot connect. Use the https:// form of a git remote.",
+    "Only HTTP and HTTPS go through: ssh, and git remotes written as git@host: or ssh://, cannot connect. Such a git command fails with an error such as \"Could not resolve hostname\" or \"Operation not permitted\", often without <sandbox_violations>: that is the sandbox, not the network. Run the same command again with outsideSandbox: true. Do not change the remote.",
     "When the sandbox stops something, the command's output ends with <sandbox_violations>, naming what was stopped. Do not work around it by other commands, tools, paths or encodings.",
-    "If the command is needed as it is, run it again with outsideSandbox: true and outsideReason saying why in one sentence. It is judged as a command run without the sandbox. When the user is asked, the user sees that it runs outside the sandbox and reads your reason. Use it only after the sandbox stopped the command.",
+    "If the command is needed as it is, run it again with outsideSandbox: true and outsideReason saying why in one sentence. It is judged as a command run without the sandbox. When the user is asked, the user sees that it runs outside the sandbox and reads your reason. In You Shall Pass the user is not asked, and the run outside is only logged. Use it only after the sandbox stopped the command.",
   ].join("\n"),
   /** The system prompt's section while bash runs with password and key files blocked, without the sandbox mode. */
   secretsClosed: [

@@ -31,11 +31,6 @@ export const isSegmentId = (id: string): boolean => id.includes(".") && !MODULES
 export const STATUS = "status.";
 export const statusId = (key: string): string => `${STATUS}${key}`;
 export const isStatusId = (id: string): boolean => id.startsWith(STATUS) && id.length > STATUS.length;
-/**
- * The permission extension's status says when tool calls are blocked or nothing is asked: it can be moved,
- * not hidden.
- */
-export const ALWAYS_SHOWN: ReadonlySet<string> = new Set([statusId("permissions")]);
 
 /** In a row of the settings: where the texts of other extensions go. */
 export const OTHERS = "*";

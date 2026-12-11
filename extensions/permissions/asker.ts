@@ -76,15 +76,15 @@ export function createAsker(load: () => Promise<PromptView> = () => import("../s
     let request = asked;
     const ui = context.ui as DialogUi | undefined;
     if (!context.hasUI || !ui) return undefined;
-    // Deny and tell Pi why: the reason, if any, goes to the model; an empty one is a plain no. The box names what
-    // is denied, and Esc leaves it for the question again; `undefined` then.
+    // In a plain dialog, a note for the model with the answer; an empty one is the plain answer. The box names the
+    // call, and Esc leaves it for the question again; `undefined` then.
     const first = (request.whole ?? request.summary).split("\n")[0]!;
     const what = first.length > 70 ? `${first.slice(0, 69)}…` : first !== (request.whole ?? request.summary) ? `${first} …` : first;
-    const sayWhy = async (): Promise<Answer | undefined> => {
-      const typed = await ui.input?.(text.prompt.whyTitle(what), undefined, { signal: context.signal }).catch(() => undefined);
-      if (typed === undefined && !context.signal?.aborted && ui.input) return undefined;
-      const note = typed?.trim();
-      return { choice: "deny", by: "user", ...(note ? { note } : {}) };
+    const withNote = async (choice: "once" | "deny"): Promise<Answer | undefined> => {
+      const typed = await ui.input?.(choice === "once" ? text.prompt.noteTitle(what, request.noteHelp) : text.prompt.whyTitle(what), undefined, { signal: context.signal }).catch(() => undefined);
+      if (typed === undefined) return context.signal?.aborted ? { choice: "cancel", by: "user" } : ui.input ? undefined : { choice: "deny", by: "user" };
+      const note = typed.trim();
+      return { choice, by: "user", ...(note ? { note } : {}) };
     };
     if (context.mode === "tui" && typeof ui.custom === "function") {
       try {
@@ -92,12 +92,9 @@ export function createAsker(load: () => Promise<PromptView> = () => import("../s
         // The script a command runs: its first lines, in the question; read here, on this computer, never sent.
         const head = request.script ? await scriptHead(request.script.path) : undefined;
         if (head) request = { ...request, readMore: [text.prompt.scriptHead(request.script!.shown), ...head] };
-        for (;;) {
-          const choice = await view.showPrompt(ui, request, context.signal);
-          if (choice === "say-why") { const answer = await sayWhy(); if (answer) return answer; continue; }
-          if (choice !== undefined) return { choice, by: "user" };
-          break;
-        }
+        const picked = await view.showPrompt(ui, request, context.signal);
+        if (typeof picked === "object") return { ...picked, by: "user" };
+        if (picked !== undefined) return { choice: picked, by: "user" };
       } catch (error) {
         // Not whether the user types: no dialog may open now.
         if (error instanceof TypingUnknown) throw error;
@@ -106,11 +103,12 @@ export function createAsker(load: () => Promise<PromptView> = () => import("../s
     }
     const remember = [...(request.remember?.length ? ["", request.rememberTitle ?? "", ...request.remember.map((line) => `  - ${line}`)] : []), ...(request.scripts ? ["", request.scripts.title, ...request.scripts.lines.map((line) => `  - ${line}`)] : [])];
     const heading = [request.title, "", request.whole ?? request.summary, "", ...(request.warning ? [request.warning] : []), ...(request.said ? [request.said] : []), `${request.why}  (${request.place ?? request.cwd})`, ...(request.habit ? [request.habit] : []), ...remember].join("\n");
-    // Where no key but Enter answers, the two ways of saying no that the terminal UI has on keys are the last options.
-    const extra = [text.prompt.sayWhyOption, ...(request.options.some((option) => option.choice === "deny-stop") ? [] : [text.prompt.stopOption])];
+    // Where no key but Enter answers, what the terminal UI has on keys are the last options.
+    const extra = [...(ui.input && request.options.some((option) => option.choice === "once") ? [text.prompt.noteOption] : []), text.prompt.sayWhyOption, ...(request.options.some((option) => option.choice === "deny-stop") ? [] : [text.prompt.stopOption])];
     for (;;) {
       const picked = await ui.select(heading, [...request.options.map((option) => option.label), ...extra], { signal: context.signal });
-      if (picked === text.prompt.sayWhyOption) { const answer = await sayWhy(); if (answer) return answer; continue; }
+      if (picked === text.prompt.noteOption) { const answer = await withNote("once"); if (answer) return answer; continue; }
+      if (picked === text.prompt.sayWhyOption) { const answer = await withNote("deny"); if (answer) return answer; continue; }
       if (picked === text.prompt.stopOption) return { choice: "deny-stop", by: "user" };
       const option = request.options.find((item) => item.label === picked);
       return { choice: option ? option.choice : "cancel", by: "user" };

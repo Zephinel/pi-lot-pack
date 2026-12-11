@@ -10,7 +10,8 @@
 //   node scripts/readme-images.mjs [--only <name,...>] [--text]
 //
 // --text prints the drawn lines instead of shooting them (the first frame of a clip). Needs Google Chrome, img2webp
-// (libwebp), and the MesloLGS NF font for the footer's Nerd Font characters. Each picture is drawn in a process of its own, with a home folder of its own.
+// (libwebp), and the Maple Mono NF font (https://github.com/subframe7536/maple-font) for the footer's Nerd Font
+// characters. Each picture is drawn in a process of its own, with a home folder of its own.
 import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -29,7 +30,7 @@ const PICTURES = {
   "super-footer-looks": { file: "extensions/super-footer/images/looks.webp", title: "Super Footer: plain, bracket, capsule, powerline", draw: drawLooks, still: "extensions/super-footer/images/gallery.png" },
   "super-footer-effects": { file: "extensions/super-footer/images/effects.webp", title: "Super Footer: flow, shimmer, breath", draw: drawEffects },
   "super-footer-web": { file: "extensions/super-footer/images/web.webp", page: servePage, play: playPage },
-  "pi-notifier-page": { file: "extensions/pi-notifier/images/settings.png", title: "/pi-notifier", draw: drawNotifierPage },
+  "notifier-page": { file: "extensions/notifier/images/settings.png", title: "/notifier", draw: drawNotifierPage },
 };
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -149,14 +150,21 @@ async function footer() {
   return { clip, settingsOf, ALL, PRESET_NAMES };
 }
 
-/** /pi-notifier's settings page. */
+/** /notifier's settings page. */
 async function drawNotifierPage() {
   const { initTheme } = await import("@earendil-works/pi-coding-agent");
   try { initTheme("dark"); } catch { /* already */ }
   const { piScreen } = await import("../test/permissions/support/pi-screen.mjs");
-  const { default: extension } = await import("../extensions/pi-notifier/index.ts");
+  const { default: extension } = await import("../extensions/notifier/index.ts");
   let command;
-  extension({ on() {}, events: { on() {} }, registerCommand: (_name, options) => { command = options; } });
+  const bus = new Map();
+  // Two extensions this session loaded from packages, with no adapter yet: what Connect your extensions counts.
+  const npm = "/home/you/.pi/agent/npm/node_modules";
+  const loaded = ["pi-subagents", "pi-web-access"].map((name) => ({ source: "extension", sourceInfo: { path: `${npm}/${name}/index.ts`, source: `npm:${name}`, scope: "user", origin: "package", baseDir: `${npm}/${name}` } }));
+  extension({ on() {}, events: { on: (channel, handler) => bus.set(channel, handler), emit() {} }, registerCommand: (_name, options) => { command = options; }, getCommands: () => loaded, getAllTools: () => [] });
+  // What other extensions declared: the permission extension sends its questions, and one has an event of its own.
+  bus.get("notifier:declare")({ v: 1, source: "permissions", events: [{ id: "permission" }] });
+  bus.get("notifier:declare")({ v: 1, source: "todo", events: [{ id: "todo.all-done", name: "All tasks done", when: "every task in the list is done" }] });
   const terminal = piScreen({ rows: 34, width: 86 });
   command.handler("", { mode: "tui", hasUI: true, ui: terminal.ui });
   await until(() => terminal.shown().join("").includes("All notifications"), "the page");
@@ -299,7 +307,8 @@ const blocksOf = (groups) => groups.map(({ label, lines }) => `${label ? `<div c
 function page({ title, groups, width }) {
   const blocks = blocksOf(groups);
   return `<!doctype html><meta charset="utf-8"><style>
-  @font-face { font-family: Term; src: local("MesloLGS NF"), local("MesloLGS NF Regular"); }
+  @font-face { font-family: Term; font-weight: normal; src: local("MapleMono-NF-CN-Regular"), local("MapleMono-NF-Regular"); }
+  @font-face { font-family: Term; font-weight: bold; src: local("MapleMono-NF-CN-Bold"), local("MapleMono-NF-Bold"); }
   html, body { margin: 0; background: transparent; }
   #shot { display: inline-block; padding: 18px; }
   .window { background: ${BACKGROUND}; border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.35); overflow: hidden; border: 1px solid #2a2e36; }
@@ -537,7 +546,7 @@ try {
     }
     const home = join(folder, name);
     mkdirSync(home, { recursive: true });
-    const drawn = JSON.parse(execFileSync(process.execPath, ["--no-warnings", fileURLToPath(import.meta.url), "--draw", name], { cwd: root, env: { ...process.env, HOME: home }, maxBuffer: 1 << 26, encoding: "utf8" }));
+    const drawn = JSON.parse(execFileSync(process.execPath, ["--no-warnings", fileURLToPath(import.meta.url), "--draw", name], { cwd: root, env: { ...process.env, HOME: home, PI_CODING_AGENT_DIR: join(home, ".pi", "agent") }, maxBuffer: 1 << 26, encoding: "utf8" }));
     const groups = drawn.groups ?? drawn.frames[0];
     if (args.includes("--text")) {
       const plain = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "");

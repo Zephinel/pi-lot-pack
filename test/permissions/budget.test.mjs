@@ -65,15 +65,12 @@ test("delegate on: a call that gets no question never reaches the model, and the
 });
 
 // This test said "touches no file" and only looked whether the folder was made; the factory read two
-// files and resolved three paths. Every synchronous file call it makes is now recorded, and only these are allowed.
-const AT_LOAD = [
-  // Pi takes keyboard shortcuts only while an extension loads: each tool set's key is read from its file then.
-  ["readFileSync", "permissions/state/toolsets.json"],
-];
-test("extension load: the factory is quick, creates no folder, and reads only the file that Pi needs at load", async () => {
+// files and resolved three paths. Every synchronous file call it makes is now recorded, and none is allowed.
+const AT_LOAD = [];
+test("extension load: the factory is quick, creates no folder, and reads no file", async () => {
   const box = await machine();
   const runtimeDir = join(box.root, "not-created-yet");
-  const { createPermissions } = await import("../../extensions/permissions/index.ts");
+  const { default: permissions } = await import("../../extensions/permissions/index.ts");
   const fs = await import("node:fs");
   const { syncBuiltinESMExports } = await import("node:module");
   const names = Object.keys(fs.default).filter((name) => name.endsWith("Sync") && typeof fs.default[name] === "function");
@@ -85,7 +82,7 @@ test("extension load: the factory is quick, creates no folder, and reads only th
   const before = pace();
   try {
     // It may register a tool as it loads, as Pi allows: the ask-for-approval tool, shown to the model only later.
-    elapsed = timed(() => createPermissions({ on: () => () => undefined, registerCommand: () => undefined, registerTool: () => undefined, getAllTools: () => [], events: { emit: () => undefined } }, { runtimeDir, home: box.home }));
+    elapsed = timed(() => permissions({ on: () => () => undefined, registerCommand: () => undefined, registerTool: () => undefined, getAllTools: () => [], events: { emit: () => undefined } }, { runtimeDir, home: box.home }));
   } finally {
     for (const [name, call] of original) fs.default[name] = call;
     syncBuiltinESMExports();
@@ -95,6 +92,70 @@ test("extension load: the factory is quick, creates no folder, and reads only th
   assert.equal(existsSync(runtimeDir), false);
   const relative = calls.map(([name, path]) => [name, path.startsWith(`${runtimeDir}/`) ? path.slice(runtimeDir.length + 1) : path]);
   assert.deepEqual(relative, AT_LOAD, JSON.stringify(relative));
+});
+
+test("runtime load failure: notifies once when a UI is present, sets status once, does not retry, and blocks every tool_call", async () => {
+  const box = await machine();
+  const { default: permissions } = await import("../../extensions/permissions/index.ts");
+  const { text } = await import("../../extensions/permissions/copy.ts");
+  const { STATUS_KEY } = await import("../../extensions/permissions/manifest.ts");
+  const handlers = new Map();
+  let loads = 0;
+  permissions({
+    on: (name, fn) => handlers.set(name, [...(handlers.get(name) ?? []), fn]),
+    registerCommand: () => undefined,
+    registerTool: () => undefined,
+    registerFlag: () => undefined,
+    registerShortcut: () => undefined,
+    getAllTools: () => [],
+    events: { emit: () => undefined },
+  }, {
+    runtimeDir: box.runtimeDir,
+    home: box.home,
+    loadRuntime: () => { loads += 1; return Promise.reject(new Error("missing export")); },
+  });
+  const fire = (name, event, context) => Promise.all((handlers.get(name) ?? []).map((fn) => fn(event, context)));
+  const notices = [];
+  const statuses = [];
+  const headlessUi = { notify: (msg, level) => notices.push([msg, level]), setStatus: (k, v) => statuses.push([k, v]) };
+  await fire("session_start", { reason: "startup" }, { hasUI: false, ui: headlessUi });
+  assert.deepEqual(notices, [], "a headless session does not consume the one-time warning");
+  assert.deepEqual(statuses, []);
+
+  const ui = { notify: (msg, level) => notices.push([msg, level]), setStatus: (k, v) => statuses.push([k, v]) };
+  await fire("session_start", { reason: "startup" }, { hasUI: true, ui });
+  const [first] = await fire("tool_call", { toolName: "bash", toolCallId: "1", input: { command: "ls" } }, { hasUI: true, ui });
+  const [second] = await fire("tool_call", { toolName: "read", toolCallId: "2", input: { path: "a.txt" } }, { hasUI: true, ui });
+  assert.equal(loads, 1, "does not retry after failure");
+  assert.deepEqual(first, { block: true, reason: text.entry.cannotJudge });
+  assert.deepEqual(second, { block: true, reason: text.entry.cannotJudge });
+  assert.equal(notices.length, 1, "notifies once");
+  assert.equal(notices[0][1], "warning");
+  assert.match(notices[0][0], /missing export/);
+  assert.deepEqual(statuses, [[STATUS_KEY, `${text.status.prefix}: ${text.status.loadFailed}`]], "sets status once per UI");
+});
+
+// The default loader, the one Pi uses: the real runtime loads on the first event and says nothing about a failure.
+test("runtime load: the default loader loads the runtime on the first event, with no warning; each command and flag once", async () => {
+  const box = await machine();
+  const { default: permissions } = await import("../../extensions/permissions/index.ts");
+  const handlers = new Map();
+  const registered = [];
+  permissions({
+    on: (name, fn) => handlers.set(name, [...(handlers.get(name) ?? []), fn]),
+    registerCommand: (name) => registered.push(`/${name}`),
+    registerTool: () => undefined,
+    registerFlag: (name) => registered.push(`--${name}`),
+    registerShortcut: () => undefined,
+    getAllTools: () => [],
+    events: { emit: () => undefined },
+  }, { runtimeDir: box.runtimeDir, home: box.home });
+  const notices = [];
+  const ui = { notify: (msg, level) => notices.push([msg, level]), setStatus: () => undefined };
+  const results = await Promise.all((handlers.get("turn_start") ?? []).map((fn) => fn({}, { hasUI: true, ui })));
+  assert.deepEqual(results, [undefined]);
+  assert.deepEqual(notices, [], "the runtime loaded: no warning");
+  assert.deepEqual(registered.sort(), ["--approve-for-me", "/permissions"], "what the runtime registers again goes to the entry's own");
 });
 
 test("startup: the short guide the first time, nothing afterwards", async () => {
@@ -134,9 +195,10 @@ test("source size: 20,000 lines in total, tool sets included; no file of thousan
 test("only the views import UI modules", () => {
   for (const file of sources) {
     const source = readFileSync(file, "utf8");
-    if (file.endsWith("prompt-view.ts") || file.endsWith("settings-view.ts") || file.endsWith("list-view.ts") || file.endsWith("look-view.ts")) continue;
-    assert.doesNotMatch(source, /from "@earendil-works\/pi-tui"/, file);
     if (file.startsWith("src/")) assert.doesNotMatch(source, /from "@earendil-works\//, `${file} must not depend on Pi at run time`);
+    // A view is a file named for it (`list-view.ts`, `screen-view.ts`, …).
+    if (file.endsWith("-view.ts")) continue;
+    assert.doesNotMatch(source, /from "@earendil-works\/pi-tui"/, file);
   }
   for (const file of ["gate.ts", "question.ts", "answers.ts", "gate-log.ts", "model-asks.ts"]) assert.doesNotMatch(readFileSync(`extensions/permissions/${file}`, "utf8"), /prompt-view|asker/, `the gate knows no UI: ${file}`);
 });
@@ -273,15 +335,14 @@ test("a command is read whole with the page keys, the title, options and keys st
         for (let index = 0; index < count; index++) assert.ok(all.includes(`step_${index} = ${index}`), `${label}: line ${index} was on screen`);
         assert.ok(all.includes("open('/work/client/out.txt', 'w')"), `${label}: the end of the command was on screen`);
         // Scrolling answers nothing; the answer given then is the option under the cursor.
-        component.handleInput("\x1b[B");
         component.handleInput("\r");
       })().catch((error) => { failure = error; resolve("cancel"); });
     });
     const result = await pi.bash(script(count));
     if (failure) throw failure;
     assert.equal(result, undefined, `${label}: allowed`);
-    assert.equal(pi.permissions.rules.current().entries.filter((entry) => entry.scope === "session").length, 1, `${label}: one rule, saved by that answer`);
-    await pi.permissions.rules.apply({ kind: "remove", scope: "session", rule: pi.permissions.rules.current().entries.find((entry) => entry.scope === "session").rule });
+    // A line this complex offers no rule to remember, so allowing it once saves none.
+    assert.equal(pi.permissions.rules.current().entries.filter((entry) => entry.scope === "session").length, 0, `${label}: no rule saved`);
   }
   // Without a screen the dialog holds the command whole.
   const plain = await startPi(box, { sessionId: "plain", answer: () => undefined });
@@ -400,7 +461,7 @@ test("a list narrowed to nothing by typing comes back with Backspace, and Enter 
   let screen;
   const picked = await showList({ custom: (factory) => new Promise((resolve) => {
     const component = factory({ requestRender() {}, terminal: { rows: 24 } }, { fg: (_color, text) => text, bold: (text) => text }, {}, resolve);
-    for (const key of ["z", "\x7f", "p", "w"]) component.handleInput(key);
+    for (const key of ["/", "z", "\x7f", "p", "w"]) component.handleInput(key);
     screen = component.render(80).join("\n");
     component.handleInput("\r");
   }) }, "Recent decisions", items, ["Back"], { search: true });
@@ -551,9 +612,9 @@ test("the prompt fits 80 and 120 columns and puts refusal first for dangerous co
       const text = lines.join("\n");
       assert.ok(text.includes(request.title));
       for (const option of request.options) assert.ok(text.includes(option.label.slice(0, 20)), `${category} at ${width}: option "${option.label}"`);
-      // The keys, Tab (deny and say why) and Esc (deny and stop) among them, on one line: none folds onto another. The way to read
+      // The keys, Tab (a note with the chosen answer) and Esc (deny and stop) among them, on one line: none folds onto another. The way to read
       // all of it is named only when the options leave something out: here they show it all.
-      assert.ok(lines.some((line) => line.includes(prompt.sayWhy) && line.includes(prompt.stop)), `${category} at ${width}: the keys on one line`);
+      assert.ok(lines.some((line) => line.includes(category === "dangerous" ? prompt.sayWhy : prompt.addNote) && line.includes(prompt.stop)), `${category} at ${width}: the keys on one line`);
       assert.ok(!text.includes(prompt.readAll), `${category} at ${width}: nothing left out, so no key to read it all`);
     }
     component.handleInput("\r");

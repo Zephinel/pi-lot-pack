@@ -3,6 +3,8 @@
  * that asks only what applies here; afterwards one page changes each thing, at once. Everything is kept in the
  * user's own sandbox file (sb-09). Pi's own dialogs only.
  */
+import { homedir } from "node:os";
+
 import type { Told } from "../../../src/permissions/system-error.ts";
 import { tooBroad } from "../../../src/permissions/rules/directories.ts";
 import { RECOMMENDED_SITES, SITE_GROUPS } from "../../../src/permissions/sandbox/sites.ts";
@@ -10,13 +12,15 @@ import type { Problem } from "../../../src/permissions/storage/shapes.ts";
 import { text } from "../copy.ts";
 import type { Saved, SandboxEdit, SandboxList, SandboxSeen, SandboxSettings } from "../sandbox.ts";
 import { sandboxText } from "../sandbox-copy.ts";
-import { asSetting, type Acted, type Dialogs, type Option } from "../../shared/dialog.ts";
+import { asSetting, type Acted, type DialogContext, type Dialogs, type Option } from "../../shared/dialog.ts";
+import { pickPath } from "../../shared/path-picker.ts";
+import { fromHome } from "../../shared/paths.ts";
 import type { Seen } from "./main.ts";
 
 const { guide, page } = sandboxText;
 
-interface Context {
-  ui: {
+interface Context extends DialogContext {
+  ui: DialogContext["ui"] & {
     confirm?(title: string, message: string): Promise<boolean>;
     input?(title: string, placeholder?: string): Promise<string | undefined>;
     notify(message: string, type?: "info" | "warning" | "error"): void;
@@ -25,11 +29,11 @@ interface Context {
 
 /** What the page needs of the sandbox: its state and settings, and the changes it makes. */
 export interface SandboxControl {
-  state(): { ready: boolean; failure?: Told; available: boolean; broken?: boolean };
+  state(): { ready: boolean; failure?: Told; available: boolean; broken?: boolean; folders?: boolean; forSession?: boolean; inPass?: boolean; inPassForSession?: boolean; usedInPass?: boolean };
   /** What the user's file says that cannot be used. */
   problems?(): readonly Problem[];
   settings(): SandboxSettings;
-  /** Whether commands run outside it because the permission mode is You Shall Pass. */
+  /** Whether commands run outside it because the permission mode is You Shall Pass and it is not set to be used there. */
   passing?(): boolean;
   /** `since`: the file as the page that chose it showed it; `changed` when another window changed the switch meanwhile. */
   save(enabled: boolean, since?: SandboxSeen): Promise<boolean | "changed">;
@@ -45,7 +49,12 @@ export interface SandboxControl {
   groups(): string[];
   secretNames(): string[];
   guideAnswers: Partial<SandboxSettings>;
+  /** What questions allowed for this session in place of a rule: off macOS, the commands that name only the folders. */
+  forget?(): Promise<void>;
 }
+
+/** Whether commands run in the sandbox in You Shall Pass: it is set to be used in it, and runs. */
+export const sandboxedInPass = (control: Pick<SandboxControl, "state"> | undefined): boolean => control?.state().usedInPass === true;
 
 const groupName = (group: string) => sandboxText.groups[group] ?? group;
 const toggle = (list: readonly string[], item: string) => (list.includes(item) ? list.filter((entry) => entry !== item) : [...list, item]);
@@ -55,9 +64,9 @@ const toggled = (key: SandboxList, list: readonly string[], item: string): Sandb
 const chosenAmong = (key: SandboxList, offered: readonly string[], chosen: readonly string[]): SandboxEdit =>
   ({ add: { [key]: chosen }, remove: { [key]: offered.filter((item) => !chosen.includes(item)) } });
 
-/** The variables that look secret, each switched on or off at once by `change`; Esc ends it. */
-async function chooseVariables(ui: Dialogs<Seen>, names: readonly string[], kept: () => readonly string[], title: string, change: (name: string, seen: Seen) => Promise<Acted> | Acted, leave?: string): Promise<void> {
-  await ui.list((seen) => ({ title, items: names.map((name) => ({ id: `name:${name}`, label: name, toggle: kept().includes(name), act: () => change(name, seen) })) }), leave ? { leave } : {});
+/** The variables that look secret, each switched on or off at once by `change`; `b` ends it. `back`: what that does, in the keys. */
+async function chooseVariables(ui: Dialogs<Seen>, names: readonly string[], kept: () => readonly string[], title: string, change: (name: string, seen: Seen) => Promise<Acted> | Acted, back?: string): Promise<void> {
+  await ui.list((seen) => ({ title, items: names.map((name) => ({ id: `name:${name}`, label: name, toggle: kept().includes(name), act: () => change(name, seen) })) }), back ? { back } : {});
 }
 
 /** Yes or no, and the like: which was answered, by its place among `answers`. */
@@ -84,7 +93,7 @@ export async function runSandboxGuide(context: Context, ui: Dialogs<Seen>, contr
     const picked = await choose(ui, title, [keepOut, guide.choose(names.length)]);
     if (!picked) return;
     answers.keep = [];
-    // Held here until the last question: Esc goes on with what was chosen.
+    // Held here until the last question: `b` goes on with what was chosen; Esc, as anywhere, to the first page.
     if (picked !== keepOut) await chooseVariables(ui, names, () => answers.keep ?? [], guide.chooseTitle, (name) => { answers.keep = toggle(answers.keep ?? [], name); }, text.page.keys.next);
   }
   const chosenGroups = answers.groups ?? [];
@@ -124,10 +133,10 @@ export async function openSandbox(context: Context, ui: Dialogs<Seen>, control: 
   /** An item of a list kept in the file, opened to be taken out. */
   const listed = (key: SandboxList, item: string, takeOut: string) => async () => { await ui.ask((seen) => ((control.settings()[key] ?? []).includes(item)
     ? { title: item, actions: [{ id: "out", label: takeOut, removes: true, act: () => change({ remove: { [key]: [item] } }, seen) }, back] } : undefined)); };
-  const sites = (now: SandboxSettings) => page.sites((now.groups ?? []).length + (now.domains ?? []).length);
+  const sites = (now: SandboxSettings) => page.sites((now.groups ?? []).length + (now.domains ?? []).length, now.allSites === true);
   // Each page reads the settings once, as it is shown; what its rows do is made from that. What can be done
   // stands apart, below what is listed.
-  await ui.list((seen) => { const now = control.settings(); return {
+  await ui.list((seen) => { const now = control.settings(); const state = control.state(); return {
     title: control.passing?.() ? `${page.title}\n${page.passing}` : page.title,
     items: [
       // The switch changes in place, as the others do; the file is saved as it was when shown.
@@ -143,11 +152,10 @@ export async function openSandbox(context: Context, ui: Dialogs<Seen>, control: 
           id: `path:${path}`, label: path, toggle: caches.includes(path), act: () => change(toggled("writable", caches, path), inside),
         })),
         actions: [{ id: "add", label: page.addCache, opens: true, act: async () => {
-          const raw = (await context.ui.input?.(page.addCacheInput))?.trim();
-          if (!raw) return;
-          const typed = raw.replace(/(.)\/+$/, "$1");
-          // A relative folder is one in the home folder, where caches are, and is kept so: the page shows what holds.
-          const written = typed.startsWith("/") || typed === "~" || typed.startsWith("~/") ? typed : `~/${typed}`;
+          // Caches are in the home folder: it is shown first, and a folder in it is kept from `~`, as the page shows it.
+          const picked = await pickPath(context, { title: page.addCacheInput, pick: "folder", start: homedir() });
+          if (!picked) return;
+          const written = fromHome(picked, homedir());
           // Judged as the folder the sandbox will take, links followed and `..` taken the same way.
           const path = control.resolve(written);
           // A folder too broad, or one holding passwords and keys, is refused as when trusting a directory.
@@ -166,14 +174,14 @@ export async function openSandbox(context: Context, ui: Dialogs<Seen>, control: 
             return change({ allSites: !on }, inside);
           } },
         ];
-        const hosts: Option[] = (shown.domains ?? []).map((host) => ({ id: `site:${host}`, label: page.saved(host), opens: true as const, act: listed("domains", host, page.takeBack), remove: () => change({ remove: { domains: [host] } }, inside) }));
+        const hosts: Option[] = (shown.domains ?? []).map((host) => ({ id: `site:${host}`, label: page.saved(host), opens: true as const, act: listed("domains", host, page.remove), remove: () => change({ remove: { domains: [host] } }, inside) }));
         // Sites saved one by one can be ticked and taken back together; the switches then stand below them.
         const ticking = hosts.length > 1;
         return {
           title: sites(shown),
           items: ticking ? hosts : [...toggles, ...hosts],
           actions: ticking ? toggles : [],
-          batch: ticking ? [{ id: "take-back", removes: true as const, label: (rows: readonly Option[]) => text.page.batch.takeBack(rows.length), act: async (rows: readonly Option[]) => {
+          batch: ticking ? [{ id: "take-back", removes: true as const, label: (rows: readonly Option[]) => text.page.batch.remove(rows.length), act: async (rows: readonly Option[]) => {
             const taken = rows.map((row) => row.id.slice("site:".length));
             return (await change({ remove: { domains: taken } }, inside)) === "changed" ? "changed" as const : rows.map((row) => row.id);
           } }] : [],
@@ -185,9 +193,10 @@ export async function openSandbox(context: Context, ui: Dialogs<Seen>, control: 
         await chooseVariables(ui, [...new Set([...control.secretNames(), ...kept()])], kept, page.settings.variables, (name, seen) => change(toggled("keep", kept(), name), seen));
       }),
       { onOff: true, ...setting("ssh", page.settings.ssh, page.ssh(now.sshAgent === true), page.help.ssh, () => change({ sshAgent: !now.sshAgent }, seen), false) },
+      { onOff: true, ...setting("pass", page.settings.inPass, page.inPass(state.inPass === true, state.inPassForSession === true), page.help.inPass, () => change({ inPass: state.inPass !== true }, seen), false) },
       setting("outside", page.settings.outside, page.outside(now.outside ?? []), page.help.outside, () => ui.list((inside) => { const commands = control.settings().outside ?? []; return {
         title: page.outside(commands),
-        items: commands.map((command) => ({ id: `command:${command}`, label: command, opens: true as const, act: listed("outside", command, page.takeOut), remove: () => change({ remove: { outside: [command] } }, inside) })),
+        items: commands.map((command) => ({ id: `command:${command}`, label: command, opens: true as const, act: listed("outside", command, page.remove), remove: () => change({ remove: { outside: [command] } }, inside) })),
         actions: [{ id: "add", label: page.addOutside, opens: true, act: async () => {
           const typed = (await context.ui.input?.(page.addOutsideInput))?.trim().replace(/\s+/g, " ");
           if (typed) return change({ add: { outside: [typed] } }, inside);

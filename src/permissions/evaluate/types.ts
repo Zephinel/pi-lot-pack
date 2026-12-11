@@ -34,7 +34,9 @@ export type Reason =
   | "builtin-tool"
   | "relaxed-simple-command"
   /** The sandbox trial took the question over: the command runs in the sandbox (scope table 12). */
-  | "sandbox";
+  | "sandbox"
+  /** Where no sandbox can run, the user allowed for this session the commands it would have taken over. */
+  | "session-folders";
 
 export interface DirectoryRule {
   path: string;
@@ -96,6 +98,8 @@ export interface Environment {
   glob?(absolutePattern: string): readonly string[] | undefined;
   /** Whether a path is a folder; `undefined` when it is not there or cannot be told. Only shapes what is offered to remember. */
   isDirectory?(absolutePath: string): boolean | undefined;
+  /** Whether a path itself is a symbolic link (`lstat`), without following it; `undefined` when it cannot be told. */
+  isSymbolicLink?(absolutePath: string): boolean | undefined;
   /** True when the shell that runs commands inherits a CDPATH: `cd name` may then go somewhere else. */
   cdpathSet?: boolean;
   /** The temporary directories (the system's and `/tmp`), resolved: removing a whole directory inside them is not dangerous. */

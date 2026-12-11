@@ -2,7 +2,7 @@
  * What `git.state` and `git.worktree` show, read from the repository's own files: reading them runs nothing,
  * so unlike git status this needs no trusted folder. The marks are the ones git itself leaves while an operation waits.
  */
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync, statSync } from "node:fs";
 
 import type { Words } from "./copy.ts";
 import type { RepositoryFiles } from "./git.ts";
@@ -45,4 +45,52 @@ export function readRepo(gitDir: string, linked: boolean, files: RepositoryFiles
   // A linked worktree's git folder is `<common>/worktrees/<name>`.
   const worktree = linked ? /\/worktrees\/([^/]+)\/?$/.exec(gitDir)?.[1] : undefined;
   return { operation, worktree };
+}
+
+/** Largest repository config file read to reuse the filter list without spawning `git config` again. */
+const CONFIG_MAX = 64 * 1024;
+const CONFIG_NAMES = ["config", "config.worktree"] as const;
+/** Any include directive can pull in external files whose changes are not in the repository's own config files. */
+const INCLUDES = /\binclude(?:if)?\b/i;
+
+/**
+ * Exact content fingerprint of the repository's own config files (`config` and `config.worktree` in each git folder).
+ * Returns `undefined` when no config file exists, a config is a symlink or too large, or any config mentions `include`
+ * or `includeIf` — in all those cases the caller must run `git config` again.
+ */
+export function readConfigFingerprint(folders: readonly string[]): string | undefined {
+  const parts: string[] = [];
+  let foundAny = false;
+  for (const folder of new Set(folders)) {
+    const base = folder.replace(/\/$/, "");
+    for (const name of CONFIG_NAMES) {
+      const path = `${base}/${name}`;
+      let info: ReturnType<typeof lstatSync>;
+      try {
+        info = lstatSync(path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === "ENOENT") { parts.push(`${path}\0missing`); continue; }
+        return undefined;
+      }
+      if (!info.isFile() || info.size > CONFIG_MAX) return undefined;
+      let fd: number | undefined;
+      try {
+        fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
+        const opened = fstatSync(fd);
+        if (!opened.isFile() || opened.size > CONFIG_MAX) return undefined;
+        const buf = Buffer.allocUnsafe(opened.size + 1);
+        const bytes = readSync(fd, buf, 0, buf.length, 0);
+        if (bytes > CONFIG_MAX) return undefined;
+        const text = buf.toString("utf8", 0, bytes);
+        if (INCLUDES.test(text)) return undefined;
+        foundAny = true;
+        parts.push(`${path}\0${text}`);
+      } catch {
+        return undefined;
+      } finally {
+        if (fd !== undefined) closeSync(fd);
+      }
+    }
+  }
+  return foundAny ? parts.join("\0\0") : undefined;
 }

@@ -7,7 +7,8 @@ import type { ToolIdentity } from "../../src/permissions/catalog.ts";
 import type { RuleEntry } from "../../src/permissions/rules/store.ts";
 import { PI_FILE_TOOLS } from "../../src/permissions/delegate/state.ts";
 import type { Decided } from "./delegate.ts";
-import { categoryOf, fromHome, inputLines, options, remembered, subject, text, title, why, type Category, type Choice } from "./copy.ts";
+import { fromHome } from "../shared/paths.ts";
+import { categoryOf, inputLines, options, remembered, subject, text, title, why, type Category, type Choice, type SessionOffer } from "./copy.ts";
 import { protectedFiles } from "./answers.ts";
 import { summaryOf } from "./gate-log.ts";
 import type { GateContext, GateDependencies, GateEvent, Place } from "./gate.ts";
@@ -58,6 +59,8 @@ export interface AskRequest {
   readMore?: string[];
   /** What the model said about why it asks, as its own words (the reason it gives to run outside the sandbox). */
   said?: string;
+  /** When Pi reads a note with a yes, if not once the call has run. */
+  noteHelp?: string;
   /** What allowing it means beyond the usual, shown before the reason in the warning color: running outside the sandbox. */
   warning?: string;
   /** How often the user allowed this one call at a time before, shown from the third time. */
@@ -68,8 +71,10 @@ export interface Answer {
   choice: Choice | "cancel";
   /** `error`: no way of asking could show the question; nobody answered. */
   by: "user" | "delegate" | "error";
-  /** The user's reason for a no, told to the model. */
+  /** What the user typed for the model: the reason for a no, or a note with a yes to this one call. */
   note?: string;
+  /** An answer for the session that could not be put in place: why the call does not run, for the model. */
+  notRun?: string;
 }
 
 export interface Judged {
@@ -87,8 +92,8 @@ export interface Judged {
   askedAgain?: true;
 }
 
-/** The model's ask about a call Approve for me did not allow: its words, what was found, and who hears where the question said the call runs. */
-export type ToUser = { said: string; found: readonly string[]; told?: (outside: boolean) => void };
+/** The model's ask about a call Approve for me did not allow: its words, what was found, and who hears where the question said the call runs and the note the user added to a yes. */
+export type ToUser = { said: string; found: readonly string[]; told?: (outside: boolean) => void; noted?: (note: string) => void };
 
 /** A question on its way, from its judgement to its answer: what the steps of `ask` share. */
 export interface Asking {
@@ -112,6 +117,8 @@ export interface Asking {
   runsOutside: boolean;
   /** Where the call runs once allowed, as the question shows it: compared when it is answered. */
   sandboxed: { outside: boolean; contained: boolean };
+  /** What the question offers for the session: compared when it is shown and when it is answered. */
+  session?: SessionOffer;
   /** Approve for me's answer, when it gave one before the user answered. */
   decided?: Decided;
   /** Its answer, when the user did not wait for it: written next to the user's. */
@@ -123,7 +130,7 @@ export interface Asking {
 }
 
 /** What building a question asks of the gate's dependencies, each of which must answer at once. */
-export type QuestionDependencies = Pick<GateDependencies, "environment" | "assignable" | "lookOffer" | "habit" | "outside" | "inside" | "closesSecrets">;
+export type QuestionDependencies = Pick<GateDependencies, "environment" | "assignable" | "lookOffer" | "habit" | "outside" | "inside" | "closesSecrets" | "sessionOffer">;
 
 /** The question about a judged call, built once: what the prompt shows and Approve for me reads. */
 export function question(dependencies: QuestionDependencies, event: GateEvent, context: GateContext, judged: Judged, place: Place, toUser?: ToUser): Asking {
@@ -144,10 +151,12 @@ export function question(dependencies: QuestionDependencies, event: GateEvent, c
   const home = dependencies.environment(context.cwd).home;
   const named = <T extends Suggestion | undefined>(item: T): T => (item && "path" in item && typeof item.path === "string" ? { ...item, path: fromHome(item.path, home) } : item);
   const lookOffered = category === "tool" && dependencies.lookOffer?.(decision.facts.tool) === true;
+  // The model's ask about a call Approve for me refused is about this call only.
+  const session = toUser ? undefined : dependencies.sessionOffer?.(decision, event);
   // The options shown, built in one place: a once-only question keeps only the answers that save nothing.
   // What an answer may do follows from them (`valid`).
   const optionsFor = (listable: string[]) => {
-    const all = options(category, named(suggestion), files, more?.map(named), alternatives?.map(named), lookOffered, listable);
+    const all = options(category, named(suggestion), files, more?.map(named), alternatives?.map(named), lookOffered, listable, session);
     return decision.once ? all.filter((option) => option.choice === "once" || option.choice === "deny" || option.choice === "deny-stop") : all;
   };
   const offered = () => optionsFor(listable);
@@ -204,10 +213,11 @@ export function question(dependencies: QuestionDependencies, event: GateEvent, c
   // Asked again because the call changed while the user answered: first, so that the new answer is read as one.
   if (judged.askedAgain) request.warning = [text.prompt.askedAgain, request.warning].filter(Boolean).join("\n");
   if (toUser) {
+    request.noteHelp = text.prompt.noteFirst;
     request.careful = true;
     // What running outside means stays, before what Approve for me found.
     request.warning = [request.warning, text.delegate.found(toUser.found)].filter(Boolean).join("\n");
     request.said = text.delegate.piSays(toUser.said);
   }
-  return { event, context, judged, place, toUser, request, category, suggestion, more, unlisted, listable, counted: countedNow, optionsFor, runsOutside, sandboxed, heardBefore: false };
+  return { event, context, judged, place, toUser, request, category, suggestion, more, unlisted, listable, counted: countedNow, optionsFor, runsOutside, sandboxed, heardBefore: false, ...(offered().some((option) => option.choice === session) ? { session } : {}) };
 }

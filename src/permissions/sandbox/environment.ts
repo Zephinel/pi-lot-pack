@@ -5,7 +5,7 @@
  * part of a value for display; here a variable it would mask any part of is left out whole.
  */
 
-import { secretKind } from "../../redact/index.ts";
+import { secretKind } from "../../redact/classify.ts";
 
 /** Why a variable looks secret, if it does; the rules are those of `src/redact`, shared with what is sent to a model. */
 export { secretKind };

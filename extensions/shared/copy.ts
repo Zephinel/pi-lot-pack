@@ -14,8 +14,9 @@ export const words = {
     /** The same, for ticked rows: those that changed are ticked no more, the others still are. */
     changedRows: (rows: readonly string[]) => `${CHANGED} No longer selected: ${rows.join(", ")}.`,
     keys: {
-      navigate: "move", select: "choose", open: "open", back: "back", close: "close", tick: "select", toggle: "turn on or off", remove: "remove", next: "next", type: "type to search", toActions: "actions", toList: "list",
-      clearSearch: "clear search", noMatch: "No matching items", hiddenBySearch: (count: number) => ` (${count} hidden by the search)`,
+      navigate: "move", select: "choose", open: "open", back: "back", firstPage: "first page", close: "close", tick: "select", toggle: "turn on or off", remove: "remove", play: "play", next: "next", type: "type to search", press: "type", search: "to search", toActions: "go to actions", toOne: (row: string) => `go to ${row}`, toList: "back to list",
+      position: (at: number, total: number) => `${at} of ${total}`,
+      closeSearch: "close search", noMatch: "No matching items", hiddenBySearch: (count: number) => ` (${count} hidden by the search)`,
       // A page of text longer than the screen.
       scroll: "scroll", lines: (first: number, last: number, total: number) => `Lines ${first}–${last} of ${total}`,
     },
@@ -27,6 +28,39 @@ export const words = {
       noneTicked: "Nothing is selected. Press Space on the items that you want.",
     },
   },
+  /** Choosing a file or folder by going through the folders (`path-picker.ts`). */
+  pick: {
+    useFolder: "Use this folder",
+    /** The folder a list shows, under the title: a path alone left the user to guess what it was. */
+    current: (folder: string) => `Current folder: ${folder}`,
+    up: "..", upHelp: "Shows the folder that contains this one.",
+    /** What `b` does in a folder opened from another, in the keys. */
+    previous: "back one folder",
+    goTo: "Go to…", goToHelp: "Opens another folder, or a path that you type.", goToTitle: "Go to",
+    typePath: "Type a path…", typeHelp: "A path that you type or paste. You can also drag a file or folder into the terminal.",
+    /** A folder made in the folder shown, and chosen. */
+    newFolder: "New folder…", newFolderHelp: "Creates a folder here and chooses it.",
+    newFolderTitle: (folder: string) => `Name of the new folder in ${folder}`, newFolderPlaceholder: "Pi settings",
+    /** A name that some computer refuses: the folder may be synced to one. */
+    badFolderName: (name: string) => `${name} cannot be a folder name because some computers do not allow it. Do not use / \\ : * ? " < > | or a dot at the end, or a name such as CON or NUL.`,
+    folderTaken: (name: string) => `This folder already has an item named ${name}.`,
+    /** Why the folder was not made, after where. */
+    folderNotMade: (folder: string, why: "denied" | "long" | "read-only" | "full" | "gone" | "other") => `The folder could not be created in ${folder}${{
+      denied: ". Make sure that you are allowed to write there.",
+      long: " because the name is too long.",
+      "read-only": " because it is read-only.",
+      full: " because the disk is full.",
+      gone: " because that folder is no longer there.",
+      other: ".",
+    }[why]}`,
+    /** What is chosen, as the picker's title; a path that is not absolute is in the folder shown. */
+    typeTitle: (title: string, folder: string) => `${title} (a full path, or one in ${folder})`,
+    empty: "This folder is empty.",
+    noFolders: "There are no folders here.",
+    more: (shown: number, total: number) => `Only the first ${shown} of ${total} items are listed. To choose another item, type its path.`,
+    unreadable: (folder: string) => `${folder} could not be opened. Make sure that it exists and that you are allowed to read it.`,
+    startMoved: (asked: string, shown: string) => `${asked} could not be opened, so ${shown} is shown.`,
+  },
   prompt: {
     fromScript: "A script started this command. Pi did not write it itself.",
     inFolder: (folder: string) => `in ${folder}`,
@@ -34,6 +68,10 @@ export const words = {
     covers: (labels: readonly string[]) => (labels.length === 0 ? "This covers:" : `${list(labels.map((label) => `“${label}”`))} ${labels.length === 1 ? "covers" : "cover"}:`),
     choose: "choose",
     /** The way to read the rest of a long question. */
-    scroll: "scroll", sayWhy: "deny, tell Pi why", stop: "stop",
+    scroll: "scroll", sayWhy: "deny, tell Pi why", addNote: "allow, add a note", stop: "stop",
+    /** While a note is typed: what Enter does, and the line under the text box. */
+    allow: "allow", deny: "deny", back: "back",
+    noteHelp: "The call runs as it is. Pi reads your note afterward.",
+    whyHelp: "The call does not run. Pi reads your reason.",
   },
 };

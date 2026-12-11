@@ -145,7 +145,7 @@ export function layoutRow(row: RowItems, width: number, tools: Tools, hiddenIds?
     return over > 0 || !out.some((piece) => !piece.edge && !piece.frame && piece.text.trim()) ? undefined : out;
   };
   // Every item that is cut but never hidden shares what the others leave, one after another: the highest priority first
-  // (the permission status), then in row order, each up to its whole width (equal parts left none of
+  // (the user's `priority`), then in row order, each up to its whole width (equal parts left none of
   // two texts readable at 80 columns; as one item at `*` they were cut from the end, the first one read whole).
   const keptShown = kept.filter((item) => widthOf(item) > 0);
   const share = new Map<Item, number>(keptShown.map((item) => [item, 0]));
@@ -163,7 +163,7 @@ export function layoutRow(row: RowItems, width: number, tools: Tools, hiddenIds?
   /**
    * What is drawn of each item, decided once, before anything is colored: its parts, cut to the columns it has, or
    * nothing. The pills that touch are counted from this, so an arrow never joins a pill that had no room (user,
-   * The arrow of `permissions` stood on the background, joined to a text that was not drawn).
+   * The arrow of a status text stood on the background, joined to a text that was not drawn).
    */
   const fitted = new Map<Item, readonly Part[]>();
   for (const item of [...withRoom(row.left), ...withRoom(row.right)]) {

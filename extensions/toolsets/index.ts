@@ -1,117 +1,138 @@
 /**
- * Tool sets, loaded by the permission extension's entry: the same process runs the gate, the sandbox's
- * `bash` and the looks at tools' code, which a set works with. The entry calls `check` before and after the gate, so
- * that a call the set does not hold never reaches a question, and an answer given while the set changed does not count.
+ * Tool sets: which tools the model may use, and how far `bash` goes. An extension of its own. Installed with the
+ * permission extension, the two work together through the session's slots (`../shared/capabilities.ts`), not by
+ * importing each other: this one lends its check, which the permission extension runs before its question and again
+ * after an answer, what commands are limited to, which its sandbox holds them to, and how to show the status line again;
+ * it borrows whether commands run in that sandbox, the tools that are its own way to ask the user, and reading tools'
+ * code. Alone, it does without them.
  *
- * Pi has no one interface for what the model may see: it declares the active tools, MCP and `tool_search` activate tools
- * themselves, and a tool registered late is active at once. So the active tools are set again at each run and after each
- * turn, and `check` refuses what is outside the set, also what another tool calls.
+ * A set never takes a tool out of Pi's active tools: Pi keeps those in the session and brings them back, so that what was
+ * taken out would have to be put back on every way out of a set. `check` refuses what is outside the set, also what
+ * another tool calls, and is what holds; each request leaves out those tools' declarations, so that the model does not
+ * try. The set in force is worked out from the session's branch and `--toolset` each time one is opened or moved in.
  */
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ContextWithSystemEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import type { Investigation } from "../../src/investigation/store.ts";
-import { holds, limits, nextSet, NORMAL, NORMAL_NAME, PI_ONLY_NAME, type ToolSet } from "../../src/toolsets/model.ts";
-import { onlyReads } from "../../src/toolsets/read-only.ts";
-import { readSets, toolsetsFile, writeSet } from "../../src/toolsets/store.ts";
+import { holds, limits, nextSet, NORMAL, NORMAL_NAME, PURE_PI_NAME, sameChoices, type ToolSet } from "../../src/toolsets/model.ts";
+import type { onlyReads as OnlyReadsFn } from "../../src/toolsets/read-only.ts";
+import { readSets, TOOLSET_CYCLE_KEY, TOOLSET_FLAG, toolsetCompletions, toolsetsFile, writeSet } from "../../src/toolsets/store.ts";
+import { capability, lend, removeFolders, type ToolCallBlock, type ToolCallEvent } from "../shared/capabilities.ts";
+import { registerCommand } from "../shared/command.ts";
+import { packageFolder } from "../shared/folder.ts";
+import { requireInSubagents } from "../shared/subagents.ts";
 import { words } from "./copy.ts";
 import { pureArguments, replaceProcess } from "./restart.ts";
 
+let onlyReadsFn: typeof OnlyReadsFn | undefined;
+let loadingOnlyReads: Promise<void> | undefined;
+export function preloadReadOnly(): Promise<void> {
+  return (loadingOnlyReads ??= import("../../src/toolsets/read-only.ts").then((mod) => { onlyReadsFn = mod.onlyReads; }));
+}
+
+/** The source of this extension's own dialogs on Pi's event bus: `toolsets:dialog`. */
+const SOURCE = "toolsets";
+/** The section of the system prompt that tells the model of the set. */
+const SECTION = "tool_set";
+/** A request's messages, as Pi hands them to extensions. */
+type Messages = ContextWithSystemEvent["messages"];
 export const STATUS_KEY = "toolset";
 export const ENTRY_TYPE = "toolset";
-export const FLAG = "toolset";
-export const CYCLE_KEY = "ctrl+alt+t";
+export const FLAG = TOOLSET_FLAG;
+export const CYCLE_KEY = TOOLSET_CYCLE_KEY;
+
+/** This process, in the entry of a switch by hand: the same after /reload, /new and /fork, another once Pi was quit. */
+const PROCESS = Symbol.for("pi-lot-pack:toolsets-process");
+const thisProcess = (): string => ((globalThis as { [PROCESS]?: string })[PROCESS] ??= randomUUID());
+
+/** What an entry keeps: the set, and in which process the user switched to it; without one, it was not by hand. */
+interface Kept { set?: ToolSet; process?: string }
 
 export interface ToolsetOptions {
-  /** The extension's state folder. */
-  state: string;
-  home: string;
-  /** Where Pi only keeps its sessions. */
-  sessions: string;
-  /** Tools a set does not speak about: this extension's own way to ask the user. */
-  internal: readonly string[];
-  /** Whether a read-only command would run inside the sandbox now. */
-  sandboxed: () => boolean;
-  /** Writes a refusal in the log. */
-  refused: (entry: { tool: string; call: string; set: string }) => void;
-  /** Reads what looks found, also those decided about, and starts new ones without the window for deciding. */
-  looks: { all(): Promise<readonly Investigation[]>; start(context: ExtensionContext, tools: readonly string[]): Promise<void>; lookable(): Promise<readonly string[]>; current(item: Investigation): boolean };
-  /** What must happen before the process is replaced, because what waits for its exit will not run. */
-  beforeReplace?: () => void;
+  /** The package's folder, which holds `toolsets.json`. Default: `<agent dir>/pi-lot-pack`. */
+  runtimeDir?: string;
+  home?: string;
+  /** Where Pure Pi keeps its sessions. Default: `pure-pi-sessions` beside the package's folder. */
+  sessions?: string;
   /** Replaces the process as it exits; a test sets its own. */
   replace?: (args: readonly string[]) => void;
 }
 
-export function createToolsets(pi: ExtensionAPI, options: ToolsetOptions) {
-  const file = toolsetsFile(options.state);
+export function createToolsets(pi: ExtensionAPI, options: ToolsetOptions = {}) {
+  const runtimeDir = options.runtimeDir ?? packageFolder();
+  const file = toolsetsFile(runtimeDir);
+  const home = options.home ?? homedir();
+  const sessions = options.sessions ?? join(dirname(runtimeDir), "pure-pi-sessions");
   let current: ToolSet = NORMAL;
   let context: ExtensionContext | undefined;
-  /**
-   * The active tools as they were before any limit: going back to normal is these, whatever sets came between. Kept in
-   * the session with the set, so that it holds after /reload and a resume.
-   */
-  let base: string[] | undefined;
-  /** What this last made the active tools. */
-  let expected: string[] | undefined;
-  /** Whether this branch of the session ever had a limit: then the model is told, too, that there is none now. */
-  let everLimited = false;
+  /** The session this instance serves, whose slots it lends to and borrows from. */
+  let session: object | undefined;
+  /** Whether a read-only command would run inside a sandbox now; without the permission extension, never. */
+  const sandboxed = () => capability(session, "sandboxed")?.() === true;
+  /** Whether there is a sandbox to speak of here, on or off. */
+  const hasSandbox = () => capability(session, "sandboxed") !== undefined;
+  /** Tools a set does not speak about: the permission extension's own way to ask the user. */
+  const internal = () => capability(session, "internalTools")?.() ?? [];
+  /** The sets this branch of the session was given, oldest first. */
+  const kept = (): Kept[] => (context?.sessionManager.getBranch() ?? []).flatMap((entry) => (entry.type === "custom" && entry.customType === ENTRY_TYPE ? [(entry.data ?? {}) as Kept] : []));
 
   const showStatus = () => {
     if (!context?.hasUI) return;
     const on = limits(current);
-    try { context.ui.setStatus(STATUS_KEY, on ? words.status(current.name, current.bash === "read-only" && !options.sandboxed()) : undefined); } catch { /* no status line in this mode */ }
+    try { context.ui.setStatus(STATUS_KEY, on ? words.status(current.name, current.bash === "read-only" && !sandboxed(), hasSandbox()) : undefined); } catch { /* no status line in this mode */ }
   };
 
-  /** The active tools the set allows. Sets nothing when they are as they should be, so that it costs nothing to call. */
-  function enforce(): void {
-    const active = pi.getActiveTools();
-    const all = pi.getAllTools().map((tool) => tool.name);
-    let next: string[];
-    if (limits(current)) {
-      base ??= active;
-      const named = current.tools === "all" ? [] : current.tools;
-      // A tool that appeared since the last time, such as a late MCP server's, belongs to what going back gives back.
-      base = [...new Set([...base, ...active.filter((tool) => !(expected ?? active).includes(tool))])];
-      next = [...new Set([...base, ...named])].filter((tool) => all.includes(tool) && holds(current, tool, options.internal));
-      expected = next;
-    } else {
-      if (!base) return;
-      next = [...new Set([...base, ...active.filter((tool) => options.internal.includes(tool))])].filter((tool) => all.includes(tool));
-      base = undefined;
-      expected = undefined;
-    }
-    if (next.length !== active.length || next.some((tool) => !active.includes(tool))) pi.setActiveTools(next);
+  /**
+   * The set of this name as the file has it now, or none. `known`: a set the session has; where the file cannot say what the
+   * set of that name is, it stays as it is, or the preset would stand in for it and allow more.
+   */
+  function asSaved(name: string, known: ToolSet): ToolSet | undefined {
+    if (name === NORMAL_NAME) return NORMAL;
+    const { sets, problem } = readSets(file);
+    if (name === known.name && (problem === "file" || problem?.includes(name))) return known;
+    return sets.find((set) => set.name === name);
   }
 
-  const remember = () => { try { pi.appendEntry(ENTRY_TYPE, { set: current, ...(base ? { base } : {}) }); } catch { /* this session only */ } };
+  /** Makes active what the set names and Pi has off, such as `grep`. It stays on after: what turned it on last is not known. */
+  function activate(): void {
+    if (!limits(current) || current.tools === "all") return;
+    const active = pi.getActiveTools();
+    const all = pi.getAllTools().map((tool) => tool.name);
+    const off = current.tools.filter((tool) => all.includes(tool) && !active.includes(tool));
+    if (off.length) pi.setActiveTools([...active, ...off]);
+  }
 
+  const keep = (entry: Kept) => { try { pi.appendEntry(ENTRY_TYPE, entry); } catch { /* this session only */ } };
+
+  /** The user's own choice: from here on, this branch does not take `--toolset`. */
   function use(set: ToolSet): void {
     current = set;
-    enforce();
-    remember();
-    if (limits(set)) everLimited = true;
+    activate();
+    keep({ set, process: thisProcess() });
     showStatus();
   }
 
-  /** Pi only: the session ends once the agent is idle, and the process becomes a Pi without extensions. */
+  /** Pure Pi: the session ends once the agent is idle, and the process becomes a Pi without extensions. */
   function restartPure(on: ExtensionContext): void {
-    if (on.mode !== "tui") { on.ui.notify(words.piOnly.noScreen, "warning"); return; }
+    if (on.mode !== "tui") { on.ui.notify(words.purePi.noScreen, "warning"); return; }
     const model = on.model ? `${on.model.provider}/${on.model.id}` : undefined;
     let thinking: string | undefined;
     try { thinking = pi.getThinkingLevel(); } catch { /* the default */ }
-    const args = pureArguments(model, thinking, options.sessions);
+    const args = pureArguments(model, thinking, sessions);
     process.once("exit", () => {
-      options.beforeReplace?.();
-      (options.replace ?? ((given) => replaceProcess(given, words.piOnly.failed)))(args);
+      removeFolders();
+      (options.replace ?? ((given) => replaceProcess(given, words.purePi.failed)))(args);
     });
     on.shutdown();
   }
 
   /** Switches by name; false when there is none. */
   function switchTo(name: string, on: ExtensionContext): boolean {
-    if (name === PI_ONLY_NAME) { restartPure(on); return true; }
-    const set = name === NORMAL_NAME ? NORMAL : readSets(file).sets.find((item) => item.name === name);
+    if (name === PURE_PI_NAME) { restartPure(on); return true; }
+    const set = asSaved(name, current);
     if (!set) return false;
     use(set);
     on.ui.notify(set.name === NORMAL_NAME ? words.switchedNormal : words.switched(set.name), "info");
@@ -126,20 +147,15 @@ export function createToolsets(pi: ExtensionAPI, options: ToolsetOptions) {
 
   pi.registerFlag?.(FLAG, { type: "string", description: words.flagHelp });
 
-  pi.registerCommand("toolset", {
+  registerCommand(pi, SOURCE, "toolset", {
     description: words.commandHelp,
     // A whole name offers nothing: with a list open, Pi's editor takes Enter to fill in the choice, not to run the command.
-    getArgumentCompletions: (prefix: string) => {
-      const names = [NORMAL_NAME, ...readSets(file).sets.map((set) => set.name), PI_ONLY_NAME];
-      const fits = names.filter((name) => name.startsWith(prefix));
-      return names.includes(prefix) || !fits.length ? null : fits.map((name) => ({ value: name, label: name }));
-    },
+    getArgumentCompletions: toolsetCompletions(file),
     handler: async (args: string, on: ExtensionContext) => {
-      context = on;
       const name = args.trim();
       tell(on);
       if (name) {
-        if (!switchTo(name, on)) on.ui.notify(words.noSuchSet(name, [NORMAL_NAME, ...readSets(file).sets.map((set) => set.name), PI_ONLY_NAME]), "warning");
+        if (!switchTo(name, on)) on.ui.notify(words.noSuchSet(name, [NORMAL_NAME, ...readSets(file).sets.map((set) => set.name), PURE_PI_NAME]), "warning");
         return;
       }
       if (!on.hasUI) { on.ui.notify(words.switched(current.name), "info"); return; }
@@ -148,10 +164,12 @@ export function createToolsets(pi: ExtensionAPI, options: ToolsetOptions) {
         await openToolsets(on as never, {
           sets: () => readSets(file).sets,
           active: () => current.name,
-          sandboxed: () => options.sandboxed(),
+          sandboxed, hasSandbox,
+          canLook: () => capability(session, "codeReader") !== undefined,
           use: (picked) => { switchTo(picked, on); return "leave"; },
           save: async (set) => {
-            try { writeSet(file, set.name, set); } catch { if (current.name === set.name) use(set); return false; }
+            // Not saved, not used: the session has no choices of its own that the file does not.
+            try { writeSet(file, set.name, set); } catch { return false; }
             if (current.name === set.name) use(set);
             return true;
           },
@@ -161,88 +179,177 @@ export function createToolsets(pi: ExtensionAPI, options: ToolsetOptions) {
             return true;
           },
           tools: async () => {
-            const [found, lookable] = await Promise.all([options.looks.all(), options.looks.lookable()]);
-            return pi.getAllTools().filter((tool) => tool.name !== "bash" && !options.internal.includes(tool.name)).map((tool) => {
+            const reader = capability(session, "codeReader");
+            const [found, lookable] = reader ? await Promise.all([reader.all(), reader.lookable()]) : [[], []];
+            return pi.getAllTools().filter((tool) => tool.name !== "bash" && !internal().includes(tool.name)).map((tool) => {
               const look = found.find((item) => item.tool === tool.name);
               const source = tool.sourceInfo?.source;
-              return { name: tool.name, ...(source && source !== "builtin" ? { source } : {}), lookable: lookable.includes(tool.name), ...((tool as { annotations?: { readOnlyHint?: boolean } }).annotations?.readOnlyHint ? { readOnlyHint: true } : {}), ...(look ? { look, current: options.looks.current(look) } : {}) };
+              return { name: tool.name, ...(source && source !== "builtin" ? { source } : {}), lookable: lookable.includes(tool.name), ...((tool as { annotations?: { readOnlyHint?: boolean } }).annotations?.readOnlyHint ? { readOnlyHint: true } : {}), ...(look ? { look, current: look.current } : {}) };
             });
           },
-          look: (tools) => options.looks.start(on, tools),
+          // The page's context is `on` with the page's own `ui` (`hold`), so what the look says shows in the page.
+          look: async (tools, page) => { await capability(session, "codeReader")?.start(page, tools); },
         });
       } catch { on.ui.notify(words.switched(current.name), "info"); }
     },
   });
 
   // A key that goes round, and the keys the user gave: read as extensions load, so a new one applies after /reload.
-  pi.registerShortcut?.(CYCLE_KEY as never, { description: words.commandHelp, handler: async (on) => { context = on as ExtensionContext; const next = nextSet(readSets(file).sets, current.name); switchTo(next.name, on as ExtensionContext); } });
+  pi.registerShortcut(CYCLE_KEY as never, { description: words.commandHelp, handler: async (on) => { const next = nextSet(readSets(file).sets, current.name); switchTo(next.name, on as ExtensionContext); } });
   for (const set of readSets(file).sets) {
-    if (set.key) pi.registerShortcut?.(set.key as never, { description: words.switched(set.name), handler: async (on) => { context = on as ExtensionContext; switchTo(set.name, on as ExtensionContext); } });
+    if (set.key) pi.registerShortcut(set.key as never, { description: words.switched(set.name), handler: async (on) => { switchTo(set.name, on as ExtensionContext); } });
   }
 
-  return {
-    /**
-     * At the start of a session, and when the user moves in the session's tree: the set this branch last had, as it was,
-     * so that it holds even if the saved one was changed or removed since.
-     */
-    restore(on: ExtensionContext): void {
-      context = on;
-      const entries = on.sessionManager.getBranch?.() ?? [];
-      const saved = [...entries].reverse().find((entry) => entry.type === "custom" && (entry as { customType?: string }).customType === ENTRY_TYPE) as { data?: { set?: ToolSet; base?: string[] } } | undefined;
-      let set = saved?.data?.set ?? NORMAL;
-      base = saved?.data?.base;
-      expected = undefined;
-      if (!saved) {
-        const flag = pi.getFlag?.(FLAG);
-        if (typeof flag === "string" && flag) {
-          const named = flag === NORMAL_NAME ? NORMAL : readSets(file).sets.find((item) => item.name === flag);
-          if (named) set = named; else on.ui?.notify(words.flagUnknown(flag), "warning");
+  /**
+   * At the start of a session, and when the user moves in the session's tree: the set `--toolset` names, until the user
+   * switches on this branch; else the one the branch last had, as it is saved now, or as it was if it is gone. Only
+   * looks: an entry here would be a change to a session the user only opened.
+   */
+  function restore(on: ExtensionContext, starting = false): void {
+    context = on;
+    const sets = kept();
+    const last = sets.at(-1)?.set ?? NORMAL;
+    const flag = pi.getFlag(FLAG);
+    const asked = typeof flag === "string" && flag !== "" ? asSaved(flag, last) : undefined;
+    if (starting && typeof flag === "string" && flag !== "" && !asked) on.ui.notify(words.flagUnknown(flag), "warning");
+    if (asked && !sets.some((entry) => entry.process === thisProcess())) current = asked;
+    else {
+      const now = asSaved(last.name, last);
+      if (!now) on.ui.notify(words.setGone(last.name), "warning");
+      current = now ?? last;
+    }
+    activate();
+    if (on.hasUI) tell(on);
+    showStatus();
+  }
+
+  /** Before each run: the set in force is kept in the session, for a resume without `--toolset` and for a subagent that starts from a copy. */
+  function begin(): void {
+    const last = kept().at(-1)?.set ?? NORMAL;
+    // As another window may have changed it.
+    current = asSaved(current.name, current) ?? current;
+    activate();
+    if (last.name !== current.name || !sameChoices(last, current)) keep({ set: current });
+    showStatus();
+  }
+
+  /**
+   * What the model is told, at the start of each request and never kept in the session. It is made from
+   * the set in force each time, as `@narumitw/pi-plan-mode` checks its mode on each request: nothing keeps track of what
+   * the model has heard, so a switch during a run, a change on the page, /reload, a retry or a summary cannot leave it wrong.
+   * While the set and the tools active in Pi stay, so does the start, and a provider has the request before in its cache.
+   * At the end it would move each time, and Anthropic, whose last cache point is there, would cache none of the conversation.
+   */
+  function note(): string | undefined {
+    // On a branch that had a limit, the model is told, too, that there is none now.
+    if (!limits(current) && !kept().some((entry) => entry.set && limits(entry.set))) return undefined;
+    return limits(current) ? words.toModel.section(current, sandboxed(), pi.getActiveTools().filter(usable)) : current.name === NORMAL_NAME ? words.toModel.normal : words.toModel.noLimit(current.name);
+  }
+
+  const usable = (tool: string) => holds(current, tool, internal());
+
+  /** A request's messages without the declarations of tools outside the set. */
+  function declare<T extends { role: string }>(messages: readonly T[]): T[] {
+    if (!limits(current)) return [...messages];
+    return messages.map((message) => {
+      if (message.role !== "system") return message;
+      const { toolsAdded, toolsRemoved, ...rest } = message as T & { toolsAdded?: { name: string }[]; toolsRemoved?: { name: string }[] };
+      const added = toolsAdded?.filter((tool) => usable(tool.name)) ?? [];
+      const removed = toolsRemoved?.filter((tool) => usable(tool.name)) ?? [];
+      return { ...rest, ...(added.length ? { toolsAdded: added } : {}), ...(removed.length ? { toolsRemoved: removed } : {}) } as unknown as T;
+    });
+  }
+
+  /** A request's messages with what the model is told in the system message they start with, as one more section of Pi's prompt. */
+  function saying(messages: Messages, said: string): Messages {
+    const first = messages[0];
+    const system = first?.role === "system" ? first : undefined;
+    const sections = { ...system?.sections, [SECTION]: `<${SECTION}>\n${said}\n</${SECTION}>` };
+    return [system ? { ...system, sections } : { role: "system", content: "", sections, timestamp: 0 }, ...messages.slice(system ? 1 : 0)];
+  }
+
+  /** Whether a call may go on; a refusal says why to the model. Never asks the user. */
+  function check(event: ToolCallEvent, on: { cwd: string }): ToolCallBlock | undefined | Promise<ToolCallBlock | undefined> {
+    if (!limits(current)) return undefined;
+    const refuse = (reason: string) => ({ block: true as const, reason });
+    if (event.toolName === "bash") {
+      if (current.bash === "off") return refuse(words.toModel.bashOff(current.name));
+      if (current.bash === "read-only" && !sandboxed()) {
+        const command = (event.input as { command?: unknown }).command;
+        if (typeof command !== "string") return refuse(words.toModel.notReadOnly(current.name));
+        if (typeof onlyReadsFn !== "function") {
+          return preloadReadOnly().then(
+            () => (typeof onlyReadsFn === "function" ? check(event, on) : refuse(words.toModel.notReadOnly(current.name))),
+            () => refuse(words.toModel.notReadOnly(current.name)),
+          );
         }
-      } else if (set.name !== NORMAL_NAME && !readSets(file).sets.some((item) => item.name === set.name)) on.ui?.notify(words.setGone(set.name), "warning");
-      else if (set.name !== NORMAL_NAME) set = readSets(file).sets.find((item) => item.name === set.name) ?? set;
-      current = set;
-      everLimited = entries.some((entry) => entry.type === "custom" && (entry as { customType?: string }).customType === ENTRY_TYPE && limits((entry as { data?: { set?: ToolSet } }).data?.set ?? NORMAL)) || limits(current);
-      enforce();
-      if (on.hasUI) tell(on);
-      showStatus();
-    },
-    /** Before each run: the tools. */
-    beforeRun(): void {
-      enforce();
-      showStatus();
-    },
-    /**
-     * What the model is told, added to each request and never kept in the session. It is made from
-     * the set in force each time, as `@narumitw/pi-plan-mode` checks its mode on each request: nothing keeps track of what
-     * the model has heard, so a switch during a run, a change on the page, /reload, a retry or a summary cannot leave it wrong.
-     * At the end of the request, the prefix a provider has cached stays as it is.
-     */
-    note() {
-      if (!limits(current) && !everLimited) return undefined;
-      return { role: "custom" as const, customType: ENTRY_TYPE, content: limits(current) ? words.toModel.section(current, options.sandboxed()) : current.name === NORMAL_NAME ? words.toModel.normal : words.toModel.noLimit(current.name), display: false, timestamp: 0 };
-    },
-    /** After each turn, for what activated tools during it. */
-    afterTurn: enforce,
-    /** Whether a call may go on; a refusal says why to the model. Never asks the user. */
-    check(event: { toolName: string; toolCallId: string; input?: unknown }, on: { cwd: string }): { block: true; reason: string } | undefined {
-      if (!limits(current) || options.internal.includes(event.toolName)) return undefined;
-      const refuse = (reason: string) => { options.refused({ tool: event.toolName, call: event.toolCallId, set: current.name }); return { block: true as const, reason }; };
-      if (event.toolName === "bash") {
-        if (current.bash === "off") return refuse(words.toModel.bashOff(current.name));
-        if (current.bash === "read-only" && !options.sandboxed()) {
-          const command = (event.input as { command?: unknown } | null | undefined)?.command;
-          if (typeof command !== "string" || !onlyReads(command, on.cwd, options.home)) return refuse(words.toModel.notReadOnly(current.name));
-        }
-        return undefined;
+        if (!onlyReadsFn(command, on.cwd, home)) return refuse(words.toModel.notReadOnly(current.name));
       }
-      return holds(current, event.toolName, options.internal) ? undefined : refuse(words.toModel.notInSet(event.toolName, current.name));
-    },
-    /** What the sandbox's `bash` is limited to now, when read-only commands are in force. */
-    readOnly: (): { network: boolean } | undefined => (current.bash === "read-only" ? { network: current.network !== false } : undefined),
+      return undefined;
+    }
+    return usable(event.toolName) ? undefined : refuse(words.toModel.notInSet(event.toolName, current.name));
+  }
+
+  /** Never a throw or a rejection at Pi, which would show the raw error and stop the run: an error here blocks the call. */
+  function guarded(event: ToolCallEvent, on: { cwd: string }): ToolCallBlock | undefined | Promise<ToolCallBlock | undefined> {
+    const cannotCheck = () => ({ block: true as const, reason: words.toModel.cannotCheck });
+    try {
+      const out = check(event, on);
+      return out instanceof Promise ? out.catch(cannotCheck) : out;
+    } catch {
+      return cannotCheck();
+    }
+  }
+
+  /** What this lends the session: its check, and what commands are limited to, for a sandbox to hold them to. */
+  const lent = lend({
+    toolFilter: guarded,
+    readOnly: () => (current.bash === "read-only" ? { network: current.network !== false } : undefined),
+    refreshStatus: showStatus,
+  });
+  /**
+   * Takes back this session's request that pi-subagents' children load this extension: one that starts from a copy of the
+   * conversation finds the set in it.
+   */
+  let releaseSubagents = () => undefined as void;
+  /** The session of `on`: the slots of its own, and its UI for the status line. Pi starts every session, also after /reload, with `session_start`. */
+  function bind(on: ExtensionContext): void {
+    context = on;
+    session = on.sessionManager;
+    lent.bind(session);
+  }
+
+  pi.on("session_start", (_event, on) => {
+    bind(on);
+    releaseSubagents();
+    releaseSubagents = requireInSubagents(on.sessionManager.getSessionId(), "pi-toolsets", new URL("./index.ts", import.meta.url));
+    restore(on, true);
+    void preloadReadOnly().catch(() => undefined);
+  });
+  pi.on("session_tree", (_event, on) => restore(on));
+  pi.on("before_agent_start", () => begin());
+  pi.on("context_with_system", (event) => {
+    try {
+      const said = note();
+      return said === undefined ? undefined : { messages: saying(declare(event.messages), said) };
+    } catch {
+      // What another extension made of the messages cannot be read: the request goes as it is, and calls are still refused.
+      return undefined;
+    }
+  });
+  // This is the check that holds; the permission extension asks the same one through `toolFilter` (its `limit` says why).
+  pi.on("tool_call", (event, on) => guarded(event, on));
+  pi.on("session_shutdown", () => { lent.release(); releaseSubagents(); });
+
+  return {
+    restore, note, check,
     current: () => current,
     switchTo,
-    sessionsOf: (agentDir: string) => join(agentDir, "pi-only-sessions"),
   };
 }
 
 export type Toolsets = ReturnType<typeof createToolsets>;
+
+export default function toolsets(pi: ExtensionAPI): void {
+  createToolsets(pi);
+}

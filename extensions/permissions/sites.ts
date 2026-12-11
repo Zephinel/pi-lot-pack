@@ -20,6 +20,13 @@ export interface SiteQuestionDependencies {
   inTurn: <T>(ask: () => Promise<T>) => Promise<T | undefined>;
   record: (entry: Pick<AuditEntry, "outcome" | "by" | "summary" | "answer" | "waited">) => void;
   onDenied: () => void;
+  /**
+   * The question as the gate's questions are told on Pi's event bus: when it is shown, with its site only, and its
+   * screen is this extension's own dialog from when it draws (`own-dialogs.ts`). It is told also while a page of the
+   * extension is open, which holds the dialog then.
+   */
+  asking?: (host: string) => void;
+  own?: (context: Dialog) => { context: Dialog; end(): void };
   /** The home folder, so the folder beside the question is written from `~`. */
   home?: string;
 }
@@ -47,8 +54,8 @@ export function createSiteQuestions(dependencies: SiteQuestionDependencies) {
         const picked = await showPrompt<Answered>(on.ui, {
           title: text.site.heading(host), summary: commands.length ? commands.join("\n") : text.site.unknownCommand, why: text.site.why, careful: true, cwd: context.cwd ?? "", place,
           options: choices.map((choice, index) => ({ choice, label: labels[index]! })),
-        }, signal, { sayWhy: false, escape: text.site.escape });
-        return picked === undefined ? "none" : picked === "deny-stop" ? "no" : picked === "cancel" || picked === "say-why" ? undefined : picked;
+        }, signal, { notes: false, escape: text.site.escape });
+        return picked === undefined ? "none" : picked === "deny-stop" ? "no" : picked === "cancel" || typeof picked === "object" ? undefined : picked;
       } catch (error) {
         // Not whether the user types: no dialog opens, and the site is not reached. Nobody was asked, so nothing pauses.
         if (error instanceof TypingUnknown) { shown = undefined; return undefined; }
@@ -59,8 +66,10 @@ export function createSiteQuestions(dependencies: SiteQuestionDependencies) {
       // Answered meanwhile, by a no to another question or the end of the commands.
       if (!dependencies.mayAsk() || signal?.aborted) return undefined;
       shown = Date.now();
+      const own = dependencies.own?.(context) ?? { context, end: () => undefined };
+      try { dependencies.asking?.(host); } catch { /* a listener's failure is not ours */ }
       // In the extension's one view, over a page that is open (`screen.ts`).
-      const screen = hold(context);
+      const screen = hold(own.context);
       try {
         const inTerminal = await drawn(screen.context);
         if (inTerminal !== "none") return inTerminal;
@@ -68,7 +77,7 @@ export function createSiteQuestions(dependencies: SiteQuestionDependencies) {
         // A dialog that fails, at once or later: nobody answered.
         try { picked = await screen.context.ui.select(text.site.title(host), labels, signal ? { signal } : undefined); } catch { shown = undefined; failed = true; return undefined; }
         return choices[labels.indexOf(picked ?? "")];
-      } finally { screen.end(); }
+      } finally { screen.end(); own.end(); }
     });
     // Taken away because the commands were done is no answer of the user's; Esc is.
     const asked = shown !== undefined && !signal?.aborted;

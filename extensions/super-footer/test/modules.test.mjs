@@ -9,6 +9,8 @@ import { DEFAULTS, parseSettings } from "../settings.ts";
 import { clean } from "../text.ts";
 import { statusesOf } from "../state.ts";
 import { effectNow, inks } from "../effects.ts";
+import { borderColors } from "../editor-line.ts";
+import { colorToOklch } from "@earendil-works/pi-tui";
 import { checkLines } from "../check.ts";
 
 const snapshot = (over = {}) => ({
@@ -114,8 +116,11 @@ test("a status text is a module of its own: placed, hidden, or at * with the oth
   const hidden = compose(withStatus, { ...DEFAULTS, rows: [{ left: ["status.caveman"], right: ["*"] }], hide: ["status.caveman", "status.thinking-steps"] }, words);
   assert.deepEqual(hidden[0].left, []);
   assert.deepEqual(hidden[0].right.map((item) => item.id), ["status.permissions"], "hidden at * too");
+  // Every status text alike, the permission extension's too: hidden when the settings hide it, and given its room by the user's priority.
   const permissions = compose(withStatus, { ...DEFAULTS, rows: [{ left: ["status.permissions"], right: [] }], hide: ["status.permissions"] }, words);
-  assert.deepEqual(permissions[0].left.map((item) => item.id), ["status.permissions"], "the permission status cannot be hidden");
+  assert.deepEqual(permissions[0].left, [], "hidden like any status text");
+  const ranked = compose(withStatus, { ...DEFAULTS, rows: [{ left: [], right: ["*"] }], priority: { "status.thinking-steps": 5 } }, words);
+  assert.deepEqual(ranked[0].right.map((item) => [item.id, item.priority]), [["status.caveman", 0], ["status.permissions", 0], ["status.thinking-steps", 5]]);
   const gone = compose(snapshot(), { ...DEFAULTS, rows: [{ left: ["status.caveman"], right: ["*"] }] }, words);
   assert.deepEqual([gone[0].left, gone[0].right], [[], []], "nothing while its extension says nothing");
 });
@@ -133,11 +138,13 @@ test("status keys are cleaned like their texts, and one with nothing left is not
   assert.deepEqual(statusesOf(data), [{ key: "b", text: "b text" }, { key: "red", text: "a" }]);
 });
 
-test("the check says when a status text is hidden, but not the permission status", () => {
-  const input = { file: "f", settings: { exists: true, problem: undefined, kept: false, unknown: [] }, layout: { ...DEFAULTS, hide: ["status.caveman", "status.permissions"] }, drawn: undefined, segments: [], statuses: [{ key: "caveman", text: "c" }, { key: "permissions", text: "p" }], otherFooters: [], trusted: undefined, commands: [] };
+test("the check says when a status text is hidden, the permission extension's too, and when another footer took its place", () => {
+  const input = { file: "f", settings: { exists: true, problem: undefined, kept: false, unknown: [] }, layout: { ...DEFAULTS, hide: ["status.caveman", "status.permissions"] }, drawn: undefined, segments: [], statuses: [{ key: "caveman", text: "c" }, { key: "permissions", text: "p" }], replaced: false, trusted: undefined, untrusted: [], commands: [] };
   const lines = checkLines(input, words);
   assert.ok(lines.includes(words.check.status("status.caveman", "c", words.check.why.hidden)), lines.join("\n"));
-  assert.ok(lines.includes(words.check.status("status.permissions", "p")), lines.join("\n"));
+  assert.ok(lines.includes(words.check.status("status.permissions", "p", words.check.why.hidden)), lines.join("\n"));
+  assert.ok(!lines.includes(words.check.replaced));
+  assert.ok(checkLines({ ...input, replaced: true }, words).includes(words.check.replaced));
 });
 
 test("a module's own color and effect: the color is its role, an effect is on every part and chosen, none takes the footer's away", () => {
@@ -168,7 +175,7 @@ test("an effect chosen for a module is not stilled by another moving one, and is
   assert.equal(effectNow("breath", { ...moment, motion: false }, true), undefined, "it moves only while moving effects can move");
 });
 
-test("a flowing rainbow runs through the moving line's colors, blue, violet, pink and orange, not the whole hue wheel", () => {
+test("a flowing rainbow runs through blue, violet, pink and orange, not the whole hue wheel", () => {
   const part = { text: "flowing rainbow", tone: "text", effect: "flow", chosen: true };
   const hues = (frame) => inks(part, { on: { rainbow: true, flow: true, shimmer: false, breath: false, border: false }, motion: true, frame }).map((ink) => ink.hue);
   const seen = [0, 10, 20, 30, 40, 50, 60, 70].flatMap(hues);
@@ -177,6 +184,23 @@ test("a flowing rainbow runs through the moving line's colors, blue, violet, pin
   assert.notDeepEqual(hues(0), hues(20), "it flows");
   const round = (list) => list.map((hue) => Math.round(hue * 1000) / 1000);
   assert.deepEqual(round(hues(0)), round(hues(75)), "once round in 75 frames, 6 seconds");
+});
+
+// The user saw no green in the moving line (it ran there and back through blue, violet, pink and orange).
+test("the moving line runs once round the whole hue wheel, one way, with no seam in it or between frames", () => {
+  const width = 120;
+  const oklab = (color) => { const { l, c, h } = colorToOklch(color); return [l, c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)]; };
+  const gap = (a, b) => Math.hypot(...oklab(a).map((v, i) => v - oklab(b)[i]));
+  const frames = Array.from({ length: 75 }, (_, frame) => borderColors(width, frame, true));
+  // Every sixth of the wheel is on the line, green among them.
+  const hues = frames[0].map((color) => colorToOklch(color).h);
+  for (const from of [0, 60, 120, 180, 240, 300]) assert.ok(hues.some((hue) => hue >= from && hue < from + 60), `a hue from ${from}`);
+  // Next columns are close everywhere, also across the line's two ends, and from each frame to the next.
+  const most = Math.max(...frames.flatMap((line, frame) => line.map((color, at) => Math.max(gap(color, line[(at + 1) % width]), gap(color, frames[(frame + 1) % 75][at])))));
+  assert.ok(most < 0.06, `largest step ${most}`);
+  assert.deepEqual(borderColors(width, 75, true), frames[0], "once round in 75 frames, 6 seconds");
+  assert.notDeepEqual(frames[10], frames[0], "it flows");
+  assert.deepEqual(borderColors(width, 40, false), borderColors(width, 0, false), "it stands still when it does not move");
 });
 
 test("the footer's effects for one module alone: on, off, or as the footer has them", () => {

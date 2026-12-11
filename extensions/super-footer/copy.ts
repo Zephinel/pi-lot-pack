@@ -7,7 +7,11 @@
 import type { Problem } from "./format.ts";
 
 const trimDot = (value: string) => value.replace(/\.+$/, "");
+const listAnd = (items: readonly string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+/** The modules in a row that do not run here, as a sentence, or nothing. */
+const notRunning = (placed: readonly string[]) => (placed.length === 1 ? `${placed[0]} is in a row, but it does not run here. ` : placed.length > 1 ? `${listAnd(placed)} are in a row, but they do not run here. ` : "");
 const listOr = (items: readonly string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`);
+const REPLACED = "Another extension replaced the footer with its own footer or Pi's. Pi shows only one footer. To restore Super Footer, turn off that extension's footer, then run /reload.";
 
 /** A count of tokens as the footer shows it: 950, 1.2k, 48k, 1.2M, 12M. */
 const tokens = (count: number): string => {
@@ -105,6 +109,12 @@ export const words = {
   more: (count: number) => `+${count}`,
   command: {
     description: "Change the footer or check what it shows",
+    /** What each word after /super-footer does, in the list of completions. */
+    arguments: {
+      check: "Say in a notice what the footer reads and shows",
+      web: "Open the settings page in the browser",
+      preset: "Use a preset, with the changes saved in it",
+    },
     unknownArgument: (argument: string) => `Super Footer has no command "${argument}". Use /super-footer, /super-footer check, /super-footer web or /super-footer preset <name>.`,
     unknownPreset: (name: string, names: readonly string[]) => (name ? `There is no preset named "${name}". Use one of ${names.join(", ")}.` : `Name a preset: ${names.join(", ")}.`),
   },
@@ -134,7 +144,7 @@ export const words = {
     asFooter: "default",
     effectChoice: { none: "none", rainbow: "rainbow", flow: "flowing rainbow", shimmer: "shimmer", breath: "breath" } as const,
     colorChoice: { red: "red", orange: "orange", yellow: "yellow", green: "green", cyan: "cyan", blue: "blue", purple: "purple", pink: "pink", gray: "gray" } as const,
-    commands: { label: "Commands", allowed: (allowed: number, all: number) => `${allowed} of ${all} allowed`, help: "Your commands run without a permission check. Allow or block them here." },
+    commands: { label: "Commands", allowed: (allowed: number, all: number) => `${allowed} of ${all} allowed`, help: "Your commands run without a permission check. Choose which ones can run." },
     commandsTitle: "Which of your commands can run?",
     commandHelp: (command: string, every: number) => `Runs ${command} every ${every} seconds, without a permission check.`,
     allowNotSaved: (file: string) => `That choice was not saved. Check ${file}, then try again.`,
@@ -181,11 +191,11 @@ export const words = {
       version: "Pi's version.",
       host: "The name of this computer. Shows ssh first when Pi runs over SSH.",
       container: "docker or podman, when Pi runs in a container.",
-      runtime: "The project's Node, Python, Go or Rust version. Only in trusted folders.",
-      "git.lines": "Lines added and removed since the last commit. Only in trusted folders.",
+      runtime: "The project's Node, Python, Go or Rust version. Only in trusted projects.",
+      "git.lines": "Lines added and removed since the last commit.",
       "git.state": "A rebase and its step, or a merge, cherry-pick, revert or bisect, until it is done.",
       "git.worktree": "The name of a linked worktree.",
-      pr: "The branch's pull request and its checks, from gh. Only in trusted folders.",
+      pr: "The branch's pull request and its checks, from gh. Only in trusted projects.",
     } as Readonly<Record<string, string>>,
     /** One of the user's own modules (`custom`). */
     customHelp: "A custom module from the settings file.",
@@ -207,7 +217,8 @@ export const words = {
     layoutHelp: "Drag a module to move it. Drop it on Not shown to remove it from the rows.",
     notShown: "Not shown",
     notShownHelp: "Drag a module into a row to show it.",
-    others: "* other extensions",
+    /** After the id `*`, which the page draws before it. */
+    others: "other extensions",
     allShown: "Every module is shown.",
     notPlacedNote: "Not in a row. Drag it into a row to show it.",
     othersHelp: "Where items from other extensions appear when not placed in a row. Drag to move.",
@@ -215,6 +226,7 @@ export const words = {
     hiddenNote: "Hidden. Drag it into a row to show it.",
     noRoomNote: "In a row, but there is no room for it at this width.",
     sampleNote: "Nothing to show in this session right now, so sample data is shown.",
+    untrustedNote: "Sample data. This module runs only in projects that you trusted with /trust (then restart Pi).",
     othersNote: "No other extensions have items to show right now.",
     addAbove: "Add a row above the input box",
     addBelow: "Add a row below the input box",
@@ -243,10 +255,10 @@ export const words = {
     /** Beside the footer while the pointer is on a choice: drawn with it, not saved. */
     previewing: "Preview only. Click to use it.",
     fill: "Fill",
-    fillHelp: "Choose what stands behind each item's text. Default uses the look's own style.",
+    fillHelp: "Choose the background behind each item's text. Default uses the look's own style.",
     fillNames: { text: "Text only", soft: "Soft", solid: "Solid" },
     block: "Block",
-    blockHelp: "What stands behind this module's text. Default uses the footer's fill.",
+    blockHelp: "The background behind this module's text. Default uses the footer's fill.",
     toneNames: { deep: "deep", light: "light" },
     allMoods: "All",
     search: "Search modules",
@@ -254,8 +266,6 @@ export const words = {
     contrast: "Text contrast",
     contrastHelp: "How well this module's text reads on its block. 4.5:1 or more is easy to read.",
     show: "Show",
-    alwaysShown: "Always shown",
-    alwaysShownHelp: "This status text tells you when tool calls are blocked or run without asking, so it cannot be hidden. You can still move it.",
     color: "Color",
     colorHelp: "The background color of this module. Its text stays readable unless you choose a text color. Pi theme colors change with the theme. A rainbow uses its own colors.",
     effect: "Effect",
@@ -263,7 +273,7 @@ export const words = {
     any: "Any color",
     piColors: "Pi theme colors",
     textColor: "Text color",
-    textColorHelp: "The color of this module's text. Your choice is used as picked, even if it is hard to read. A rainbow uses its own colors.",
+    textColorHelp: "The color of this module's text. Your choice is used directly, even if it is hard to read. A rainbow uses its own colors.",
     bold: "Bold",
     boldHelp: "Show this module's text in bold.",
     format: "Format",
@@ -326,8 +336,7 @@ export const words = {
     unreadAnswer: "The result could not be read. Reload this page to see the current settings.",
     refused: {
       unknown: "That change was not possible.",
-      othersStay: "Items from other extensions always stay visible, so * cannot be removed. You can still move it.",
-      alwaysShown: "This status text tells you when tool calls are blocked or run without asking, so it cannot be hidden.",
+      othersStay: "* cannot be removed because items from other extensions appear there when not placed in a row. You can still move it.",
       tooMany: "You can have at most 3 rows.",
       lastRow: "The footer needs at least 1 row.",
       nothingToUndo: "There is no change to undo.",
@@ -348,12 +357,11 @@ export const words = {
     settingsUnknown: (keys: readonly string[]) => (keys.length === 1
       ? `Setting that Super Footer does not know: ${keys[0]}.`
       : `Settings that Super Footer does not know: ${keys.join(", ")}.`),
-    otherFooters: (names: readonly string[]) => (names.length === 1
-      ? `Another footer extension is installed: ${names[0]}. Pi shows the one that loads last.`
-      : `Other footer extensions are installed: ${names.join(", ")}. Pi shows the one that loads last.`),
+    replaced: REPLACED,
     drawFailed: (why: string) => `The last frame failed, so the footer shows one plain line${why.trim() ? ` (${trimDot(why.trim())})` : ""}.`,
-    trusted: (folder: string) => `Git status, git.lines, pr and runtime run programs of this project here, in the trusted folder ${folder}.`,
-    notTrusted: "Git status, git.lines, pr and runtime do not run here. They run only in the folders listed in trusted because a project's own files can make those programs run other programs.",
+    trusted: (folder: string, runs: readonly string[]) => `${runs.length === 0 ? "No trusted project module runs here." : `${listAnd(runs)} ${runs.length === 1 ? "runs" : "run"} programs of this project here.`} Pi trusts ${folder}.`,
+    notTrusted: (placed: readonly string[]) => `${notRunning(placed)}A project's own files can make gh and version managers run other programs. Because of that, pr and runtime run only in projects that you trusted with /trust. After /trust, restart Pi.`,
+    gitFolderNotTrusted: (folder: string, placed: readonly string[]) => `${notRunning(placed)}Pi trusts this project, but not ${folder}, a git folder that it uses, so pr does not run. To let pr run, open Pi in a folder that holds it, run /trust there, then restart Pi.`,
     command: {
       line: (id: string, command: string, every: number, state: string) => `${id} (${command}, every ${every} seconds): ${state}`,
       notPlaced: "not in any row, so it does not run",
@@ -386,9 +394,7 @@ export const words = {
     commandWaits: (id: string, command: string, every: number) => `${id} runs ${command} every ${every} seconds without a permission check. It runs only after you allow it in /super-footer.`,
     commandRuns: (id: string, command: string, every: number) => `${id} now runs ${command} every ${every} seconds without a permission check. To stop it, remove it from the settings or turn it off in /super-footer.`,
     presetUsed: (name: string) => `Super Footer uses the ${name} preset.`,
-    otherFooter: (names: readonly string[]) => (names.length === 1
-      ? `Another footer extension is installed: ${names[0]}. Pi shows only the footer that loads last.`
-      : `Other footer extensions are installed: ${names.join(", ")}. Pi shows only the footer that loads last.`),
+    replaced: REPLACED,
   },
   /** Why a settings file was not used. */
   settings: {
@@ -403,7 +409,6 @@ export const words = {
     twice: (name: string) => `${name} can be in one place only`,
     hide: "hide must be a list of module names",
     priority: "priority must give each module a number from 0 to 100",
-    trusted: "trusted must be a list of folders that start with / or ~",
     rowGap: "rowGap must be true or false",
     effects: (names: readonly string[]) => `effects must give ${names.join(", ")} true or false`,
     padding: "padding must be 0, 1 or 2",
@@ -416,11 +421,11 @@ export const words = {
     format: (id: string, problem: Problem, names: readonly string[]) => {
       const values = names.map((name) => `{${name}}`).join(", ");
       switch (problem.kind) {
-        case "unknown": return `the format of ${id} uses {${problem.name}}, which ${id} does not have. Its values are ${values}`;
+        case "unknown": return `the format of ${id} uses {${problem.name}}, which ${id} does not have. ${names.length === 1 ? "Its value is" : "Its values are"} ${values}`;
         case "unclosed": return `the format of ${id} has a ${problem.mark} without a closing ${problem.mark === "{" ? "}" : "]"}`;
         case "stray": return `the format of ${id} has a ${problem.mark} without an opening ${problem.mark === "}" ? "{" : "["}`;
         case "emptyName": return `the format of ${id} has {} with no value name in it`;
-        case "noValue": return `the format of ${id} shows no value. Use at least one of ${values}`;
+        case "noValue": return `the format of ${id} shows no value. ${names.length === 1 ? "Use" : "Use at least one of"} ${values}`;
         case "tooLong": return `the format of ${id} is longer than ${problem.most} characters`;
       }
     },

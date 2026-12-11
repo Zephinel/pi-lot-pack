@@ -38,7 +38,7 @@ Commands run by Pi's `bash` cannot read files on the secrets list, closed by the
 
 Approve for me and reading a tool's code send text to a model with secrets hidden. The standard is "common forms do not leak".
 
-- Not hidden: `$'…'` (except in `echo` and `printf`), `base64 <<<` text, literal defaults in `${VAR:-…}` and brace words, values in escaped quotes inside scripts that cannot be read again, JavaScript object keys and one-line JSON in a command, multi-line YAML values, `mysql -p…`, a run-together `MYAPIKEY`, and the values after headers and options in a line the shell parser cannot read.
+- Not hidden: `$'…'` (except in `echo` and `printf`), `base64 <<<` text, literal defaults in `${VAR:-…}` and brace words, values in escaped quotes inside scripts that cannot be read again, JavaScript object keys and one-line JSON in a command, multi-line YAML values, `mysql -p…`, `redis-cli -a …`, `curl -b …`, a run-together `MYAPIKEY`, and the values after headers and options in a line the shell parser cannot read.
 - Hidden too much: format strings such as `printf '%s:%s'`, the second word of `-u root:root`, a whole `password=…&next=1`, commit ids in addresses, a long word right after the first line of a private key.
 - In a command the parser can read, a `NAME=value` whose value holds `; & | < > ( )` is not found a second time; what follows it runs and is sent: a comment's `# TOKEN=ab3&xZ9q71`, for example.
 - The last pass before sending reads the command as lines of settings too, so what runs after an empty value is hidden: `TOKEN=|cat .env` is sent as `TOKEN=****** .env`. Approve for me then sees less, which only makes it allow less; the permission decision always sees the real command.
@@ -57,7 +57,7 @@ Approve for me and reading a tool's code send text to a model with secrets hidde
 - **A link changed while a question is open** for a runner's inner target: the answer is used without asking again.
 - **Whole folders written into protected configuration:** writing into a folder on the way to built-in protected paths (`.git`, `.agents`, `~/.config/fish`) is asked about once. Not seen: protected files deep inside a copied folder (`cp -R repo vendor/` brings `.git/hooks`), archive contents, `.git/modules/<name>`. Asked too often: `rsync -a .git/ /tmp/x/`, `mkdir .agents`. `tar`, `rsync` and `unzip` landings are left to the sandbox.
 - **macOS and GNU options:** `ls` and `cp` are read both ways; a word listed only in one reading counts as a guess. GNU readings are never dropped; `POSIXLY_CORRECT` is not modelled; `mv` and other commands are read one way; GNU `cp --parents` is asked about as unreadable.
-- **Quoted `~`:** `"~/x"` is taken as a path under home, though bash does not expand it: more questions, not fewer.
+- **Quoted `~`:** for a program the extension does not model, `"~/x"` is still taken as a path under home, since the program may expand `~` itself: more questions, not fewer. So are a redirection's target, a word with a wildcard (`"~"/*`), and what is followed as a folder or a script: `cd "~/x"`, `git -C "~/x"`, `bash "~/x.sh"`.
 - **Certain and guessed paths:** provisional. A protected file name guessed in a command's arguments is still refused; wrapped commands' arguments count as guesses; git is read by its own syntax.
 - **Non-path values starting with `/`** in loosely named inputs are asked about as paths, with no option to remember.
 - **Replaced file tools:** a built-in file tool replaced by another extension is asked about once, as any tool.
@@ -70,8 +70,7 @@ Approve for me and reading a tool's code send text to a model with secrets hidde
 - **Secrets through their real location:** a path is judged as written and as resolved; either one being a secret refuses it. Reading the real location directly (`dotfiles/ssh/id_rsa` when `~/.ssh` links there) is not stopped: editing your dotfiles is ordinary work. The sandbox closes the resolved path.
 - **Pi's grep of a folder:** secret files are listed first and left out; a glob that picks one is refused. A secret made between the listing and the search is read. Other extensions' search tools are judged only by their path argument. More than 200 files to leave out, more than a second or 100,000 files: asked.
 - **Nested inputs:** a string at any depth is asked about only for secrets and refused folders; a nested path outside the project (a subagent's `cwd: "/etc"`) is not asked about when an allow rule covers the tool.
-- **Some read-only builtins** (`whence`, `where`, `jobs`, `times`, `:`, `umask`, `ulimit -n`, `help`) are still asked about at balanced.
-- **Values attached to options of unknown programs:** only `name=value` and a path-looking value after a short option are taken. Still allowed at relaxed: `--from-file=cfg=/etc/hosts`, short options run together before a path (`tar -czf/work/x.tgz`), `-i.env`, a lone `/` after a short option. `make PREFIX=/usr/local` is asked about at relaxed.
+- **Values attached to options of unknown programs:** only `name=value` and a path-looking value after a short option are taken. Still allowed at relaxed: short options run together before a path from the root (`tar -czf/work/x.tgz`, which looks like `-Iinclude/x`), and a lone `/` after a short option. `make PREFIX=/usr/local` is asked about at relaxed.
 - **Unreadable options of read-only commands** (`grep --fil=x`) make the line unreadable; an exact allow rule then cannot see whether it points to a secret.
 - **An ask rule inside a runner** under an exact allow of the whole line: allowed without asking.
 - **`git checkout a.txt`** is not confirmed: it cannot be told from switching to a branch. `git checkout -- a.txt`, `git checkout .` and `git restore` are.
@@ -82,8 +81,14 @@ Approve for me and reading a tool's code send text to a model with secrets hidde
 
 - Your own `!commands` do not run in it.
 - macOS only. On Linux the sandbox mode is not offered: the package skips wildcard read patterns and wildcard write protections there.
+- Off macOS, "Allow commands that name only the folders that you let Pi use, for this session" allows what the sandbox would run, but without a sandbox. Only the paths a command names are checked: a build script, inline code or a program can change files anywhere and reach any site. Commands known to use the network are not included. A write to a remote is caught only where it is written out (`git push`, `npm publish`).
+- What a question allows for the session ends with `/reload`: the sandbox turned on there goes off, and those questions are asked again.
+- In You Shall Pass with "Use it in You Shall Pass" on, the sandbox stops mistakes, not the model: a command that the model asks to run outside, or one on the list of commands that run outside, runs outside without a question (on macOS the blocked folders stay closed); the run is logged. Nothing else leaves the sandbox: a push, a write to protected configuration or outside the folders fails in it, and the model must ask to run it outside. This also holds for a call that a question said would run outside: one asked in another mode before the mode changed to You Shall Pass, or one the model asked the user to allow in You Shall Pass. The command fails in the sandbox, and the model runs it again with `outsideSandbox`. While the sandbox is not running, commands run outside, as in You Shall Pass without it. A choice made with `--session` in this window holds until the session ends, `/reload`, `/permissions forget` or a save in this window; a save in another window does not end it.
 - The list of allowed sites is shared by the whole process; "allow while the command runs" holds for every command running at the time.
 - `git init` and `git clone` cannot write `.git/config` and `.git/hooks` inside it.
+- SSH does not work in it, because the network reads only and an SSH connection cannot be inspected. A git command whose remote uses SSH (`git@host:` or `ssh://`), such as `git fetch`, `pull`, `clone`, `ls-remote` or `submodule update`, fails at once, often with "Could not resolve hostname". The model then asks to run it outside the sandbox, and you are asked as for any command; in You Shall Pass the run outside is only logged. A push is not run in the sandbox, except in You Shall Pass with "Use it in You Shall Pass" on, where it fails in the same way. A command on the list of commands that run outside is judged by your normal permission settings, so it can still be asked about. Tool sets that only read cannot run these commands.
+- "Use your SSH agent" lets commands use the agent's keys, for example to sign a commit when `user.signingkey` holds the public key itself. A key named by a file in `~/.ssh` cannot be read.
+- A command can still bring back a site question that no answer can help: a connection through the proxy that is not HTTPS (`curl --proxytunnel`, `nc -X connect`, `socat PROXY:`, plain gRPC) is asked about and then refused. The same happens when a wrapper in `core.sshCommand` or `GIT_SSH` itself sends ssh through the HTTP proxy, and when Pi's `shellCommandPrefix` sets `GIT_SSH_COMMAND` again.
 - When saved settings cannot be used, tool calls pause and a running sandbox keeps its state. Answers given half way through the first-run guide are not kept after `/reload`. `gh` and `terraform` cannot reach HTTPS from inside.
 - Secret files stay closed: `psql` and `git` cannot use passwords stored in `~/.pgpass` or `~/.git-credentials`.
 - When the owning session turns the sandbox off while commands still run and another window turns it on, a session started meanwhile waits for those commands.
@@ -92,13 +97,16 @@ Approve for me and reading a tool's code send text to a model with secrets hidde
 
 ## Tool sets
 
-- Without the sandbox mode, Read only commands cannot use the network; turn on the sandbox mode, or tick a tool such as `web_search`. Without the sandbox only the table of programs holds: `date -s`, `sort -T`, `git diff --textconv` get through.
-- Two windows changing the same item of the same tool set: the later save wins; other items stay.
-- After `d` fails to delete, the cursor still moves to the next row. Turning the network off while a command runs takes effect from the next command.
-- With `tool_search` or `codemode` ticked, the model can see other tools' descriptions; calls are still refused. Subagents do not inherit the tool set.
-- With OpenAI's `gpt-6` models, a removed tool's definition stays in the request with a line asking not to call it, to keep the prompt cache.
+- Without the sandbox mode, or with tool sets installed without the permission extension, Read only commands cannot use the network; turn on the sandbox mode, or tick a tool such as `web_search`. Without the sandbox only the table of programs holds: `date -s`, `sort -T`, `git diff --textconv` get through.
+- Two windows changing the same item of the same tool set: the later save wins; other items stay, unless both save within the same instant, when one save can be lost.
+- After `d` fails to delete, the cursor still moves to the next row. Turning the network off while a command runs takes effect from the next command. While a command of another session of the same process (a subagent's) may use the network, a command without it fails as if there were no network, and the reason is not said.
+- With `tool_search` or `codemode` ticked, the model can see other tools' descriptions; calls are still refused. A subagent has no tool set, unless it starts from a copy of a conversation that has one, chosen there or with `--toolset`.
+- A tool outside the set is refused, but Pi still counts it as active: its line in the system prompt stays, and other extensions see it. A switch changes the tools and the system prompt at the start of the next request, so the provider's prompt cache starts over. So does a tool turned on during a session with a limit, such as `request_approval`. An extension that replaces the whole system prompt also removes what tells the model about the set. Calls outside the set are still refused.
+- With `codemode` active and `codemode.mode` set to `only`, the model sees no tools in a set without `codemode`; tick it. Not tested.
+- A tool that a set turns on, such as `grep`, stays on in that session after the set, also in `normal`.
+- `pi -p --toolset` with a name that is no tool set runs without a limit and says nothing.
 - In a Read only set, a read without a path in a line that cannot be read is not asked about.
-- An accepted result cannot be removed on its own, only replaced by reading again. How accurate the read and write descriptions are has not been measured. With Anthropic, the note at the end of each request moves the last cache point; providers with automatic prefix caching are not affected.
+- An accepted result cannot be removed on its own, only replaced by reading again. How accurate the read and write descriptions are has not been measured.
 
 ## Reading a tool's code
 

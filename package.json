@@ -1,7 +1,7 @@
 {
   "name": "pi-lot-pack",
   "version": "0.1.1",
-  "description": "Pi-lot Pack: the permissions, super-footer, notifier and copy-shortcut extensions for Pi.",
+  "description": "Pi-lot Pack: the permissions, toolsets, super-footer, notifier, copy-shortcut and sync extensions for Pi.",
   "keywords": [
     "pi-package",
     "pi-lot-pack",
@@ -17,6 +17,7 @@
   "bugs": {
     "url": "https://github.com/Zephinel/pi-lot-pack/issues"
   },
+  "private": true,
   "engines": {
     "node": ">=22.19.0"
   },
@@ -25,7 +26,7 @@
     "check:node": "node scripts/check_node_version.mjs",
     "check:runtime-deps": "node scripts/check_runtime_deps.mjs",
     "pretest": "npm run check:node",
-    "test": "node --no-warnings --import ./test/support/own-agent-dir.mjs --test --test-concurrency=4 test/permissions/*.test.mjs test/node-version-contract.test.mjs test/tui-one-look.test.mjs test/time-in-tests.test.mjs test/temporary-in-tests.test.mjs test/copy-shortcut-key-contract.test.mjs test/mutation-changed.test.mjs test/internal-references.test.mjs test/own-agent-dir.test.mjs test/packages.test.mjs test/notifier-sounds.test.mjs extensions/copy-shortcut/test/*.test.mjs extensions/pi-notifier/test/*.test.mjs extensions/super-footer/test/*.test.mjs",
+    "test": "node --no-warnings --import ./test/support/own-agent-dir.mjs --test --test-concurrency=4 test/permissions/*.test.mjs test/node-version-contract.test.mjs test/tui-one-look.test.mjs test/time-in-tests.test.mjs test/own-commands.test.mjs test/temporary-in-tests.test.mjs test/copy-shortcut-key-contract.test.mjs test/mutation-changed.test.mjs test/internal-references.test.mjs test/own-agent-dir.test.mjs test/packages.test.mjs test/notifier-sounds.test.mjs test/migrate-notifier-name.test.mjs test/extension-names.test.mjs test/path-picker.test.mjs test/capabilities.test.mjs extensions/copy-shortcut/test/*.test.mjs extensions/notifier/test/*.test.mjs extensions/super-footer/test/*.test.mjs extensions/sync/test/*.test.mjs extensions/toolsets/test/*.test.mjs",
     "test:permissions": "node --no-warnings --import ./test/support/own-agent-dir.mjs --test test/permissions/*.test.mjs",
     "test:dialogs": "node --no-warnings --import ./test/support/own-agent-dir.mjs --test test/permissions/on-demand/*.test.mjs",
     "pretypecheck": "npm run check:node",
@@ -51,9 +52,9 @@
     "unbash": "6.0.5"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "^1.7.0",
-    "@earendil-works/pi-coding-agent": "^1.7.0",
-    "@earendil-works/pi-tui": "^1.7.0",
+    "@earendil-works/pi-ai": "^1.8.0",
+    "@earendil-works/pi-coding-agent": "^1.8.0",
+    "@earendil-works/pi-tui": "^1.8.0",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/tap-runner": "^10.1.1",
     "@types/node": "^24.19.4",
@@ -62,13 +63,16 @@
   },
   "pi": {
     "extensions": [
+      "./extensions/toolsets/index.ts",
       "./extensions/permissions/index.ts",
-      "./extensions/pi-notifier/index.ts",
+      "./extensions/notifier/index.ts",
       "./extensions/copy-shortcut/index.ts",
-      "./extensions/super-footer/index.ts"
+      "./extensions/super-footer/index.ts",
+      "./extensions/sync/index.ts"
     ],
     "skills": [
-      "./extensions/super-footer/skills"
+      "./extensions/super-footer/skills",
+      "./extensions/notifier/skills"
     ],
     "image": "https://raw.githubusercontent.com/Zephinel/pi-lot-pack/main/extensions/permissions/images/question.png"
   },

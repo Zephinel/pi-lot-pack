@@ -238,11 +238,13 @@ export function createInvestigations(options: InvestigationsOptions) {
     return (Array.isArray(items) ? items : []).filter((item): item is Investigation => typeof (item as { tool?: unknown } | null)?.tool === "string")
       .filter((item) => !seen.has(item.tool) && Boolean(seen.add(item.tool))).map(normal);
   };
-  // What waits for the user. A result accepted earlier does not, and a look reading its tool again is shown without it.
+  // What waits for the user. What a look left before the user decided about the tool does not; a look reading the
+  // tool again, or one that ended since, is shown without the result decided about.
   const list = async (): Promise<Investigation[]> => listNow().flatMap((item) => {
+    if (item.settled && !isReading(item.tool)) return [];
     if (!item.decided) return [item];
     const { finding: _decided, decided: _flag, ...left } = item;
-    return isReading(item.tool) ? [left] : [];
+    return [left];
   });
   /** The results this window still has to ask about, in the order of their looks. */
   const waiting = (): Investigation[] => {
@@ -473,7 +475,27 @@ export function createInvestigations(options: InvestigationsOptions) {
     async accepted(tool: string, shown: Finding): Promise<Outcome> {
       const item = listNow().find((other) => other.tool === tool);
       if (!item) return "changed";
-      return mine(tool, { ...item, decided: true }, shown);
+      return mine(tool, { ...item, decided: true, settled: true }, shown);
+    },
+    /** Whether the file, read again, still holds these tools' entries as a page showed them (`all()`), none as none. */
+    asShown: (items: readonly { tool: string; shown?: Investigation }[]): boolean => {
+      const now = listNow();
+      return items.every(({ tool, shown }) => JSON.stringify(now.find((other) => other.tool === tool)) === JSON.stringify(shown));
+    },
+    /**
+     * The user saved a rule for these tools by hand: what their looks left waits no more, as an accepted result. The
+     * entry is taken as the file has it, so a look another window reads keeps its state; a page checks `asShown` first.
+     */
+    decidedByHand(tools: readonly string[]): void {
+      read();
+      const items = kept.current().view("investigations").items;
+      const writes = [...new Set(tools)].flatMap((tool) => {
+        const item = (Array.isArray(items) ? items : []).find((other): other is Investigation => (other as { tool?: unknown } | null)?.tool === tool);
+        return item && !item.settled ? entry(tool, { ...item, ...(item.finding ? { decided: true as const } : {}), settled: true }) : [];
+      });
+      if (!writes.length) return;
+      kept.apply(writes);
+      changed();
     },
     /** Accepted or not wanted: the result shown goes, and only that one. A look reading the tool again goes on, without it. */
     async remove(tool: string, shown: Finding): Promise<Outcome> {

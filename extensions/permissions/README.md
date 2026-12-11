@@ -1,4 +1,4 @@
-# Permissions and tool sets
+# Permissions
 
 **Pi asks before a tool call that no rule covers, remembers your answer for the scope you choose, keeps files with passwords and keys closed, and can run macOS commands in a sandbox so that fewer questions come.**
 
@@ -6,7 +6,7 @@
 
 ![A permission question for git push](images/question.png)
 
-The question offers to allow once, for this session, or always (a command in this project, any other call everywhere), or to deny. A dangerous command can be allowed once only; a change to protected configuration once or for this session. `tab` denies and lets you tell Pi why; `escape` denies and stops the turn.
+The question offers to allow once, for this session, or always (a command in this project, any other call everywhere), or to deny. A dangerous command can be allowed once only; a change to protected configuration once or for this session. `tab` on **Allow once** or **Deny** lets you add a note for Pi. With **Allow once**, the call runs unchanged and Pi reads the note afterward. With **Deny**, the note is the reason. `escape` denies and stops the turn.
 
 ## Install
 
@@ -35,7 +35,8 @@ Always:
 
 - **Your rules come first.** Allow rules are read only from your own files under Pi's agent folder; a file inside a project never grants anything.
 - **Approve for me** (off by default): a model you choose answers routine questions for you, after you agree once to what is sent, with secrets hidden. It never answers about secrets or dangerous commands, and cannot change a deny.
-- **The sandbox** (macOS, off by default): Pi's `bash` runs in an operating-system sandbox that limits where commands write and which sites they reach, so that ordinary commands need no question.
+- **The sandbox** (macOS, off by default): Pi's `bash` runs in an operating-system sandbox that limits where commands write and which sites they reach, so that ordinary commands need no question. While it is off, a question about a command it could run offers to turn it on for the session; on other systems, the same question offers to allow such commands for the session. You Shall Pass does not use it, unless you turn on "Use it in You Shall Pass": then commands still run in it without asking, and Pi can run one outside when it needs to.
+- **A question about a complex command** (a loop, a here-document, inline code) offers no rule to remember, because a rule for the exact line would almost never match again.
 
 The extension is a guardrail against ordinary mistakes and ordinary prompt injection, not a security boundary. What it does not do is listed in [known limits](../../docs/permissions/limits.md).
 
@@ -49,28 +50,29 @@ The extension is a guardrail against ordinary mistakes and ordinary prompt injec
 
 | Command | Effect |
 |---|---|
-| `/permissions level <pass\|relaxed\|balanced\|strict> [--session]` | Change the permission mode, or only for this session; `pass` asks you to confirm once |
+| `/permissions level <pass\|relaxed\|balanced\|strict> [--session] [--yes]` | Change the permission mode; `pass` asks you to confirm once |
+| `/permissions pass-sandbox [on\|off] [--session]` | Run commands in the sandbox in You Shall Pass, or not; without `on` or `off`, change to the other one |
 | `/permissions trust [path] [--read-only]` | Let Pi work in a folder (default: the current one) without asking |
 | `/permissions untrust [path]` | Remove a folder that you added with trust |
 | `/permissions forget` | Remove what you allowed for this session only |
 | `/permissions tools` | Rules for tools that extensions add; looking at a tool's code with a model |
 | `/permissions log` | Recent decisions, and a way to stop being asked about one |
 | `/permissions delegate [off]` | Approve for me. `off` turns it off; `pi --approve-for-me` also lets it answer in print, JSON and RPC mode for that run |
-| `/permissions export [file]` / `import <file>` | Save your rules to a file, or load the rules from one |
+| `/permissions export [file]` | Save your rules to a file (default: `pi-permissions.json` in the current folder) |
+| `/permissions import <file> [--yes]` | Load the rules from such a file; rules that let Pi do more than now are listed and asked about first, unless you give `--yes` |
 | `/permissions help` | One page of help |
+
+The options, and the commands that take them:
+
+- `--session` (`level`, `pass-sandbox`): The change holds only for this session and is not saved. Without it, the change is saved for every session.
+- `--read-only` (`trust`): Pi can read the folder, but cannot change anything in it.
+- `--yes` (`level pass`, `import`): The change is made without confirming. Where this session cannot show a question, such as in print or JSON mode, nothing changes without it.
+
+Another option, or one given to another command, changes nothing and says so.
 
 ## Tool sets
 
-`/toolset` chooses which tools Pi can use, from a page where you can change a set or make your own. It only takes tools away: your permission rules still decide about every call.
-
-| Command | What it does |
-|---|---|
-| `/toolset [name]` | Switch, or open the page. `ctrl+alt+t` cycles through the sets, and a set can have its own shortcut. On the page, `d` removes a tool set you made. A new set starts empty or from a preset, and one based on a preset can restore it |
-| `/toolset normal` | No limit |
-| `/toolset read-only` | The read tools you chose, and commands in a sandbox that blocks writes. Commands can download from the internet unless the set turns that off. Without the sandbox, only commands known to be read-only can run, and they cannot reach the internet |
-| `/toolset chat-only` | No tools |
-| `/toolset pi-only` | Restarts as plain Pi in a new session: no extensions, skills or project files, and **no permission checks**. `/quit`, then `pi -c`, to return |
-| `pi --toolset <name>` | Start with a set |
+Choosing which tools Pi can use is the [toolsets](../toolsets/README.md) extension, installed with `pi-lot-pack` or on its own. With both installed, a read-only tool set runs commands in this extension's sandbox, a call outside the set is refused before any question, and a set's page shows what reading a tool's code found here. Tool sets only take tools away: your permission rules still decide about every call.
 
 ## Files
 
@@ -83,7 +85,6 @@ Under Pi's agent folder (`~/.pi/agent` unless Pi is configured otherwise), in `p
 | `state/settings.backup.json` | The saved settings as of the last save, for recovery on `/permissions` |
 | `state/grants.json` | Rules for one project or one session, and which projects were asked about |
 | `state/investigations.json` | Looks at tools' code |
-| `state/toolsets.json` | Tool sets you changed or made |
 | `state/variables.json` | How often a command was allowed that was asked about only because of a variable |
 | `logs/log.<date>.jsonl` | One line per decision, one file per day |
 

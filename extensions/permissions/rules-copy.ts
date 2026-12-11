@@ -26,7 +26,7 @@ export const describeCommand = (rule: { prefix?: readonly string[]; exact?: stri
 export const LEVEL_CHOICES: { level: Level; short: string; help: string; recommended?: true }[] = [
   // As Pi runs without this extension, for a computer with nothing important on it; the name turns Gandalf's line around.
   { level: "pass", short: "You Shall Pass", help: "Run everything without asking, except what your rules deny." },
-  { level: "relaxed", short: "Relaxed", help: "Run simple commands in the folders that you let Pi use, and ask about the rest." },
+  { level: "relaxed", short: "Relaxed", help: "Run simple commands in folders that you allow, and ask about the rest." },
   { level: "balanced", short: "Balanced", help: "Ask before running commands that no rule allows.", recommended: true },
   { level: "strict", short: "Strict", help: "Deny commands and tools that no rule allows." },
 ];
@@ -39,7 +39,7 @@ export const rulesText = {
     toolChanged: (tool: string) => `the rule for the tool ${tool} changes, including which of its inputs are treated as file paths or as only read`,
     notCopied: (file: string) => `${file} could not be copied before the import. Nothing changed.`,
     notWritten: (file: string, denied: boolean) => `${file} could not be written. ${denied ? "Permission to write it was denied." : "Make sure that its folder exists and that the path is not a folder."}`,
-    whichFile: "Which file? Use: /permissions import <file>",
+    whichFile: "Which file? Run /permissions import <file>.",
     notRead: (file: string) => `${file} could not be read. Nothing changed.`,
     notJson: (file: string) => `${file} is not valid JSON. Look for missing or extra commas or brackets, then try again. Nothing changed.`,
     notRules: (file: string) => `${file} does not come from /permissions export, so no rules can be read from it. Nothing changed.`,
@@ -59,7 +59,7 @@ export const rulesText = {
       : [...(from === "strict" ? ["Pi asks, instead of denying, about commands and extension tools that no rule allows"] : []), ...(to === "relaxed" ? ["simple commands that no rule allows run without asking"] : [])]),
     confirmTitle: "Load these rules?",
     confirmBody: (looser: readonly string[]) => `These rules let Pi do more than it can now:\n${looser.map((line) => `  - ${line}`).join("\n")}\n\nA copy of your current rules is kept.`,
-    needsYes: (looser: readonly string[]) => `${looser.length ? `These rules let Pi do more than it can now:\n${looser.map((line) => `  - ${line}`).join("\n")}\n` : ""}Nothing changed. This session cannot show a question. To load them without confirming, for example from a script, use: /permissions import <file> --yes`,
+    needsYes: (looser: readonly string[]) => `${looser.length ? `These rules let Pi do more than it can now:\n${looser.map((line) => `  - ${line}`).join("\n")}\n` : ""}Nothing changed. This session cannot show a question. To load them without confirming, for example from a script, run /permissions import <file> --yes.`,
     cancelled: "Nothing changed.",
     changed: (file: string) => `${file} was not imported because your rules changed in another Pi window, or in their files, during the import. Try the import again.`,
     leftOut: (paths: readonly string[]) => (paths.length === 0 ? "" : paths.length === 1 ? ` Not loaded because it is too broad to allow all at once: ${paths[0]}.` : ` Not loaded because they are too broad to allow all at once: ${list(paths)}.`),

@@ -5,11 +5,17 @@
 /** What one simple command does: built-in tables for read-only, file-changing, network and dangerous commands. */
 import { looksLikePath, writtenAsPath } from "./paths.ts";
 import { onlySafeSetOptions, runnerOf, runsCode } from "./programs.ts";
-import { parseShell, unmark, type SimpleCommand } from "./shell.ts";
+import { homeReading, parseShell, unmark, type SimpleCommand } from "./shell.ts";
+import {
+  INLINE_FLAGS, isKnownProgram, LISTS_ARGUMENTS, namesOneScript, namesScript, NETWORK,
+  NO_PATH_READONLY, PACKAGE_MANAGERS, PATTERN_THEN_PATHS, READS_ARGUMENTS, SCRIPT_RUNNERS,
+  scriptAtStart, SHELLS, WRITES_ARGUMENTS,
+} from "./script-names.ts";
 import type { Access, CommandRule, RuleDecision } from "./types.ts";
 import { table } from "./table.ts";
 
 export { changesShell, PATH_STATE, runnerOf, type RunnerUse } from "./programs.ts";
+export { isKnownProgram, namesOneScript, namesScript, scriptAtStart };
 
 export type CommandKind = "readonly" | "file" | "network" | "dangerous" | "wrapper" | "inline-code" | "unknown";
 
@@ -28,41 +34,29 @@ export interface CommandAnalysis {
   embedded: string[];
 }
 
-const NO_PATH_READONLY = new Set(["pwd", "date", "which", "echo", "printf", "true", "false", "whoami", "uname", "id", "type", "sleep", "pgrep"]);
-const READS_ARGUMENTS = new Set([
-  "cat", "head", "tail", "wc", "file",
-  "diff", "cmp", "sort", "uniq", "cut", "nl", "tac", "column", "less", "more",
-]);
-/** Commands that show names and sizes, not contents. */
-const LISTS_ARGUMENTS = new Set(["ls", "stat", "du", "tree", "basename", "dirname", "realpath"]);
-const PATTERN_THEN_PATHS = new Set(["grep", "egrep", "fgrep", "rg", "jq"]);
-const WRITES_ARGUMENTS = new Set(["mkdir", "touch", "rmdir", "tee"]);
+/**
+ * Builtins that only print what the shell knows, with the words that keep them so: `umask` and `ulimit` without a value
+ * print the mask and the limits (with one they set them), `jobs -x` runs the command after it, `times` takes no words.
+ */
+const ONLY_SHOWS: Readonly<Record<string, (words: readonly string[]) => boolean>> = table({
+  ":": () => true, help: () => true, whence: () => true, where: () => true,
+  times: (words) => words.length === 0,
+  jobs: (words) => words.every((word) => /^-[lnprs]+$/.test(word)),
+  umask: (words) => words.every((word) => word === "-S" || word === "-p"),
+  ulimit: (words) => words.every((word) => /^-[A-Za-z]+$/.test(word)),
+});
 /** Read-only subcommands whose words are all paths: they take no revisions. */
 const GIT_PATHS_ONLY = new Set(["status", "ls-files"]);
 const GIT_READONLY = new Set(["status", "diff", "log", "show", "branch", "rev-parse", "remote", "ls-files", "blame", "describe", "shortlog", "check-ignore", "reflog"]);
 /** `git reflog` and these read it; `expire` and `delete` change it, and git takes any other word as a reference to show. */
 const GIT_REFLOG_READS = new Set(["show", "list", "exists"]);
 const GIT_NETWORK = new Set(["push", "pull", "fetch", "clone", "ls-remote", "submodule"]);
-const NETWORK = new Set(["curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "telnet", "ftp", "gh"]);
-const PACKAGE_MANAGERS: Record<string, ReadonlySet<string>> = table({
-  npm: new Set(["install", "i", "ci", "add", "update", "upgrade", "publish", "uninstall", "remove", "audit", "outdated", "view"]),
-  pnpm: new Set(["install", "i", "add", "update", "upgrade", "publish", "remove", "dlx"]),
-  yarn: new Set(["install", "add", "upgrade", "publish", "remove", "dlx"]),
-  bun: new Set(["install", "add", "update", "remove", "x"]),
-  pip: new Set(["install", "download"]), pip3: new Set(["install", "download"]), uv: new Set(["add", "sync", "pip"]),
-  brew: new Set(["install", "upgrade", "update", "tap", "reinstall"]),
-  apt: new Set(["install", "update", "upgrade"]), "apt-get": new Set(["install", "update", "upgrade"]),
-  cargo: new Set(["install", "add", "publish", "update", "fetch"]),
-  go: new Set(["get", "install"]), gem: new Set(["install", "update"]),
-  docker: new Set(["pull", "push", "login"]),
-});
 /**
  * Builtins that set, mark or remove shell variables, with the options that do nothing more. Any other
  * option is not followed: `-i` evaluates the value, `-n` makes one name stand for another, `-a` reads an array.
  */
 const DECLARES: Record<string, RegExp> = table({ export: /^$/, unset: /^-v$/, declare: /^-[xrg]+$/, typeset: /^-[xrg]+$/, local: /^-[xrg]+$/, readonly: /^-[xrg]+$/ });
 const WRAPPERS = new Set(["env", "xargs", "nohup", "time", "nice", "timeout", "exec", "command", "builtin", "watch", "eval", "source", "."]);
-const SHELLS = new Set(["sh", "bash", "zsh", "dash", "fish", "ksh"]);
 
 /**
  * The one entry for shells (scope table 5): a script file run (with options that change nothing about what
@@ -107,10 +101,7 @@ export function shellEntry(simple: SimpleCommand): ShellEntry {
   if (at >= plain.length) return { kind: "other", stdin: true };
   return simple.kinds[at + 1] === "plain" ? { kind: "script", script: args[at]!, at: at + 1 } : { kind: "other", stdin: false };
 }
-const INLINE_FLAGS: Record<string, ReadonlySet<string>> = table({
-  python: new Set(["-c"]), python3: new Set(["-c"]), node: new Set(["-e", "--eval", "-p", "--print"]),
-  ruby: new Set(["-e"]), perl: new Set(["-e", "-E"]), php: new Set(["-r"]), deno: new Set(["eval"]), bun: new Set(["-e", "--eval"]),
-});
+
 const ALWAYS_DANGEROUS = new Set(["sudo", "sudoedit", "doas", "su", "pkexec", "runuser", "systemd-run", "nsenter", "dd", "shutdown", "reboot", "halt", "mkfs"]);
 
 /** Patterns for text we could not parse. Mirrors the structured checks below. */
@@ -521,10 +512,7 @@ export function unwrapLayers(simple: SimpleCommand): SimpleCommand[] {
   }
 }
 
-const KNOWN = new Set([...READS_ARGUMENTS, ...LISTS_ARGUMENTS, ...PATTERN_THEN_PATHS, ...WRITES_ARGUMENTS, ...NO_PATH_READONLY, ...NETWORK, ...SHELLS,
-  ...Object.keys(PACKAGE_MANAGERS), ...Object.keys(INLINE_FLAGS), "git", "sed", "find", "rm", "unlink", "trash", "mv", "cp", "npm", "pnpm", "yarn", "bun", "cargo", "go", "make", "docker"]);
-/** A program this core knows: after an unknown one, it suggests that the unknown one runs it. */
-export const isKnownProgram = (word: string): boolean => KNOWN.has(name(word));
+
 
 /**
  * A program the core does not know may run the rest of its words as a command (`caffeinate git push`, `stdbuf -o0 git
@@ -619,13 +607,15 @@ export function analyzeCommand(simple: SimpleCommand, depth = 0): CommandAnalysi
 
   if (command === "cd") {
     const word = args[0] ?? "~";
-    // The decoded target is for the checks and for `cd`; the path keeps the word as it came, mark included.
+    // The decoded target is for the checks and for `cd`; the path keeps the word as it came, mark included, and is read
+    // as the folder that `cd` is followed to: a quoted `~` as the home folder.
     const { text: target, kind } = unmark(word);
     // Only `cd` and `cd <path>` are followed; options, `-`, `~-`, `~user` and globs are not.
     const followed = args.length <= 1 && kind === "plain" && simple.assignments.length === 0 && !target.startsWith("-") && !/^~[^/]/.test(target);
-    return { kind: "readonly", paths: followed ? [list(word)] : [], cd: target, embedded: [], opaque: followed ? undefined : "a cd that is not followed" };
+    return { kind: "readonly", paths: followed ? [list(homeReading(word))] : [], cd: target, embedded: [], opaque: followed ? undefined : "a cd that is not followed" };
   }
   if (NO_PATH_READONLY.has(command)) return { ...none, kind: "readonly" };
+  if (ONLY_SHOWS[command]?.(args.map((word) => unmark(word).text))) return { ...none, kind: "readonly" };
   if (command === "sed") return sedCommand(args);
   if (command === "find") {
     const end = args.findIndex((word) => word.startsWith("-") || word === "!" );
@@ -715,20 +705,26 @@ export function analyzeCommand(simple: SimpleCommand, depth = 0): CommandAnalysi
 
 /** A name before `=`: an option's (`--out=`, `-o=`) or a word's (`out=`, `PREFIX=`); a message or an address has none. */
 const NAMED = /^-{0,2}[A-Za-z_][\w.-]*=/;
+/** Names and `=` one after another (`--from-file=cfg=`): only what follows the last is read again, not every step. */
+const NAMES = /^-{0,2}[A-Za-z_][\w.-]*=(?:[A-Za-z_][\w.-]*=)*/;
 
 /** A command we do not model: every path-like argument counts, including `--flag=value` values. */
 function unknownCommand(first: string, args: readonly string[]): CommandAnalysis {
   // What a word may name: the word itself (an option never looks like a path); what follows `name=` (`--out=x`,
   // `out=x`, `PREFIX=x`), only with a name before the `=`, so that a message or an address is not cut at an `=` in it
-  // (`git commit -m "fix: redirect=/dashboard"`, `open "https://…?file=.env"`); else what follows
-  // a short option's letter when it is written as a path (`-o/etc/x`, `-o~/x`, `-o/etc/x=1`). A lone `/` there is a
-  // separator (`awk -F/`, `sort -t/`), not the root: a rule added to this reading, a patch; `-C/` is not read either.
+  // (`git commit -m "fix: redirect=/dashboard"`, `open "https://…?file=.env"`), and again in what follows when that
+  // starts with a name and `=` too (`--from-file=cfg=/etc/hosts`); else what follows a short option's letter when it
+  // is written as a path (`-o/etc/x`, `-o~/x`, `-o/etc/x=1`), and what follows its letters when that starts with `~` or
+  // `.` (`-xc~/x`, `-i.env`, `-xf.env`). After letters run together a `/` is not read: `-czf/etc/x` and `-Iinclude/x`
+  // look alike, and the second names a folder in the project. A lone `/` is a separator (`awk -F/`, `sort -t/`), not
+  // the root: a rule added to this reading, a patch; `-C/` is not read either.
   const values = args.flatMap((word) => {
     const named = NAMED.exec(word);
-    if (named) return [word, word.slice(named[0].length)];
+    if (named) return [...new Set([word, word.slice(named[0].length), word.slice(NAMES.exec(word)![0].length)])];
     if (!/^-[A-Za-z]/.test(word)) return [word];
     const attached = word.slice(2);
-    return writtenAsPath(attached) && unmark(attached).text !== "/" ? [word, attached] : [word];
+    const after = /^-[A-Za-z]+([~.].*)/s.exec(word)?.[1];
+    return [...new Set([word, writtenAsPath(attached) && unmark(attached).text !== "/" ? attached : word, after ?? word])];
   });
   // A shell or an interpreter named by its path (`/bin/bash`) is the program that runs, not a file the call touches.
   const interpreter = SHELLS.has(name(first)) || name(first) in INLINE_FLAGS;
@@ -737,24 +733,7 @@ function unknownCommand(first: string, args: readonly string[]): CommandAnalysis
   return { kind: "unknown", paths: candidates.map(guess), embedded };
 }
 
-/** A word that names a file, written out: no option, nothing the shell expands. */
-const namesFile = (word: string) => /^[\w.~+@/-]+$/.test(word) && !word.startsWith("-") && (word.includes("/") || /\.[A-Za-z0-9]{1,8}$/.test(word));
-/**
- * The words that say which script a command runs, when they come first: `python3 tools/gen.py`, `bash run.sh`, `./run.sh`.
- * A rule stops there, because only the arguments change from one run to the next. Saved, it trusts the file as it is then
- * (as a rule without arguments always did). An option before the file, or a known program named by its path, is not this.
- */
-export function scriptAtStart(words: readonly string[]): string[] | undefined {
-  const [first = "", second] = words;
-  const command = name(first);
-  if (SHELLS.has(command) || INLINE_FLAGS[command]) return second !== undefined && namesFile(second) ? [first, second] : undefined;
-  return first.includes("/") && namesFile(first) && !isKnownProgram(first) ? [first] : undefined;
-}
-/** Whether a saved prefix is exactly such a script: its arguments are not part of it. */
-export function namesScript(prefix: readonly string[]): boolean {
-  const run = runnerOf(prefix), words = run && "inner" in run ? run.inner : prefix;
-  return scriptAtStart(words)?.length === words.length;
-}
+
 
 const MULTI_COMMAND = new Set(["git", "npm", "pnpm", "yarn", "bun", "cargo", "go", "docker", "gh", "kubectl", "brew", "pip", "pip3", "make", "npx", "uv"]);
 /** The narrow rule we offer to remember: `git commit`, not `git`. */
@@ -788,10 +767,7 @@ export function prefixNamesCommand(words: readonly string[]): boolean {
   return !(SHELLS.has(command) || INLINE_FLAGS[command] || first.includes("/"));
 }
 
-/** Package managers whose `run` runs a script of the project by name. */
-const SCRIPT_RUNNERS = new Set(["npm", "pnpm", "yarn", "bun"]);
-/** A rule for one script of the project by name, as offered for `npm run build`. */
-export const namesOneScript = (prefix: readonly string[]): boolean => prefix.length === 3 && SCRIPT_RUNNERS.has(prefix[0]!) && prefix[1] === "run";
+
 
 /** Strongest matching user rule: deny beats ask beats allow. */
 export function matchCommandRules(rules: readonly CommandRule[], words: readonly string[], line: string): RuleDecision | undefined {

@@ -5,8 +5,26 @@
  * (`protection`): a secret, or a folder the user refused. Refused folders are left out whole, before anything is listed.
  * Nothing is translated from the rules into ripgrep's globs: the files and folders left out are named one by one.
  */
+import { DEFAULT_SECRETS } from "./defaults.ts";
 import { contains, expandHome, protection, resolveAbsolute, resolvePath } from "./paths.ts";
 import type { Environment, Rules } from "./types.ts";
+
+const PASSING = new WeakMap<Rules, { full: Rules; own: Rules }>();
+/** You Shall Pass rule views: full Balanced view for logging, and user-only view without built-in secrets/configs. */
+export function passingViewsOf(rules: Rules): { full: Rules; own: Rules } {
+  let views = PASSING.get(rules);
+  if (!views) {
+    const full: Rules = { ...rules, level: "balanced" };
+    views = { full, own: { ...full, secrets: rules.secrets.filter((pattern) => !DEFAULT_SECRETS.includes(pattern)), configPaths: [] } };
+    PASSING.set(rules, views);
+  }
+  return views;
+}
+
+/** The rules a search of Pi's grep is judged and rewritten by: in You Shall Pass, only the user's own protections. */
+export function searchRules(rules: Rules): Rules {
+  return rules.level === "pass" ? passingViewsOf(rules).own : rules;
+}
 
 export type SearchPlan =
   /** Nothing kept from `read` is read: the call goes on as it is. */
@@ -47,7 +65,24 @@ export function searchPlan(root: string, glob: string | undefined, rules: Rules,
   const search = env.search;
   if (!search) return { kind: "unseen" };
   const given = glob || undefined;
-  const kept = (file: string) => protection(resolvePath(file, env.cwd, env), rules, env, file);
+  const realRoot = resolveAbsolute(root, env);
+  const rootPrefix = root === "/" ? "/" : `${root}/`;
+  // Fast path: ripgrep (`rg --files`) does not follow symlinks (no `--follow`/`-L`), so intermediate directories under
+  // `root` are not symlinks either; when the leaf file itself is not a symlink, its real path is `realRoot/<rel>`.
+  const resolveListed = (file: string): string => {
+    if (file.startsWith(rootPrefix) && env.isSymbolicLink?.(file) === false) {
+      const rel = file.slice(rootPrefix.length);
+      return realRoot === "/" ? `/${rel}` : `${realRoot}/${rel}`;
+    }
+    return resolvePath(file, env.cwd, env);
+  };
+  const checked = new Map<string, "secret" | "refused" | undefined>();
+  const kept = (file: string) => {
+    if (checked.has(file)) return checked.get(file);
+    const result = protection(resolveListed(file), rules, env, file);
+    checked.set(file, result);
+    return result;
+  };
   const picks = given !== undefined && !given.startsWith("!");
   const own = picks ? undefined : given?.slice(1).replace(/^(?:\.\/)+/, "");
   const leaving = (files: readonly string[]) => `!{${[...(own ? [own.includes("/") ? own : `**/${own}`] : []), ...search.leavingOut(root, [...folders, ...files])].join(",")}}`;

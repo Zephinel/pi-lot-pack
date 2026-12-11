@@ -6,7 +6,7 @@
  * question says between them scrolls, with Pi's page keys or the wheel.
  */
 import { DynamicBorder, getSelectListTheme, keyHint, keyText, rawKeyHint } from "@earendil-works/pi-coding-agent";
-import { CancellableLoader, Container, decodeKittyPrintable, matchesKey, SelectList, Spacer, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { CancellableLoader, Container, decodeKittyPrintable, Input, matchesKey, SelectList, Spacer, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 import { words } from "./copy.ts";
 import type { QuestionCategory } from "./terminal.ts";
@@ -34,6 +34,8 @@ export interface PromptRequest<T extends string = string> {
   /** What allowing it means beyond the usual. */
   warning?: string;
   said?: string;
+  /** When the note with a yes is read, if not once the call has run. */
+  noteHelp?: string;
   habit?: string;
   remember?: string[];
   rememberTitle?: string;
@@ -50,29 +52,32 @@ export interface PromptRequest<T extends string = string> {
   tool?: string;
   options: { choice: T; label: string }[];
 }
-/** The keys besides the options: Tab to say why, and what Esc means. */
-export interface PromptKeys { sayWhy?: boolean; escape?: string }
+/** The keys besides the options: Tab to type a note with the answer, and what Esc means. */
+export interface PromptKeys { notes?: boolean; escape?: string }
+/** An answer with what the user typed for the model. */
+export interface Noted<T extends string = string> { choice: T; note: string }
+export type Picked<T extends string> = T | Noted<T> | "deny-stop" | "cancel" | undefined;
 
 /**
- * Resolves to the chosen option, `"deny-stop"` for Esc, `"say-why"` for Tab, `"cancel"` when the call
+ * Resolves to the chosen option, the option with its note when Tab opened the text box and something
+ * was typed, `"deny-stop"` for Esc, `"cancel"` when the call
  * was aborted, or `undefined` when the prompt could not be shown. It opens once the user has stopped typing, and
  * throws `TypingUnknown` when that cannot be told.
  */
-export function showPrompt<T extends string = string>(ui: unknown, request: PromptRequest<T>, signal?: AbortSignal, promptKeys: PromptKeys = {}): Promise<T | "deny-stop" | "cancel" | "say-why" | undefined> {
+export function showPrompt<T extends string = string>(ui: unknown, request: PromptRequest<T>, signal?: AbortSignal, promptKeys: PromptKeys = {}): Promise<Picked<T>> {
   let waiting: Promise<void> | undefined;
   try { waiting = untilQuiet(ui, signal); } catch (error) { return Promise.reject(error); }
   // Opened at once when nobody is typing, as it always was; else once they stopped.
   return waiting ? waiting.then(() => (signal?.aborted ? "cancel" as const : opened(ui, request, signal, promptKeys))) : opened(ui, request, signal, promptKeys);
 }
 
-function opened<T extends string>(ui: unknown, request: PromptRequest<T>, signal: AbortSignal | undefined, promptKeys: PromptKeys): Promise<T | "deny-stop" | "cancel" | "say-why" | undefined> {
-  const sayWhy = promptKeys.sayWhy !== false;
+function opened<T extends string>(ui: unknown, request: PromptRequest<T>, signal: AbortSignal | undefined, promptKeys: PromptKeys): Promise<Picked<T>> {
   // Its keys are its answer, not typing.
   const answering = holdKeys(ui);
-  const shown = (ui as CustomUi).custom<T | "deny-stop" | "cancel" | "say-why" | undefined>((tui, theme, keybindings, close) => {
+  const shown = (ui as CustomUi).custom<Picked<T>>((tui, theme, keybindings, close) => {
     // Answered, it stops listening for a stop, as a list does.
     let listening = () => undefined as void;
-    const done = (result: T | "deny-stop" | "cancel" | "say-why" | undefined) => { listening(); answering(); close(result); };
+    const done = (result: Picked<T>) => { listening(); answering(); close(result); };
     const danger = request.category === "dangerous";
     // A digit answers at once, so it gives only what lasts for this call: a question can come up while the user types.
     // Never on a dangerous command.
@@ -89,6 +94,18 @@ function opened<T extends string>(ui: unknown, request: PromptRequest<T>, signal
     // Esc stops the turn, as it does in Pi: a "no" hands control back.
     list.onCancel = () => done("deny-stop");
     listening = onStop(signal, () => done("cancel"));
+    // A note goes with an answer for this call alone, the chosen option's; the options that last longer take none.
+    const noteFor = () => { const choice = list.getSelectedItem()?.value; return promptKeys.notes !== false && (choice === "once" || choice === "deny") ? choice : undefined; };
+    let noting = false;
+    // One box for both answers: what was typed stays when Esc goes back to the options.
+    const input = new Input();
+    input.onEscape = () => { noting = false; };
+    input.onSubmit = (value) => {
+      const choice = noteFor() as T | undefined;
+      if (!choice) return;
+      const note = value.trim();
+      done(note ? { choice, note } : choice);
+    };
 
     const place = request.place ?? request.cwd;
     // The folder beside the title when both fit on the line, else on its own line below it: never broken in the middle.
@@ -134,11 +151,23 @@ function opened<T extends string>(ui: unknown, request: PromptRequest<T>, signal
       let headed = heading(width);
       const top = () => [...new DynamicBorder(border).render(width), "", ...headed, ""];
       const middle = body.render(width);
-      const said = (more: boolean) => { keys.setText([numbered ? rawKeyHint(`${keyText("tui.select.confirm")}/1/2`, words.prompt.choose) : keyHint("tui.select.confirm", words.prompt.choose), ...(more ? [keyHint("tui.select.pageDown", words.prompt.scroll)] : []), ...(sayWhy ? [rawKeyHint("tab", words.prompt.sayWhy)] : []), keyHint("tui.select.cancel", promptKeys.escape ?? words.prompt.stop)].join("  ")); return ["", ...list.render(width - 1).map((line) => ` ${line}`), "", ...keys.render(width).slice(0, tight ? 1 : undefined).map((line) => (tight ? truncateToWidth(line, width) : line)), "", ...new DynamicBorder(border).render(width)]; };
+      const said = (more: boolean) => {
+        const choice = noteFor();
+        const hints = noting
+          ? [keyHint("tui.input.submit", choice === "deny" ? words.prompt.deny : words.prompt.allow), ...(more ? [keyHint("tui.select.pageDown", words.prompt.scroll)] : []), keyHint("tui.select.cancel", words.prompt.back)]
+          : [numbered ? rawKeyHint(`${keyText("tui.select.confirm")}/1/2`, words.prompt.choose) : keyHint("tui.select.confirm", words.prompt.choose), ...(more ? [keyHint("tui.select.pageDown", words.prompt.scroll)] : []), ...(choice ? [rawKeyHint("tab", choice === "deny" ? words.prompt.sayWhy : words.prompt.addNote)] : []), keyHint("tui.select.cancel", promptKeys.escape ?? words.prompt.stop)];
+        keys.setText(hints.join("  "));
+        input.focused = view.focused;
+        // The text box, and under it what becomes of the call and when Pi reads the note.
+        const help = ` ${theme.fg("muted", choice === "deny" ? words.prompt.whyHelp : request.noteHelp ?? words.prompt.noteHelp)}`;
+        const field = noting ? ["", ...input.render(width - 1).map((line) => ` ${line}`), ...(tight ? [truncateToWidth(help, width)] : new Text(help.trimStart(), 1, 0).render(width))] : [];
+        return ["", ...(listed ? list.render(width - 1).map((line) => ` ${line}`) : []), ...field, "", ...keys.render(width).slice(0, tight ? 1 : undefined).map((line) => (tight ? truncateToWidth(line, width) : line)), "", ...new DynamicBorder(border).render(width)];
+      };
       // On a short screen the options give way first, a few at a time around the chosen one, so that the title and the
       // command stay: what is answered is always in view.
       const solid = (lines: readonly string[]) => lines.filter((line) => line.trim() !== "" && !/^(\x1b\[[0-9;]*m)*─/.test(line)).length;
       let tight = false;
+      let listed = true;
       // Pi's SelectList keeps how many it shows to itself; it reads the field on each draw.
       const shows = list as unknown as { maxVisible: number };
       shows.maxVisible = request.options.length;
@@ -151,6 +180,8 @@ function opened<T extends string>(ui: unknown, request: PromptRequest<T>, signal
         if (next < 1) break;
         shows.maxVisible = next;
       }
+      // Still too tall while a note is typed: the options give way, as the keys say which answer Enter gives.
+      if (noting && least() > room) listed = false;
       // Still too tall: the folder beside the title gives way, the title stays.
       if (least() > room) headed = headed.slice(0, 1);
       scrolling = top().length + middle.length + said(false).length > room;
@@ -162,25 +193,34 @@ function opened<T extends string>(ui: unknown, request: PromptRequest<T>, signal
       return fitted.lines.slice(-room);
     };
     const scroll = (lines: number) => { offset = Math.max(0, offset + lines); };
-    return {
+    const view = {
+      focused: false,
       render: (width: number) => draw(width, roomOf(tui)),
-      invalidate: () => { body.invalidate(); keys.invalidate(); list.invalidate(); },
+      invalidate: () => { body.invalidate(); keys.invalidate(); list.invalidate(); input.invalidate(); },
       handleMouse(event: { type: string; wheelDelta?: number }) {
         if (event.type !== "wheel" || !event.wheelDelta || !scrolling) return undefined;
         scroll(event.wheelDelta < 0 ? -1 : 1);
         return { handled: true, render: true };
       },
       handleInput: (data: string) => {
+        if (noting) {
+          if (scrolling && pressed(data, "tui.select.pageUp", "pageUp")) scroll(-Math.max(1, inView - 1));
+          else if (scrolling && pressed(data, "tui.select.pageDown", "pageDown")) scroll(Math.max(1, inView - 1));
+          else input.handleInput(data);
+          tui.requestRender();
+          return;
+        }
         const typed = decodeKittyPrintable(data) ?? data;
         const digit = typed === "1" || typed === "2" ? digits[Number(typed) - 1] : undefined;
         if (digit) { done(digit.choice); return; }
-        if (sayWhy && matchesKey(data, "tab")) { done("say-why"); return; }
+        if (matchesKey(data, "tab")) { noting = noteFor() !== undefined; tui.requestRender(); return; }
         if (scrolling && pressed(data, "tui.select.pageUp", "pageUp")) scroll(-Math.max(1, inView - 1));
         else if (scrolling && pressed(data, "tui.select.pageDown", "pageDown")) scroll(Math.max(1, inView - 1));
         else list.handleInput(data);
         tui.requestRender();
       },
     };
+    return view;
     // Pi tells the terminal (OSC 7501) that it waits for the user only when told so. The title goes out, never the command.
     // Pi 1.4.0 ignores this option; the next release after it reads it.
   }, { blocked: { kind: "permission", message: request.title } });

@@ -5,3 +5,8 @@
 import { temporarySync } from "./temporary.mjs";
 
 process.env.PI_CODING_AGENT_DIR = temporarySync("agent-dir-");
+
+// Nor in the user's terminal: the notifier asks Ghostty for focus reports on the real input and output of the process,
+// so a test run from Ghostty would read the test's own stdin and write to its output. A test sets a terminal itself.
+delete process.env.TERM_PROGRAM;
+delete process.env.TMUX;

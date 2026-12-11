@@ -5,13 +5,14 @@
  */
 import { directoryRisk } from "../../../src/permissions/rules/directories.ts";
 import type { RulesStore } from "../../../src/permissions/rules/store.ts";
-import { fromHome, text } from "../copy.ts";
+import { text } from "../copy.ts";
+import { fromHome } from "../../shared/paths.ts";
 import type { Acted, Dialogs } from "../../shared/dialog.ts";
 import type { Seen } from "./main.ts";
 
-/** You Shall Pass is confirmed once before it takes effect. */
-export async function confirmPass(ui: Dialogs<Seen>): Promise<boolean> {
-  return await ui.ask(() => ({ title: `${text.setup.passTitle}\n${text.setup.passBody}`, actions: [{ id: "yes", label: text.setup.passYes }, { id: "no", label: text.setup.passNo }] })) === "yes";
+/** You Shall Pass is confirmed once before it takes effect. `sandboxed`: commands run in the sandbox in it. */
+export async function confirmPass(ui: Dialogs<Seen>, sandboxed: boolean): Promise<boolean> {
+  return await ui.ask(() => ({ title: `${text.setup.passTitle}\n${text.setup.passBody(sandboxed)}`, actions: [{ id: "yes", label: text.setup.passYes }, { id: "no", label: text.setup.passNo }] })) === "yes";
 }
 
 export interface DialogContext {

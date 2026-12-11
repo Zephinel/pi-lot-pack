@@ -6,7 +6,8 @@
  * status kept as Pi draws it.
  */
 import { CustomEditor, type KeybindingsManager } from "@earendil-works/pi-coding-agent";
-import { type Color, type EditorComponent, type EditorTheme, mixColors, parseColor, styleText, type TerminalColorMode, type TUI, visibleWidth } from "@earendil-works/pi-tui";
+import { type Color, type EditorComponent, type EditorTheme, rgbColor, styleText, type TerminalColorMode, type TUI, visibleWidth } from "@earendil-works/pi-tui";
+import { fromOklch } from "./contrast.ts";
 
 /** How the line looks now; undefined: Pi's own. */
 export interface LineLook {
@@ -16,27 +17,27 @@ export interface LineLook {
   readonly mode: TerminalColorMode;
 }
 
-/** The moving line: these colors across it, and once round in 6 seconds (75 frames of 80 ms). */
-const STOPS = ["#5BC0EB", "#9B8CFF", "#F78CFF", "#FFB347"].map((hex) => parseColor(hex));
+/**
+ * The moving line: the whole hue wheel across it, at one lightness and chroma (lowered where sRGB has no such color), so
+ * no color stands out; it starts at the blue of the design and goes once round in 6 seconds (75 frames of 80 ms).
+ */
+const WHEEL = Array.from({ length: 360 }, (_, hue) => { const { r, g, b } = fromOklch(0.78, 0.15, hue); return rgbColor(r, g, b); });
+const START = 229;
 const ROUND = 75;
 /** Heavier than Pi's own border, as near as a terminal comes to a 2-pixel line. */
 const LINE = "━";
 /** Marks the border's own pieces in the top line, never drawn: a code no terminal reads. */
 const MARK = "\u0000sf\u0000";
 
-/** The color at `at` (0 to 1) along the stops, which run there and back so the line has no seam as it flows. */
-function along(at: number) {
-  const place = (((at % 1) + 1) % 1) * 2;
-  const there = place <= 1 ? place : 2 - place;
-  const scaled = there * (STOPS.length - 1);
-  const from = Math.min(STOPS.length - 2, Math.floor(scaled));
-  return mixColors(STOPS[from]!, STOPS[from + 1]!, scaled - from, "oklch");
+/** The color at `at` (0 to 1) once round the wheel: the wheel closes on itself, so the line has no seam as it flows. */
+function along(at: number): Color {
+  return WHEEL[(START + Math.round((((at % 1) + 1) % 1) * 360)) % 360]!;
 }
 
 /** The line's color at each of `width` columns at `frame`: the terminal's input box and the browser page draw the same. */
 export function borderColors(width: number, frame: number, moving: boolean): Color[] {
   const shift = moving ? frame / ROUND : 0;
-  return Array.from({ length: width }, (_, at) => along(at / width / 2 - shift));
+  return Array.from({ length: width }, (_, at) => along(at / width - shift));
 }
 
 /** What Pi's input box draws its border lines with: an extension's own box, built on Pi's, has them too. */

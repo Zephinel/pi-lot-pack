@@ -72,7 +72,7 @@ test("a search that finds nothing says so, keeps away from what acts on the tick
   let acted = false;
   const { view, picked, screen } = open("Tools", ["alpha", "beta"], [], { search: true, batch: (chosen) => [{ label: `With selected (${chosen.length})…` }] });
   view.handleInput(" ");
-  for (const key of "zz") view.handleInput(key);
+  for (const key of "/zz") view.handleInput(key);
   assert.match(screen(), /No matching items/);
   assert.match(screen(), /With selected \(1\)… \(1 hidden by the search\)/);
   assert.doesNotMatch(screen(), /→/, "no row has the cursor");
@@ -88,6 +88,7 @@ test("a search that finds nothing says so, keeps away from what acts on the tick
 test("in a search the terminal's cursor is in the text field, not on a row", () => {
   const { view } = open("Tools", ["alpha", "beta"], [], { search: true });
   view.focused = true;
+  view.handleInput("/");
   view.handleInput("a");
   const lines = view.render(80);
   const at = lines.findIndex((line) => line.includes(CURSOR_MARKER));
@@ -106,6 +107,13 @@ test("a switch is a box, and Space and Enter both choose it", async () => {
   }
 });
 
+test("keys that do not fit on one line break between two keys, never inside what one does", () => {
+  const { screen } = open("Pick", ["alpha"], ["Go to…"], { back: "back one folder", inside: true });
+  const lines = screen().split("\n");
+  for (const key of ["enter choose", "b back one folder", "escape/ctrl+c first page"]) assert.ok(lines.some((line) => line.includes(key)), `${key}:\n${screen()}`);
+  assert.ok(lines.every((line) => line.length <= 80), screen());
+});
+
 test("d takes a row away where the list says so, and nowhere else", async () => {
   const { view, picked, screen } = open("Rules", ["make", "npm"], [], { removable: [true, false], keys: ["r1", "r2"] });
   assert.match(screen(), /d remove/);
@@ -115,6 +123,44 @@ test("d takes a row away where the list says so, and nowhere else", async () => 
   view.handleInput("\x1b[A");
   view.handleInput("d");
   assert.deepEqual(await picked, { remove: "r1" });
+  // Sent the Kitty way, as a terminal that speaks its keyboard protocol may send it.
+  const kitty = open("Rules", ["make", "npm"], [], { removable: [true, false], keys: ["r1", "r2"] });
+  kitty.view.handleInput("\x1b[100u");
+  assert.deepEqual(await kitty.picked, { remove: "r1" });
+});
+
+test("on a row that can only be removed, Enter is not said and does nothing; d still takes it away", async () => {
+  const { view, picked, screen } = open("Session", ["Folders", "npm"], [], { removable: [true, true], idle: [true, false], keys: ["folders", "npm"] });
+  assert.doesNotMatch(screen(), /enter/);
+  assert.match(screen(), /d remove/);
+  view.handleInput("\r");
+  view.handleInput("\x1b[B");
+  assert.match(screen(), /enter/);
+  view.handleInput("\x1b[A");
+  view.handleInput("d");
+  assert.deepEqual(await picked, { remove: "folders" });
+});
+
+test("p plays a row where the list says so, and the list stays; nowhere else, and not in a search", async () => {
+  const heard = [];
+  const { view, picked, screen } = open("Sounds", ["Kalimba", "Hum"], [], { playable: [true, false], keys: ["kalimba", "hum"], onPlay: (key) => heard.push(key) });
+  assert.match(screen(), /p play/);
+  view.handleInput("p");
+  view.handleInput("\x1b[B");
+  assert.doesNotMatch(screen(), /p play/);
+  view.handleInput("p");
+  assert.deepEqual(heard, ["kalimba"]);
+  view.handleInput("\r");
+  assert.deepEqual(await picked, { item: 1, key: "hum" });
+  // In a search opened with /, p is a letter of the search: it narrows the list, and plays nothing.
+  const searching = open("Sounds", ["Kalimba", "Pulses"], [], { playable: [true, true], search: true, onPlay: (key) => heard.push(key) });
+  assert.match(searching.screen(), /p play/, "until the search opens");
+  searching.view.handleInput("/");
+  assert.doesNotMatch(searching.screen(), /p play/);
+  searching.view.handleInput("p");
+  assert.deepEqual(heard, ["kalimba"]);
+  assert.match(searching.screen(), /Pulses/);
+  assert.doesNotMatch(searching.screen(), /Kalimba/);
 });
 
 test("digits answer a question, not a dangerous one; options hold no text that a long path can cut", async () => {
@@ -192,6 +238,104 @@ const onScreen = async () => {
   return { terminal, notices, shown, dialogs: (seen) => dialogs({ mode: "tui", ui }, { fresh: async () => undefined, seen }) };
 };
 
+test("b goes back one page and Esc to the first at once, each said in the keys; a question's Esc only closes it; on the first page Esc closes", async () => {
+  const { terminal, shown, dialogs } = await onScreen();
+  const page = dialogs(() => undefined);
+  const drawn = [];
+  const answers = [];
+  const ask = async () => { answers.push(await page.ask(() => ({ title: "Sure?", actions: [{ id: "yes", label: "Yes" }] }))); };
+  const third = () => page.list(() => { drawn.push("Third"); return { title: "Third", items: [{ id: "ask", label: "Ask", act: ask }] }; });
+  const second = () => page.list(() => { drawn.push("Second"); return { title: "Second", items: [{ id: "third", label: "Open third", opens: true, act: third }] }; });
+  const visit = page.list(() => { drawn.push("First"); return { title: "First", items: [{ id: "second", label: "Open second", opens: true, act: second }] }; });
+  const on = (title) => until(() => shown().includes(title), title);
+  await on("First");
+  assert.ok(!shown().includes("b back") && !shown().includes("first page"), shown());
+  terminal.press("\r");
+  await on("Second");
+  terminal.press("\r");
+  await on("Third");
+  assert.ok(shown().includes("b back") && shown().includes("first page"), shown());
+  terminal.press("\r");
+  await on("Sure?");
+  terminal.press("\x1b");
+  await until(() => answers.length === 1, "the question closed");
+  assert.equal(answers[0], undefined);
+  await on("Third");
+  terminal.press("b");
+  await on("Second");
+  terminal.press("\r");
+  await on("Third");
+  const before = drawn.length;
+  terminal.press("\x1b");
+  await on("First");
+  assert.deepEqual(drawn.slice(before), ["First"], "Second is not shown on the way");
+  terminal.press("\x1b");
+  await visit;
+});
+
+test("Esc to the first page does not show a list that a page opens after the one it opened ended", async () => {
+  const { terminal, shown, dialogs } = await onScreen();
+  const page = dialogs(() => undefined);
+  const drawn = [];
+  const list = (title, act) => page.list(() => { drawn.push(title); return { title, items: [{ id: "open", label: "Open", opens: true, act }] }; });
+  // As the sync's Add a file or folder: when the folders close, the page opens them again.
+  const again = async () => { await list("Inner", () => undefined); await list("Again", () => undefined); };
+  const visit = list("First", () => list("Second", again));
+  const on = (title) => until(() => shown().includes(title), title);
+  await on("First");
+  terminal.press("\r");
+  await on("Second");
+  terminal.press("\r");
+  await on("Inner");
+  terminal.press("\x1b");
+  await on("First");
+  assert.ok(!drawn.includes("Again"), drawn.join(", "));
+  terminal.press("\x1b");
+  await visit;
+});
+
+test("Esc to the first page does not ask again a question that a list it opened ended; the question opens its list again after", async () => {
+  const { terminal, shown, dialogs } = await onScreen();
+  const page = dialogs(() => undefined);
+  const drawn = [];
+  // As a tool's result: shown again once what it opened is done.
+  const result = async () => {
+    for (;;) {
+      let again = false;
+      await page.ask(() => { drawn.push("Result"); return { title: "Result", actions: [{ id: "change", label: "Change", opens: true, act: async () => { await page.list(() => { drawn.push("Inner"); return { title: "Inner", items: [{ id: "x", label: "x" }] }; }); again = true; } }] }; });
+      if (!again) return;
+    }
+  };
+  const visit = page.list(() => { drawn.push("First"); return { title: "First", items: [{ id: "open", label: "Open", opens: true, act: () => page.list(() => ({ title: "Second", items: [{ id: "result", label: "See result", opens: true, act: result }] })) }] }; });
+  const on = (title) => until(() => shown().includes(title), title);
+  await on("First");
+  terminal.press("\r");
+  await on("Second");
+  terminal.press("\r");
+  await on("Result");
+  terminal.press("\r");
+  await on("Inner");
+  const before = drawn.length;
+  terminal.press("\x1b");
+  await on("First");
+  assert.deepEqual(drawn.slice(before), ["First"], "the result is not shown again on the way");
+  // Nothing is left going back: the next lists open.
+  terminal.press("\r");
+  await on("Second");
+  terminal.press("\r");
+  await on("Result");
+  terminal.press("\r");
+  await on("Inner");
+  terminal.press("b");
+  await on("Result");
+  terminal.press("\x1b");
+  await on("Second");
+  terminal.press("\x1b");
+  await on("First");
+  terminal.press("\x1b");
+  await visit;
+});
+
 test("d does not take away a rule another window changed since it was shown, and says so; the cursor goes to the next row", async () => {
   const { terminal, notices, shown, dialogs } = await onScreen();
   let rows = ["aaa ask", "bbb ask", "ccc ask"];
@@ -247,6 +391,7 @@ test("with nothing the ticked rows can use, With selected says why and opens not
 
 test("with nothing found no key puts the cursor on a row but Tab", () => {
   const { view, screen } = open("Tools", ["alpha", "beta"], [], { search: true, batch: () => [{ label: "With selected…" }] });
+  view.handleInput("/");
   view.handleInput("z");
   view.handleInput("\x1b[B");
   assert.doesNotMatch(screen(), /→/);
@@ -512,9 +657,15 @@ test("narrowed once more: no digit on a once-only question", async () => {
 
 // With nothing typed yet, the input method's text and window went to the far right of the
 // line: the cursor mark came after the line's padding.
-test("the cursor of an empty search is right after the prompt, where typing starts", () => {
+test("the cursor of an empty search is right after the prompt, where typing starts, once / opened it", () => {
   const { view } = open("Tools", ["alpha", "beta"], [], { search: true });
   view.focused = true;
+  const closed = view.render(80);
+  assert.ok(!closed.some((text) => text.includes(CURSOR_MARKER)), "no search is open yet");
+  // The line where the search opens says how; the keys do not say it again.
+  assert.ok(closed.map(strip).some((text) => text.trim() === "type / to search"), closed.map(strip).join("\n"));
+  assert.doesNotMatch(closed.map(strip).find((text) => text.includes("escape/ctrl+c")), /to search/);
+  view.handleInput("/");
   const lines = view.render(80);
   const line = lines.find((text) => text.includes(CURSOR_MARKER));
   assert.ok(line, "the mark is drawn");
@@ -553,7 +704,9 @@ test("spacing: a question has room inside its frame, between the command and wha
 });
 
 test("spacing: a search stands apart from what it searches", () => {
-  const lines = open("Log", ["alpha", "beta"], [], { search: true }).screen().split("\n").map((line) => line.trimEnd());
+  const { view, screen } = open("Log", ["alpha", "beta"], [], { search: true });
+  view.handleInput("/");
+  const lines = screen().split("\n").map((line) => line.trimEnd());
   assert.equal(lines[lines.findIndex((line) => line.includes("type to search")) + 1], "");
 });
 

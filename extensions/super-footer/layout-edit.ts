@@ -57,7 +57,7 @@ export function nudge(rows: readonly Row[], name: string, step: -1 | 1): Row[] |
 
 /**
  * Out of every row: listed with the modules not placed. Undefined: it was not placed, or it is `*`, which always has a
- * place: other extensions' texts, a permission notice among them, stay in view.
+ * place: other extensions' texts stay in view.
  */
 export function putAway(rows: readonly Row[], name: string): Row[] | undefined {
   return name !== OTHERS && whereIs(rows, name) ? without(copy(rows), name) : undefined;

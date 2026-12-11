@@ -44,8 +44,13 @@ export interface Investigation {
   reason?: string;
   /** The last result that came back; a later look that fails keeps it. */
   finding?: Finding;
-  /** Accepted in /permissions: no longer waiting for the user, and kept for the tool sets' page. */
+  /** The result was decided about: accepted in /permissions, or a rule saved for the tool by hand. Kept for the tool sets' page. */
   decided?: true;
+  /**
+   * The user decided about the tool after this entry's look: accepted its result, or saved a rule for it by hand. What
+   * the look left waits no more. A new look writes its entry without it, so how that one ends is said again.
+   */
+  settled?: true;
 }
 
 /** What became of a change to a result: kept on disk, not written, or not made because the result changed meanwhile. */

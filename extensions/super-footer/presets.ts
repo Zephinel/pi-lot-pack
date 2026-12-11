@@ -2,8 +2,7 @@
  * The presets and Custom: each is a whole footer, its
  * modules, its look, its colors, its effects. The user picks one and changes it as they like; each keeps its own
  * changes, and goes back to how it came with Restore defaults. Custom starts from a preset, as it is then, or from
- * nothing but the texts of other extensions. The font and the trusted folders are about the terminal and the user, and
- * stay outside them.
+ * nothing but the texts of other extensions. The font is about the terminal, and stays outside them.
  *
  * In the file (`super-footer.json`): `use` names the one in use; `presets.<name>` holds only what was changed in it;
  * `presets.custom.from` the preset Custom started from. What is not changed is the preset's own, so a new version's

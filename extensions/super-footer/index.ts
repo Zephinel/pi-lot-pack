@@ -6,20 +6,22 @@ import { existsSync, realpathSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 
-import { type ExtensionAPI, type ExtensionContext, getAgentDir, type Theme, VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ExtensionContext, getAgentDir, ProjectTrustStore, type Theme, VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
 
 import { LEAST, PI_ROWS, sayFooterLines } from "../shared/frame.ts";
+import { registerCommand } from "../shared/command.ts";
 import { checkLines } from "./check.ts";
 import { compose } from "./compose.ts";
 import { words } from "./copy.ts";
 import { allowedPath } from "./allowed.ts";
 import { createExtras, type Extras } from "./extras.ts";
-import { createGitStatus, FILTER_ARGS, filterOverrides, GIT_MAX_BUFFER, GIT_TIMEOUT, type GitStatus, LINES_ARGS, locateRepository, statusArgs, trustedFolder } from "./git.ts";
+import { createGitStatus, FILTER_ARGS, filterOverrides, GIT_ARGS, GIT_MAX_BUFFER, GIT_TIMEOUT, type GitStatus, LINES_ARGS, locateRepository } from "./git.ts";
+import { type Watch, watchGit } from "./git-watch.ts";
 import { homeRelative } from "./modules/cwd.ts";
 import { isPresetName, PRESET_NAMES, use } from "./presets.ts";
 import { createSegments, HELLO, SEGMENT, VERSION } from "./protocol.ts";
 import type { Phase, Snapshot, Status } from "./modules/types.ts";
-import { readRepo, repositoryFiles } from "./repo.ts";
+import { readConfigFingerprint, readRepo, repositoryFiles } from "./repo.ts";
 import { nerdFontLikely } from "./glyphs.ts";
 import { createSettingsStore, type Observation, placedIn, type Settings, settingsPath, withGlyphs } from "./settings.ts";
 import { isNearest, type Place, placeOf } from "./nearest.ts";
@@ -30,10 +32,8 @@ import { changeFor, readAction } from "./web/actions.ts";
 import type { WebServer } from "./web/server.ts";
 import { createFooterView, type Drawn, FRAME } from "./view.ts";
 
-/** Packages that also replace the footer. Pi shows the one that sets it last. */
-const OTHER_FOOTERS = ["@narumitw/pi-statusline", "@narumitw/pi-starship", "pi-powerline-footer"];
-/** Said once per Pi process, not again on each `/reload` or session. */
-const TOLD_OTHERS = Symbol.for("super-footer.told-other-footers");
+/** That another extension put its footer in place of this one: said once per Pi process, not again on each `/reload` or session. */
+const TOLD_REPLACED = Symbol.for("super-footer.told-replaced");
 /** The ids of items other extensions sent in this Pi process: `/reload` clears everything else. */
 const SEEN = Symbol.for("super-footer.seen");
 /** The turn in which the user asked the skill for a change: only then is a good change said. */
@@ -66,6 +66,8 @@ export interface Options {
   later?: (work: () => void, ms: number) => unknown;
   cancel?: (handle: unknown) => void;
   now?: () => number;
+  /** How the repository's git folders are watched; tests give their own. */
+  watch?: Watch;
 }
 
 /** The machine, read once: its short name, and whether Pi runs over SSH or in a container. */
@@ -108,6 +110,9 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
   let redraw: (() => void) | undefined;
   let pollGit: (() => void) | undefined;
   let git: GitStatus | undefined;
+  /** The git folders watched while git status is wanted, so that a change made outside Pi's tools is read too. */
+  let gitWatch: { readonly folders: string; readonly stop: () => void } | undefined;
+  const unwatchGit = () => { gitWatch?.stop(); gitWatch = undefined; };
   let drawn: (() => Drawn) | undefined;
   /** The same for the rows above the input box, while they are there. */
   let widgetDrawn: (() => Drawn) | undefined;
@@ -138,7 +143,7 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
   const drawnNow = (): Drawn | undefined => {
     const parts = [drawn?.(), widgetDrawn?.()].filter((part): part is Drawn => part !== undefined);
     if (!parts.length) return undefined;
-    return { width: parts.find((part) => part.width !== undefined)?.width, hidden: parts.flatMap((part) => part.hidden), error: parts.flatMap((part) => (part.error ? [part.error] : [])).join("; ") || undefined, animated: parts.some((part) => part.animated) };
+    return { width: parts.find((part) => part.width !== undefined)?.width, hidden: parts.flatMap((part) => part.hidden), error: [...new Set(parts.flatMap((part) => (part.error ? [part.error.trim().replace(/\.+$/, "")] : [])).filter(Boolean))].join(", ") || undefined, animated: parts.some((part) => part.animated) };
   };
   const moves = () => active && working() && Boolean(drawnNow()?.animated || lineLook()?.moving);
   const tick = () => {
@@ -169,19 +174,54 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
   let repo: { operation: string | undefined; worktree: string | undefined } | undefined;
   let inRepo: (() => boolean) | undefined;
   let cwd: string | undefined;
-  /** The trusted folder git status runs under: the repository's folder and every git folder it uses must be in one. */
-  const trustedHere = () => {
+  /** Whether Pi trusts the project of this session (`ctx.isProjectTrusted`). */
+  let projectTrusted: (() => boolean) | undefined;
+  const trustStore = new ProjectTrustStore(agentDir);
+  const savedTrust = new Map<string, string | undefined>();
+  /**
+   * The folder whose saved Trust decision (Pi's /trust, `trust.json`) covers `path`, as `~/...`; undefined when none
+   * does. Pi also trusts a project that has no project settings without asking: that says nothing about the
+   * repository's own config, so it does not count. Read once a session: Pi, too, uses a new decision after a restart.
+   * A trust file that cannot be read trusts nothing.
+   */
+  const trustedBy = (path: string): string | undefined => {
+    if (!projectTrusted?.()) return undefined;
+    if (!savedTrust.has(path)) {
+      let entry: ReturnType<ProjectTrustStore["getEntry"]>;
+      // Not kept: another Pi holding the file's lock for a moment must not turn this off for the whole session.
+      try { entry = trustStore.getEntry(path); } catch { return undefined; }
+      savedTrust.set(path, entry?.decision === true ? homeRelative(entry.path, process.env.HOME && real(process.env.HOME)) : undefined);
+    }
+    return savedTrust.get(path);
+  };
+  /**
+   * The folder Pi trusts that `pr` runs gh under: the repository's folder and every git folder it uses must be trusted,
+   * as gh runs git there with the repository's own config, without the protection git status has.
+   */
+  const repositoryTrust = (): { readonly trusted: string } | { readonly outside: string } | undefined => {
     if (cwd === undefined) return undefined;
     const repository = locateRepository(real(cwd), repositoryFiles);
     if (!repository) return undefined;
-    const trust = (path: string) => trustedFolder(path, store.current.trusted, process.env.HOME, real);
-    return repository.folders.every((folder) => trust(folder) !== undefined) ? trust(repository.root) : undefined;
+    const trust = (path: string) => trustedBy(real(path));
+    const root = trust(repository.root);
+    if (root === undefined) return undefined;
+    // The project is trusted, but a git folder it uses is not (a worktree's main repository, a separate git folder).
+    const outside = repository.folders.find((folder) => trust(folder) === undefined);
+    return outside === undefined ? { trusted: root } : { outside: homeRelative(real(outside), process.env.HOME && real(process.env.HOME)) };
   };
+  const trustedHere = () => { const found = repositoryTrust(); return found && "trusted" in found ? found.trusted : undefined; };
   /** The folder itself is trusted: a runtime's version may be asked there. */
-  const folderTrusted = () => cwd !== undefined && trustedFolder(real(cwd), store.current.trusted, process.env.HOME, real) !== undefined;
+  const folderTrusted = () => cwd !== undefined && trustedBy(real(cwd)) !== undefined;
+  /** What `/super-footer check` says of trust: the folder Pi trusts and what runs, or what does not run and why. */
+  const checkTrust = () => {
+    const repository = inRepo?.() ? repositoryTrust() : undefined;
+    const trusted = inRepo?.() ? trustedHere() : cwd !== undefined ? trustedBy(real(cwd)) : undefined;
+    return { trusted, runs: inRepo?.() ? ["pr", "runtime"] : ["runtime"], outside: repository && "outside" in repository ? repository.outside : undefined, untrusted: untrustedHere() };
+  };
+  /** The modules that could show something here but do not run, because Pi does not trust the project. */
+  const untrustedHere = (): string[] => [...(inRepo?.() && !trustedHere() ? ["pr"] : []), ...(folderTrusted() ? [] : ["runtime"])];
   /** What the repository's files say: an operation going on, a linked worktree. Reading them runs nothing. */
-  const readRepository = () => {
-    const repository = cwd === undefined ? undefined : locateRepository(real(cwd), repositoryFiles);
+  const readRepository = (repository: ReturnType<typeof locateRepository>) => {
     repo = repository ? readRepo(repository.folders[0]!, repositoryFiles.kind(join(repository.root, ".git")) === "file", repositoryFiles, words) : undefined;
   };
 
@@ -205,7 +245,7 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     const result = store.refresh();
     if (result.changed) {
       if (skillTurn) changedInTurn = true;
-      // The trusted folders may have changed: git status starts or stops here. A row may have moved above the input box.
+      // A module that runs programs may have been placed or removed. A row may have moved above the input box.
       pollGit?.();
       syncWidget(ctx); syncEditor();
       redraw?.();
@@ -229,16 +269,22 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     }
   };
 
-  const otherFooters = () => {
-    const sources = (pi.getSettings().packages ?? []).map((item) => (typeof item === "string" ? item : (item as { source?: string }).source ?? ""));
-    return OTHER_FOOTERS.filter((name) => sources.some((source) => source.includes(name)));
-  };
-  const warnOtherFooters = (ctx: ExtensionContext) => {
-    const flags = globalThis as { [TOLD_OTHERS]?: boolean };
-    const found = otherFooters();
-    if (flags[TOLD_OTHERS] || !found.length) return;
-    flags[TOLD_OTHERS] = true;
-    ctx.ui.notify(words.notices.otherFooter(found), "warning");
+  /**
+   * Pi shows one footer, and takes the one it shows away (`dispose`) before it sets another. Taken away while the session
+   * runs, it is noted (`taken`): `/reload` also takes it away first and ends the session after, so `session_shutdown`
+   * forgets it; any other event of this session means another extension set its own footer, or Pi's (`replaced`). No
+   * list of names: whatever extension does it, and only when it does.
+   */
+  let taken = false;
+  let replaced = false;
+  const sawReplaced = (ctx: ExtensionContext) => {
+    if (!taken) return;
+    taken = false;
+    replaced = true;
+    const flags = globalThis as { [TOLD_REPLACED]?: boolean };
+    if (flags[TOLD_REPLACED]) return;
+    flags[TOLD_REPLACED] = true;
+    ctx.ui.notify(words.notices.replaced, "warning");
   };
 
   /**
@@ -373,8 +419,10 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     line = active ? lineSlot(ctx.ui, { look: lineLook, wanted: () => active && store.current.effects.border, later, cancel, now, moves: MOVES, within: MOVES_WITHIN }) : undefined;
     if (!active) return;
     cwd = ctx.cwd;
+    projectTrusted = () => ctx.isProjectTrusted();
+    savedTrust.clear();
     refresh(ctx);
-    warnOtherFooters(ctx);
+    replaced = false;
     const usage = createUsageCache();
     // Pi takes the footer away on every session switch and /reload, so it is set again each time.
     ctx.ui.setFooter((tui, theme, data) => {
@@ -383,19 +431,32 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
       const unsay = sayFooterLines(linesNow);
       redraw = () => tui.requestRender();
       statuses = () => statusesOf(data);
+      let cachedFilters: { readonly fingerprint: string; readonly overrides: readonly string[] | undefined } | undefined;
       const status = createGitStatus({
         run: async (signal) => {
           const how = { cwd: ctx.cwd, timeout: GIT_TIMEOUT, maxBuffer: GIT_MAX_BUFFER, signal };
           // First the repository's filter programs, to switch them off. Not read: no status at all.
           const unknown = { stdout: "", code: 1, killed: false, truncated: false };
-          const filters = await pi.exec("git", [...FILTER_ARGS], how);
-          if (signal.aborted || filters.killed || filters.truncated || (filters.code !== 0 && filters.code !== 1)) return unknown;
-          const args = statusArgs(filters.stdout);
-          if (!args) return unknown;
-          const result = await pi.exec("git", args, how);
-          if (!placedIn(store.current, "git.lines") || result.code !== 0 || signal.aborted) return result;
-          // The same filters switched off: a working tree file goes through them to be compared.
-          const lines = await pi.exec("git", [...filterOverrides(filters.stdout)!, ...LINES_ARGS], how);
+          const repository = locateRepository(real(ctx.cwd), repositoryFiles);
+          const fingerprint = repository ? readConfigFingerprint(repository.folders.map(real)) : undefined;
+          let overrides: readonly string[] | undefined;
+          if (fingerprint !== undefined && cachedFilters?.fingerprint === fingerprint) {
+            overrides = cachedFilters.overrides;
+          } else {
+            const filters = await pi.exec("git", [...FILTER_ARGS], how);
+            if (signal.aborted || filters.killed || filters.truncated || (filters.code !== 0 && filters.code !== 1)) return unknown;
+            overrides = filterOverrides(filters.stdout);
+            cachedFilters = fingerprint !== undefined ? { fingerprint, overrides } : undefined;
+          }
+          if (!overrides) return unknown;
+          const statusCmd = [...overrides, ...GIT_ARGS];
+          if (!placedIn(store.current, "git.lines")) return pi.exec("git", statusCmd, how);
+          // The same filters switched off: a working tree file goes through them to be compared. Run alongside status.
+          const [result, lines] = await Promise.all([
+            pi.exec("git", statusCmd, how),
+            pi.exec("git", [...overrides, ...LINES_ARGS], how),
+          ]);
+          if (result.code !== 0 || result.killed || result.truncated || signal.aborted) return result;
           return lines.code === 0 && !lines.killed && !lines.truncated ? { ...result, lines: lines.stdout } : result;
         },
         changed: () => tui.requestRender(),
@@ -418,11 +479,18 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
         cancel,
       }, words);
       extras = background;
-      // Only in a repository, and only in a folder the user trusts. The other background
-      // work follows the same events.
+      // Only in a repository, in any folder: git status and git.lines run only git, with the protection of `GIT_ARGS`.
+      // The other background work follows the same events, and runs only where Pi trusts the project.
       pollGit = () => {
-        if (data.getGitBranch() === null || !trustedHere()) status.clear(); else status.request();
-        readRepository();
+        const wanted = data.getGitBranch() !== null && ["git.status", "git.lines"].some((id) => placedIn(store.current, id));
+        if (wanted) status.request(); else { cachedFilters = undefined; status.clear(); }
+        const repository = cwd !== undefined ? locateRepository(real(cwd), repositoryFiles) : undefined;
+        const folders = wanted ? repository?.folders.map(real) : undefined;
+        if (gitWatch?.folders !== folders?.join("\n")) {
+          unwatchGit();
+          if (folders) gitWatch = { folders: folders.join("\n"), stop: watchGit(folders, () => pollGit?.(), { later, cancel, watch: options.watch, lost: () => { gitWatch = undefined; pollGit?.(); } }) };
+        }
+        readRepository(repository);
         background.update();
       };
       inRepo = () => data.getGitBranch() !== null;
@@ -445,8 +513,10 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
           onDrawn: () => { animate(); wake(); },
         },
         () => {
+          if (active) taken = true;
           unsay();
           stopBranch();
+          unwatchGit();
           status.dispose();
           background.dispose();
           stopClock();
@@ -481,13 +551,14 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     // What changed before the skill was asked is not its work: read first, then mark the turn. A message that starts a
     // turn sets the mark either way, so a turn that never ran (no model, no key) leaves no mark behind; a message sent
     // while Pi works joins the turn and keeps it (verify round of phase 2).
+    sawReplaced(ctx);
     refresh(ctx);
     if (!event.streamingBehavior) {
       skillTurn = event.text.trimStart().startsWith(SKILL);
       changedInTurn = false;
     }
   });
-  pi.on("agent_start", () => { busy = true; turnStarted = now(); resetClock(); redraw?.(); });
+  pi.on("agent_start", (_event, ctx) => { sawReplaced(ctx); busy = true; turnStarted = now(); resetClock(); redraw?.(); });
   // The speed of Pi's answer, live while it writes: from the first character, not from the request,
   // so the wait before Pi starts does not count. While it writes, tokens are guessed from the characters (Pi gives the
   // count only at the end); at the end the count is Pi's own.
@@ -556,12 +627,14 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     if (CHANGES_FILES.has(event.toolName)) pollGit?.();
     redraw?.();
   });
-  pi.on("model_select", () => redraw?.());
+  pi.on("model_select", (_event, ctx) => { sawReplaced(ctx); redraw?.(); });
   pi.on("thinking_level_select", () => redraw?.());
   pi.on("session_info_changed", () => redraw?.());
 
   pi.on("session_shutdown", () => {
     active = false;
+    // Pi took the footer away for /reload: not another extension.
+    taken = false;
     endTimers();
     widget = false;
     widgetDrawn = undefined;
@@ -574,6 +647,7 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     resetClock();
     skillTurn = changedInTurn = false;
     git?.dispose();
+    unwatchGit();
     extras?.dispose();
     segments.dispose();
     if (gatherTimer !== undefined) cancel(gatherTimer);
@@ -583,9 +657,18 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     web = undefined;
   });
 
-  pi.registerCommand("super-footer", {
+  registerCommand(pi, "super-footer", "super-footer", {
     description: words.command.description,
+    // A whole choice offers nothing: with a list open, Pi's editor takes Enter to fill in the choice, not to run the command.
+    getArgumentCompletions: (prefix: string) => {
+      const choices = prefix.startsWith("preset ")
+        ? PRESET_NAMES.map((name) => ({ value: `preset ${name}`, label: name, description: words.menu.presets[name].help }))
+        : (["check", "web", "preset"] as const).map((name) => ({ value: name === "preset" ? "preset " : name, label: name, description: words.command.arguments[name] }));
+      const fits = choices.filter((choice) => choice.value.startsWith(prefix));
+      return fits.some((choice) => choice.value === prefix) || !fits.length ? null : fits;
+    },
     handler: async (args, ctx) => {
+      sawReplaced(ctx);
       ownPage = true;
       redraw?.();
       try {
@@ -602,8 +685,8 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     const [argument = "", name = "", ...rest] = args.trim().split(/\s+/);
     refresh(ctx);
     const check = () => checkLines({
-      file: store.file, settings: store.state, layout: store.current, drawn: drawnNow(), segments: segments.list(), statuses: statuses?.() ?? [], otherFooters: otherFooters(),
-      trusted: inRepo?.() ? trustedHere() : cwd !== undefined ? trustedFolder(real(cwd), store.current.trusted, process.env.HOME, real) : undefined,
+      file: store.file, settings: store.state, layout: store.current, drawn: drawnNow(), segments: segments.list(), statuses: statuses?.() ?? [], replaced,
+      ...checkTrust(),
       commands: extras?.commands() ?? [],
     }, words);
     /** A save is in use at once: git status may start or stop, and the footer is drawn with it. */
@@ -617,11 +700,12 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
      * The settings page in the browser: started, or the one open shown again. Its changes go through the same
      * save as this page's. Not over SSH: a browser there cannot reach this machine.
      */
-    const openWeb = async () => {
+    /** `notify`: where the result is said; the page gives its own, so it shows there. */
+    const openWeb = async (notify: (text: string, level: "info" | "warning") => void = (text, level) => ctx.ui.notify(text, level)) => {
       let server = web;
       if (!server) {
         const { startWebServer } = await import("./web/server.ts");
-        const { frameNow, stateOf, variantsNow, withSample } = await import("./web/state.ts");
+        const { frameNow, stateOf, variantsNow } = await import("./web/state.ts");
         /**
          * The page's last change, to take back: only its own, so a change made since in the terminal, in
          * another window or in the file is never undone from it (`putBack`). It goes with the page's server.
@@ -644,7 +728,7 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
           const last = page === undefined ? undefined : lasts.get(page);
           if (!lookTheme || !snapshotNow) throw new Error("no footer");
           return {
-            theme: lookTheme, settings: withGlyphs(settings, nerdFound()), words, snapshot: withSample(snapshotNow()), segments: segments.list(), width: drawnNow()?.width ?? 120, at: now(), problem: store.state.problem,
+            theme: lookTheme, settings: withGlyphs(settings, nerdFound()), words, snapshot: snapshotNow(), untrusted: untrustedHere(), segments: segments.list(), width: drawnNow()?.width ?? 120, at: now(), problem: store.state.problem,
             canUndo: last !== undefined && last.after === store.text && last.at === store.at,
           };
         };
@@ -699,7 +783,7 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
           }, { onClose: () => { if (web === started) web = undefined; } });
           server = web = started;
         } catch {
-          ctx.ui.notify(words.web.failed, "warning");
+          notify(words.web.failed, "warning");
           return;
         }
       }
@@ -707,7 +791,7 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
       const [opener, openArgs]: [string, string[]] = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
       const result = await pi.exec(opener, openArgs, { timeout: 10_000 }).catch(() => undefined);
       const opened = result !== undefined && result.code === 0;
-      ctx.ui.notify(opened ? words.web.opened(url) : words.web.notOpened(url), opened ? "info" : "warning");
+      notify(opened ? words.web.opened(url) : words.web.notOpened(url), opened ? "info" : "warning");
     };
     if (argument === "web") {
       if (name) ctx.ui.notify(words.command.unknownArgument(args.trim()), "warning");
@@ -740,9 +824,9 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     await openMenu(ctx, {
       words, file: store.file, check, save,
       commands: () => extras?.commands() ?? [],
-      allow: (cmd, yes) => { if (!extras) throw new Error("no footer"); extras.allow(cmd, yes); },
+      allow: (cmd, yes, notify) => { if (!extras) throw new Error("no footer"); extras.allow(cmd, yes, notify); },
       mode: () => extras?.mode ?? "ask",
-      setMode: (mode) => { if (!extras) throw new Error("no footer"); extras.setMode(mode); },
+      setMode: (mode, notify) => { if (!extras) throw new Error("no footer"); extras.setMode(mode, notify); },
       allowedFile: allowedPath(agentDir),
       preview,
       nerdFound: nerdFound(),

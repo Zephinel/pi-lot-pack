@@ -17,7 +17,8 @@ import { endsAfter, mockedNow, nextTurn, settled, stays, until } from "../../../
 const home = temporarySync("copy-shortcut-home-");
 process.env.HOME = home;
 process.env.PI_CODING_AGENT_DIR = join(home, "agent");
-const { default: copyShortcutExtension, copyToClipboard } = await import("../index.ts");
+const { default: copyShortcutExtension } = await import("../index.ts");
+const { copyToClipboard } = await import("../../shared/clipboard.ts");
 test.after(() => rmSync(home, { recursive: true, force: true }));
 
 function createCopyHarness() {
@@ -80,7 +81,7 @@ test("a clipboard program that fails says the message was not copied, without a 
     writeFileSync(join(process.env.PATH.split(":")[0], "pbcopy"), "#!/bin/sh\nexit 3\n", "utf8");
     // Too long for the terminal's own clipboard (OSC 52), so nothing else copies it.
     await harness.copy([{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "x".repeat(200_000) }] } }]);
-    assert.deepEqual(harness.notifications, [{ message: "The last agent message was not copied to the clipboard.", type: "warning" }]);
+    assert.deepEqual(harness.notifications, [{ message: "Pi's last message was not copied to the clipboard.", type: "warning" }]);
   } finally {
     harness.cleanup();
   }
@@ -126,7 +127,7 @@ test("copies the latest assistant text before falling back to tool-call content"
       "| # | Requirement | Status |\n|---|---|---|\n| 1 | text wins | yes |",
     );
     assert.deepEqual(harness.notifications, [
-      { message: "Copied the last agent message to the clipboard.", type: "info" },
+      { message: "Copied Pi's last message to the clipboard.", type: "info" },
     ]);
   } finally {
     harness.cleanup();
@@ -161,7 +162,7 @@ test("falls back to structured assistant content when no assistant text exists",
       'I will call a tool.\n[Tool: subagent {"task":"review"}]',
     );
     assert.deepEqual(harness.notifications, [
-      { message: "Copied the last agent message to the clipboard.", type: "info" },
+      { message: "Copied Pi's last message to the clipboard.", type: "info" },
     ]);
   } finally {
     harness.cleanup();
@@ -239,7 +240,7 @@ test("the clipboard's time limit is counted by the clock it is given, not by the
   t.mock.timers.tick(1);
   await settled();
   assert.equal(backend.calls[1].killed, true, "stopped when they were used");
-  assert.match(await copy, /Failed/);
+  assert.match(await copy, /failed/);
 });
 
 test("clipboard fallback, failure, EPIPE, shared timeout and cancellation settle honestly", async (t) => {
@@ -253,11 +254,11 @@ test("clipboard fallback, failure, EPIPE, shared timeout and cancellation settle
   const slow = clipboardBackend({ held: true });
   // Its clock too: the limit read the real one, so on a busy machine the copy ended before the test moved its timers.
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  await assert.rejects(endsAfter(t, 25, copyToClipboard("text", { platform: "linux", env: { DISPLAY: ":fixture" }, spawn: slow.spawn, timeoutMs: 25, now: mockedNow() }), "the copy"), /Failed/);
+  await assert.rejects(endsAfter(t, 25, copyToClipboard("text", { platform: "linux", env: { DISPLAY: ":fixture" }, spawn: slow.spawn, timeoutMs: 25, now: mockedNow() }), "the copy"), /failed/);
   t.mock.timers.reset();
   assert.equal(slow.calls.length, 1); assert.equal(slow.calls[0].killed, true);
   const cancelled = clipboardBackend({ held: true }); const controller = new AbortController();
   const pending = copyToClipboard("text", { platform: "darwin", env: {}, spawn: cancelled.spawn, signal: controller.signal });
   controller.abort(); await assert.rejects(pending, /cancelled/); assert.equal(cancelled.calls[0].killed, true);
-  await assert.rejects(copyToClipboard("x".repeat(100000), { platform: "linux", env: {} }), /Failed/);
+  await assert.rejects(copyToClipboard("x".repeat(100000), { platform: "linux", env: {} }), /failed/);
 });

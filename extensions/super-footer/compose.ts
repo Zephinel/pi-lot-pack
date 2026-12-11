@@ -1,7 +1,7 @@
 import type { Words } from "./copy.ts";
 import { effectNow, oneMoving, still } from "./effects.ts";
 import type { Item, RowItems } from "./layout.ts";
-import { ALWAYS_SHOWN, MODULES, OTHERS, statusId } from "./modules/index.ts";
+import { MODULES, OTHERS, statusId } from "./modules/index.ts";
 import { type FooterModule, type Forms, part, type Part, type Snapshot, type Status } from "./modules/types.ts";
 import { parseFormat, renderFormat } from "./format.ts";
 import type { ModuleStyle } from "./presets.ts";
@@ -20,10 +20,10 @@ const CUSTOM_PRIORITY = 30;
  * A text another extension set, as a module of its own: cut but never hidden, at its
  * place or at `*`, and drawn like every module, with its own color and effect when it has them.
  */
-const statusItem = ({ key, text }: Status): Item => {
+const statusItem = ({ key, text }: Status, settings: Settings): Item => {
   const id = statusId(key);
-  // The permission status first when the texts share a row's room: its state must read.
-  return { id, priority: ALWAYS_SHOWN.has(id) ? 1 : 0, forms: { full: [part(text, "muted")] }, keep: true };
+  // Which text gets its room first when they share a row: the user's priority, as for every module.
+  return { id, priority: settings.priority[id] ?? 0, forms: { full: [part(text, "muted")] }, keep: true };
 };
 
 /** An item another extension sent through the protocol: cut to `MAX_COLUMNS`, counted when hidden. */
@@ -60,11 +60,11 @@ export function moduleForms(module: FooterModule, from: Snapshot, words: Words, 
 /** The rows the settings ask for, with what each module and each other extension has to show now. */
 /** `fallback`: what a built-in module shows when the session gives it nothing (the browser page): every module drawn. */
 export function compose(snapshot: Snapshot, settings: Settings, words: Words, segments: readonly Segment[] = [], fallback?: Snapshot): RowItems[] {
-  const hidden = new Set(settings.hide.filter((id) => !ALWAYS_SHOWN.has(id)));
+  const hidden = new Set(settings.hide);
   const named = new Set(settings.rows.flatMap((row) => [...row.left, ...row.right]));
   const placedStatus = new Map(snapshot.statuses.map((one) => [statusId(one.key), one]));
   // At `*`: the setStatus texts no row places and the Modules page does not hide, then the items no row names.
-  const statuses = snapshot.statuses.filter((one) => !named.has(statusId(one.key)) && !hidden.has(statusId(one.key))).map(statusItem);
+  const statuses = snapshot.statuses.filter((one) => !named.has(statusId(one.key)) && !hidden.has(statusId(one.key))).map((one) => statusItem(one, settings));
   const others = [...statuses, ...segments.filter((segment) => !named.has(segment.id) && !hidden.has(segment.id)).map((segment) => segmentItem(segment, settings))];
   const byId = new Map(segments.map((segment) => [segment.id, segment]));
   const items = (ids: readonly string[]): Item[] =>
@@ -75,7 +75,7 @@ export function compose(snapshot: Snapshot, settings: Settings, words: Words, se
       if (segment) return [segmentItem(segment, settings)];
       // A status text placed by itself; nothing while its extension says nothing.
       const said = placedStatus.get(id);
-      if (said) return [statusItem(said)];
+      if (said) return [statusItem(said, settings)];
       if (id.startsWith(CUSTOM)) {
         const shown = snapshot.custom.get(id.slice(CUSTOM.length));
         if (!shown) return [];
@@ -127,8 +127,8 @@ export function compose(snapshot: Snapshot, settings: Settings, words: Words, se
   };
   const separator = separatorOf(settings.skin, glyphsOf(settings));
   const rows: RowItems[] = settings.rows.map((row) => ({ left: items(row.left).map(styled), right: items(row.right).map(styled), separator }));
-  // A permission notice must stay in view: with no place for it in the settings, it goes to the last row. The
-  // items the protocol sent show only where the settings put them.
+  // A status text another extension set stays in view unless the settings hide it: with no place for it in the
+  // settings, it goes to the last row. The items the protocol sent show only where the settings put them.
   if (!named.has(OTHERS) && statuses.length) {
     const last = rows[rows.length - 1]!;
     rows[rows.length - 1] = { ...last, right: [...statuses.map(styled), ...last.right] };

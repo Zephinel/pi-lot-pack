@@ -4,12 +4,12 @@
  * Plain words only: nothing here should need the user to learn a concept of this extension first.
  */
 import { words as shared } from "../shared/copy.ts";
+import { fromHome } from "../shared/paths.ts";
 import type { QuestionCategory } from "../shared/terminal.ts";
 import type { AuditLogSummary, CommandRun } from "../../src/permissions/audit-log.ts";
 import type { Decision, Facts, Level, Reason, RuleDecision, Suggestion } from "../../src/permissions/evaluate/types.ts";
-import { namesScript } from "../../src/permissions/evaluate/commands.ts";
+import { namesScript, UNREADABLE } from "../../src/permissions/evaluate/script-names.ts";
 import { neverAssignable } from "../../src/permissions/evaluate/variables.ts";
-import { UNREADABLE } from "../../src/permissions/evaluate/shell.ts";
 import type { Paused, RuleEntry, Snapshot } from "../../src/permissions/rules/store.ts";
 import { secretKind } from "../../src/permissions/sandbox/environment.ts";
 import type { NotSaved } from "../../src/permissions/storage/document.ts";
@@ -22,8 +22,14 @@ import { ACCESS, DECIDED, describeCommand, LEVEL_CHOICES, levelShort, rulesText 
 export { LEVEL_CHOICES } from "./rules-copy.ts";
 
 export type Category = QuestionCategory;
-/** `scripts`: allow a directory's scripts in this project; `assignable`: allow once and put the names on the list of variables (scope table 2.1). */
-export type Choice = "once" | "session" | "always" | "deny" | "deny-stop" | "scripts" | "look" | "assignable";
+/**
+ * `scripts`: allow a directory's scripts in this project; `assignable`: allow once and put the names on the list of variables (scope table 2.1).
+ * `sandbox`: allow, and turn the sandbox on for this session; `folders`: where no sandbox can run, allow, and for this session
+ * every command the sandbox would have run unasked.
+ */
+export type Choice = "once" | "session" | "always" | "deny" | "deny-stop" | "scripts" | "look" | "assignable" | "sandbox" | "folders";
+/** What a question may offer for the rest of the session in place of a rule. */
+export type SessionOffer = "sandbox" | "folders";
 
 /** Strips a trailing period so a reason fits inside parentheses without double punctuation. */
 const trimDot = (value: string) => value.replace(/\.+$/, "");
@@ -53,6 +59,7 @@ export const WHY: Record<Reason, string> = {
   "builtin-tool": "It is one of Pi's own tools.",
   "relaxed-simple-command": "It is a simple command that uses only files in the folders that you let Pi use.",
   sandbox: "It runs in the sandbox, which limits the folders that it can change and the sites that it can reach.",
+  "session-folders": "It names only files in the folders that you let Pi use, and you allowed such commands for this session.",
 };
 
 /**
@@ -95,11 +102,9 @@ export const plainPattern = (pattern: string): string => {
   return name.includes("*") ? pattern : `every ${name} file`;
 };
 
-/** A path in the home folder, written from `~` as the folder pages write it. */
 /** A day as `YYYY-MM-DD`, in this computer's time. */
 const day = (time: number): string => { const at = new Date(time); return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`; };
 
-export const fromHome = (path: string, home: string | undefined): string => (home && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path);
 
 /**
  * Where in a settings file: whose rules, then its keys as written, so they can be found there, and entries counted from
@@ -244,6 +249,8 @@ export const ANSWERED: Record<string, string> = {
   scripts: "you allowed the scripts in its folder", look: "you allowed it once and asked for a model to read its code",
   assignable: "you allowed this command and let future commands start with the same variable names",
   approved: "you allowed it when Pi asked",
+  sandbox: "you allowed it and turned on the sandbox for this session",
+  folders: "you allowed it and other commands that name only the folders that you let Pi use, for this session",
   deny: "you denied it", "deny-stop": "you denied it and stopped Pi", no: "you denied it", cancel: "you closed the question without an answer",
 };
 /** How it was decided without the user. */
@@ -294,12 +301,14 @@ export function remembered(suggestion: Suggestion | undefined, more: readonly Su
 /** `more`: what else the same command line needs; the answer that remembers covers all of it, listed by `remembered`. */
 /** `look`: the tool has been allowed one call at a time again and again, and a look at its code may tell what rule fits. */
 /** `variables`: names this question is asked about only because of, each allowed twice before (scope table 2.1). */
-export function options(category: Category, suggestion: Suggestion | undefined, files: readonly string[] = [], more: readonly Suggestion[] = [], alternatives: readonly Suggestion[] = [], look = false, variables: readonly string[] = []): { choice: Choice; label: string }[] {
+/** `session`: what the question offers for the rest of the session in place of a rule. */
+export function options(category: Category, suggestion: Suggestion | undefined, files: readonly string[] = [], more: readonly Suggestion[] = [], alternatives: readonly Suggestion[] = [], look = false, variables: readonly string[] = [], session?: SessionOffer): { choice: Choice; label: string }[] {
   const plain = baseOptions(category, suggestion, files, more);
   // What the user may choose instead comes before Deny, which stays last.
   const extra = alternatives.flatMap((item): { choice: Choice; label: string }[] => (item.kind === "scripts" ? [{ choice: "scripts", label: "Always allow scripts from this folder in this project" }] : []));
   if (look) extra.push({ choice: "look", label: "Allow once, and let a model read its code to suggest a rule" });
   if (variables.length) extra.push({ choice: "assignable", label: `Allow, and let commands start with ${list(variables)}` });
+  if (session) extra.push(SESSION_OPTIONS[session]);
   if (!extra.length || plain.at(-1)?.choice !== "deny") return plain;
   return [...plain.slice(0, -1), ...extra, plain.at(-1)!];
 }
@@ -310,11 +319,17 @@ function baseOptions(category: Category, suggestion: Suggestion | undefined, fil
   const once = { choice: "once" as const, label: "Allow once" };
   const deny = { choice: "deny" as const, label: "Deny" };
   if (category === "config") return [once, ...(files.length ? [{ choice: "session" as const, label: files.length > 1 ? "Allow changes to these files for this session" : "Allow changes to this file for this session" }] : []), deny];
-  if (!suggestion) return [once, deny];
+  // A rule for the exact line is never offered: such a line almost never comes again.
+  const all = suggestion ? [suggestion, ...more] : [];
+  if (!all.length || all.every((item) => item.kind === "command-exact")) return [once, deny];
   // Commands are remembered for the project, everything else for good.
-  const all = [suggestion, ...more];
   return [once, { choice: "session", label: "Allow for this session" }, { choice: "always", label: all.every(isCommand) ? "Always allow in this project" : all.some(isCommand) ? "Always allow (commands: this project only)" : "Always allow" }, deny];
 }
+
+const SESSION_OPTIONS: Record<SessionOffer, { choice: Choice; label: string }> = {
+  sandbox: { choice: "sandbox", label: "Allow, and turn on the sandbox for this session" },
+  folders: { choice: "folders", label: "Allow commands that name only the folders that you let Pi use, for this session" },
+};
 
 export function title(category: Category, tool: string): string {
   if (category === "dangerous") return "Pi wants to run a dangerous command";
@@ -332,7 +347,8 @@ export const HELP = [
   "",
   "/permissions: what is set now",
   "/permissions help: this text",
-  "/permissions level <pass|relaxed|balanced|strict> [--session]: set the permission mode. Pass is You Shall Pass, which runs everything without asking, after you confirm once",
+  "/permissions level <pass|relaxed|balanced|strict> [--session] [--yes]: set the permission mode. Pass is You Shall Pass, which runs everything without asking, after you confirm once",
+  "/permissions pass-sandbox [on|off] [--session]: run commands in the sandbox in You Shall Pass, or not. Without on or off, it changes to the other one",
   "/permissions trust [path] [--read-only]: let Pi work in a folder without asking you",
   "/permissions untrust [path]: remove a folder that you added with trust",
   "/permissions forget: remove what you allowed for this session only",
@@ -342,13 +358,18 @@ export const HELP = [
   "/permissions export [file]: save your rules to a file",
   "/permissions import <file> [--yes]: load the rules from such a file",
   "",
+  "--session (level, pass-sandbox): The change holds only for this session and is not saved. Without it, the change is saved for every session.",
+  "--read-only (trust): Pi can read the folder, but cannot change anything in it.",
+  "--yes (level pass, import): The change is made without confirming. Where this session cannot show a question, such as in print or JSON mode, nothing changes without it.",
+  "",
   "Files with passwords or keys, such as .env and ~/.ssh, stay blocked unless you allow one.",
   "Pi asks before a dangerous command, unless one of your rules denies it.",
   "In You Shall Pass, Pi opens those files and runs those commands without asking. Only your deny rules still block them.",
 ].join("\n");
 
 /** The text status: what a person needs to see, without hashes or internal names. */
-export function statusText(snapshot: Snapshot, written: AuditLogSummary): string {
+/** What questions allowed for this session in place of a rule: the commands that name only the folders, a sandbox turned on. */
+export function statusText(snapshot: Snapshot, written: AuditLogSummary, forSession: { folders?: boolean; sandbox?: boolean } = {}): string {
   const { rules, session } = snapshot;
   const said = (level: Level) => levelShort(level);
   const level = snapshot.sessionLevel ? `${said(snapshot.sessionLevel)} for this session (saved: ${said(snapshot.savedLevel)})` : said(rules.level);
@@ -361,6 +382,8 @@ export function statusText(snapshot: Snapshot, written: AuditLogSummary): string
     ...session.commands.map((item) => `  command ${item.exact !== undefined ? `exactly \`${item.exact}\`` : `\`${(item.prefix ?? []).join(" ")}\``}`),
     ...session.tools.map((item) => `  tool ${item.tool}`),
     ...(session.files ?? []).map((file) => `  file ${file}`),
+    ...(forSession.folders ? ["  commands that name only the folders that you let Pi use"] : []),
+    ...(forSession.sandbox ? ["  the sandbox, turned on"] : []),
   ];
   lines.push("Allowed for this session only:", ...(granted.length ? granted : ["  nothing"]));
   if (written.lost) lines.push(text.page.logLost(written.lost));
@@ -399,6 +422,8 @@ const CHANGED = shared.page.changed;
 
 export const text = {
   entry: {
+    /** Over a note in the chat. */
+    noteTitle: "Your note for Pi",
     commandDescription: "Permission status and settings",
     saveFailed: "That choice was not saved. It applies only to this session. In a new session, Pi asks again.",
     /**
@@ -406,6 +431,8 @@ export const text = {
      * files say now, and the page shows it.
      */
     cannotJudge: "This call was blocked because an error occurred while checking permissions.",
+    /** Said once when the permission runtime fails to load after extension startup. */
+    loadFailed: (reason?: Told) => `Permissions could not start${reason ? ` (${trimDot(reason)})` : ""}. Tool calls are blocked until Pi reloads or restarts.`,
     /** A call refused while the saved settings cannot be used: for the model and the user alike. */
     paused: (why: Paused) => `This call was blocked because ${PAUSED_WHY[why]} ${why === "newer" ? "Ask the user to start Pi with the version that saved them." : "Ask the user to open /permissions."}`,
   },
@@ -429,6 +456,7 @@ export const text = {
   status: {
     prefix: "permissions",
     paused: "tool calls blocked (settings cannot be read)",
+    loadFailed: "tool calls blocked (could not start)",
     pass: "you shall pass (nothing is asked)",
     level: (level: Level) => `${levelShort(level).toLowerCase()} mode`,
     sessionLevel: (level: Level) => `this session: ${levelShort(level).toLowerCase()} mode`,
@@ -437,7 +465,8 @@ export const text = {
     logLost: "the log could not be written",
     delegate: { answering: (answered: number) => `approve for me on${answered ? ` · ${answered} answered` : ""}`, changed: "approve for me off (what it sends changed)" },
     looking: (tools: readonly string[]) => (tools.length === 1 ? `reading ${tools[0]}'s code` : `reading the code of ${tools.join(", ")}`),
-    sandbox: "sandbox on",
+    sandbox: "sandbox on", sandboxForSession: "sandbox on for this session",
+    folders: "commands that name only the folders that you let Pi use run without asking (this session)",
     sandboxOff: (why?: Told) => `sandbox not running${why ? ` (${trimDot(why)})` : ""}`,
     sandboxPaused: "sandbox paused until your next message", sandboxHeld: (rules: readonly string[]) => `sandbox paused (cannot enforce rule for ${rules.join(", ")})`,
   },
@@ -454,17 +483,31 @@ export const text = {
     askedAgain: "This call changed while the previous question was open. Your previous answer was not used.",
     fromScript: shared.prompt.fromScript, inFolder: shared.prompt.inFolder, covers: shared.prompt.covers,
     scriptHead: (file: string) => `The first lines of ${file}:`,
-    choose: shared.prompt.choose, scroll: shared.prompt.scroll, sayWhy: shared.prompt.sayWhy, stop: shared.prompt.stop,
+    choose: shared.prompt.choose, scroll: shared.prompt.scroll, sayWhy: shared.prompt.sayWhy, addNote: shared.prompt.addNote, stop: shared.prompt.stop,
     /** From the third time it is asked; counted from the log, so no day is named. */
     habit: (what: string, times: number, alwaysLabel = "Always allow") => `You chose “Allow once” for ${what} ${times} times. “${alwaysLabel}” stops this question.`,
     // In a plain dialog, where no key but Enter answers (RPC): the same two, as the last options.
-    sayWhyOption: "Deny, and tell Pi why…", stopOption: "Deny, and stop what Pi is doing",
+    noteOption: "Allow once, and add a note…", sayWhyOption: "Deny, and tell Pi why…", stopOption: "Deny, and stop what Pi is doing",
+    /** With what is being allowed, its first line; Esc goes back to the question. */
+    noteTitle: (what: string, help: string = shared.prompt.noteHelp) => `Add a note for Pi. ${help}\n\n${what}`,
+    /** For a call that Pi makes again once it is allowed. */
+    noteFirst: "Pi reads your note, then makes this call again.",
     /** With what is being denied, its first line; Esc goes back to the question. */
     whyTitle: (what: string) => `Tell Pi why you deny this. Pi reads your answer before it continues.\n\n${what}`,
   },
+  /** What each word after a command does, in the list of completions. */
+  argumentHelp: {
+    ...Object.fromEntries(LEVEL_CHOICES.map((choice) => [choice.level, choice.help])),
+    "--session": "Only for this session. Without it, the change is saved for every session",
+    "--yes": "Without confirming, for example from a script",
+    on: "Run commands in the sandbox in You Shall Pass",
+    off: "Run commands without the sandbox in You Shall Pass",
+    delegateOff: "Turn Approve for me off",
+  } as Record<string, string>,
   commands: [
     { value: "help", label: "help", description: "Help with permissions and these commands" },
     { value: "level ", label: "level", description: "Set the permission mode (pass, relaxed, balanced or strict)" },
+    { value: "pass-sandbox ", label: "pass-sandbox", description: "Run commands in the sandbox in You Shall Pass, or not" },
     { value: "trust ", label: "trust", description: "Let Pi work in a folder without asking (--read-only for read only)" },
     { value: "untrust ", label: "untrust", description: "Remove a folder that you added with trust" },
     { value: "forget", label: "forget", description: "Remove what you allowed for this session only" },
@@ -477,10 +520,14 @@ export const text = {
   transfer: rulesText.transfer,
   command: {
     unknown: (command: string) => `There is no command \`/permissions ${command}\`.`,
-    passNeedsYes: "You Shall Pass needs your confirmation, and this session cannot show a question. Nothing changed. To turn it on without confirming, for example from a script, use: /permissions level pass --yes",
+    unknownOption: (command: string, option: string) => `\`/permissions ${command}\` does not take ${option}. Nothing changed.`,
+    /** After the saved mode changed, while this session has its own. */
+    sessionLevelStays: (level: Level) => ` This session still uses ${levelShort(level)} mode. To end that, open /permissions.`,
+    passNeedsYes: "You Shall Pass needs your confirmation, and this session cannot show a question. Nothing changed. To turn it on without confirming, for example from a script, run /permissions level pass --yes.",
     passCancelled: "Nothing changed.",
     chooseOne: (values: readonly string[]) => `Choose one of: ${values.join(", ")}.`,
-    levelSet: (level: Level, session: boolean, saved: boolean) => `Permission mode${session ? " for this session" : ""}: ${levelShort(level)}.${saved ? "" : " This was not saved. It applies only to this session."}`,
+    passSandboxSet: (on: boolean, session: boolean, saved: boolean, enabled: boolean, running: boolean) => `Sandbox in You Shall Pass${session ? " for this session" : ""}: ${on ? "on" : "off"}.${saved ? "" : " This was not saved. It applies only to this session."}${on && !enabled ? " The sandbox is off, so this applies after you turn it on in /permissions." : on && !running ? " The sandbox is not running, so commands still run outside it." : ""}`,
+    levelSet: (level: Level, session: boolean, saved: boolean, sessionLevel?: Level) => `Permission mode${session ? " for this session" : ""}: ${levelShort(level)}.${saved ? "" : " This was not saved. It applies only to this session."}${!session && sessionLevel && sessionLevel !== level ? text.command.sessionLevelStays(sessionLevel) : ""}`,
     forgotten: "What you allowed for this session only was removed. Pi asks again next time.",
     untrusted: (path: string) => `Removed the permission for ${path}. Other folder settings can still let Pi work there.`,
     notListed: (path: string) => `${path} was not on the list.`,
@@ -507,7 +554,10 @@ export const text = {
     /** Asked once before You Shall Pass takes effect, from the page, the guide or the command. */
     passTitle: "Run everything without asking?",
     passYes: "Yes, run everything without asking", passNo: "No, keep my current mode",
-    passBody: "In You Shall Pass, Pi runs every command and tool without asking you. This includes commands that delete files, read passwords or keys, or change files outside the folders that you let Pi use. Only your rules that deny something still block it. Commands do not run in the sandbox. Use this mode only on a computer with nothing important on it.",
+    /** `sandboxed`: commands run in the sandbox in it. */
+    passBody: (sandboxed: boolean) => sandboxed
+      ? "In You Shall Pass, Pi runs every command and tool without asking you. Commands run in the sandbox. Pi can still run a command outside the sandbox without asking. That command can delete files, read passwords or keys, or change files outside the folders that you let Pi use. Only your rules that deny something still block it. Use this mode only on a computer with nothing important on it."
+      : "In You Shall Pass, Pi runs every command and tool without asking you. This includes commands that delete files, read passwords or keys, or change files outside the folders that you let Pi use. Only your rules that deny something still block it. Commands do not run in the sandbox. Use this mode only on a computer with nothing important on it.",
     /** Under the editor until the guide has run. */
     pending: "When you send your first message, Pi asks which folder it can work in.",
     /** After the first run's one question: where the rest is. */
@@ -526,7 +576,7 @@ export const text = {
      */
     batch: {
       ...shared.page.batch,
-      remove: (count: number) => `Remove selected (${count})`, takeBack: (count: number) => `Remove selected (${count})`,
+      remove: (count: number) => `Remove selected (${count})`,
       change: (count: number) => `Change selected (${count})…`,
       changeTitle: (names: readonly string[]) => (names.length === 1
         ? `Change 1 selected item to:\n\n${names[0]}`
@@ -572,7 +622,7 @@ export const text = {
       protected: "Passwords and keys",
       // The same rules the page lists, each once: those the user added, and those built in.
       protectedValue: (added: number, builtIn: number) => `${added} added by you · ${builtIn} built in`,
-      protectedHelp: "Files such as .env and SSH keys. Pi never opens them unless you allow one.",
+      protectedHelp: "Files such as .env and SSH keys. Blocked by default unless you allow one.",
       session: "Allowed for this session only",
       sessionHelp: "What you allowed for this session only. A new session starts without these.",
       log: "Recent decisions",
@@ -601,8 +651,6 @@ export const text = {
       allowChanges: "Let Pi also change files here",
       add: "Add a folder…",
       which: "Which folder?",
-      typePath: "Type a path…",
-      inputTitle: "Folder",
       whatMay: (path: string) => `What can Pi do in ${path}?`,
       readAndChange: "Read and change files",
       onlyRead: "Only read files",
@@ -647,7 +695,7 @@ export const text = {
       // Scope table 2.1: names a command may set in front of it (`CI=1 npm test`) without a question for them.
       variables: (count: number) => `Environment variables a command can start with (${count})`,
       variablesTitle: "Environment variables a command can start with\n\nA command can start with environment variables, such as “CI=1 npm test”. These variables do not trigger a permission question on their own. Other variable names still trigger a question.",
-      addVariable: "Add a variable…", variableInput: "Environment variable name, for example: CI", variableInvalid: (name: string) => `${name} is not a valid variable name. Use letters, digits and _, and do not start with a digit.`, variableNever: (name: string) => `${name} can change how programs run, so you cannot add it here. To stop the question, allow the exact command.`,
+      addVariable: "Add a variable…", variableInput: "Environment variable name, for example: CI", variableInvalid: (name: string) => `${name} is not a valid variable name. Use letters, digits and _, and do not start with a digit.`, variableNever: (name: string) => `${name} can change how programs run, so you cannot add it here. When Pi asks about a command that sets ${name}, you can allow that exact command once.`,
     },
     tools: {
       title: "Tools from extensions",
@@ -656,9 +704,9 @@ export const text = {
       line: (name: string, value: string) => `${name}   ${value}`,
       sessionOnly: (value: string) => `${value} · this session only`,
       /** A tool's page: its name, with what a model suggests for it, the first sentence of what it says it does, and what applies now. */
-      about: (name: string, description: string | undefined, now: string, suggested = "") => {
+      about: (name: string, description: string | undefined, now: string, suggested = "", failed?: string) => {
         const said = description?.trim().split(/(?<=[.!?])\s/)[0]?.slice(0, 160);
-        return [`${name}${suggested}`, ...(said ? [said] : []), "", `Now: ${now}`].join("\n");
+        return [`${name}${suggested}`, ...(said ? [said] : []), "", `Now: ${now}`, ...(failed ? [failed] : [])].join("\n");
       },
       /** A choice on a tool's page, worded as elsewhere: capitalised. */
       choice: (value: string) => `${value.charAt(0).toUpperCase()}${value.slice(1)}`,
@@ -669,6 +717,8 @@ export const text = {
       useSaved: "Return to your saved permission mode?",
       forgetAll: "Remove all of these",
       nothing: "Nothing yet",
+      folders: "Commands that name only the folders that you let Pi use",
+      sandbox: "The sandbox, turned on",
       directory: (path: string, access: "read-and-change" | "read-only" | "blocked") => `folder ${path} (${ACCESS[access]})`,
       command: (rule: { prefix?: readonly string[]; exact?: string }) => `command ${describeCommand(rule)}`,
       tool: (tool: string) => `tool ${tool}`,
@@ -717,7 +767,7 @@ export const text = {
       /** A protected file that was blocked: the way to let Pi open it, through the same question as on its page. */
       openAnyway: (path: string) => `Let Pi open ${path} anyway…`,
       openInProject: (path: string) => `Let Pi open ${path} in this project anyway…`,
-      remembered: (suggestion: Suggestion, inProject: boolean) => `Saved. ${capitalize(subject(suggestion))} is allowed without asking${inProject ? " in this project" : ""}.`,
+      remembered: (suggestion: Suggestion, inProject: boolean) => `Saved. ${capitalize(subject(suggestion))} ${suggestion.kind === "scripts" ? "are" : "is"} allowed without asking${inProject ? " in this project" : ""}.`,
     },
   },
   delegate: delegateText.delegate,

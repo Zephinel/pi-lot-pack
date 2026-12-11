@@ -6,7 +6,7 @@
  */
 import { execFile, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,9 +28,9 @@ import { layoutOf } from "../../src/permissions/storage/layout.ts";
 import { createSettingsStore, type Read, type SettingsStore } from "../../src/permissions/storage/settings.ts";
 import { isRecord } from "../../src/permissions/storage/shapes.ts";
 import { told, type Told } from "../../src/permissions/system-error.ts";
-import { text } from "./copy.ts";
+import { text, type SessionOffer } from "./copy.ts";
 import { toModel } from "./model-copy.ts";
-import { words } from "../toolsets/copy.ts";
+import { removeAtEnd } from "../shared/capabilities.ts";
 import { onStop } from "../shared/stop.ts";
 import { environmentFor } from "./environment.ts";
 
@@ -51,11 +51,11 @@ export interface SandboxBackend {
  * `keep`: variables put back (8.6). `writable`: caches a sandboxed command may write, such as `~/.npm` (16.1).
  * `domains`: sites the user allowed always. `outside`: commands that always run outside it (sb-07). `groups`: groups
  * of sites (8.5); `allSites`: the full recommended list. `sshAgent`: the SSH agent's socket is open (sb-05). `guided`: the
- * guide was gone through (8.4). User-level only.
+ * guide was gone through (8.4). `inPass`: commands still run in it in You Shall Pass, which asks nothing. User-level only.
  */
 export interface SandboxSettings {
   enabled: boolean; keep?: string[]; writable?: string[]; domains?: string[]; outside?: string[];
-  groups?: string[]; allSites?: boolean; sshAgent?: boolean; guided?: boolean;
+  groups?: string[]; allSites?: boolean; sshAgent?: boolean; guided?: boolean; inPass?: boolean;
 }
 
 /** What became of a change to the sandbox's file: written, not written, or not written because another window changed what it was about. */
@@ -70,7 +70,7 @@ export type SandboxList = "keep" | "writable" | "domains" | "outside" | "groups"
  * list. It is applied under the lock to what is saved then, so that what another Pi window saved meanwhile stays, and a
  * site or a variable it took back does not come back.
  */
-export type SandboxEdit = Partial<Pick<SandboxSettings, "enabled" | "allSites" | "sshAgent" | "guided">> & {
+export type SandboxEdit = Partial<Pick<SandboxSettings, "enabled" | "allSites" | "sshAgent" | "guided" | "inPass">> & {
   add?: Partial<Record<SandboxList, readonly string[]>>;
   remove?: Partial<Record<SandboxList, readonly string[]>>;
 };
@@ -85,14 +85,6 @@ export const writesOfEdit = (edit: SandboxEdit): Write[] => {
 };
 
 type Run = { onData: (data: Buffer) => void; signal?: AbortSignal; timeout?: number };
-
-/** The read-only folders this process made, each removed once when it exits. */
-const readOnlyFolders = new Set<string>();
-/** Also before Pi only replaces the process, which ends without running what waits for its exit. */
-export function removeReadOnlyFolders(): void {
-  for (const folder of readOnlyFolders) { try { rmSync(folder, { recursive: true, force: true }); } catch { /* the system clears it */ } }
-  readOnlyFolders.clear();
-}
 
 export interface SandboxOptions {
   /** The limit a read-only tool set puts on commands now. */
@@ -162,7 +154,21 @@ interface Noted {
   sites: Set<string>;
   blockedPaths: Set<string>;
   blockedSites: Set<string>;
+  /** It runs without the network, as its session's tool set says. */
+  offline?: true;
 }
+
+/** Where the package tells git's ssh to go through its proxy. */
+export const SSH_ROUTE = ["GIT_SSH_COMMAND", "SRT_SSH_PROXY_COMMAND"];
+/**
+ * Where the package tells programs how to reach its proxy, and with what password: the sandbox lets a command reach that
+ * proxy only, which answers nothing without the password, so a command without these has no network. A test holds this
+ * list against what the package sets.
+ */
+export const PROXY_ROUTES = [
+  ...["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "GRPC_PROXY", "FTP_PROXY", "RSYNC_PROXY"].flatMap((name) => [name, name.toLowerCase()]),
+  "DOCKER_HTTP_PROXY", "DOCKER_HTTPS_PROXY", "CLOUDSDK_PROXY_TYPE", "CLOUDSDK_PROXY_ADDRESS", "CLOUDSDK_PROXY_PORT", "CLOUDSDK_PROXY_USERNAME", "CLOUDSDK_PROXY_PASSWORD",
+];
 
 /** The sessions of this process that use the package's sandbox, and the commands running in it. */
 type Share = SandboxCoordinator<Noted>;
@@ -235,6 +241,13 @@ export function createSandbox(options: SandboxOptions) {
   let last: Start | undefined;
   /** Sites the user allowed for the session; those allowed while the commands run are the process's (the share). */
   const forSession = new Set<string>();
+  /**
+   * Answers to a question that hold for this session, never saved: `on`, the sandbox turned on, whatever the file says
+   * until the switch is saved; `folders`, where no sandbox can run, the commands it would take over run unasked. A new
+   * session, and /reload, which makes this anew, start without them.
+   */
+  /** `inPass`: whether commands run in it in You Shall Pass, chosen for this session only; unset, the file says. */
+  const session: { on: boolean; folders: boolean; inPass?: boolean } = { on: false, folders: false };
   let backend: SandboxBackend | undefined;
   /** The commands and sessions of the package's sandbox this session last joined; `hold`, its place in it now. */
   let share: Share | undefined;
@@ -260,10 +273,7 @@ export function createSandbox(options: SandboxOptions) {
   const readOnlyFolder = () => {
     const folder = join(scratch, `pi-read-only-${process.pid}`);
     try { mkdirSync(folder, { recursive: true }); } catch { /* commands then have nowhere to write at all */ }
-    if (!readOnlyFolders.has(folder)) {
-      if (!readOnlyFolders.size) process.once("exit", removeReadOnlyFolders);
-      readOnlyFolders.add(folder);
-    }
+    removeAtEnd(folder);
     return folder;
   };
   /** The user said no: until their next message the sandbox takes nothing over, every call is asked about as usual. */
@@ -302,7 +312,7 @@ export function createSandbox(options: SandboxOptions) {
    * session's, so a running sandbox stays on.
    */
   const LISTS = ["keep", "writable", "domains", "outside", "groups"] as const;
-  const FLAGS = ["allSites", "sshAgent", "guided"] as const;
+  const FLAGS = ["allSites", "sshAgent", "guided", "inPass"] as const;
   const parseSettings = (value: unknown): SandboxSettings => {
     const part = isRecord(value) ? value : {};
     const strings = (key: typeof LISTS[number]) => (Array.isArray(part[key]) ? (part[key] as unknown[]).filter((item): item is string => typeof item === "string") : []);
@@ -353,17 +363,16 @@ export function createSandbox(options: SandboxOptions) {
     // judged as the sandbox will take it.
     const extra = (writable ?? []).filter((path) => !tooBroad(asTaken(path), asTaken("~")));
     const { untranslatable, closedInShared, ...config } = sandboxConfig(options.rules(), { home: options.home, scratch: directory, writable: extra, resolve: (path) => resolveAbsolute(path, env), temporary: [tmpdir(), "/tmp"].map((path) => resolveAbsolute(path, env)), ...(userTemp ? { userTemp: resolveAbsolute(userTemp, env) } : {}) });
-    // The groups of sites, the full list and the sites the user allowed always, from their own file.
+    // The groups of sites, the full list and the sites the user allowed always, from their own file. Whose they are for is `siteList`'s to say.
     const current = fresh();
     const sites = [...(current.groups ?? []).flatMap((group) => SITE_GROUPS[group]?.sites ?? []), ...(current.allSites ? RECOMMENDED_SITES : []), ...(current.domains ?? [])];
     config.network.allowedDomains = [...new Set([...config.network.allowedDomains, ...sites, ...(options.domains ?? [])])];
-    // A read-only tool set: a folder of its own and nothing else, not /tmp, where a project can be; the network only if the set says so.
+    // A read-only tool set: a folder of its own and nothing else, not /tmp, where a project can be; the network only if the set says so (`offline`).
     const limit = options.readOnly?.();
     if (limit) {
       config.filesystem.allowWrite = [{ path: resolveAbsolute(readOnlyFolder(), env), literal: true }, ...xcrun];
       // Literally, as the package spells them: `/tmp/claude` and its `/private` twin are both on its list.
       config.filesystem.denyWrite = [...config.filesystem.denyWrite, ...READ_ONLY_CLOSES.map((path) => ({ path: path.startsWith("~/") ? join(options.home, path.slice(2)) : path, literal: true as const }))];
-      if (!limit.network) config.network.allowedDomains = [];
     }
     // The SSH agent's socket, when the user opened it (sb-05).
     const agent = environment().SSH_AUTH_SOCK;
@@ -390,19 +399,48 @@ export function createSandbox(options: SandboxOptions) {
    * again when the file changed them, before a command runs. Unchanged, nothing is done.
    */
   let applied = "";
+  /** Whether this session's tool set leaves commands without the network now. */
+  const limitedOffline = () => options.readOnly?.()?.network === false;
+  /**
+   * Whether nothing of the process may reach a site now. The package has one list of sites and one question for the whole
+   * process and does not say which command is asking, so they are closed only when every command running is without the
+   * network; each of those is kept off it by itself (`OFFLINE`). With none running, this session's own set says.
+   */
+  const allOffline = (shared: Share | undefined) => {
+    const running = [...(shared?.noting.values() ?? [])];
+    return running.length ? running.every((noted) => noted.offline) : limitedOffline();
+  };
+  /** The process's configuration: `configFor`, with no sites while nothing may reach one. */
+  const processConfig = () => {
+    const { config } = configFor(scratch, fresh().writable);
+    return allOffline(share) ? { ...config, network: { ...config.network, allowedDomains: [] } } : config;
+  };
   const networkOf = (config: SandboxConfig) => JSON.stringify([config.network.allowedDomains, (config.network as { allowUnixSockets?: string[] }).allowUnixSockets ?? []]);
   const follow = (always = false) => {
     if (!hold?.owner || !hold.usable() || !backend?.updateConfig) return;
-    const { config } = configFor(scratch, fresh().writable);
+    const config = processConfig();
     if (!always && networkOf(config) === applied) return;
     try { backend.updateConfig(packageConfig(config)); applied = networkOf(config); } catch { /* the next command tries again */ }
   };
 
   const passing = () => options.rules().level === "pass";
+  /** Whether commands run in it in You Shall Pass, as chosen for this session or saved. */
+  const inPass = () => session.inPass ?? fresh().inPass === true;
+  /** Whether commands run in it in You Shall Pass: set to, and it runs. What the pages and commands say is this too. */
+  const usedInPass = () => inPass() && live();
+  /** You Shall Pass runs commands as Pi does without this extension, unless the sandbox is used in it. */
+  const bypassed = () => passing() && !usedInPass();
   /** Each profile tried once: a system without it, or Pi itself in a sandbox, then runs commands as usual. */
   const tried = new Map<string, Promise<boolean>>();
   let notClosed = false;
   const darwin = () => (options.platform ?? process.platform) === "darwin";
+  /**
+   * Whether a running sandbox would take this question over, as `takes` judges it: what a question may offer for the
+   * session, and what the folders answered for the session allow where none runs.
+   */
+  const wouldTake = (decision: Decision, command: string, network = true) => (network || (!decision.facts.network && ![decision.reason, ...(decision.also ?? [])].includes("network-command")))
+    && sandboxAllows(decision, options.rules().level, command)
+    && !alwaysOutside(command, fresh().outside ?? []) && !writesClosed(decision.facts.paths) && !configFor(scratch, fresh().writable).untranslatable.length;
   /** Whether a command here runs with the secrets closed: on macOS, without the sandbox mode, not in You Shall Pass. */
   const closesSecrets = () => darwin() && !live() && !passing() && !notClosed;
   /**
@@ -451,7 +489,6 @@ export function createSandbox(options: SandboxOptions) {
     const shell = options.shell?.() ?? {};
     // Pi's own bash does not know the parameter that asks for this.
     const { outsideSandbox: _asked, outsideReason: _why, ...given } = (params ?? {}) as Record<string, unknown>;
-    // You Shall Pass runs commands as Pi does without this extension; the sandbox's switch stays as the user set it.
     /**
      * Under `profile` with `sandbox-exec`: the secrets closed with the variables that look like them taken away, or only
      * the refused folders closed. Told to the model when that may have stopped it.
@@ -486,7 +523,8 @@ export function createSandbox(options: SandboxOptions) {
     };
     // In a read-only tool set nothing runs outside while the sandbox can hold it, whatever was asked for.
     const limit = options.readOnly?.();
-    if ((verdict !== undefined && "outside" in verdict || passing()) && !(limit && live())) return outside();
+    // You Shall Pass runs commands as Pi does without this extension; the sandbox's switch stays as the user set it.
+    if ((verdict !== undefined && "outside" in verdict || bypassed()) && !(limit && live())) return outside();
     if (!live() || !backend || !share) {
       if (mine) { noted.where = "inside"; noted.end = { end: "not-started" }; throw new Error(text.sandbox.notRun(failure ?? text.sandbox.gone)); }
       // Without the sandbox: with the secrets closed, unless the model asked or the user listed the command.
@@ -506,6 +544,7 @@ export function createSandbox(options: SandboxOptions) {
     const operations: BashOperations = {
       async exec(command, where, run) {
         const commandId = randomBytes(16).toString("base64url");
+        if (limit && !limit.network) noted.offline = true;
         shared.commandStarted(commandId, command, noted);
         const reported = () => sandbox.getSandboxViolationStore().getViolationsForCommand(commandId).map((item) => item.line ?? "").filter((line) => line && !notAboutTheCommand(line));
         try {
@@ -537,8 +576,11 @@ export function createSandbox(options: SandboxOptions) {
           // The shell set in Pi runs the command inside the sandbox too, not only the wrapper.
           // The system's temporary folder is read only here: TMPDIR is /tmp, which commands may change. zsh
           // makes a here-document's file from TMPPREFIX, not TMPDIR: it goes there too (A/B run 2).
+          // The package sends git's ssh through its proxy, which asks about the site and then refuses the tunnel,
+          // because the network here reads only. Without that route, git over ssh fails at once, as ssh does,
+          // instead of asking a question that no answer can help. The package sets these after any variable it removes.
           shared.follow();
-          const wrapped = await sandbox.wrapWithSandbox(`export TMPDIR=${quote(at.directory)} TMPPREFIX=${quote(`${at.directory}/zsh`)}; ${command}`, shell.shellPath, custom, run.signal, { commandId, commandText: command });
+          const wrapped = await sandbox.wrapWithSandbox(`export TMPDIR=${quote(at.directory)} TMPPREFIX=${quote(`${at.directory}/zsh`)}; unset ${[...SSH_ROUTE, ...(noted.offline ? PROXY_ROUTES : [])].join(" ")}; ${command}`, shell.shellPath, custom, run.signal, { commandId, commandText: command });
           // Pi's own local shell runs it: background processes, pipes and timeouts behave as in Pi's bash.
           // Its time limit is kept here, so that a site question it waits on does not use it up.
           const limit = timeLimit(shared, run.timeout, run.signal);
@@ -583,12 +625,13 @@ export function createSandbox(options: SandboxOptions) {
   async function siteAnswer(host: string, from: SandboxBackend): Promise<true | { allow: false; reason: string } | false> {
     const key = host.toLowerCase();
     const shared: Share = coordinatorOf(from);
-    const limit = options.readOnly?.();
-    if (limit && !limit.network) return from.askCallbackDenyReason ? { allow: false, reason: words.toModel.siteRefused } : false;
+    if (allOffline(shared)) return from.askCallbackDenyReason ? { allow: false, reason: toModel.readOnlySiteRefused } : false;
     if (shared.whileRunning.has(key) || forSession.has(key)) return true;
     // Allowed always is what is saved now: another session may have taken a site back (BG-2).
     if (readSettings().read.domains?.includes(key)) return true;
     const refuse = (reason: string) => (from.askCallbackDenyReason ? { allow: false as const, reason } : false);
+    // You Shall Pass asks nothing: the model is told how to reach the site outside the sandbox.
+    if (passing()) return refuse(text.sandbox.passNotListed(host));
     // While the user is asked, the commands' time limits stop.
     const asking = (by: number) => { shared.asking += by; for (const told of shared.onAsking) told(); };
     asking(1);
@@ -639,7 +682,8 @@ export function createSandbox(options: SandboxOptions) {
   async function begin(start: Start, mine: number): Promise<void> {
     const { read } = readSettings();
     if (mine !== latest) return;
-    settings = read; failure = undefined;
+    // Turned on for this session by an answer: on, whatever the file says.
+    settings = session.on ? { ...read, enabled: true } : read; failure = undefined;
     seen = undefined;
     fresh();
     // Switched off for this session: what an earlier session started stops.
@@ -656,7 +700,7 @@ export function createSandbox(options: SandboxOptions) {
       // A site no list has is asked about by this session, the owner.
       const setUp = async (): Promise<Told | undefined> => {
         try {
-          const initial = configFor(scratch, fresh().writable).config;
+          const initial = processConfig();
           applied = networkOf(initial);
           await loaded.initialize(packageConfig(initial), (target) => site(target.host, loaded), true);
           return undefined;
@@ -684,8 +728,8 @@ export function createSandbox(options: SandboxOptions) {
   function start(start: Start, after?: Promise<unknown>): Promise<void> {
     const mine = ++latest;
     ready = false;
-    // Sites allowed for a session end with it; /reload keeps the session, and so them.
-    if (last && last.sessionId !== start.sessionId) forSession.clear();
+    // Sites allowed for a session end with it; /reload keeps the session, and so them. So do the session's answers.
+    if (last && last.sessionId !== start.sessionId) { forSession.clear(); session.on = false; session.folders = false; delete session.inPass; }
     last = start;
     started = inTurn(async () => {
       await after?.catch(() => undefined);
@@ -706,7 +750,7 @@ export function createSandbox(options: SandboxOptions) {
     });
   }
 
-  return {
+  const api = {
     start,
     /**
      * At the very start of session_start, before anything waits: this bash takes the place of Pi's, whatever the switch
@@ -732,8 +776,61 @@ export function createSandbox(options: SandboxOptions) {
       give(id, { taken: true });
       return true;
     },
+    /**
+     * For a question: what it may offer for the rest of the session in place of a rule. With the switch off, a
+     * question the sandbox would take over offers to turn it on; where no sandbox can run, to allow such commands. Must
+     * answer at once.
+     */
+    offer(decision: Decision, ownBash: boolean, command = "", asked = false): SessionOffer | undefined {
+      // On macOS with the switch on, the sandbox is starting, paused or failed: its own line says so.
+      // A question that can only be answered once offers nothing more.
+      if (decision.once || !ownBash || asked || passing() || options.readOnly?.() || (darwin() && settings.enabled) || session.folders) return undefined;
+      // Without a sandbox, a command known to use the network is not among them: nothing would keep it to reading.
+      return wouldTake(decision, command, darwin()) ? (darwin() ? "sandbox" : "folders") : undefined;
+    },
+    /**
+     * The user chose what `offer` offered. `sandbox`: turned on for this session, not saved, and this call runs in it;
+     * `false` when it cannot (it did not start, or cannot hold this call), and the call does not run elsewhere.
+     */
+    async forSessionChosen(choice: SessionOffer, decision: Decision, id: string, ownBash: boolean, command = "", asked = false): Promise<boolean> {
+      if (choice === "folders") { session.folders = true; return true; }
+      if (!session.on) {
+        session.on = true;
+        settings = { ...settings, enabled: true };
+        if (last) await start(last);
+      } else await started;
+      return api.takes(decision, id, ownBash, command, asked);
+    },
+    /** Where no sandbox runs: whether the user allowed this call for the session, by answering `folders`. Must answer at once. */
+    folders(decision: Decision, ownBash: boolean, command = "", asked = false): boolean {
+      if (!session.folders || live() || !ownBash || asked || options.readOnly?.()) return false;
+      return wouldTake(decision, command, false);
+    },
+    /** Why a call chosen to run in the sandbox for the session cannot run in it, for the model. */
+    whyNotRun(): Told {
+      if (live() && paused()) return text.sandbox.pausedReason;
+      if (live() && configFor(scratch, fresh().writable).untranslatable.length) return text.sandbox.heldReason(configFor(scratch, fresh().writable).untranslatable);
+      return live() ? text.sandbox.cannotHold : failure ?? text.sandbox.gone;
+    },
+    /** Forgetting what was allowed for this session: the commands and sites allowed ask again, and a sandbox turned on goes as the file says. */
+    async forget(): Promise<void> {
+      session.folders = false;
+      delete session.inPass;
+      forSession.clear();
+      if (!session.on) return;
+      session.on = false;
+      settings = { ...settings, enabled: readSettings().read.enabled };
+      if (last) await (settings.enabled ? start(last) : stop(true));
+    },
     /** For the gate: a call it allowed, by a rule, the user or Approve for me. A push and the like then runs outside the sandbox. */
     approve(id: string, ownBash: boolean, command: string, asked = false, paths: readonly PathFact[] = [], told: boolean | undefined): void {
+      // You Shall Pass allows every call without a question, so no write and no run outside was agreed to: only the
+      // model's request and the user's list of commands that run outside take a command out of the sandbox.
+      if (passing()) {
+        const listed = alwaysOutside(command, fresh().outside ?? []);
+        if (asked || listed) give(id, { outside: true, consented: listed });
+        return;
+      }
       // Rules and lists may have changed while a question was open: a call stays where the question said it would run.
       // `undefined`: no question was shown, so it is worked out now.
       if (told === undefined ? goesOutside(ownBash, command, asked, paths) : told && ownBash && (live() || closesSecrets())) { give(id, { outside: true, consented: told === true || alwaysOutside(command, fresh().outside ?? []) }); return; }
@@ -753,16 +850,16 @@ export function createSandbox(options: SandboxOptions) {
     /** Whether the question about this call says that, once allowed, it runs outside the sandbox. */
     goesOutside,
     /** Whether this extension's bash, once allowed and not said to run outside, runs the call in the sandbox. */
-    holds: (ownBash: boolean) => live() && ownBash && !passing(),
+    holds: (ownBash: boolean) => live() && ownBash && !bypassed(),
     /** Until the user's next message. */
     pause(): void { pausedAt = options.message(); },
-    state: () => ({ enabled: settings.enabled, broken: (fresh(), broken), ready: live(), failure, paused: paused(), available: (options.platform ?? process.platform) === "darwin", untranslatable: live() ? configFor(scratch, fresh().writable).untranslatable : [] }),
+    state: () => ({ enabled: settings.enabled, forSession: session.on, inPass: inPass(), inPassForSession: session.inPass !== undefined, usedInPass: usedInPass(), folders: session.folders, broken: (fresh(), broken), ready: live(), failure, paused: paused(), available: (options.platform ?? process.platform) === "darwin", untranslatable: live() ? configFor(scratch, fresh().writable).untranslatable : [] }),
     // The page shows what the file holds now, also what another session changed (BG-2).
     settings: () => fresh(),
     /** What sandboxed commands may change and reach, for the model (sb-10); nothing while it is not running. */
     boundary(): { writable: string[]; domains: string[] } | undefined {
       const limit = options.readOnly?.();
-      if (!live() || (passing() && !limit)) return undefined;
+      if (!live() || (bypassed() && !limit)) return undefined;
       const { config } = configFor(scratch, fresh().writable);
       const path = (entry: string | { path: string }) => (typeof entry === "string" ? entry : entry.path);
       return { writable: config.filesystem.allowWrite.map(path), domains: limit && !limit.network ? [] : [...new Set([...config.network.allowedDomains, ...forSession, ...(options.domains ?? [])])] };
@@ -770,8 +867,16 @@ export function createSandbox(options: SandboxOptions) {
     /** Whether commands here run with the secrets closed, for the model. */
     closesSecrets,
     switchedOn: () => settings.enabled,
-    /** Whether commands run outside it because the permission mode is You Shall Pass. */
-    passing,
+    /** Whether commands run outside it because the permission mode is You Shall Pass, which is set not to use it. */
+    passing: () => passing() && !inPass(),
+    /**
+     * Whether commands run in it in You Shall Pass: `session`, for this session only; otherwise saved, which ends a
+     * choice for this session.
+     */
+    async passInSandbox(on: boolean, sessionOnly: boolean): Promise<Saved> {
+      if (sessionOnly) { session.inPass = on; return "saved"; }
+      return api.update({ inPass: on });
+    },
     /**
      * Saves a change to the user's sandbox file and applies it at once: what a command may write is worked out for each
      * command; the sites and sockets are handed to the running sandbox, whose commands keep going (sb-14).
@@ -781,6 +886,8 @@ export function createSandbox(options: SandboxOptions) {
       if (saved === "changed") return saved;
       // A site allowed always that is taken back is asked about again, this session too (dom-10), saved or not.
       for (const domain of edit.remove?.domains ?? []) forSession.delete(domain);
+      // A choice saved ends one for this session; one that could not be saved holds for this session.
+      if (edit.inPass !== undefined) { if (saved === "saved") delete session.inPass; else session.inPass = edit.inPass; }
       if (saved !== "saved") return saved;
       // Only the owner changes the package's sandbox; a guest's change is in the file for the owner's next one.
       if (live()) follow(true);
@@ -806,6 +913,8 @@ export function createSandbox(options: SandboxOptions) {
       const saved = saveSettings({ enabled }, since);
       if (saved === "changed") return saved;
       if (saved !== "saved") return false;
+      // The saved switch takes the place of the session's answer.
+      session.on = false;
       if (enabled && last) await start(last);
       else if (!enabled) await stop(true);
       return true;
@@ -814,6 +923,7 @@ export function createSandbox(options: SandboxOptions) {
     /** Resolves when the latest start has finished, ready or failed: for tests, and for nothing on the way of a call. */
     whenStarted: (): Promise<void> => started,
   };
+  return api;
 }
 
 export type Sandbox = ReturnType<typeof createSandbox>;

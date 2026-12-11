@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { SOUNDS as MADE, loudness, render, wav } from "../scripts/notifier-sounds.mjs";
-import { DEFAULT_SOUND, SOUNDS } from "../extensions/pi-notifier/sounds.ts";
+import { DEFAULT_SOUND, SOUNDS } from "../extensions/notifier/sounds.ts";
 import { readsSource } from "./support/mutation.mjs";
 
 /**
@@ -20,7 +20,7 @@ function sameSound(file, made) {
   return true;
 }
 
-const folder = fileURLToPath(new URL("../extensions/pi-notifier/sounds/", import.meta.url));
+const folder = fileURLToPath(new URL("../extensions/notifier/sounds/", import.meta.url));
 
 test("the script makes the sounds the extension lists, for the same events, and each event's default is one of its own", () => {
   assert.deepEqual(Object.keys(MADE).sort(), Object.keys(SOUNDS).sort());

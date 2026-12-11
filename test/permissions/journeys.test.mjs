@@ -233,7 +233,8 @@ test("J4: a command allowed for the project is not asked again, also after resta
   const pi = await startPi(box, { answer: pick("Always allow in this project") });
   allowed(await pi.bash("npm test"));
   // In a plain dialog the two ways of saying no that the terminal UI has on keys come last.
-  assert.deepEqual(pi.ui.selects[0].options, ["Allow once", "Allow for this session", "Always allow in this project", "Deny", "Deny, and tell Pi why…", "Deny, and stop what Pi is doing"]);
+  // Where no sandbox runs, the question also offers one for this session; its tests are in sandbox.test.mjs.
+  assert.deepEqual(pi.ui.selects[0].options.filter((option) => !option.startsWith("Allow, and turn on") && !option.startsWith("Allow commands that name only")), ["Allow once", "Allow for this session", "Always allow in this project", "Deny", "Allow once, and add a note…", "Deny, and tell Pi why…", "Deny, and stop what Pi is doing"]);
   allowed(await pi.bash("npm test -- --watch"));
   assert.equal(pi.ui.selects.length, 1);
   await pi.fire("session_shutdown");
@@ -358,7 +359,7 @@ test("J7: a dangerous command gets a strong confirmation without an always optio
   await trusting(box);
   const pi = await startPi(box, { answer: pick("Allow once") });
   allowed(await pi.bash("rm -rf dist"));
-  assert.deepEqual(pi.ui.selects[0].options, ["Deny", "Allow once", "Deny, and tell Pi why…", "Deny, and stop what Pi is doing"]);
+  assert.deepEqual(pi.ui.selects[0].options, ["Deny", "Allow once", "Allow once, and add a note…", "Deny, and tell Pi why…", "Deny, and stop what Pi is doing"]);
   allowed(await pi.bash("rm -rf dist"));
   assert.equal(pi.ui.selects.length, 2, "never remembered");
   pi.ui.answer = pick("Deny, and stop what Pi is doing");
@@ -969,9 +970,34 @@ test("a path with spaces, and completion that keeps what was typed", async () =>
     assert.ok(pi.permissions.rules.current().rules.directories.some((item) => item.path === spaced));
     assert.match(await pi.command(`untrust "${spaced}"`), /Removed .*Other folder settings can still let Pi work there/);
   }
+  // An option the command does not read changes nothing and says so, instead of ending up in the folder's path.
+  const folders = pi.permissions.rules.current().rules.directories.length;
+  for (const typed of [`trust ${spaced} --yes`, `trust ${spaced} --session`, `export --read-only`, "forget --yes"]) {
+    assert.match(await pi.command(typed), /does not take --\S+\. Nothing changed\./, typed);
+  }
+  assert.equal(pi.permissions.rules.current().rules.directories.length, folders);
+  // The saved mode changes; a mode set for this session still applies, and the answer says so.
+  await pi.command("level relaxed --session");
+  assert.equal(await pi.command("level balanced"), "Permission mode: Balanced. This session still uses Relaxed mode. To end that, open /permissions.");
+  assert.equal(pi.permissions.rules.current().rules.level, "relaxed");
   assert.deepEqual(completions("level balanced --s").map((item) => item.value), ["level balanced --session"]);
   assert.deepEqual(completions("level --session b").map((item) => item.value), ["level --session balanced"]);
   assert.deepEqual(completions("level p").map((item) => item.value), ["level pass"]);
+  assert.deepEqual(completions("pass-sandbox ").map((item) => item.value), ["pass-sandbox on", "pass-sandbox off", "pass-sandbox --session"]);
+  assert.deepEqual(completions("pass-sandbox on --").map((item) => item.value), ["pass-sandbox on --session"]);
+  assert.deepEqual(completions("pass-sandbox on ").map((item) => item.value), ["pass-sandbox on --session"]);
+  assert.deepEqual(completions("pass-sandbox off ").map((item) => item.value), ["pass-sandbox off --session"]);
+  assert.deepEqual(completions("pass-sandbox --session ").map((item) => item.value), ["pass-sandbox --session on", "pass-sandbox --session off"]);
+  assert.equal(completions("log "), null);
+  // Every word offered after a command says what it does; --yes is offered where a question is asked, after pass.
+  assert.deepEqual(completions("level pass ").map((item) => item.value), ["level pass --session", "level pass --yes"]);
+  assert.deepEqual(completions("level balanced ").map((item) => item.value), ["level balanced --session"]);
+  for (const typed of ["level ", "level pass ", "pass-sandbox ", "delegate "]) {
+    for (const item of completions(typed)) assert.ok(item.description, `${item.value} has no description`);
+  }
+  assert.match(completions("level --s").find((item) => item.label === "--session").description, /Only for this session/);
+  // A word typed in full offers nothing, so that Enter runs the command.
+  for (const typed of ["level pass", "level balanced --session", "pass-sandbox on", "delegate off"]) assert.equal(completions(typed), null, typed);
 });
 
 test("tools and recent decisions: a rule set from the list, and a logged question turned into a rule", async () => {
@@ -1038,18 +1064,32 @@ test("commands: each has a visible result, in a session without UI too", async (
   assert.deepEqual(completions("level s").map((item) => item.label), ["strict"]);
 });
 
-test("events and the log: a prompt and its decision are published; every call leaves a line", async () => {
+test("events and the log: a question is said on the bus as this extension's own event; every call leaves a line", async () => {
   const box = await machine();
   await trusting(box);
   const pi = await startPi(box, { answer: pick("Allow once") });
   allowed(await pi.bash("npm test"));
   blockedWith(await pi.call("read", { path: ".env" }));
-  assert.deepEqual(pi.events.map((event) => event.channel), ["workflow-permission:prompt", "workflow-permission:decision", "workflow-permission:decision"]);
-  assert.deepEqual([pi.events[0].payload.protocolVersion, pi.events[1].payload.allowsToolCall, pi.events[2].payload.allowsToolCall], [1, true, false]);
+  // The extension knows no notifier: it says on the bus that a question is shown, and that its screen, from when it
+  // draws, is its own dialog (a notifier's adapter hears them); a call refused by a rule asks nobody and says nothing.
+  assert.deepEqual(pi.events, [
+    { channel: "permissions:question", payload: { v: 1, kind: "command", program: "npm" } },
+    { channel: "permissions:dialog", payload: { v: 1, open: true } },
+    { channel: "permissions:dialog", payload: { v: 1, open: false } },
+  ]);
+  // What it says names the program, never the command: a listener may show it on the desktop or give it to a command,
+  // and a key can be in places no masking knows. A line with no plain program name says none.
+  allowed(await pi.bash("GITHUB_TOKEN=ghp_abcdefghijklmnop1234567890ABCD npm test"));
+  assert.deepEqual(pi.events.at(-3), { channel: "permissions:question", payload: { v: 1, kind: "command", program: "npm" } });
+  const told = () => pi.events.filter((one) => one.channel === "permissions:question").at(-1).payload;
+  for (const [command, program] of [["redis-cli -a demo-pass ping", "redis-cli"], ["curl -b 'sid=demo-cookie' https://example.com", "curl"], ["/usr/local/bin/frob --key demo-key", "frob"], ["'./my tool' --key demo-key", ""]]) {
+    await pi.bash(command);
+    assert.deepEqual(told(), { v: 1, kind: "command", program }, command);
+  }
   await pi.fire("session_shutdown");
   // Decisions only: the line that names the extension's commit is written beside them, when it is read.
   const lines = (await logText(box)).trim().split("\n").map((line) => JSON.parse(line)).filter((line) => line.kind === undefined);
-  assert.deepEqual(lines.map((line) => [line.outcome, line.by, line.reason]), [["allow", "user", "no-command-rule"], ["deny", "default", "secret-path"]]);
+  assert.deepEqual(lines.map((line) => [line.outcome, line.by, line.reason]), [["allow", "user", "no-command-rule"], ["deny", "default", "secret-path"], ["allow", "user", "complex-shell"], ["allow", "user", "no-command-rule"], ["allow", "user", "network-command"], ["allow", "user", "no-command-rule"], ["allow", "user", "no-command-rule"]]);
   assert.equal(lines[0].input, undefined, "the full input is not logged");
 });
 
@@ -1649,6 +1689,43 @@ test("J17: an enabled delegate approves an ordinary ask without a prompt and reu
   assert.equal(pi.permissions.rules.current().rules.commands.length, 0);
 });
 
+test("a call the user allowed after Approve for me refused it: Pi stopping its question takes no yes back, a no does", async () => {
+  const box = await machine();
+  await trusting(box);
+  const pi = await startPi(box, { mode: "tui", modelRegistry: classifier(() => ({ no_egress: 0.9 })), answer: pick("Allow once") });
+  await pi.permissions.rules.apply({ kind: "delegate", settings: ON });
+  pi.say("fetch the data file");
+  const command = "curl -o data.json https://example.com/data.json";
+  blockedWith(await pi.call("bash", { command }, "call-c"), /request_approval/);
+  const tool = pi.tools.find((item) => item.name === "request_approval");
+  await tool.execute("t", { call: "call-c", reason: "needed" }, undefined, undefined, pi.context);
+  allowed(await pi.bash(command));
+  const stop = new AbortController();
+  pi.context.signal = stop.signal;
+  pi.ui.answer = () => { stop.abort(); return undefined; };
+  blockedWith(await pi.bash(command), /cancelled the question/);
+  pi.context.signal = undefined;
+  pi.ui.answer = pick("Deny");
+  blockedWith(await pi.bash(command), /The user said no/);
+  blockedWith(await pi.bash(command), /Approve for me, which answers for the user, did not allow it/);
+});
+
+test("a note with a yes to a call the model asked about comes with the answer, not after another call", async () => {
+  const box = await machine();
+  await trusting(box);
+  const pi = await startPi(box, { mode: "tui", modelRegistry: classifier(() => ({ no_egress: 0.9 })), answer: pick("Allow once, and add a note") });
+  await pi.permissions.rules.apply({ kind: "delegate", settings: ON });
+  pi.say("fetch the data file");
+  await pi.call("bash", { command: "curl -o data.json https://example.com/data.json" }, "call-c");
+  pi.ui.typed.push("then check its size");
+  const tool = pi.tools.find((item) => item.name === "request_approval");
+  const told = (await tool.execute("t", { call: "call-c", reason: "needed" }, undefined, undefined, pi.context)).content[0].text;
+  assert.match(pi.ui.inputs.at(-1), /^Add a note for Pi\. Pi reads your note, then makes this call again\./);
+  assert.equal(told, "The user allowed it. Make the very same call again now. It runs once. The user added this note: then check its size.");
+  pi.fire("tool_result", { toolName: "bash", toolCallId: "call-c", isError: false });
+  assert.deepEqual(pi.sent, []);
+});
+
 test("what Approve for me does not allow goes back to the model, which can ask the user about that very call", async () => {
   const box = await machine();
   await trusting(box);
@@ -1973,14 +2050,18 @@ test("in RPC the status line says it is deciding; quiet shows nothing; it never 
   assert.equal(waiting(), true, "shown in its turn");
   registry.release();
   assert.equal(await later, undefined);
-  // Quiet: nothing while it decides.
+  // Quiet: nothing while it decides, and no dialog is said to be open, so that another extension's question is told.
+  const claims = (open) => pi.events.filter((event) => event.channel === "permissions:dialog" && event.payload.open === open).length;
+  const before = claims(true);
   await pi.permissions.rules.apply({ kind: "delegate", settings: { ...ON, quiet: true } });
   const quiet = pi.bash("npm run lint");
   await turns(() => registry.held.length === 1);
   await settled();
   assert.equal(waiting(), false);
+  assert.equal(claims(true), before, "no dialog said to be open while it decides unseen");
   registry.release();
   assert.equal(await quiet, undefined);
+  assert.equal(claims(false), claims(true), "each dialog said to be open was said to be over");
 });
 
 test("a turn the user stopped while Approve for me decided is not let through by its yes", async () => {
@@ -2338,7 +2419,7 @@ test("allowing the scripts of a directory covers the others there, in this proje
   assert.deepEqual(grants.projects[box.project].commands, [{ scripts: `${box.project}/src`, decision: "allow" }]);
 });
 
-// --- What a "no" does. In the terminal UI, Tab is "deny, tell Pi why" and Esc "deny and stop";
+// --- What a "no" does. In the terminal UI, Tab on Deny tells Pi why (notes.test.mjs) and Esc is "deny and stop";
 // in a plain dialog (RPC) the same two are the last options. ---
 
 /** Plays the terminal UI's prompt: each question shown gets the next key; a prompt left open after it is closed unanswered, so a test fails rather than waits. */
@@ -2375,30 +2456,6 @@ test("Esc stops the turn: the call and a question still waiting are refused, not
   const after = await onKeys(pi, ["\r"]);
   allowed(await pi.bash("make"));
   assert.equal(after.length, 1, "asked again once the user wrote");
-});
-
-test("Tab says why: the reason goes to the model with the no and the turn goes on; with no reason it is a plain no", async () => {
-  const box = await machine();
-  await trusting(box);
-  const pi = await startPi(box, { mode: "tui" });
-  await onKeys(pi, ["\t", "\t"]);
-  pi.ui.typed.push("run only the unit tests");
-  const result = await pi.bash("npm test");
-  blockedWith(result, /The user said no\. Their reason: run only the unit tests/);
-  assert.match(result.reason, /Do not try to get the same result/);
-  assert.equal(result.terminate, undefined);
-  assert.equal(pi.ui.inputs.length, 1);
-  // Nothing typed: a plain no.
-  await onKeys(pi, ["\t"]);
-  pi.ui.typed.push("");
-  const plain = await pi.bash("cargo build");
-  blockedWith(plain, /The user said no\. Do not try/);
-  assert.equal(pi.permissions.log.recent().at(-1).answer, "deny");
-  // Esc in the box goes back to the question, which names what is denied.
-  const shown = await onKeys(pi, ["\t", "\r"]);
-  allowed(await pi.bash("make"));
-  assert.equal(shown.length, 2, "the question came back after Esc in the box");
-  assert.equal(pi.ui.inputs.at(-1), "Tell Pi why you deny this. Pi reads your answer before it continues.\n\nmake");
 });
 
 test("in a plain dialog the two ways of saying no come last; a plain Deny also says not to work around it", async () => {
@@ -2540,7 +2597,15 @@ test("questions waiting in line offer to list the name by the count when they ar
 });
 
 test("after one 'always', a line with runners is not asked about again", async () => {
-  for (const [level, line] of [["balanced", "rtk env FOO=1 git status"], ["balanced", 'rtk bash -c "echo ok"'], ["relaxed", "rtk curl https://x; rtk wget https://y"]]) {
+  // A line that only its whole text could allow offers nothing that lasts.
+  for (const line of ["rtk env FOO=1 git status", 'rtk bash -c "echo ok"']) {
+    const box = await machine();
+    await trusting(box);
+    const pi = await startPi(box, { answer: () => undefined });
+    await pi.bash(line);
+    assert.ok(!pi.ui.selects[0].options.some((option) => option === "Allow for this session" || option.startsWith("Always")), `${line}: ${pi.ui.selects[0].options.join(" | ")}`);
+  }
+  for (const [level, line] of [["relaxed", "rtk curl https://x; rtk wget https://y"]]) {
     const box = await machine();
     await trusting(box, level);
     const pi = await startPi(box, { answer: pick("Always allow") });
@@ -2644,14 +2709,14 @@ test("hard gate 7: an answer not given by the user allows once or refuses, and n
 
 // Pi-subagents' children load this extension (its documented "required host extensions", by its shared registry).
 const SUBAGENT_REGISTRY = Symbol.for("pi-subagents.required-child-extensions.v1");
-test("each session asks pi-subagents to load this extension in its children; the request ends with the session", async () => {
+test("each session asks pi-subagents to load these extensions in its children; the request ends with the session", async () => {
   const { realpathSync } = await import("node:fs");
-  const { OWN_ENTRY } = await import("./support/fake-pi.mjs");
+  const { OWN_ENTRY, TOOLSETS_ENTRY } = await import("./support/fake-pi.mjs");
   const box = await machine();
   const pi = await startPi(box, { sessionId: "d70-parent" });
   const store = globalThis[SUBAGENT_REGISTRY];
   assert.equal(store?.version, 1);
-  assert.deepEqual(store.bySession.get("d70-parent"), [{ id: "pi-permissions", path: realpathSync(OWN_ENTRY) }]);
+  assert.deepEqual(store.bySession.get("d70-parent"), [{ id: "pi-toolsets", path: realpathSync(TOOLSETS_ENTRY) }, { id: "pi-permissions", path: realpathSync(OWN_ENTRY) }]);
   assert.ok(Object.isFrozen(store.bySession.get("d70-parent")) && Object.isFrozen(store.bySession.get("d70-parent")[0]), "frozen, as pi-subagents keeps it");
   pi.fire("session_shutdown");
   await settled();

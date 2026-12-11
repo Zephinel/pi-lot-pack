@@ -1,5 +1,5 @@
 /**
- * Pi only: Pi as it is after installing cannot be reached from inside a session, because no interface unloads
+ * Pure Pi: Pi as it is after installing cannot be reached from inside a session, because no interface unloads
  * an extension. So the process is replaced as it exits, with the switches that keep everything else from loading.
  * Measured on Pi 1.5.0.
  */

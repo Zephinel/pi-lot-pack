@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "source": "super-footer",
+  "about": "Pi-lot Pack's super-footer: super-footer:dialog for the pages its command opens",
+  "dialogs": [
+    { "on": "super-footer:dialog", "match": { "v": 1, "open": true }, "open": true },
+    { "on": "super-footer:dialog", "match": { "v": 1, "open": false }, "open": false }
+  ]
+}

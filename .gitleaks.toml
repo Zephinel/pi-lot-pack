@@ -17,6 +17,8 @@ regexes = [
   '''^hunter2\w*$''',
   '''^a8Kx9QmZ2pLr7Tn4Vb6W$''',
   '''^synthetic-secret-123$''',
+  '''^sk-secret-1(?:234)?$''',
+  '''^ghp_abcdefghijklmnop1234567890ABCD$''',
   '''^exampleSecret42$''',
   '''^SYNTHETIC_(?:TOKEN|PW)_\d$''',
   '''^demo:SYNTHETIC_PW_\d$''',

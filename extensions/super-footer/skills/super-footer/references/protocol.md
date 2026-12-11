@@ -3,6 +3,10 @@
 An extension sends its items to Super Footer through Pi's event bus, `pi.events`. It does not import or depend on
 Super Footer. Without Super Footer installed, the extension keeps working as before.
 
+Most extensions need none of this: the status text they set with `setStatus` is already the module `status.<key>`,
+placed and styled in the settings. This is for an extension that sends items itself, such as a small one of the
+user's own that listens to another extension's events.
+
 ## Messages
 
 | Channel | Who sends it | Data |

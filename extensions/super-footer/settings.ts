@@ -31,11 +31,6 @@ export interface Settings extends Profile {
   readonly from?: PresetName;
   /** Custom has started: it can be put in use as it is. */
   readonly customStarted: boolean;
-  /**
-   * The folders where modules may run programs of the project's: git status and lines, gh, a runtime's version . None by
-   * default.
-   */
-  readonly trusted: readonly string[];
   /** The user's own modules, `custom.<name>` in a row: a text, or a command's first line. */
   readonly custom: Readonly<Record<string, Custom>>;
   /**
@@ -49,18 +44,18 @@ const SKINS: readonly Skin[] = ["plain", "bracket", "capsule", "powerline"];
 export type GlyphChoice = "auto" | Glyphs;
 const GLYPHS: readonly GlyphChoice[] = ["auto", "nerd", "unicode"];
 
-/** No file: Balanced, as it came, no trusted folder, the Nerd Font guessed. */
-export const DEFAULTS: Settings = { use: "balanced", customStarted: false, ...PRESETS.balanced, trusted: [], custom: {}, glyphs: "auto" };
+/** No file: Balanced, as it came, the Nerd Font guessed. */
+export const DEFAULTS: Settings = { use: "balanced", customStarted: false, ...PRESETS.balanced, custom: {}, glyphs: "auto" };
 
 /** The settings as the footer draws them: `auto` made `nerd` or `unicode` by the guess. */
 export const withGlyphs = (settings: Settings, nerdFound: boolean): Settings =>
   settings.glyphs === "auto" ? { ...settings, glyphs: nerdFound ? "nerd" : "unicode" } : settings;
 
-const KEYS = new Set(["use", "presets", "trusted", "custom", "glyphs"]);
+const KEYS = new Set(["use", "presets", "custom", "glyphs"]);
 /** As many rows as Pi's own footer has. */
 const MAX_ROWS = 3;
 
-/** The file, next to pi-notifier's. */
+/** The file, in the package's own folder of Pi's agent folder. */
 export const settingsPath = (agentDir: string): string => join(agentDir, PACKAGE_FOLDER, "super-footer.json");
 
 export type Parsed =
@@ -94,8 +89,6 @@ export function parseSettings(text: string, words: Words): Parsed {
   // can another extension's status text (`status.<key>`). `custom.` names are the user's own and must be in `custom`.
   const known = (name: string) => MODULES.has(name) || isSegmentId(name) || isStatusId(name) || (name.startsWith(CUSTOM) && Object.hasOwn(custom, name.slice(CUSTOM.length)));
 
-  const trusted = given(document.trusted, DEFAULTS.trusted);
-  if (!isList(trusted) || trusted.some((folder) => !(folder.startsWith("/") || folder === "~" || folder.startsWith("~/")))) return { ok: false, why: words.settings.trusted };
   const glyphs = given(document.glyphs, DEFAULTS.glyphs);
   if (typeof glyphs !== "string" || !(GLYPHS as readonly string[]).includes(glyphs)) return { ok: false, why: words.settings.choice("glyphs", GLYPHS) };
   const use = given(document.use, DEFAULTS.use);
@@ -131,7 +124,7 @@ export function parseSettings(text: string, words: Words): Parsed {
     if (name === use) { profile = read; from = start; }
   }
 
-  return { ok: true, settings: { use: use as ProfileName, ...(from ? { from } : {}), customStarted: customStarted(document), ...profile!, trusted, custom, glyphs: glyphs as GlyphChoice }, unknown };
+  return { ok: true, settings: { use: use as ProfileName, ...(from ? { from } : {}), customStarted: customStarted(document), ...profile!, custom, glyphs: glyphs as GlyphChoice }, unknown };
 }
 
 /** A key's value, or what it is when the file does not give it: `null` is a value, a wrong one. */
