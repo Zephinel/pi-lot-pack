@@ -20,7 +20,7 @@ the picker), how well its text reads, bold, an effect, each choice drawn as it w
 its format, with its values to click in; the warning thresholds of `context` and `context.bar`; an effect for each thinking
 level of `thinking`; and per-module switches for the footer effects its states trigger. A format or a threshold is saved with Enter, and one that cannot be used is not saved and says why. The look, fill and colors are on
 the right, effects and spacing under Not shown, the presets at the top. Each change is saved at once and the terminal's footer changes with it.
-Undo, at the top and in the notice after a change, takes back the page's last change, as long as nothing changed the
+The page itself is light or dark as Pi's theme is. Undo, at the top and in the notice after a change, takes back the page's last change, as long as nothing changed the
 settings since, in the terminal, in another window or in the file; Restore defaults acts at once, and can be undone. The page is
 served on `127.0.0.1` at a port the system picks, under a one-time token, only while it is open: it closes a minute
 after the last page is closed, after 30 minutes without a change, or with the session. It is not offered over SSH. Your
