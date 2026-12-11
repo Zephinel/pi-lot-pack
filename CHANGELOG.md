@@ -38,6 +38,7 @@
 - Git status is read again as soon as the repository's git folder changes, for example after `!git push`.
 - The permission extension's status can be hidden, moved and ordered as any other, and Super Footer says once when another extension takes the footer's place.
 - The moving border goes through the whole rainbow.
+- The browser settings page has a new look, light or dark as Pi's theme is.
 
 ### Every page
 

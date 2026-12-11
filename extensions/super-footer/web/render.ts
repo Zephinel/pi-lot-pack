@@ -229,12 +229,12 @@ export function samplesOf(drawing: Drawing, palettes: readonly string[], skins: 
 }
 
 /** The colors of the page around the footer: the background the palette's colors are made for, and Pi's text colors. */
-export function surroundOf(theme: Theme, settings: Settings): { readonly dark: boolean; readonly ground: string; readonly text: string; readonly muted: string; readonly dim: string; readonly accent: string; readonly border: string; readonly error: string } {
+export function surroundOf(theme: Theme, settings: Settings): { readonly dark: boolean; readonly ground: string; readonly text: string; readonly muted: string; readonly border: string } {
   const dark = theme.appearance === "dark";
   const ground = isRule(settings.palette) ? RULE_GROUND[dark ? "dark" : "light"] : SCHEMES[settings.palette][dark ? "dark" : "light"].background;
-  const color = (token: "text" | "muted" | "dim" | "accent" | "border" | "error") => {
+  const color = (token: "text" | "muted" | "border") => {
     const { r, g, b } = colorToRgb((theme.colors as Record<string, Parameters<typeof colorToRgb>[0]>)[token]!);
     return hex(r, g, b);
   };
-  return { dark, ground, text: color("text"), muted: color("muted"), dim: color("dim"), accent: color("accent"), border: color("border"), error: color("error") };
+  return { dark, ground, text: color("text"), muted: color("muted"), border: color("border") };
 }

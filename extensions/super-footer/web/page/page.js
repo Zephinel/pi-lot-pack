@@ -451,6 +451,7 @@ function drawTray() {
     const members = found.filter((one) => one.group === group);
     if (!members.length) continue;
     const section = el("div", "group");
+    section.dataset.group = group;
     const chips = el("div", "chips");
     for (const one of members) chips.append(chip(one.id, one.why !== "notPlaced"));
     section.append(el("div", "group-name", W.groups[group]), chips);
@@ -534,8 +535,8 @@ function drawBorder() {
 
 /* ---------- Colors that read ---------- */
 
-// Pi's theme gives the colors; each is used only where it reads. Text is 4.5:1 at least on what it stands on, in a
-// dark theme and a light one (a highlighted button's text did not read).
+// Each color is used only where it reads. Text is 4.5:1 at least on what it stands on, in a dark theme and a light one (a
+// highlighted button's text did not read).
 const toRgb = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
 const toHex = (rgb) => `#${rgb.map((one) => Math.round(Math.max(0, Math.min(255, one))).toString(16).padStart(2, "0")).join("")}`;
 const mix = (a, b, amount) => toHex(toRgb(a).map((one, at) => one + (toRgb(b)[at] - one) * amount));
@@ -553,28 +554,30 @@ function ink(color, grounds, least = 4.5) {
 /** Text on a fill: whichever of the two reads better. */
 const onFill = (fill, a, b) => (contrast(a, fill) >= contrast(b, fill) ? a : b);
 
+/** The page around the screen, light or dark as Pi's theme is: the style's own colors, not the theme's. */
+const STYLES = {
+  light: { chrome: "#eaf4ff", "chrome-top": "#fffdf7", card: "#ffffff", hover: "#ede9fe", line: "#1e2433", shade: "#d8ccfb", text: "#1e2433", muted: "#56607a", accent: "#7c3aed", danger: "#fb7185" },
+  dark: { chrome: "#1d2236", "chrome-top": "#262c48", card: "#2f3754", hover: "#3c4668", line: "#0c101c", shade: "#141827", text: "#f4f6fc", muted: "#b9c2dc", accent: "#a78bfa", danger: "#fb7185" },
+};
+
+/** `s`: what the screen stands on and Pi's colors there. Chips and samples stand on it too, so text is measured on it. */
 function paletteOf(s) {
-  const dark = s.dark;
-  const ground = s.ground;
-  const chrome = dark ? mix(ground, "#000000", 0.14) : mix(ground, "#000000", 0.06);
-  const card = dark ? mix(ground, s.text, 0.08) : "#ffffff";
-  const hover = dark ? mix(ground, s.text, 0.14) : mix(ground, "#000000", 0.08);
-  const line = dark ? mix(ground, s.text, 0.2) : mix(ground, "#000000", 0.16);
-  const grounds = [ground, chrome, card, hover];
-  const text = ink(s.text, grounds, 7);
-  const accent = ink(s.accent, [card, chrome], 3);
-  const danger = ink(s.error, [card, chrome], 3);
+  const style = STYLES[s.dark ? "dark" : "light"];
+  const grounds = [s.ground, style.chrome, style["chrome-top"], style.card, style.hover];
+  const accent = ink(style.accent, grounds, 3);
   return {
-    ground, chrome, card, hover, line, text,
-    muted: ink(s.muted, grounds),
-    dim: ink(s.dim, grounds, 3),
-    accent,
-    "accent-ink": ink(s.accent, grounds),
-    "on-accent": ink(onFill(accent, "#000000", "#ffffff"), [accent]),
-    danger,
-    "danger-ink": ink(s.error, grounds),
-    "on-danger": ink(onFill(danger, "#000000", "#ffffff"), [danger, mix(danger, text, 0.12)]),
+    ...style,
+    ground: s.ground,
+    "pi-text": ink(s.text, [s.ground], 7),
+    "pi-muted": ink(s.muted, [s.ground]),
     border: s.border,
+    text: ink(style.text, grounds, 7),
+    muted: ink(style.muted, grounds),
+    accent,
+    "accent-ink": ink(style.accent, grounds),
+    "on-accent": ink(onFill(accent, "#1e2433", "#ffffff"), [accent]),
+    "danger-ink": ink(style.danger, grounds),
+    "on-danger": ink("#1e2433", [style.danger]),
   };
 }
 

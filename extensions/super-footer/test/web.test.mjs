@@ -20,7 +20,7 @@ import { DEFAULTS, parseSettings } from "../settings.ts";
 import { COLOR_TONES, PALETTE_NAMES } from "../palettes.ts";
 import { EDGES, FILLS } from "../skins.ts";
 import { changeFor, readAction, SKINS } from "../web/actions.ts";
-import { markItem, runsOf, SAMPLE_IDS } from "../web/render.ts";
+import { markItem, runsOf, SAMPLE_IDS, surroundOf } from "../web/render.ts";
 import { startWebServer } from "../web/server.ts";
 import { frameNow, stateOf, variantsNow } from "../web/state.ts";
 import { temporarySync } from "../../../test/support/temporary.mjs";
@@ -971,6 +971,29 @@ test("Not shown holds each module by its group, and its search finds them by nam
   assert.equal(page.element("tray-count").textContent, String(count), "the count is of all of them");
   page.run("query = 'no such module'; drawTray();");
   assert.deepEqual(page.element("tray-chips").children.map((one) => one.textContent), [words.web.noMatch]);
+});
+
+// The page's own colors around the footer's: chips and samples stand on the ground of any color set.
+test("the page's text reads on everything it stands on, with every color set, light and dark", () => {
+  const page = pageWith({ words: words.web });
+  const css = readFileSync(join(import.meta.dirname, "../web/page/page.css"), "utf8");
+  const candy = (name) => new RegExp(`--${name}: (#[0-9a-f]{6});`).exec(css)[1];
+  const reads = (text, ground, what, least = 4.5) => assert.ok(page.run(`contrast("${text}", "${ground}")`) >= least, `${what}: ${text} on ${ground}`);
+  for (const name of ["mint", "coral", "violet", "yellow", "sky"]) reads(candy("ink"), candy(name), name);
+  for (const kind of ["dark", "light"]) {
+    const theme = loadThemeFromPath(join(THEMES, `${kind}.json`), "truecolor");
+    for (const palette of PALETTE_NAMES) {
+      const surround = surroundOf(theme, { ...DEFAULTS, palette });
+      const colors = page.run(`paletteOf(${JSON.stringify(surround)})`);
+      const what = `${kind} ${palette}`;
+      for (const on of ["ground", "chrome", "chrome-top", "card", "hover"]) {
+        for (const text of ["text", "muted", "accent-ink", "danger-ink"]) reads(colors[text], colors[on], `${what}: ${text} on ${on}`);
+        reads(colors.accent, colors[on], `${what}: a frame on ${on}`, 3);
+      }
+      for (const text of ["pi-text", "pi-muted"]) reads(colors[text], colors.ground, `${what}: ${text}`);
+      for (const fill of ["accent", "danger"]) reads(colors[`on-${fill}`], colors[fill], `${what}: on ${fill}`);
+    }
+  }
 });
 
 // The reading took a pill's end and a powerline arrow for letters (1.4:1 and 1.2:1

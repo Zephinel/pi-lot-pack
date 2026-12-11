@@ -6,6 +6,8 @@
 
 [Install](#install) · [Extensions](#extensions) · [Configuration](#configuration) · [Documentation](#documentation) · [Development](#development) · [License](#license)
 
+![The six extensions of Pi-lot Pack in 30 seconds](images/demo.webp)
+
 ![Pi asks before a push that no rule covers](extensions/permissions/images/question.png)
 
 ## Install
