@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import fs, { readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import fs, { readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 
 import { words } from "../copy.ts";
-import { readRepo, repositoryFiles } from "../repo.ts";
+import { readConfigFingerprint, readRepo, repositoryFiles } from "../repo.ts";
 import { temporarySync } from "../../../test/support/temporary.mjs";
 
 /** A repository's git folder as a map of path to text, `null` for a folder. */
@@ -52,5 +52,33 @@ test("a file in the git folder is read only at its start: a huge one does not ho
     assert.ok(read?.startsWith("7\n"), String(read));
     assert.ok(bytes <= 4096, `${bytes} bytes read`);
     assert.equal(repositoryFiles.read(folder), undefined, "a folder is not read");
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+test("repository config fingerprint tracks exact content and opts out for missing, symlinked or included configs", () => {
+  const folder = temporarySync("super-footer-cfg-");
+  try {
+    assert.equal(readConfigFingerprint([folder]), undefined, "no config file yet");
+    const cfg = join(folder, "config");
+    writeFileSync(cfg, "[core]\n\trepositoryformatversion = 0\n");
+    const first = readConfigFingerprint([folder]);
+    assert.equal(typeof first, "string");
+    assert.equal(readConfigFingerprint([folder]), first, "unchanged config gives the same fingerprint");
+    writeFileSync(cfg, "[core]\n\trepositoryformatversion = 0\n[filter \"x\"]\n\tclean = ./run\n");
+    const second = readConfigFingerprint([folder]);
+    assert.equal(typeof second, "string");
+    assert.notEqual(second, first, "editing config changes the fingerprint immediately");
+    writeFileSync(join(folder, "config.worktree"), "[core]\n\tbare = false\n");
+    assert.notEqual(readConfigFingerprint([folder]), second, "worktree config is included in the fingerprint");
+    rmSync(join(folder, "config.worktree"));
+    writeFileSync(cfg, "[include]\n\tpath = extra.config\n");
+    assert.equal(readConfigFingerprint([folder]), undefined, "include opts out of caching");
+    writeFileSync(cfg, "[includeIf \"gitdir:foo/\"]\n\tpath = extra.config\n");
+    assert.equal(readConfigFingerprint([folder]), undefined, "includeIf opts out of caching");
+    const target = join(folder, "real-config");
+    writeFileSync(target, "[core]\n\tbare = false\n");
+    rmSync(cfg);
+    symlinkSync(target, cfg);
+    assert.equal(readConfigFingerprint([folder]), undefined, "symlinked config opts out of caching");
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });

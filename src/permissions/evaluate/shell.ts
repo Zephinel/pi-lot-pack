@@ -18,37 +18,25 @@ export interface Redirect {
   unfollowed?: true;
 }
 
-/**
- * `glob`: the word has an unquoted, unescaped `*`, `?` or `[`, so the shell expands it.
- * `unfollowed`: the text here is not what the shell will see, so the word names no path.
- */
-export type WordKind = "plain" | "glob" | "unfollowed";
+import { homeReading, MARK_OF, MARKS, TILDE, unmark, type WordKind } from "./marks.ts";
+export { homeReading, unmark, type WordKind };
 
-/**
- * A word carries its kind through command analysis as one trailing private-use character, so that a
- * path taken from it (the word itself, an option's attached value, the path of `rev:path`) is known
- * to come from that word and from no other word with the same text.
- *
- * These characters are legal in file names. A plain word that itself ends in one gets the plain
- * mark, so the last such character of a marked word is always ours and everything before it is the
- * command's. Decode a text once: a second `unmark` would take a literal character for a mark.
- */
-const MARKS: Record<string, WordKind> = { "\uE000": "glob", "\uE001": "unfollowed", "\uE002": "plain" };
-const MARK_OF: Record<WordKind, string> = { plain: "\uE002", glob: "\uE000", unfollowed: "\uE001" };
 export const markWords = (command: SimpleCommand): string[] => command.words.map((word, index) => {
   const kind = command.kinds[index] ?? "plain";
+  if (command.tildes?.has(word)) return word + TILDE;
   return kind === "plain" && !MARKS[word.at(-1) ?? ""] ? word : word + MARK_OF[kind];
 });
-/** Splits a marked text, once, into the text and the kind of the word it came from. */
-export function unmark(text: string): { text: string; kind: WordKind } {
-  const kind = MARKS[text.at(-1) ?? ""];
-  return kind ? { text: text.slice(0, -1), kind } : { text, kind: "plain" };
-}
 
 export interface SimpleCommand {
   words: string[];
   /** The kind of each word, by position. */
   kinds: WordKind[];
+  /**
+   * The command's plain words whose leading `~` was quoted or escaped (`"~/x"`, `'~/x'`, `\~/x`), which the shell does
+   * not expand: the program gets the text `~/x`. By text, so that a command cut from this one keeps it; a text that
+   * another word of the command has too, written otherwise, is not among them.
+   */
+  tildes?: ReadonlySet<string>;
   /** Names of the `NAME=value` words in front of the command; the whole command when it is only assignments. */
   assignments: string[];
   /** The literal value of each assignment, by position (the scope table's whitelist looks at some values). */
@@ -79,8 +67,8 @@ export interface ParsedShell {
   complex?: string;
 }
 
-/** Why a line is asked about when the parser reported an error or failed (scope table 7); the question says so. */
-export const UNREADABLE = "the command could not be read";
+import { UNREADABLE } from "./script-names.ts";
+export { UNREADABLE };
 
 /** The unary file tests that only look at a name (Q10): with an optional `!` and one literal operand. */
 const FILE_TESTS = new Set(["-e", "-f", "-d", "-r", "-w", "-x", "-s", "-L", "-h"]);
@@ -111,9 +99,12 @@ const WORD_REASONS: Record<string, string> = table({
   AnsiCQuoted: "a quoting form that is not followed", LocaleString: "a quoting form that is not followed",
 });
 
-/** A word as the shell passes it on, and its kind. A word with anything but the static forms is `unfollowed`. */
-function readWord(word: Word, reading: Reading): { value: string; kind: WordKind } {
-  if (!word.parts) return { value: word.value, kind: "plain" };
+/**
+ * A word as the shell passes it on, and its kind. A word with anything but the static forms is `unfollowed`. Only a
+ * plain word tells whether its leading `~` was quoted or escaped (`tilde`).
+ */
+function readWord(word: Word, reading: Reading): { value: string; kind: WordKind; tilde?: boolean } {
+  if (!word.parts) return { value: word.value, kind: "plain", tilde: word.text.startsWith("\\~") };
   let value = "";
   let glob = false;
   let followed = true;
@@ -143,7 +134,10 @@ function readWord(word: Word, reading: Reading): { value: string; kind: WordKind
   for (const item of word.parts) part(item, false);
   if (glob && quotedWildcard) { unread(reading, QUOTED_WILDCARDS); return { value, kind: "unfollowed" }; }
   if (!followed) return { value, kind: "unfollowed" };
-  return { value, kind: glob ? "glob" : "plain" };
+  if (glob) return { value, kind: "glob" };
+  const first = word.parts[0]!;
+  const quotedTilde = first.type === "SingleQuoted" || first.type === "DoubleQuoted" ? value.startsWith("~") : first.text.startsWith("\\~");
+  return { value, kind: "plain", tilde: quotedTilde };
 }
 
 const errorsAnywhere = (script: Script & { errors?: readonly unknown[] }): boolean => {
@@ -264,7 +258,14 @@ function readCommand(node: Command, reading: Reading, piped: boolean, lead: stri
     if (item.type === "Assignment") { assignments.push(item.name); values.push(literal(item)); }
     else redirection(item);
   }
-  const word = (item: Word) => { const read = readWord(item, reading); words.push(read.value); kinds.push(read.kind); };
+  const quoted = new Set<string>();
+  const bare = new Set<string>();
+  const word = (item: Word) => {
+    const read = readWord(item, reading);
+    words.push(read.value);
+    kinds.push(read.kind);
+    (read.tilde ? quoted : bare).add(read.value);
+  };
   if (node.name) word(node.name);
   for (const item of node.suffix) {
     if (item.type === "Word") word(item);
@@ -272,5 +273,6 @@ function readCommand(node: Command, reading: Reading, piped: boolean, lead: stri
     else if (item.type === "Assignment") { words.push(`${item.name}=${literal(item)}`); kinds.push("plain"); }
     else redirection(item);
   }
-  return { words, kinds, assignments, values, redirects, piped, ...(heredoc ? { heredoc: true } : {}), text: words.join(" "), ...(reading.scope ? { scope: reading.scope } : {}) };
+  const tildes = new Set([...quoted].filter((text) => !bare.has(text)));
+  return { words, kinds, ...(tildes.size ? { tildes } : {}), assignments, values, redirects, piped, ...(heredoc ? { heredoc: true } : {}), text: words.join(" "), ...(reading.scope ? { scope: reading.scope } : {}) };
 }

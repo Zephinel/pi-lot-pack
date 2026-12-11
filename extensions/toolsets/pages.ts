@@ -2,11 +2,11 @@
  * The tool sets' page: choose one, or change what one holds. Drawn in the extension's one view, by the same dialogs as
  * /permissions. What a look at a tool's code found is shown beside the tool, and never ticks it.
  */
-import type { Investigation } from "../../src/investigation/store.ts";
-import { CHAT_ONLY_NAME, isPreset, NORMAL, NORMAL_NAME, PI_ONLY_NAME, PRESETS, READ_ONLY_NAME, sameChoices, validName, type BashLimit, type ToolSet } from "../../src/toolsets/model.ts";
+import { CHAT_ONLY_NAME, isPreset, NORMAL, NORMAL_NAME, PURE_PI_NAME, PRESETS, READ_ONLY_NAME, sameChoices, validName, type BashLimit, type ToolSet } from "../../src/toolsets/model.ts";
+import type { ToolCodeFinding } from "../shared/capabilities.ts";
 import { dialogs, type Acted, type DialogContext, type Option } from "../shared/dialog.ts";
 import { hold } from "../shared/screen.ts";
-import { words } from "./copy.ts";
+import { words, type Sandbox } from "./copy.ts";
 
 export interface ToolRow {
   name: string;
@@ -15,7 +15,7 @@ export interface ToolRow {
   readOnlyHint?: boolean;
   lookable: boolean;
   /** What a look found, also one already decided about in /permissions. */
-  look?: Investigation;
+  look?: { finding?: ToolCodeFinding };
   current?: boolean;
 }
 
@@ -24,14 +24,19 @@ export interface PageDependencies {
   active(): string;
   /** Whether commands run in the sandbox: what the page may say about the internet depends on it. */
   sandboxed(): boolean;
+  /** Whether there is a sandbox to speak of here, on or off: not without the extension that has it. */
+  hasSandbox(): boolean;
+  /** Whether a tool's code can be read here: not without the extension that reads it. */
+  canLook(): boolean;
   use(name: string): Acted | Promise<Acted>;
   save(set: ToolSet): Promise<boolean>;
   remove(name: string): Promise<boolean>;
   tools(): Promise<readonly ToolRow[]>;
-  look(tools: readonly string[]): Promise<void>;
+  /** `page`: the page's own context, so that what the look says shows in the page. */
+  look(tools: readonly string[], page: PageContext): Promise<void>;
 }
 
-const presetHelp = (name: string, sandboxed: boolean): string | undefined => (name === READ_ONLY_NAME ? words.page.readOnlyHelp(sandboxed) : name === CHAT_ONLY_NAME ? words.page.chatOnlyHelp : undefined);
+const presetHelp = (name: string, sandbox: Sandbox): string | undefined => (name === READ_ONLY_NAME ? words.page.readOnlyHelp(sandbox) : name === CHAT_ONLY_NAME ? words.page.chatOnlyHelp : undefined);
 const EMPTY: Pick<ToolSet, "tools" | "bash"> = { tools: [], bash: "off" };
 const nextLimit: Record<BashLimit, BashLimit> = { all: "read-only", "read-only": "off", off: "all" };
 
@@ -86,10 +91,11 @@ async function showToolsets(context: PageContext, dependencies: PageDependencies
       const base = set.from === undefined ? undefined : presetNamed(set.from);
       const shipped = PRESETS.find((preset) => preset.name === name);
       const actions: Option[] = [
-        { id: "bash", label: words.page.bash(set.bash), description: words.page.bashHelp(set.bash), act: () => save({ bash: nextLimit[now().bash] }) },
-        ...(set.bash === "read-only" ? [{ id: "network", label: words.page.network, description: words.page.networkHelp(dependencies.sandboxed()), toggle: set.network !== false, act: () => save({ network: now().network === false }) }] : []),
+        { id: "bash", label: words.page.bash(set.bash), description: words.page.bashHelp(set.bash, dependencies.hasSandbox()), act: () => save({ bash: nextLimit[now().bash] }) },
+        // Without any sandbox, commands never reach the internet: nothing to turn on or off.
+        ...(set.bash === "read-only" && dependencies.hasSandbox() ? [{ id: "network", label: words.page.network, description: words.page.networkHelp(dependencies.sandboxed()), toggle: set.network !== false, act: () => save({ network: now().network === false }) }] : []),
         { id: "all", label: words.page.allTools, description: words.page.allToolsHelp, toggle: set.tools === "all", act: () => save({ tools: now().tools === "all" ? [] : "all" }) },
-        { id: "read-code", label: words.page.lookAction, description: words.page.lookActionHelp, opens: true, act: readCode },
+        ...(dependencies.canLook() ? [{ id: "read-code", label: words.page.lookAction, description: words.page.lookActionHelp, opens: true, act: readCode }] : []),
         { id: "key", label: words.page.key(set.key), description: words.page.keyHelp, opens: true, act: async () => {
           const typed = await context.ui.input?.(words.page.keyTitle, set.key ?? "");
           // Removed in another window while the box was open: it stays removed.
@@ -121,12 +127,12 @@ async function showToolsets(context: PageContext, dependencies: PageDependencies
   const readCode = async (): Promise<void> => {
     await ui.list(async () => {
       const rows = (await dependencies.tools()).filter((row) => row.lookable);
-      const items = rows.map((row): Option => ({ id: `tool:${row.name}`, label: row.name, value: noteOf(row), opens: true, act: async () => { await dependencies.look([row.name]); } }));
+      const items = rows.map((row): Option => ({ id: `tool:${row.name}`, label: row.name, value: noteOf(row), opens: true, act: async () => { await dependencies.look([row.name], context); } }));
       return {
         title: words.page.lookTitle, items,
         batch: [{
           id: "look", label: (picked) => words.page.look(picked.length),
-          act: async (picked) => { await dependencies.look(picked.map((row) => row.label)); return picked.map((row) => row.id); },
+          act: async (picked) => { await dependencies.look(picked.map((row) => row.label), context); return picked.map((row) => row.id); },
         }],
       };
     });
@@ -138,7 +144,7 @@ async function showToolsets(context: PageContext, dependencies: PageDependencies
       { id: `use:${NORMAL_NAME}`, label: NORMAL.name, value: `${words.page.normal}${dependencies.active() === NORMAL_NAME ? ` (${words.page.inUse})` : ""}`, description: words.page.normalHelp, act: () => dependencies.use(NORMAL_NAME) },
       ...dependencies.sets().map((set): Option => {
         // What a preset does, only while it is that preset; what a set of the user's is for, only the user knows.
-        const help = presetHelp(set.name, dependencies.sandboxed());
+        const help = presetHelp(set.name, dependencies.sandboxed() ? "on" : dependencies.hasSandbox() ? "off" : "none");
         const asShipped = help !== undefined && PRESETS.some((preset) => preset.name === set.name && sameChoices(preset, set));
         return {
           id: `use:${set.name}`, label: set.name, value: `${words.page.summary(set)}${dependencies.active() === set.name ? ` (${words.page.inUse})` : ""}`, act: () => dependencies.use(set.name),
@@ -146,7 +152,7 @@ async function showToolsets(context: PageContext, dependencies: PageDependencies
           ...(isPreset(set.name) ? {} : { remove: async (): Promise<void> => { if (!await dependencies.remove(set.name)) context.ui.notify(words.page.notRemoved(set.name), "warning"); } }),
         };
       }),
-      { id: `use:${PI_ONLY_NAME}`, label: PI_ONLY_NAME, value: words.page.piOnly, description: words.page.piOnlyHelp, avoidCursor: true, act: () => dependencies.use(PI_ONLY_NAME) },
+      { id: `use:${PURE_PI_NAME}`, label: PURE_PI_NAME, value: words.page.purePi, description: words.page.purePiHelp, avoidCursor: true, act: () => dependencies.use(PURE_PI_NAME) },
     ],
     actions: [
       { id: "edit", label: words.page.edit, description: words.page.editHelp, opens: true, act: async () => {

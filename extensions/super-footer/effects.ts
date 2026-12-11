@@ -52,8 +52,7 @@ export type EffectChoice = (typeof EFFECT_CHOICES)[number];
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const SPAN = 300;
 /**
- * A flowing rainbow is the colors of the moving line under the input box
- * (`editor-line.ts`): blue, violet, pink and orange as OKLCH hues, run there and back
+ * A flowing rainbow is the design's blue, violet, pink and orange as OKLCH hues, run there and back
  * so it has no seam, across the text and once round in 6 seconds (75 frames of 80 ms) at its own pace.
  */
 const FLOW_HUES = [229, 287, 325, 432];

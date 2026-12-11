@@ -57,7 +57,7 @@ test("the page's footer is the terminal's, in true color even when the terminal 
 });
 
 test("a module with nothing to show in the session now is drawn from the sample on the page, never on the terminal", async () => {
-  const empty = { ...SAMPLE, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, cacheHit: undefined, statuses: [] };
+  const empty = { ...SAMPLE, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, cacheHit: undefined, subscription: false, statuses: [] };
   const settings = { ...DEFAULTS, rows: [{ left: ["tokens", "cache", "cost"], right: [] }] };
   const state = stateOf(inputs(settings, empty));
   const ids = new Set(frameNow(inputs(settings, empty)).rows.flat().map((run) => run.id));
@@ -67,6 +67,13 @@ test("a module with nothing to show in the session now is drawn from the sample 
   }
   const { compose } = await import("../compose.ts");
   assert.deepEqual(compose(empty, settings, words)[0].left.map((item) => item.id), [], "the terminal draws nothing for them");
+});
+
+test("every built-in module has something to show in the sample, so none is a bare name on the page", async () => {
+  const { MODULES } = await import("../modules/index.ts");
+  const { moduleForms } = await import("../compose.ts");
+  const empty = [...MODULES.values()].filter((module) => !moduleForms(module, SAMPLE, words, {})).map((module) => module.id);
+  assert.deepEqual(empty, []);
 });
 
 test("the page's footer moves with time, as the terminal's does while Pi works, the line under the input box too", () => {
@@ -189,7 +196,7 @@ test("the page's changes are those of the terminal pages, into the one in use; w
   assert.deepEqual(apply({ type: "color", id: "cwd", color: "#3a0ca3" }).presets.balanced.styles, { cwd: { color: "#3a0ca3" } });
   assert.deepEqual(apply({ type: "removeRow", row: 1 }).presets.balanced.rows, [{ left: ["cwd", "model"], right: ["*"] }]);
   assert.equal(apply({ type: "takeOut", id: "*" }), "othersStay");
-  assert.equal(apply({ type: "show", id: "status.permissions", shown: false }), "alwaysShown");
+  assert.deepEqual(apply({ type: "show", id: "status.permissions", shown: false }).presets.balanced.hide, ["model", "status.permissions"]);
   // A row with modules goes too: they go out of the rows, and `*` to where the footer puts it.
   assert.deepEqual(apply({ type: "removeRow", row: 0 }).presets.balanced.rows, [{ left: [], right: ["*"] }]);
   assert.equal(changeFor(readAction({ type: "removeRow", row: 0 }), { ...settings, rows: [settings.rows[0]] }).refused, "lastRow");
@@ -293,7 +300,7 @@ function pi(statuses = new Map([["caveman", "caveman level: FULL"]])) {
   const record = {};
   const COLORS = Object.fromEntries(["text", "muted", "dim", "accent", "success", "warning", "error", "border", "selectedBg"].map((token, index) => [token, parseColor(`#${(0x404040 + index * 0x101010).toString(16)}`)]));
   const ctx = {
-    mode: "tui", hasUI: true, cwd: agentDir,
+    mode: "tui", hasUI: true, isProjectTrusted: () => true, cwd: agentDir,
     ui: {
       notify: (text, level) => notices.push([text, level]),
       setFooter: (factory) => { record.footer = factory({ requestRender: () => {}, terminal: { rows: 40 } }, { fg: (_tone, text) => text, getColorMode: () => "truecolor", colors: COLORS, appearance: "dark" }, { getGitBranch: () => null, getExtensionStatuses: () => statuses, onBranchChange: () => () => {} }); },
@@ -397,8 +404,8 @@ test("a status text or another extension's item taken out of the rows goes to No
   assert.deepEqual(apply({ type: "takeOut", id: "status.todo" }).hide, ["status.todo"]);
   assert.deepEqual(apply({ type: "takeOut", id: "other.item" }).hide, ["other.item"]);
   assert.equal(apply({ type: "takeOut", id: "cwd" }).hide, undefined, "a module out of the rows is not drawn: nothing to hide");
-  // A permission notice is always shown: out of the rows, it is drawn at `*`.
-  assert.deepEqual(apply({ type: "removeRow", row: 1 }).hide, ["status.lint"]);
+  // The permission extension's status too, as any status text.
+  assert.deepEqual(apply({ type: "removeRow", row: 1 }).hide, ["status.permissions", "status.lint"]);
   // Drawn after the change: the status is not at `*`.
   const document = { presets: { balanced: { rows: settings.rows } } };
   changeFor(readAction({ type: "takeOut", id: "status.todo" }), settings).change(document);
@@ -418,6 +425,20 @@ function pageWith(state) {
   vm.runInContext("S = state; W = S.words; clearTarget = () => {}; act = (body) => sent.push(body);", context);
   return { run: (code) => vm.runInContext(code, context), sent };
 }
+
+test("a module the session has nothing for is sample, read from the session as it is; one that does not run here says so", () => {
+  // The session gives git, pr and runtime nothing: a sample filled in before the check hid these from it.
+  const live = { ...SAMPLE, git: undefined, pr: undefined, runtime: undefined, statuses: [] };
+  const settings = { ...DEFAULTS, rows: [{ left: ["git.branch", "git.status", "git.lines", "pr", "runtime", "cost"], right: [] }] };
+  const input = { ...inputs(settings, live), untrusted: ["pr", "runtime", "cost"] };
+  const state = stateOf(input);
+  for (const id of ["git.status", "git.lines", "pr", "runtime"]) assert.ok(state.sampled.includes(id), `${id} said to be sample`);
+  assert.ok(!state.sampled.includes("git.branch") && !state.sampled.includes("cost"), "the session's own values are not sample");
+  assert.deepEqual(state.untrusted, ["pr", "runtime"], "only a module drawn from the sample is said not to run here");
+  const drawn = new Set(frameNow(input).rows.flat().map((run) => run.id));
+  for (const id of ["git.status", "git.lines", "pr", "runtime"]) assert.ok(drawn.has(id), `${id} drawn from the sample`);
+  assert.equal(state.modules.find((one) => one.id === "git.status").values.find((value) => value.name === "staged").now, "1", "a value for a format shows the sample");
+});
 
 test("the page: a status with no room at `*` is in Not shown; dropped there from `*` it is hidden", () => {
   const input = inputs(DEFAULTS, { ...SAMPLE, statuses: [{ key: "permissions", text: "permissions: sandbox is on" }, { key: "todo", text: "todo 3/7 ".repeat(20) }] });

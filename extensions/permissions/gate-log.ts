@@ -1,12 +1,25 @@
 /**
  * What the gate writes and tells: a line in the log for each decision, and for each allowed call its result; a
- * line that waits for Approve for me's judgement; and the decision announced to other extensions.
+ * line that waits for Approve for me's judgement.
  */
 import type { AuditEntry, CommandRun } from "../../src/permissions/audit-log.ts";
 import type { Decision, Facts, Reason } from "../../src/permissions/evaluate/types.ts";
 import { rulesVersion } from "../../src/permissions/rules/store.ts";
-import { why } from "./copy.ts";
 import type { GateDependencies, GateEvent, Place } from "./gate.ts";
+
+/**
+ * What a question is about, as this extension tells it on Pi's event bus (`permissions:question`): the program or the
+ * tool, never the command, which can hold a key in places no masking knows. `program` is empty when the line has no
+ * plain program name.
+ */
+export type Asked = { kind: "command"; program: string } | { kind: "tool"; tool: string } | { kind: "site"; host: string };
+
+export function asked(facts: Pick<Facts, "tool" | "commands">): Asked {
+  if (facts.tool !== "bash") return { kind: "tool", tool: facts.tool };
+  const first = facts.commands[0]?.words[0] ?? "";
+  const program = first.slice(first.lastIndexOf("/") + 1);
+  return { kind: "command", program: /^[\w.+-]{1,64}$/.test(program) ? program : "" };
+}
 
 const short = (text: string, max = 400) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
@@ -26,7 +39,7 @@ export const byOf = (reason: Reason): AuditEntry["by"] => (reason === "pass-mode
 
 export type GateLog = ReturnType<typeof createGateLog>;
 
-export function createGateLog(dependencies: Pick<GateDependencies, "rules" | "log" | "debug" | "onRecorded" | "onAnswered" | "emit">) {
+export function createGateLog(dependencies: Pick<GateDependencies, "rules" | "log" | "debug" | "onRecorded" | "onAnswered">) {
   const { rules, log } = dependencies;
   /** Log entries waiting for the delegate's judgement, and how to write each at once without it. */
   const waiting = new Map<Promise<void>, () => void>();
@@ -49,19 +62,6 @@ export function createGateLog(dependencies: Pick<GateDependencies, "rules" | "lo
       ...(delegate === undefined ? {} : { delegate }), ...(dependencies.debug?.() ? { input: event.input } : {}),
     });
     try { dependencies.onRecorded({ decision, outcome, by, answer, project: at.project }); } catch { /* a listener's failure is not ours */ }
-  }
-
-  function announce(channel: "prompt" | "decision", event: GateEvent, decision: Decision, allowed?: boolean, scope = "request"): void {
-    try {
-      dependencies.emit?.(`workflow-permission:${channel}`, {
-        protocolVersion: 1, emittedAt: new Date().toISOString(), traceId: event.toolCallId, toolCallId: event.toolCallId,
-        toolName: decision.facts.tool, operation: "unknown", decision: decision.kind === "confirm" ? "ask" : decision.kind,
-        finalAction: allowed === undefined ? "prompt" : allowed ? "allow" : "block", reason: why(decision.reason), scope,
-        paths: decision.facts.paths.slice(0, 20).map((path) => ({ rawPath: path.raw, normalizedPath: path.resolved })),
-        riskTags: decision.kind === "confirm" ? ["dangerous"] : [], strongPrompt: decision.kind === "confirm",
-        summary: summaryOf(event, decision.facts), ...(allowed === undefined ? {} : { allowsToolCall: allowed }),
-      });
-    } catch { /* a listener's failure is not ours */ }
   }
 
   /** An answer's line, written at once, or once Approve for me's judgement (`judging`) is in, which the line keeps. */
@@ -93,7 +93,7 @@ export function createGateLog(dependencies: Pick<GateDependencies, "rules" | "lo
 
 
   return {
-    now, record, announce, answered, failure,
+    now, record, answered, failure,
     /** A call allowed now waits for Pi's result. */
     ran(event: GateEvent, place: Place): void { running.set(event.toolCallId, { started: Date.now(), ...(place.session === undefined ? {} : { session: place.session }) }); },
     /** Resolves when no log entry waits for the delegate's judgement any more. */

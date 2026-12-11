@@ -3,7 +3,7 @@
  * the terminal which font it uses, nor whether a character was drawn, so this is a guess from two signs, either enough:
  *
  * - the terminal brings the symbols itself: Ghostty, WezTerm and kitty have the Nerd Font symbols built in, whatever the
- *   main font (pi-powerline-footer guesses by terminal too);
+ *   main font (other footer extensions guess by terminal too);
  * - a Nerd Font is installed: a font file whose name says Nerd Font or `NF`. Over SSH the fonts here are not the
  *   terminal's, so only the first sign counts.
  *

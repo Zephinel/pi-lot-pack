@@ -117,7 +117,7 @@ test("in the terminal the box is drawn in the shared view, not by Pi's own dialo
   try { initTheme(); } catch { /* already */ }
   const terminal = piScreen({ rows: 30, width: 100 });
   const done = load().command.handler("", { mode: "tui", hasUI: true, ui: terminal.ui });
-  await until(() => terminal.shown().join("\n").includes("Shortcut to copy the last agent message"), "the box is drawn");
+  await until(() => terminal.shown().join("\n").includes("Shortcut to copy Pi's last message"), "the box is drawn");
   assert.equal(terminal.editorShown, false);
   for (const key of "alt+k") terminal.press(key);
   terminal.press("\r");
@@ -138,7 +138,7 @@ test("a shortcut given with the command is saved without a question", async () =
 test("with no UI the command says what the shortcut is, and asks nothing", async () => {
   const notices = [];
   await load().command.handler("", { hasUI: false, ui: { notify: (message) => notices.push(message), input: async () => { throw new Error("asked"); } } });
-  assert.deepEqual(notices, ["The shortcut that copies the last agent message is ctrl+alt+y."]);
+  assert.deepEqual(notices, ["The shortcut that copies Pi's last message is ctrl+alt+y."]);
 });
 
 test("a key that Pi keeps for itself is refused and named: Pi would skip it when it loads", async () => {

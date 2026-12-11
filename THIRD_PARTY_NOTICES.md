@@ -4,7 +4,7 @@ Pi-lot Pack is licensed under the Apache License 2.0 (see `LICENSE`). Parts of i
 
 ## opencode-notifier
 
-`extensions/pi-notifier` started from [opencode-notifier](https://github.com/mohak34/opencode-notifier) by Mohak S. Its sounds are not from there: they are made in this repository by `scripts/notifier-sounds.mjs`, under this repository's licence.
+`extensions/notifier` started from [opencode-notifier](https://github.com/mohak34/opencode-notifier) by Mohak S. Its sounds are not from there: they are made in this repository by `scripts/notifier-sounds.mjs`, under this repository's licence.
 
 ```text
 MIT License

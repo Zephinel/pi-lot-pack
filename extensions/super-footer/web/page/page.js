@@ -199,7 +199,8 @@ function drawRuns(runs, into, marked) {
     // the ground shows through: each fill reaches one pixel into the next, which is drawn over it.
     if (run.bg && runs[at + 1] && runs[at + 1].bg) span.style.boxShadow = `1px 0 0 0 ${run.bg}`;
     if (marked && run.id) {
-      if (!group || group.dataset.id !== run.id) { group = el("span", "mod"); group.dataset.id = run.id; into.append(group); }
+      // A module drawn from the sample is outlined in dashes, as a chip placed but not drawn is: not what the terminal shows.
+      if (!group || group.dataset.id !== run.id) { group = el("span", S.sampled.includes(run.id) ? "mod sample" : "mod"); group.dataset.id = run.id; into.append(group); }
       group.append(span);
     } else {
       group = undefined;
@@ -308,14 +309,13 @@ function tile(label, runs, checked, action, sub, ground) {
   return lookable(button, action, label, checked);
 }
 
-function switchRow(label, on, onToggle, help, disabled) {
+function switchRow(label, on, onToggle, help) {
   const button = el("button", "switch");
   button.type = "button";
   button.setAttribute("role", "switch");
   button.setAttribute("aria-checked", String(on));
   button.append(el("span", "", label), el("span", "track"));
   if (help) button.dataset.tip = help;
-  button.disabled = Boolean(disabled);
   button.onclick = () => onToggle(!on);
   return button;
 }
@@ -411,8 +411,12 @@ function chip(id, ghost) {
   const node = el("span", ghost ? "chip ghost" : "chip");
   node.dataset.id = id;
   const runs = S.chips[id];
-  if (id === S.others) node.append(el("span", "name", W.others));
-  else if (runs && runs.length) { drawRuns(runs, node, false); node.append(el("span", "name", id)); }
+  // `*` in the footer's own letters: in the page's, an asterisk stands high above the words after it.
+  if (id === S.others) {
+    const name = el("span", "name");
+    name.append(el("span", "star", S.others), ` ${W.others}`);
+    node.append(name);
+  } else if (runs && runs.length) { drawRuns(runs, node, false); node.append(el("span", "name", id)); }
   else node.append(el("span", "name", id));
   wireDrag(node, id);
   return node;
@@ -783,7 +787,7 @@ let inspectorKey;
 function drawInspector() {
   const { id } = open;
   const box = $("inspector");
-  const key = JSON.stringify([id, S.styles[id], S.modules.find((one) => one.id === id), S.skin, S.fill, S.hide.includes(id), S.alwaysShown.includes(id), notDrawnWhy(id) === "notPlaced", S.choices, W, variants]);
+  const key = JSON.stringify([id, S.styles[id], S.modules.find((one) => one.id === id), S.skin, S.fill, S.hide.includes(id), notDrawnWhy(id) === "notPlaced", S.choices, W, variants]);
   drawSide();
   if (key === inspectorKey) return;
   inspectorKey = key;
@@ -802,11 +806,10 @@ function drawInspector() {
   box.append(back, head);
   if (module && module.help) box.append(el("p", "help", module.help));
 
-  const always = S.alwaysShown.includes(id);
   const shown = !S.hide.includes(id);
   // A module in no row has nothing to switch on: it shows once it is in a row.
   if (notDrawnWhy(id) === "notPlaced") box.append(el("p", "note", W.notPlacedNote));
-  else box.append(always ? switchRow(W.alwaysShown, true, () => {}, W.alwaysShownHelp, true) : switchRow(W.show, shown, (on) => act({ type: "show", id, shown: on })));
+  else box.append(switchRow(W.show, shown, (on) => act({ type: "show", id, shown: on })));
 
   box.append(field(W.block, W.blockHelp, blockCells(id, style)));
   // The color is the block's: with no block there is nothing to color.
@@ -1118,10 +1121,10 @@ function showTip() {
   const id = node.dataset.id;
   if (id !== undefined) {
     const module = S.modules.find((one) => one.id === id);
-    tip.append(el("div", "tip-name", id === S.others ? W.others : id));
+    tip.append(el("div", "tip-name", id === S.others ? `${S.others} ${W.others}` : id));
     if (module && module.help) tip.append(el("div", "tip-help", module.help));
     const why = notDrawnWhy(id);
-    const note = why === "hidden" ? W.hiddenNote : why === "noRoom" ? W.noRoomNote : why === "others" ? W.othersNote : S.sampled.includes(id) ? W.sampleNote : undefined;
+    const note = why === "hidden" ? W.hiddenNote : why === "noRoom" ? W.noRoomNote : why === "others" ? W.othersNote : S.untrusted.includes(id) ? W.untrustedNote : S.sampled.includes(id) ? W.sampleNote : undefined;
     if (note) tip.append(el("div", "tip-note", note));
   } else tip.append(el("div", "tip-help", node.dataset.tip));
   tip.hidden = false;

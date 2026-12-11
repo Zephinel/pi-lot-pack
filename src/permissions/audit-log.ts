@@ -15,7 +15,7 @@ import { appendFile, mkdir, readdir, stat, unlink, readFile } from "node:fs/prom
 import { join } from "node:path";
 
 import { redactCommand, redactInput, redactText } from "../redact/index.ts";
-import { namesOneScript } from "./evaluate/commands.ts";
+import { namesOneScript } from "./evaluate/script-names.ts";
 
 export interface AuditEntry {
   /** Its place among this process's lines (`record`): the time cannot tell two lines of one millisecond apart. */

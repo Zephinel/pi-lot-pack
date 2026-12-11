@@ -4,15 +4,14 @@
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { text } from "./copy.ts";
-import { APPROVAL_TOOL, toModel } from "./model-copy.ts";
+import { approvalToolSpec } from "./manifest.ts";
+import { APPROVAL_TOOL } from "./model-copy.ts";
 import { isOwnTool } from "./sandbox.ts";
 
 /** Registers the tool; `approve` gives what the model is told. */
 export function registerApprovalTool(pi: ExtensionAPI, approve: (call: string, reason: string, context: ExtensionContext) => Promise<string>) {
   pi.registerTool({
-    name: APPROVAL_TOOL, label: text.delegate.approvalLabel, description: toModel.approval.description, defaultActive: false,
-    parameters: { type: "object", properties: { call: { type: "string", description: toModel.approval.call }, reason: { type: "string", description: toModel.approval.reason } }, required: ["call", "reason"] },
+    ...approvalToolSpec(),
     async execute(_id: string, params: { call?: unknown; reason?: unknown }, _signal: AbortSignal | undefined, _update: unknown, context: ExtensionContext) {
       const call = typeof params?.call === "string" ? params.call : "";
       const reason = typeof params?.reason === "string" ? params.reason : "";

@@ -2,7 +2,7 @@
  * What kind of program a command starts with, where that decides how the rest is read: a shell builtin that may
  * change the shell itself, or a runner whose command is judged on its own (scope table 4).
  */
-import { unmark } from "./shell.ts";
+import { unmark } from "./marks.ts";
 
 const name = (word: string) => word.slice(word.lastIndexOf("/") + 1);
 

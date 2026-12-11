@@ -15,6 +15,8 @@ import { type CommandState, spoken } from "./extras.ts";
 
 const nothingKept = { fresh: async () => undefined, seen: () => undefined };
 
+type Notify = (text: string, level: "info" | "warning") => void;
+
 export interface MenuInput {
   readonly words: Words;
   /** The footer for the settings in use, from sample data, for the page's width: shown under each page's title. */
@@ -28,15 +30,15 @@ export interface MenuInput {
   readonly check: () => readonly string[];
   /** The user's own commands, and the user's yes or no for one. Throws when it cannot be saved. */
   readonly commands: () => readonly CommandState[];
-  readonly allow: (cmd: readonly string[], yes: boolean) => void;
+  readonly allow: (cmd: readonly string[], yes: boolean, notify?: Notify) => void;
   /** Whether a new command waits for a yes, kept with the allowed commands, not in the settings. */
   readonly mode: () => Mode;
-  readonly setMode: (mode: Mode) => void;
+  readonly setMode: (mode: Mode, notify?: Notify) => void;
   readonly allowedFile: string;
   /** Whether the guess for `glyphs: "auto"` found Nerd Font characters (`glyphs.ts`). */
   readonly nerdFound?: boolean;
   /** The settings page in the browser; not given over SSH. */
-  readonly openWeb?: () => Promise<void>;
+  readonly openWeb?: (notify?: Notify) => Promise<void>;
 }
 
 const GLYPH_CHOICES: readonly GlyphChoice[] = ["auto", "nerd", "unicode"];
@@ -70,16 +72,18 @@ export async function openMenu(context: DialogContext, input: MenuInput): Promis
       else saving((document) => use(document, name));
     };
     const notSaved = () => screen.context.ui.notify(say.allowNotSaved(input.allowedFile), "warning");
+    /** What the footer says about a change made here is said in this page. */
+    const told: Notify = (text, level) => screen.context.ui.notify(text, level);
     const commandsPage = () => ui.list(() => {
       const ask = input.mode() === "ask";
       return {
         title: say.commandsTitle,
         items: [
-          { id: "ask-first", label: say.askFirst.label, onOff: true, value: ask ? words.on : words.off, description: say.askFirst.help, act: () => { try { input.setMode(ask ? "notify" : "ask"); } catch { notSaved(); } } },
+          { id: "ask-first", label: say.askFirst.label, onOff: true, value: ask ? words.on : words.off, description: say.askFirst.help, act: () => { try { input.setMode(ask ? "notify" : "ask", told); } catch { notSaved(); } } },
           ...input.commands().map((command, place): Option => ({
             id: command.name, label: `custom.${command.name}`, toggle: command.allowed, description: say.commandHelp(spoken(command.cmd), command.every),
             ...(place === 0 ? { group: say.allowedGroup } : {}),
-            act: () => { try { input.allow(command.cmd, !command.allowed); } catch { notSaved(); } },
+            act: () => { try { input.allow(command.cmd, !command.allowed, told); } catch { notSaved(); } },
           })),
         ],
       };
@@ -94,7 +98,7 @@ export async function openMenu(context: DialogContext, input: MenuInput): Promis
       const rows: Option[] = [
         ...PRESET_NAMES.map((name: PresetName, at) => choice(name, say.presets[name].label, say.presets[name].help, at === 0 ? say.presetsGroup : undefined)),
         choice("custom", say.customRow.label, say.customRow.help),
-        ...(input.openWeb ? [{ id: "web", group: say.everyGroup, label: words.web.row.label, description: words.web.row.help, act: async () => { await input.openWeb!(); } } satisfies Option] : []),
+        ...(input.openWeb ? [{ id: "web", group: say.everyGroup, label: words.web.row.label, description: words.web.row.help, act: async () => { await input.openWeb!(told); } } satisfies Option] : []),
         // Auto, on, off: auto guesses from the terminal and the fonts installed.
         { id: "glyphs", ...(input.openWeb ? {} : { group: say.everyGroup }), label: say.nerdFont.label, value: settings.glyphs === "auto" ? say.nerdFont.auto(input.nerdFound ? words.on : words.off) : settings.glyphs === "nerd" ? words.on : words.off, description: say.nerdFont.help, act: () => { saving((document) => { document.glyphs = next(GLYPH_CHOICES, settings.glyphs); }); } },
         ...(input.commands().length ? [{ id: "commands", label: say.commands.label, value: say.commands.allowed(input.commands().filter((command) => command.allowed).length, input.commands().length), description: say.commands.help, opens: true, act: async () => { await commandsPage(); } } satisfies Option] : []),

@@ -1,13 +1,14 @@
 // The npm packages (scripts/packages.mjs): each one built from this tree holds every file its code imports and
 // declares every package it imports, and each extension is published alone as well as in `pi-lot-pack`.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { SOUNDS } from "../extensions/pi-notifier/sounds.ts";
-import { absoluteLinks, buildPackages, problemsOf, SINGLES } from "../scripts/packages.mjs";
+import { SOUNDS } from "../extensions/notifier/sounds.ts";
+import { absoluteLinks, buildPackages, isPrerelease, problemsOf, SINGLES } from "../scripts/packages.mjs";
 import { readsSource } from "./support/mutation.mjs";
 import { temporarySync } from "./support/temporary.mjs";
 
@@ -20,9 +21,15 @@ test("every package holds what its code imports, declares what it needs, and has
   assert.deepEqual(built.flatMap(problemsOf), []);
   const manifests = built.map(({ folder }) => JSON.parse(readFileSync(join(folder, "package.json"), "utf8")));
   assert.deepEqual(manifests.map((one) => one.name), [manifest.name, ...SINGLES.map((one) => one.name)]);
+  // The notifier's adapters for this pack's extensions go only with the extension each is for.
+  for (const { name, files } of built) {
+    const shipped = files.filter((file) => file.startsWith("extensions/notifier/adapters/"));
+    if (name === "pi-lot-pack") assert.deepEqual(shipped.sort(), ["copy-shortcut", "permissions", "super-footer", "sync", "toolsets"].map((source) => `extensions/notifier/adapters/${source}.json`), name);
+    else assert.deepEqual(shipped, [], name);
+  }
   // The notifier's sounds go with every package that has the notifier: its code only names them, so no import check finds them.
-  for (const { name, files } of built.filter(({ files }) => files.includes("extensions/pi-notifier/index.ts"))) {
-    for (const sound of Object.values(SOUNDS).flat()) assert.ok(files.includes(`extensions/pi-notifier/sounds/${sound}.wav`), `${name} ships ${sound}.wav`);
+  for (const { name, files } of built.filter(({ files }) => files.includes("extensions/notifier/index.ts"))) {
+    for (const sound of Object.values(SOUNDS).flat()) assert.ok(files.includes(`extensions/notifier/sounds/${sound}.wav`), `${name} ships ${sound}.wav`);
   }
   // The folder notes macOS's Finder leaves are in no package.
   for (const { name, files } of built) assert.deepEqual(files.filter((file) => file.endsWith(".DS_Store")), [], name);
@@ -39,7 +46,8 @@ test("every package holds what its code imports, declares what it needs, and has
 });
 
 test("a package that misses an imported file, imports from outside itself, or uses an undeclared package is found", { skip: readsSource }, () => {
-  const [, permissions, footer] = buildPackages(root, temporarySync("packages-"));
+  const built = buildPackages(root, temporarySync("packages-"));
+  const [permissions, footer] = ["pi-lot-pack-permissions", "pi-lot-pack-super-footer"].map((name) => built.find((one) => one.name === name));
   rmSync(join(footer.folder, "extensions/shared/folder.ts"));
   const missing = { ...footer, files: footer.files.filter((file) => file !== "extensions/shared/folder.ts") };
   assert.ok(problemsOf(missing).some((problem) => problem.includes("../shared/folder.ts, which is not in the package")));
@@ -51,6 +59,28 @@ test("a package that misses an imported file, imports from outside itself, or us
   delete without.dependencies.unbash;
   writeFileSync(declared, JSON.stringify(without));
   assert.ok(problemsOf(permissions).some((problem) => problem.includes("imports unbash, which the package does not declare")));
+});
+
+test("npm refuses a version that was not confirmed, and a prerelease never becomes the version people get", { skip: readsSource }, () => {
+  // Its real path, as Node sees a script run there: the temporary folder is behind a link on macOS.
+  const tree = join(realpathSync(temporarySync("packages-")), "tree");
+  for (const entry of ["extensions", "src", "public", "scripts", "THIRD_PARTY_NOTICES.md"]) cpSync(join(root, entry), join(tree, entry), { recursive: true });
+  const version = (value) => writeFileSync(join(tree, "package.json"), JSON.stringify({ ...manifest, version: value }));
+  const read = (built) => built.map(({ folder }) => JSON.parse(readFileSync(join(folder, "package.json"), "utf8")));
+  const out = join(tree, "dist");
+  // Also from a run of the script: `--release` without a terminal confirms nothing, and what was there before is gone.
+  version("0.2.0");
+  for (const one of read(buildPackages(tree, out, { confirmed: true }))) assert.equal(one.private, undefined, one.name);
+  const run = spawnSync(process.execPath, [join(tree, "scripts/packages.mjs"), out, "--release"], { encoding: "utf8", input: "0.2.0\n" });
+  assert.equal(run.status, 1, run.stderr);
+  assert.match(run.stderr, /needs a terminal/);
+  for (const name of [manifest.name, ...SINGLES.map((one) => one.name)]) assert.equal(JSON.parse(readFileSync(join(out, name, "package.json"), "utf8")).private, true, name);
+  version("0.2.0-alpha.0");
+  for (const one of read(buildPackages(tree, out))) assert.equal(one.private, true, one.name);
+  for (const one of read(buildPackages(tree, out, { confirmed: true }))) { assert.equal(one.private, undefined, one.name); assert.deepEqual(one.publishConfig, { tag: "next" }, one.name); }
+  for (const [value, pre] of [["0.2.0", false], ["0.2.0+build-1", false], ["0.2.0-alpha.0", true], ["1.0.0-rc.1+b", true]]) assert.equal(isPrerelease(value), pre, value);
+  // The repository itself is no package: `npm publish` at its root would go past the question.
+  assert.equal(manifest.private, true);
 });
 
 test("an import is read from import statements, not from a string that holds the word", () => {

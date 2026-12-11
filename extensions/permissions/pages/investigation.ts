@@ -8,7 +8,8 @@ import { dependencyDir, fixRoots, packageDirOf } from "../../../src/investigatio
 import type { Finding, Investigation } from "../../../src/investigation/store.ts";
 import type { Offered } from "../../../src/permissions/rules/model.ts";
 import type { RuleDecision } from "../../../src/permissions/evaluate/types.ts";
-import { fromHome, text } from "../copy.ts";
+import { text } from "../copy.ts";
+import { fromHome } from "../../shared/paths.ts";
 import { pathInputs } from "../delegate-copy.ts";
 import type { Investigations, Job, Outcome } from "../investigate.ts";
 import type { DialogContext } from "./setup.ts";
@@ -342,7 +343,7 @@ function said(context: LookContext, tool: string, outcome: Outcome, done: "accep
   return outcome === "changed";
 }
 
-/** Which inputs are paths: each one switched at once, on the result as it is now. Esc ends it. */
+/** Which inputs are paths: each one switched at once, on the result as it is now. `b` ends it. */
 async function choosePaths(context: LookContext, ui: Dialogs<Seen>, investigations: Investigations, tool: string, shown: Finding): Promise<void> {
   const now = async () => (await investigations.list()).find((item) => item.tool === tool)?.finding ?? shown;
   await ui.list(async () => {

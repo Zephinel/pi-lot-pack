@@ -10,16 +10,17 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { ANSWERED, WHY, options, text, title, why } from "../../extensions/permissions/copy.ts";
-import { FOUND, NO_ANSWER, delegateText } from "../../extensions/permissions/delegate-copy.ts";
+import { FOUND, LOOK_ENDED, NO_ANSWER, delegateText } from "../../extensions/permissions/delegate-copy.ts";
 import { BECAUSE, FLAGGED, blocked, refusedByDelegate, toModel } from "../../extensions/permissions/model-copy.ts";
 import { question } from "../../extensions/permissions/question.ts";
 import { LEVEL_CHOICES, rulesText } from "../../extensions/permissions/rules-copy.ts";
 import { sandboxText } from "../../extensions/permissions/sandbox-copy.ts";
 import { words as copyShortcutWords } from "../../extensions/copy-shortcut/copy.ts";
-import { words as notifierWords } from "../../extensions/pi-notifier/copy.ts";
-import { renderTemplate } from "../../extensions/pi-notifier/template-config.ts";
+import { words as notifierWords } from "../../extensions/notifier/copy.ts";
+import { renderTemplate } from "../../extensions/notifier/template-config.ts";
 import { words as sharedWords } from "../../extensions/shared/copy.ts";
 import { words as footerWords } from "../../extensions/super-footer/copy.ts";
+import { words as syncWords } from "../../extensions/sync/copy.ts";
 import { words as toolsetWords } from "../../extensions/toolsets/copy.ts";
 import { ours } from "../../src/permissions/system-error.ts";
 import { readsSource } from "../support/mutation.mjs";
@@ -34,7 +35,9 @@ const BANNED = [
   { name: "garden-path participle: read before apply", pattern: /\bread before apply\b/i },
   { name: "non-native: settings from before / to any place / can be written / needs more than", pattern: /\b(settings from before|to any place|can be written|needs more than \d)\b/i },
   { name: "non-native: can show here / from high up / cost an hour / tokens a second / countable 'a text'", pattern: /\b(can show here|from high up|cost an hour|tokens a second|a text(?=[,.]|\s+or\b))\b/i },
-  { name: "phrasal verb (written over / go back to / come back / go to Tools / sends data out / let in / keep out / go through / came in / is set up)", pattern: /\b(written over|go back to|come back|go to Tools|sends data out|let in|keep out|go through|came in|is set up)\b/i },
+  { name: "phrasal verb (written over / go back / come back / go to Tools / sends data out / let in / keep out / go through / came in / set up / put back)", pattern: /\b(written over|go back|come back|go to Tools|sends data out|let in|keep out|go through|came in|set up|put (?:it|them) back)\b/i },
+  { name: "uses 'agent message' instead of Pi", pattern: /\bagent messages?\b/i },
+  { name: "lone sentence-initial Then", pattern: /(?:^|[.!?]\s+)Then\b/ },
   { name: "non-native: from nothing / each time keeps / lines of settings / shortened form", pattern: /\b(from nothing|each time keeps|lines of settings|shortened form)\b/i },
   { name: "tongue-twister: known to only read", pattern: /\bknown to only read\b/i },
   { name: "stale reference to deleted Layout page", pattern: /\bLayout page\b/i },
@@ -175,17 +178,34 @@ test("wording: WHY and BECAUSE cover the exact same Reason set and every rendere
     ["toModel.approval.settled", toModel.approval.settled],
     ["toModel.approval.unknown", toModel.approval.unknown],
     ["toModel.approval.noScreen", toModel.approval.noScreen],
+    ["toModel.approval.allowed(empty)", toModel.approval.allowed("   ")],
+    ["toModel.approval.allowed(no period)", toModel.approval.allowed("Check logs")],
+    ["toModel.approval.allowed(period)", toModel.approval.allowed("Check logs.")],
+    ["toModel.approval.blocked", toModel.approval.blocked("The rule blocks it.")],
     ["toModel.approval.refused(no period)", toModel.approval.refused("Wait for review")],
     ["toModel.approval.refused(period)", toModel.approval.refused("Wait for review.")],
     ["toModel.approval.refused(empty)", toModel.approval.refused("   ")],
+    ["toModel.readOnlySiteRefused", toModel.readOnlySiteRefused],
+    ["toModel.note", toModel.note("ls", "ok")],
     ["toModel.secretsClosed", toModel.secretsClosed],
     ["toModel.refusedStopped", toModel.refusedStopped],
     ["toModel.secretsStopped", toModel.secretsStopped],
+    ["toolsets.toModel.notInSet", toolsetWords.toModel.notInSet("edit", "read-only")],
+    ["toolsets.toModel.bashOff", toolsetWords.toModel.bashOff("chat-only")],
+    ["toolsets.toModel.notReadOnly", toolsetWords.toModel.notReadOnly("read-only")],
+    ["toolsets.toModel.cannotCheck", toolsetWords.toModel.cannotCheck],
   ]) {
     checkText(value, label);
   }
   assert.match(toModel.approval.refused("Wait for review"), /Their reason: Wait for review\. Do not try/);
   assert.doesNotMatch(toModel.approval.refused("   "), /Their reason:/);
+  assert.equal(toModel.approval.allowed("Check logs"), "The user allowed it. Make the very same call again now. It runs once. The user added this note: Check logs.");
+  assert.equal(toModel.approval.allowed("Check logs."), "The user allowed it. Make the very same call again now. It runs once. The user added this note: Check logs.");
+  assert.equal(toModel.approval.allowed("   "), "The user allowed it. Make the very same call again now. It runs once.");
+  const deniedDecision = { kind: "deny", reason: "no-command-rule", facts: { tool: "bash", paths: [], commands: [], network: false } };
+  assert.match(blocked(deniedDecision, "denied", "Wait for review"), /Their reason: Wait for review\. Do not try/);
+  assert.match(blocked(deniedDecision, "denied", "Wait for review."), /Their reason: Wait for review\. Do not try/);
+  assert.doesNotMatch(blocked(deniedDecision, "denied", "   "), /Their reason:/);
 });
 
 test("wording: parameterized copy functions render whole sentences across edge values (0, 1, many, punctuation)", () => {
@@ -196,8 +216,13 @@ test("wording: parameterized copy functions render whole sentences across edge v
     checkText(sandboxText.sandbox.notRun(reason), `sandbox.notRun(${reason})`);
     checkText(text.status.sandboxOff(reason), `status.sandboxOff(${reason})`);
     checkText(text.page.rows.sandboxChanged(true, true, reason), `rows.sandboxChanged(${reason})`);
-    checkText(delegateText.investigation.failed("frob", reason), `investigation.failed(${reason})`);
-    checkText(delegateText.investigation.failedHere("frob", reason), `investigation.failedHere(${reason})`);
+  }
+  // A look that failed: each stored reason, none, and a service's words that end in a period of their own.
+  for (const stored of [...Object.keys(LOOK_ENDED), undefined, "Rate limit exceeded.", "Unauthorized!", "失败。"]) {
+    const ended = delegateText.investigation.why(stored);
+    checkText(delegateText.investigation.failed("frob", ended), `investigation.failed(${stored})`);
+    checkText(delegateText.investigation.failedHere("frob", ended), `investigation.failedHere(${stored})`);
+    checkText(delegateText.investigation.failedOn("frob", "2026-11-07T02:51:00Z", ended), `investigation.failedOn(${stored})`);
   }
 
   // trust.stillRefused: added=false must not start with "However,".
@@ -227,9 +252,23 @@ test("wording: parameterized copy functions render whole sentences across edge v
   const badHeadline = text.page.log.headline({ time: "not-a-date", outcome: "allow", by: "rule", summary: "ls" }, 0);
   assert.equal(badHeadline.startsWith(" "), false, badHeadline);
 
-  // log.remembered: plain subject capitalized, backticked command intact, no colon chain.
+  // entry.loadFailed: Told fragment with trailing period never produces double punctuation.
+  checkText(text.entry.loadFailed(), "entry.loadFailed(undefined)");
+  assert.equal(text.entry.loadFailed(ours("Module missing.")), "Permissions could not start (Module missing). Tool calls are blocked until Pi reloads or restarts.");
+  checkText(text.entry.loadFailed(ours("Module missing.")), "entry.loadFailed(Told)");
+
+  // log.remembered: plain subject capitalized, backticked command intact, singular/plural verb agreement.
   assert.equal(text.page.log.remembered({ kind: "tool", tool: "search" }, false), "Saved. The tool search is allowed without asking.");
   assert.equal(text.page.log.remembered({ kind: "command", prefix: ["npm", "test"] }, true), "Saved. `npm test` is allowed without asking in this project.");
+  assert.equal(text.page.log.remembered({ kind: "command-exact", command: "echo hi" }, false), "Saved. This exact command is allowed without asking.");
+  assert.equal(text.page.log.remembered({ kind: "scripts", path: "/work/scripts" }, false), "Saved. The scripts in /work/scripts are allowed without asking.");
+  assert.equal(text.page.log.remembered({ kind: "directory", path: "/work/notes", access: "read" }, false), "Saved. Reading /work/notes is allowed without asking.");
+  assert.equal(sandboxText.page.sites(0, false), "Sites it can download from: package sites");
+  assert.equal(sandboxText.page.sites(2, false), "Sites it can download from: package sites, and 2 more");
+  assert.equal(sandboxText.page.sites(0, true), "Sites it can download from: all recommended sites");
+  assert.equal(sandboxText.page.sites(2, true), "Sites it can download from: all recommended sites, and 2 more");
+  assert.equal(delegateText.investigation.decide.line(["frob"]), "review model suggestion for frob");
+  assert.equal(delegateText.investigation.decide.line(["a", "b"]), "review model suggestions for a and b");
 
   // transfer.exported: 0, 1, 2 dated permissions.
   for (const dated of [0, 1, 2]) checkText(rulesText.transfer.exported("rules.json", dated), `transfer.exported(${dated})`);
@@ -256,7 +295,7 @@ test("wording: parameterized copy functions render whole sentences across edge v
     }
   }
 
-  // Edge values for shared, permissions, delegate, rules, toolsets, super-footer, pi-notifier, copy-shortcut.
+  // Edge values for shared, permissions, delegate, rules, toolsets, super-footer, notifier, copy-shortcut.
   assert.equal(sharedWords.page.batch.withTitle(1), "Choose what to do with the selected item");
   assert.equal(sharedWords.page.batch.withTitle(3), "Choose what to do with the selected items (3)");
   assert.equal(sharedWords.prompt.covers([]), "This covers:");
@@ -299,26 +338,100 @@ test("wording: parameterized copy functions render whole sentences across edge v
 
   assert.equal(footerWords.check.settingsUnknown(["a"]), "Setting that Super Footer does not know: a.");
   assert.equal(footerWords.check.settingsUnknown(["a", "b"]), "Settings that Super Footer does not know: a, b.");
-  assert.match(footerWords.check.otherFooters(["a"]), /^Another footer extension is installed: a\./);
-  assert.match(footerWords.check.otherFooters(["a", "b"]), /^Other footer extensions are installed: a, b\./);
   assert.equal(footerWords.check.drawFailed("boom."), "The last frame failed, so the footer shows one plain line (boom).");
   assert.equal(footerWords.check.drawFailed(""), "The last frame failed, so the footer shows one plain line.");
   assert.equal(footerWords.notices.newSegments(["a.b"]), "Super Footer now shows an item from another extension: a.b.");
   assert.equal(footerWords.notices.newSegments(["a.b", "c.d"]), "Super Footer now shows items from other extensions: a.b, c.d.");
   assert.match(footerWords.notices.unknownSettings("f", ["a"]), /does not know this setting in f: a\./);
   assert.match(footerWords.notices.unknownSettings("f", ["a", "b"]), /does not know these settings in f: a, b\./);
-  assert.match(footerWords.notices.otherFooter(["a"]), /^Another footer extension is installed: a\./);
-  assert.match(footerWords.notices.otherFooter(["a", "b"]), /^Other footer extensions are installed: a, b\./);
   assert.equal(footerWords.settings.stateEffects("activity", ["a", "b", "c"]), "effects of activity must give a, b or c as true or false");
   assert.equal(footerWords.settings.inPresetStart("custom", "bad"), "in presets.custom.start, bad");
+  assert.match(footerWords.settings.format("git.branch", { kind: "unknown", name: "x" }, ["branch"]), /Its value is \{branch\}$/);
+  assert.match(footerWords.settings.format("git.lines", { kind: "unknown", name: "x" }, ["added", "removed"]), /Its values are \{added\}, \{removed\}$/);
+  assert.match(footerWords.settings.format("git.branch", { kind: "noValue" }, ["branch"]), /Use \{branch\}$/);
+  assert.match(footerWords.settings.format("git.lines", { kind: "noValue" }, ["added", "removed"]), /Use at least one of \{added\}, \{removed\}$/);
+  for (const runs of [[], ["pr"], ["pr", "runtime"], ["a", "b", "c"]]) {
+    checkText(footerWords.check.trusted("/proj", runs), `footer.check.trusted(${runs.length})`);
+    checkText(footerWords.check.notTrusted(runs), `footer.check.notTrusted(${runs.length})`);
+  }
+  assert.match(footerWords.check.trusted("/proj", []), /^No trusted project module runs here\./);
+  assert.match(footerWords.check.trusted("/proj", ["a", "b", "c"]), /^a, b and c run programs/);
 
-  // pi-notifier default titles: no dangling separator when prompt/toolName is empty; populated values join cleanly.
+  // notifier adapter issues, dropped entries, and singular/plural edge values.
+  for (const issue of [
+    { kind: "not-json" },
+    { kind: "wrong-version" },
+    { kind: "bad-source" },
+    { kind: "source-mismatch", name: "claude" },
+    { kind: "bad-lists" },
+    { kind: "folder-broken-link" },
+    { kind: "folder-unreadable" },
+    { kind: "too-big", kilobytes: 64 },
+    { kind: "unreadable" },
+  ]) {
+    const rendered = notifierWords.adapters.issue(issue);
+    assert.equal(typeof rendered, "string", `notifier.adapters.issue(${issue.kind})`);
+    checkText(rendered, `notifier.adapters.issue(${issue.kind})`);
+    assert.doesNotMatch(rendered, /\bE[A-Z]{3,}\b/, rendered);
+  }
+  for (const entry of [
+    { section: "dialogs", at: 0, kind: "bad-dialog" },
+    { section: "events", at: 0, kind: "bad-event" },
+    { section: "events", at: 1, kind: "wrong-event" },
+    { section: "events", at: 2, kind: "missing-fields" },
+    { section: "events", at: 3, kind: "too-many", limit: 16 },
+  ]) {
+    const rendered = notifierWords.adapters.droppedEntry(entry);
+    assert.equal(typeof rendered, "string", `notifier.adapters.droppedEntry(${entry.section}:${entry.kind})`);
+    checkText(rendered, `notifier.adapters.droppedEntry(${entry.section}:${entry.kind})`);
+  }
+  assert.equal(notifierWords.eventCount(1), "1 event");
+  assert.equal(notifierWords.eventCount(2), "2 events");
+  assert.match(notifierWords.check.rexWait(1), /1 second\./);
+  assert.match(notifierWords.check.rexWait(3), /3 seconds\./);
+  checkText(notifierWords.sentByAbsent(["foo"]), "notifier.sentByAbsent(1)");
+  checkText(notifierWords.sentByAbsent(["foo", "bar"]), "notifier.sentByAbsent(2)");
+
+  // sync copy edge values: singular/plural, GitHub vs non-GitHub token errors, preview lines.
+  assert.match(syncWords.sync.done(1), /1 file changed on this computer\. Run \/reload to use it\.$/);
+  assert.match(syncWords.sync.done(2), /2 files changed on this computer\. Run \/reload to use them\.$/);
+  assert.equal(syncWords.templates.add(1), "Add the selected item (1)");
+  assert.equal(syncWords.templates.add(2), "Add the selected items (2)");
+  assert.match(syncWords.questions.fields("s.json", "Repo", ["theme"]), /Which value do you want to keep\?/);
+  assert.match(syncWords.questions.fields("s.json", "Repo", ["theme", "model"]), /Which values do you want to keep\?/);
+  assert.equal(syncWords.questions.keepHereValues(1), "Keep the value on this computer");
+  assert.equal(syncWords.questions.keepHereValues(2), "Keep the values on this computer");
+  assert.equal(syncWords.questions.useThereValues("Repo", 1), "Use the value on Repo");
+  assert.equal(syncWords.questions.useThereValues("Repo", 2), "Use the values on Repo");
+  for (const count of [1, 2]) {
+    for (const [label, rendered] of [
+      [`sync.goneThere(${count})`, syncWords.questions.goneThere(count, "Repo")],
+      [`sync.goneHere(${count})`, syncWords.questions.goneHere(count, "Repo")],
+      [`sync.removeAllHere(${count})`, syncWords.questions.removeAllHere(count)],
+      [`sync.putAllBack(${count})`, syncWords.questions.putAllBack("Repo", count)],
+      [`sync.removeAllThere(${count})`, syncWords.questions.removeAllThere("Repo", count)],
+      [`sync.restoreAllHere(${count})`, syncWords.questions.restoreAllHere(count)],
+    ]) {
+      checkText(rendered, label);
+    }
+  }
+  assert.match(syncWords.signIn.notAccepted("Repo", true), /Read and write for Contents/);
+  assert.doesNotMatch(syncWords.signIn.notAccepted("Repo", false), /Contents/);
+  assert.match(syncWords.signIn.nameNotAccepted("Repo", "work", true), /\. Choose another name\.$/);
+  assert.match(syncWords.signIn.nameNotAccepted("Repo", "work", false), /\. Return to the previous page to sign in another way\.$/);
+  checkText(syncWords.signIn.notAccepted("Repo", true), "sync.signIn.notAccepted(github=true)");
+  checkText(syncWords.signIn.notAccepted("Repo", false), "sync.signIn.notAccepted(github=false)");
+  checkText(syncWords.sync.heldPlanned("a.txt"), "sync.heldPlanned");
+  checkText(syncWords.sync.planned.conflict("a.txt", "Repo"), "sync.planned.conflict");
+
+  // notifier default titles: no dangling separator when the prompt is empty; an event an extension sends has its title.
   for (const [event, template] of Object.entries(notifierWords.defaultTitles)) {
-    const emptyTitle = renderTemplate(template, { event, prompt: "", toolName: "" }, template);
+    const emptyTitle = renderTemplate(template, { event, prompt: "", title: "" }, template);
     assert.doesNotMatch(emptyTitle, /[-·]\s*$/, `${event} empty title: "${emptyTitle}"`);
-    const filledTitle = renderTemplate(template, { event, prompt: "fix tests", toolName: "bash" }, template);
-    assert.ok(filledTitle.includes(event === "permission" ? "bash" : "fix tests"), `${event} filled title: "${filledTitle}"`);
-    const eventTitle = notifierWords.eventTitle(event);
+    const filledTitle = renderTemplate(template, { event, prompt: "fix tests", title: "Allow npm test?" }, template);
+    const sent = event === "permission" || event === "subagent_complete";
+    assert.ok(filledTitle.includes(sent ? "Allow npm test?" : "fix tests"), `${event} filled title: "${filledTitle}"`);
+    const eventTitle = notifierWords.eventTitle(notifierWords.events[event].when);
     assert.ok((eventTitle.match(/\bPi\b/g) ?? []).length <= 1, `repeated Pi in eventTitle(${event}): ${eventTitle}`);
     checkText(eventTitle, `notifier.eventTitle(${event})`);
   }
@@ -349,9 +462,30 @@ test("wording: parameterized copy functions render whole sentences across edge v
   }
   for (const [key, help] of [
     ["allHelp", notifierWords.allHelp],
+    ["inFront.soundHelp", notifierWords.inFront.soundHelp],
+    ["inFront.notificationHelp", notifierWords.inFront.notificationHelp],
+    ["connect.help", notifierWords.connect.help],
+    ["connect.anotherHelp", notifierWords.connect.anotherHelp],
+    ["check.help", notifierWords.check.help],
+    ["yourSounds.help", notifierWords.yourSounds.help],
     ...Object.entries(notifierWords.events).map(([event, entry]) => [`events.${event}`, entry.help]),
   ]) {
-    assert.ok(help.length <= 76, `pi-notifier.${key}: ${help.length} chars (${help})`);
+    assert.ok(help.length <= 76, `notifier.${key}: ${help.length} chars (${help})`);
+  }
+  for (const [key, help] of [
+    ["atStart.help", syncWords.atStart.help],
+    ["syncNow.help", syncWords.syncNow.help],
+    ["preview.help", syncWords.preview.help],
+    ["addLocation.help", syncWords.addLocation.help],
+    ["locationHelp(git)", syncWords.locationHelp("git")],
+    ["locationHelp(fs)", syncWords.locationHelp("fs")],
+    ["shareOnServerHelp", syncWords.addLocation.shareOnServerHelp],
+    ["signIn.key.help", syncWords.signIn.key.help],
+  ]) {
+    assert.ok(help.length <= 76, `sync.${key}: ${help.length} chars (${help})`);
+  }
+  for (const choice of LEVEL_CHOICES) {
+    assert.ok(choice.help.length <= 76, `LEVEL_CHOICES[${choice.level}]: ${choice.help.length} chars (${choice.help})`);
   }
 
   // Mode choices, shared copy, toolset copy rendered checks.
@@ -359,9 +493,9 @@ test("wording: parameterized copy functions render whole sentences across edge v
   checkText(title("path", "bash"), "title(path, bash)");
   checkText(sharedWords.page.batch.title, "shared.batch.title");
   checkText(sharedWords.page.batch.noneTicked, "shared.batch.noneTicked");
-  for (const limit of ["all", "read-only", "off"]) checkText(toolsetWords.page.bashHelp(limit), `toolsets.bashHelp(${limit})`);
+  for (const limit of ["all", "read-only", "off"]) for (const has of [true, false]) checkText(toolsetWords.page.bashHelp(limit, has), `toolsets.bashHelp(${limit}, ${has})`);
+  for (const sandbox of ["on", "off", "none"]) checkText(toolsetWords.page.readOnlyHelp(sandbox), `toolsets.readOnlyHelp(${sandbox})`);
   for (const sandboxed of [true, false]) {
-    checkText(toolsetWords.page.readOnlyHelp(sandboxed), `toolsets.readOnlyHelp(${sandboxed})`);
     checkText(toolsetWords.page.networkHelp(sandboxed), `toolsets.networkHelp(${sandboxed})`);
   }
 });
@@ -414,8 +548,9 @@ test("wording fence: no user-facing copy file introduces banned phrasing", { ski
     { path: "extensions/permissions/delegate-copy.ts" },
     { path: "extensions/permissions/rules-copy.ts" },
     { path: "extensions/shared/copy.ts" },
-    { path: "extensions/pi-notifier/copy.ts" },
+    { path: "extensions/notifier/copy.ts" },
     { path: "extensions/copy-shortcut/copy.ts" },
+    { path: "extensions/sync/copy.ts" },
     {
       path: "extensions/super-footer/copy.ts",
       // `provider` is the literal name of the Super Footer module that displays the model's provider.
@@ -426,6 +561,15 @@ test("wording fence: no user-facing copy file introduces banned phrasing", { ski
       // User-facing strings (before `toModel:`): Pi is the assistant, never "the model".
       slice: (source) => source.slice(0, source.indexOf("  toModel:")),
       extra: [{ name: 'uses "the model" instead of "Pi" for the assistant', pattern: /\bthe model\b/i }],
+    },
+    {
+      path: "extensions/toolsets/copy.ts",
+      // Chat-visible refusal strings inside `toModel:` (excludes system-prompt-only `normal`, `noLimit`, and `section`).
+      slice: (source) => source.slice(source.indexOf("  toModel:")),
+      exclude: (source) => source
+        .replace(/    normal: "[^"]*",/, "")
+        .replace(/    noLimit: [^\n]*,/, "")
+        .replace(/    section: \([\s\S]*?    \},/, ""),
     },
     {
       path: "extensions/permissions/model-copy.ts",
@@ -451,6 +595,12 @@ test("wording fence: no user-facing copy file introduces banned phrasing", { ski
       if (entry.extra) checkText(candidate, `${entry.path}`, entry.extra);
     }
   }
+  // The notifications of the adapters that come with the pack are copy too, kept as data: their texts, without the fields they show.
+  const adapters = join("extensions", "notifier", "adapters");
+  const adapterTexts = readdirSync(adapters).filter((name) => name.endsWith(".json")).flatMap((name) =>
+    JSON.parse(readFileSync(join(adapters, name), "utf8")).events?.flatMap((event) => ["name", "when", "title", "message"].flatMap((key) => (event[key] ? [[name, event[key]]] : []))) ?? []);
+  assert.ok(adapterTexts.some(([, text]) => text.includes("{program}")), "the fence reads the shipped adapters");
+  for (const [name, text] of adapterTexts) checkText(text.replace(/\{[^}]*\}/g, "it"), `${adapters}/${name}`);
   // Browser page HTML holds no inline UI copy outside <title>.
   const html = await readFile(new URL("../../extensions/super-footer/web/page/index.html", import.meta.url), "utf8");
   const body = html.slice(html.indexOf("<body>"));

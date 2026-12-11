@@ -19,7 +19,7 @@ const PRESETS = [{ name: "read-only", tools: ["read", "grep", "find", "ls"], bas
 const MINE = { name: "mine", tools: [], bash: "off" };
 
 /** The page opened on a screen: `go` presses keys and gives what is drawn after them. */
-async function opened(start = [...PRESETS, MINE], { rows = 60, width = 100, sandboxed = true, removes = true, saves = true, tools = ["read"] } = {}) {
+async function opened(start = [...PRESETS, MINE], { rows = 60, width = 100, sandboxed = true, hasSandbox = true, canLook = true, removes = true, saves = true, tools = ["read"], look = async () => undefined } = {}) {
   try { initTheme(); } catch { /* already */ }
   const terminal = piScreen({ rows, width });
   let sets = start;
@@ -31,15 +31,15 @@ async function opened(start = [...PRESETS, MINE], { rows = 60, width = 100, sand
     sets: () => sets, active: () => "normal", use: () => undefined,
     save: async (set) => { saved.push(set); if (!saves) return false; sets = sets.some((one) => one.name === set.name) ? sets.map((one) => (one.name === set.name ? set : one)) : [...sets, set]; return true; },
     remove: async (name) => { removed.push(name); if (!removes) return false; sets = sets.filter((set) => set.name !== name); return true; },
-    sandboxed: () => sandboxed,
+    sandboxed: () => sandboxed, hasSandbox: () => hasSandbox, canLook: () => canLook,
     tools: async () => [...tools.map((name) => ({ name, lookable: false })), { name: "write", source: "npm:x", lookable: true }],
-    look: async () => undefined,
+    look,
   }).finally(() => { closed = true; });
   const shown = () => terminal.shown().map(strip);
   const go = async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } return shown(); };
   await settled();
   const close = async () => { for (let i = 0; i < 8 && !closed; i++) { terminal.press(ESC); await settled(); } await ends(page, "the page"); };
-  return { go, shown, removed, saved, close, notices: terminal.ui.notices, setSets: (next) => { sets = next; } };
+  return { go, shown, removed, saved, close, notices: terminal.ui.notices, saw: (message) => terminal.saw(message), setSets: (next) => { sets = next; } };
 }
 const has = (screen, words) => screen.some((line) => line.includes(words));
 
@@ -230,11 +230,11 @@ test("without the sandbox the words say what happens: commands cannot reach the 
   assert.match(row, /only when the sandbox is on/);
   await page.close();
   const { words } = await import("../../extensions/toolsets/copy.ts");
-  const off = words.toModel.section(PRESETS[0], false);
+  const off = words.toModel.section(PRESETS[0], false, []);
   assert.match(off, /cannot reach the network/);
   assert.doesNotMatch(off, /can read from the network/);
-  assert.match(words.toModel.section({ name: "x", tools: [], bash: "read-only" }, true), /can read from the network/, "no field: on");
-  assert.match(words.toModel.section({ name: "x", tools: [], bash: "read-only", network: false }, true), /cannot reach the network/);
+  assert.match(words.toModel.section({ name: "x", tools: [], bash: "read-only" }, true, []), /can read from the network/, "no field: on");
+  assert.match(words.toModel.section({ name: "x", tools: [], bash: "read-only", network: false }, true, []), /cannot reach the network/);
 });
 
 test("space on a row among the actions that is no switch leaves the list and the search alone", async () => {
@@ -263,12 +263,12 @@ test("a removal that fails says so, and the set stays; the page of the set stays
   const first = await opened([...PRESETS, MINE], { removes: false });
   await first.go(DOWN, DOWN, DOWN, "d");
   await settled();
-  assert.match(first.notices.join(" "), /mine was not removed/);
+  assert.ok(first.saw(/mine was not removed/));
   assert.ok(has(first.shown(), "mine"));
   await first.close();
 });
 
-test("after the last set of the user's goes, the cursor is not on pi-only, where Enter restarts Pi", async () => {
+test("after the last set of the user's goes, the cursor is not on pure-pi, where Enter restarts Pi", async () => {
   const page = await opened();
   const after = await page.go(DOWN, DOWN, DOWN, "d");
   assert.ok(has(after, "→ chat-only"), after.join("\n"));
@@ -317,9 +317,13 @@ test("a name that cannot be used asks for the name again, and the start chosen i
   await newSet(page);
   await page.go(DOWN, DOWN, ENTER);
   await named(page, "read-only");
-  assert.match(page.notices.join(" "), /already exists/);
+  // Said above the name box, until the next key.
+  const box = page.shown().join("\n");
+  assert.ok(/already exists[\s\S]*Name of the new tool set/.test(box), box);
   assert.ok(has(page.shown(), "Name of the new tool set"), page.shown().join("\n"));
-  await page.go(...Array.from({ length: 9 }, () => "\x7f"));
+  const typing = await page.go("\x7f");
+  assert.ok(!typing.join("\n").includes("already exists"), typing.join("\n"));
+  await page.go(...Array.from({ length: 8 }, () => "\x7f"));
   await named(page, "ok");
   assert.equal(page.saved[0].from, "read-only");
   assert.equal(page.saved[0].name, "ok");
@@ -344,7 +348,7 @@ test("every failure on a set's page says so, each in words that are true for it"
   await settled();
   await removing.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
   await settled();
-  assert.match(removing.notices.join(" "), /mine was not removed/);
+  assert.ok(removing.saw(/mine was not removed/));
   assert.ok(has(removing.shown(), "in tool set mine"), "the page stays");
   await removing.close();
   const changed = { name: "read-only", tools: ["read"], bash: "read-only" };
@@ -354,13 +358,13 @@ test("every failure on a set's page says so, each in words that are true for it"
   await settled();
   await resetting.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
   await settled();
-  assert.match(resetting.notices.join(" "), /read-only was not changed/);
-  assert.doesNotMatch(resetting.notices.join(" "), /applies to this session/, "nothing applies: the set is as it was");
+  assert.ok(resetting.saw(/read-only was not changed/));
+  assert.ok(!resetting.saw(/applies to this session/), "nothing applies: the set is as it was");
   await resetting.close();
   const saving = await onMineWith({ saves: false });
   await saving.go(" ");
   await settled();
-  assert.match(saving.notices.join(" "), /not saved/);
+  assert.ok(saving.saw(/not saved/));
   await saving.close();
 });
 
@@ -382,7 +386,7 @@ test("a name with characters that cannot be used also asks again, with the start
   await newSet(page);
   await page.go(DOWN, DOWN, ENTER);
   await named(page, "bad name!");
-  assert.match(page.notices.join(" "), /letters, numbers/);
+  assert.ok(page.saw(/letters, numbers/));
   assert.ok(has(page.shown(), "Name of the new tool set"), page.shown().join("\n"));
   await named(page, "ok");
   assert.equal(page.saved[0].from, "read-only");
@@ -421,7 +425,7 @@ test("a short screen with the most rows a set can have still says what the row i
 
 test("a search stays while switches are turned, so several found tools can be ticked", async () => {
   const page = await onMine();
-  await page.go("w", "r");
+  await page.go("/", "w", "r");
   await page.go(" ");
   await settled();
   const after = page.shown();
@@ -443,5 +447,18 @@ test("the keys offer space only where space does something", async () => {
 test("the help on the internet says what happens with sites that are not listed", async () => {
   const page = await opened();
   assert.ok(has(await page.go(DOWN), "asks"), "read-only");
+  await page.close();
+});
+
+// A look started from Read the code of a tool… is given the page's own context: what it says (no model, a tool it
+// cannot read) shows in the page, not at the top of the chat.
+test("what a look started from a set's page says shows in the page", async () => {
+  const page = await onMineWith({ look: async (tools, context) => { context.ui.notify(`Cannot read ${tools.join(", ")}.`, "info"); } });
+  for (let i = 0; i < 20 && !page.shown().some((line) => /→ Read the code of a tool/.test(line)); i++) await page.go(DOWN);
+  const tools = await page.go(ENTER);
+  assert.ok(has(tools, "write"), tools.join("\n"));
+  await page.go(ENTER);
+  assert.ok(page.saw("Cannot read write."), page.shown().join("\n"));
+  assert.deepEqual(page.notices, [], "not in the chat");
   await page.close();
 });

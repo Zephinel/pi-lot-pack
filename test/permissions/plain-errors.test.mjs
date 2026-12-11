@@ -12,6 +12,7 @@ import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 
 import { statusText, text } from "../../extensions/permissions/copy.ts";
+import { LOOK_ENDED } from "../../extensions/permissions/delegate-copy.ts";
 import { createInvestigations } from "../../extensions/permissions/investigate.ts";
 import { showLook } from "../../extensions/permissions/pages/look-view.ts";
 import { machine, startPi } from "./support/fake-pi.mjs";
@@ -77,11 +78,25 @@ test("reading a tool's code: a system error that comes back through the session 
 });
 
 test("what a look stored is told in words, also when the page reads it back", () => {
-  assert.equal(text.investigation.why("ENOENT: no such file or directory, open '/x'"), "a file could not be read or written");
-  assert.equal(text.investigation.why("429 rate limit exceeded"), "429 rate limit exceeded");
-  assert.equal(text.investigation.why("same-files"), "it read the same files again and again");
-  assert.equal(text.investigation.why(undefined), "it gave no result");
+  const { why, failedHere } = text.investigation;
+  assert.equal(failedHere("t", why("ENOENT: no such file or directory, open '/x'")), "Could not read the code of t because a file could not be read or written.");
+  assert.equal(failedHere("t", why("429 rate limit exceeded")), "Could not read the code of t (429 rate limit exceeded).");
+  assert.equal(failedHere("t", why("Connection error.")), "Could not read the code of t (Connection error).");
+  assert.equal(failedHere("t", why("same-files")), "Could not read the code of t because the model read the same files again and again.");
+  assert.equal(failedHere("t", why(undefined)), "Could not read the code of t because the model gave no result.");
   assert.equal(text.status.sandboxOff(), "sandbox not running");
+});
+
+// "Could not read its code: it gave no result" joined two statements with a colon, and its "it" read as the tool.
+test("every way a look can fail ends one sentence: a stored reason after because, a service's words in parentheses", () => {
+  const { why, failedHere, failedOn, failed } = text.investigation;
+  const said = ["429: server_error / Upstream request failed", "Connection error.", "offline", "Unauthorized!", "失败。"];
+  for (const reason of [...Object.keys(LOOK_ENDED), undefined, ...said]) {
+    for (const sentence of [failedHere("t", why(reason)), failedOn("t", "2026-11-07T02:51:00Z", why(reason)), failed("t", why(reason))]) {
+      assert.match(sentence, / because [^()]+\.| \([^()]+\)\./, sentence);
+      assert.doesNotMatch(sentence, /\bit\b|\.\.|[.。]\)|: (?!server_error)/, sentence);
+    }
+  }
 });
 
 // The type does the work: a view takes `Told`, so a plain string does not compile. A cast is the one way around it.

@@ -38,6 +38,10 @@ export interface CommandDependencies {
   open?: (context: CommandContext, start?: "tools" | "log" | "delegate") => Promise<void>;
   /** Approve for me, said in lines: its state, the comparison and this session's cost. */
   describeDelegate?: () => Promise<string>;
+  /** Commands that name only the folders, allowed for this session by an answer where no sandbox runs. */
+  sessionFolders?: { allowed(): { folders: boolean; sandbox: boolean }; forget(): Promise<void> };
+  /** Whether commands run in the sandbox in You Shall Pass; `enabled`: the sandbox is on. */
+  passSandbox?: { on(): boolean; enabled(): boolean; running(): boolean; used(): boolean; set(on: boolean, session: boolean): Promise<"saved" | "not-saved" | "changed"> };
 }
 
 /** A directory as the user or a file writes it, as the one it is: `~` opened, links followed as far as the path exists. */
@@ -80,29 +84,23 @@ export async function trustDirectory(context: CommandContext, dependencies: Pick
   return text.trust.added(path, access, result.saved);
 }
 
-interface Completion { value: string; label: string; description?: string }
+export { completions } from "./command-completions.ts";
 
-export function completions(prefix: string): Completion[] | null {
-  const [command, ...rest] = prefix.split(/\s+/);
-  // What is already typed stays; only the last word is completed.
-  const typed = rest.slice(0, -1);
-  const values = (list: readonly string[]) => list.filter((value) => !typed.includes(value) && value.startsWith(rest.at(-1) ?? ""))
-    .map((value) => ({ value: [command, ...typed, value].join(" "), label: value }));
-  if (rest.length === 0) return text.commands.filter((item) => item.label.startsWith(command ?? ""));
-  if (command === "level") return values(typed.some((word) => (LEVELS as readonly string[]).includes(word)) ? ["--session"] : [...LEVELS, "--session"]);
-  if (command === "delegate") return values(["off"]);
-  return null;
-}
+/** The options each command reads. */
+const OPTIONS: Record<string, readonly string[]> = { level: ["--session", "--yes"], "pass-sandbox": ["--session"], trust: ["--read-only"], import: ["--yes"] };
 
 export async function runCommand(input: string, context: CommandContext, dependencies: CommandDependencies): Promise<void> {
   const { rules, log, home } = dependencies;
   const say = (message: string, type: "info" | "warning" | "error" = "info") => context.ui.notify(message, type);
-  const status = () => statusText(rules.current(), log.summary());
+  const status = () => statusText(rules.current(), log.summary(), dependencies.sessionFolders?.allowed());
   const words = input.trim().split(/\s+/).filter(Boolean);
   const command = words.shift() ?? "";
   const flags = new Set(words.filter((word) => word.startsWith("--")));
   const values = words.filter((word) => !word.startsWith("--"));
 
+  // An option that the command does not read would otherwise stay in a path or be ignored without a word.
+  const other = [...flags].find((flag) => !(OPTIONS[command] ?? []).includes(flag));
+  if (other && (command === "help" || command in OPTIONS || text.commands.some((item) => item.label === command))) return say(text.command.unknownOption(command, other), "warning");
   if (command === "") return context.hasUI && dependencies.open ? dependencies.open(context) : say(status());
   if (command === "help") return say(HELP);
 
@@ -112,14 +110,24 @@ export async function runCommand(input: string, context: CommandContext, depende
     // Confirmed once; where nobody can be asked, only an explicit word turns it on.
     if (level === "pass" && level !== rules.current().rules.level && !flags.has("--yes")) {
       if (!context.hasUI || !context.ui.confirm) return say(text.command.passNeedsYes, "warning");
-      if (!await confirm(context, text.setup.passTitle, text.setup.passBody)) return say(text.command.passCancelled);
+      if (!await confirm(context, text.setup.passTitle, text.setup.passBody(dependencies.passSandbox?.used() === true))) return say(text.command.passCancelled);
     }
     const session = flags.has("--session");
     const result = await rules.apply({ kind: "level", level, session });
-    return say(text.command.levelSet(level, session, result.saved));
+    return say(text.command.levelSet(level, session, result.saved, rules.current().sessionLevel));
+  }
+  if (command === "pass-sandbox" && dependencies.passSandbox) {
+    const { passSandbox } = dependencies;
+    const word = values[0];
+    if (word !== undefined && word !== "on" && word !== "off") return say(text.command.chooseOne(["on", "off"]), "warning");
+    const on = word === undefined ? !passSandbox.on() : word === "on";
+    const session = flags.has("--session");
+    const saved = await passSandbox.set(on, session) === "saved";
+    return say(text.command.passSandboxSet(on, session, saved, passSandbox.enabled(), passSandbox.running()), saved ? "info" : "warning");
   }
   if (command === "forget") {
     await rules.apply({ kind: "forget" });
+    await dependencies.sessionFolders?.forget();
     return say(text.command.forgotten);
   }
   if (command === "trust" || command === "untrust") {

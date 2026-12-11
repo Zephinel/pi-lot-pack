@@ -34,7 +34,7 @@ Each extension's `README.md` is its guide: what it does, a picture, the common c
 All packages have the version of `package.json` and are published together: `pi-lot-pack`, and each extension alone.
 
 ```bash
-node scripts/packages.mjs dist          # builds dist/<package>/ and checks each one
+node scripts/packages.mjs dist --release   # builds dist/<package>/; it asks you to type the version
 for package in dist/*; do npm publish "$package"; done
 ```
 

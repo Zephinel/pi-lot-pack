@@ -22,7 +22,7 @@ export const NORMAL_NAME = "normal";
 export const READ_ONLY_NAME = "read-only";
 export const CHAT_ONLY_NAME = "chat-only";
 /** Not a set: choosing it restarts Pi without extensions. */
-export const PI_ONLY_NAME = "pi-only";
+export const PURE_PI_NAME = "pure-pi";
 
 export const NORMAL: ToolSet = { name: NORMAL_NAME, tools: "all", bash: "all" };
 const READ_ONLY: ToolSet = { name: READ_ONLY_NAME, tools: ["read", "grep", "find", "ls"], bash: "read-only", network: true };
@@ -41,7 +41,7 @@ export const limits = (set: ToolSet): boolean => set.tools !== "all" || set.bash
 export const isPreset = (name: string): boolean => PRESETS.some((set) => set.name === name);
 
 /** A name a saved set may have: not one kept for something else, and easy to type after `/toolset`. */
-export const validName = (name: string): boolean => /^[\p{L}\p{N}][\p{L}\p{N}_-]*$/u.test(name) && name !== NORMAL_NAME && name !== PI_ONLY_NAME;
+export const validName = (name: string): boolean => /^[\p{L}\p{N}][\p{L}\p{N}_-]*$/u.test(name) && name !== NORMAL_NAME && name !== PURE_PI_NAME;
 
 /** A set as a file holds it; undefined when it cannot be used as it is. */
 export function readSet(name: string, value: unknown): ToolSet | undefined {
@@ -63,7 +63,7 @@ export function holds(set: ToolSet, tool: string, internal: readonly string[] = 
 }
 
 /**
- * The next set a key that goes round reaches. Pi only is not among them: it has no protection, and nobody should reach
+ * The next set a key that goes round reaches. Pure Pi is not among them: it has no protection, and nobody should reach
  * it by pressing a key once too often.
  */
 export function nextSet(sets: readonly ToolSet[], name: string): ToolSet {

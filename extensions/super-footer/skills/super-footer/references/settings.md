@@ -1,6 +1,7 @@
 # Change what Super Footer shows
 
-The settings are in `~/.pi/agent/pi-lot-pack/super-footer.json`. The file is optional, and so is every key in it.
+The settings are in the file the first line of `/super-footer check` names, usually
+`~/.pi/agent/pi-lot-pack/super-footer.json`. The file is optional, and so is every key in it.
 Super Footer reads it again when the user sends a message and when a turn ends. A file it cannot use is reported once,
 and the last good settings stay in use.
 
@@ -25,7 +26,6 @@ At the top of the file:
 | `use` | `minimal`, `balanced`, `detailed`, `dashboard` or `custom`: the footer in use. | `balanced` |
 | `presets` | `{ "<name>": { ... } }`: the changes of each, with the keys of the next table. `presets.custom.from` names the preset Custom started from; without it Custom started with `*` only. | `{}` |
 | `glyphs` | `auto`: on in Ghostty, WezTerm and kitty, which bring the symbols, or when a Nerd Font is installed (not counted over SSH); `nerd` or `unicode` to say so. | `auto` |
-| `trusted` | Folders where `git.status`, `git.lines`, `pr` and `runtime` may run programs, from `/` or `~`; their subfolders count too. | `[]`: nowhere |
 | `custom` | `{ "<name>": { "text": "...", "tone": "..." } }` or `{ "<name>": { "cmd": ["program", "arg"], "every": 60, "tone": "..." } }`. Shown as `custom.<name>` in a row. Names use `a` to `z`, `0` to `9` and `-`. `tone` is a color name of the theme, `muted` by default. | `{}` |
 
 In `presets.<name>`:
@@ -109,31 +109,29 @@ Balanced's rows, written as they would be in the file:
 | `version` | Pi's version | 2 |
 | `host` | The machine's name; `ssh` before it over SSH | 32 |
 | `container` | `docker` or `podman` | 31 |
-| `git.lines` | Lines added and removed since the last commit (trusted folders only) | 65 |
+| `git.lines` | Lines added and removed since the last commit | 65 |
 | `git.state` | A rebase and its step, a merge, cherry-pick, revert or bisect | 85 |
 | `git.worktree` | A linked worktree's name | 55 |
-| `pr` | The branch's pull request and its checks, from `gh` (trusted folders only) | 58 |
-| `runtime` | The project's Node, Python, Go or Rust version (trusted folders only) | 26 |
+| `pr` | The branch's pull request and its checks, from `gh` (trusted projects only) | 58 |
+| `runtime` | The project's Node, Python, Go or Rust version (trusted projects only) | 26 |
 | `custom.<name>` | A text or command of the user's own, from `custom` | 30 |
 | `*` | The status texts of other extensions that no row names, then the items they send that no row names | — |
 | `status.<key>` | The status text another extension sets with `setStatus` under that key, such as `status.caveman`; nothing while that extension sets none | — |
 | `<extension>.<name>` | One item another extension sends, such as `todo.progress` | its own, at most 55 |
 
 Each name, and `*`, can be in one place only. A status text named in a row is drawn there and not at `*`; one in `hide`
-is not drawn, except `status.permissions`, which says when tool calls are blocked or nothing is asked. Without `*` in
+is not drawn. Without `*` in
 any row, the status texts that no row names go to the last row. Items sent through the protocol show only where `*` is
 or where a row names them.
 
-## Programs of the project run only in trusted folders
+## `pr` and `runtime` run only in trusted projects
 
 A project's own files can make `git`, `gh` and a runtime's version manager run other programs, and Super Footer runs
-them in the background without a permission check. So `git.status`, `git.lines`, `pr` and `runtime` run only in the
-folders listed in `trusted`. Elsewhere they show nothing; the branch still shows. Add only folders whose repositories the user cloned or wrote, never a whole home folder of
-downloads. Ask the user which folder to add when they did not say.
-
-```json
-{ "trusted": ["~/Development"] }
-```
+them in the background without a permission check. `git.status` and `git.lines` run in any repository, with git's
+config programs switched off. `pr` and `runtime` run only in projects with a saved Trust decision from Pi's `/trust`
+(Pi's `trust.json`; a parent folder's decision covers its subfolders). Pi also trusts a project with no `.pi` settings
+on its own; that does not count. Elsewhere they show nothing, and `/super-footer check` names them.
+Super Footer's settings file has no key for this, and the skill does not change Pi's trust: tell the user to run `/trust` in the project, then restart Pi.
 
 ## Looks, colors and effects
 
@@ -148,9 +146,9 @@ downloads. Ask the user which folder to add when they did not say.
   in the text), its text black or white, whichever reads, unless `text` is set. A rainbow or flowing rainbow on a module uses its own
   colors instead, while it is drawn: a solid block is then deep and shows no state; a soft one keeps its tint.
 - Effects, each on or off by itself in `effects`: `rainbow`, the thinking level from `high` up in rainbow colors;
-  `flow`, that rainbow flowing while Pi works in the moving line's colors (blue, violet, pink, orange), faster the higher the level (it needs `rainbow`); `shimmer`, a light over a running tool and
+  `flow`, that rainbow flowing while Pi works in blue, violet, pink and orange, faster the higher the level (it needs `rainbow`); `shimmer`, a light over a running tool and
   over `writing`; `breath`, `waiting for the model` and `compacting` fading in and out; `border`, the lines above and
-  below the input box flowing in the same colors while Pi works, Pi's working status kept as it is (drawn on whatever
+  below the input box flowing through the whole rainbow while Pi works, Pi's working status kept as it is (drawn on whatever
   input box is there, another extension's too, and again when another extension puts in its own later, while the input box
   is empty: Pi builds the box again to add it, so it never goes on over a draft). The context bar is green, yellow and red by place whatever the effects, at the lines `warn` and `error` of its style. The effects are in the letters; a
   breath fades the whole pill. Of the lights and breaths the footer gives, only one moves at a time, a light first, then a breath;
@@ -169,7 +167,7 @@ downloads. Ask the user which folder to add when they did not say.
 
 First every module takes its short form. Then, from the lowest priority up, a module takes its shortest form and goes
 away before the next one gives up more. Status texts of other extensions are only cut, and they keep at least 24
-columns.
+columns; when several share a row, the one with the highest `priority` (0 when none is set) gets its room first.
 
 ## Examples
 

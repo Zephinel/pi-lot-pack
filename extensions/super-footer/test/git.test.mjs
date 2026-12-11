@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { createGitStatus, FILTER_ARGS, GIT_ARGS, filterOverrides, LINES_ARGS, locateRepository, parseNumstat, parseStatus, statusArgs, trustedFolder } from "../git.ts";
+import { createGitStatus, FILTER_ARGS, GIT_ARGS, filterOverrides, LINES_ARGS, locateRepository, parseNumstat, parseStatus, statusArgs } from "../git.ts";
 import { tick } from "../../../test/support/time.mjs";
 import { temporarySync } from "../../../test/support/temporary.mjs";
 
@@ -172,19 +172,6 @@ test("with real git: git.lines counts lines and runs no filter program of the re
 test("--numstat read into lines added and removed; a binary file counts none", () => {
   assert.deepEqual(parseNumstat("3\t1\ta.txt\n-\t-\tlogo.png\n10\t0\tb.txt\n"), { added: 13, removed: 1 });
   assert.deepEqual(parseNumstat(""), { added: 0, removed: 0 });
-});
-
-test("the trusted folder: inside or the folder itself, ~ for home, links resolved, never a name that only starts the same", () => {
-  const home = "/Users/kim";
-  assert.equal(trustedFolder("/Users/kim/Development/app", ["~/Development"], home), "~/Development");
-  assert.equal(trustedFolder("/Users/kim/Development", ["~/Development/"], home), "~/Development/");
-  assert.equal(trustedFolder("/Users/kim/Development-evil/app", ["~/Development"], home), undefined);
-  assert.equal(trustedFolder("/Users/kim/app", ["relative/path", "~other"], home), undefined);
-  assert.equal(trustedFolder("/anything", ["/"], home), "/");
-  const links = { "/Users/kim/link": "/Volumes/outside", "/Users/kim/work/inside": "/Users/kim/work/inside" };
-  const real = (path) => links[path] ?? path;
-  assert.equal(trustedFolder("/Users/kim/link", ["~"], home, real), undefined, "a link out of a trusted folder does not count");
-  assert.equal(trustedFolder("/Volumes/outside", ["~/link"], home, real), "~/link", "a trusted link counts as where it leads");
 });
 
 test("with real git: a filter named with = is refused before git status runs", () => {

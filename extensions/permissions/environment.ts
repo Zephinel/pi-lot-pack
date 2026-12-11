@@ -87,6 +87,11 @@ function isDirectory(path: string): boolean | undefined {
   try { return statSync(path).isDirectory(); } catch { return undefined; }
 }
 
+/** Whether a path itself is a symbolic link; `undefined` when it is not there or cannot be read. */
+function isSymbolicLink(path: string): boolean | undefined {
+  try { return lstatSync(path).isSymbolicLink(); } catch { return undefined; }
+}
+
 /**
  * How long, and over how many files, a look at what Pi's grep would read may run; past either, the search is asked about.
  * Measured with ripgrep 15.2.0 on an M-series Mac: this repository, 364 files, 11 to 21 ms; a folder of 38 projects,
@@ -154,5 +159,5 @@ export function searchFor(version: string, ms: number = SEARCH_LIMITS.ms): NonNu
  * `searchMs`: the time limit of a listing (`searchFor`).
  */
 export function environmentFor(cwd: string, home: string = homedir(), temporary?: readonly string[], version: string = VERSION, searchMs?: number): Environment {
-  return { cwd, home, realpath: resolver(), glob, isDirectory, cdpathSet: Boolean(process.env.CDPATH), search: searchFor(version, searchMs), ...(temporary ? { temporary } : {}) };
+  return { cwd, home, realpath: resolver(), glob, isDirectory, isSymbolicLink, cdpathSet: Boolean(process.env.CDPATH), search: searchFor(version, searchMs), ...(temporary ? { temporary } : {}) };
 }

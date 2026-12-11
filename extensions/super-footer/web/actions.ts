@@ -6,7 +6,7 @@
 import { EFFECT_CHOICES, EFFECT_NAMES } from "../effects.ts";
 import { FORMAT_MOST } from "../format.ts";
 import { addRow, MOST_ROWS, putAway, whereIs, withOthers } from "../layout-edit.ts";
-import { ALWAYS_SHOWN, MODULES, OTHERS } from "../modules/index.ts";
+import { MODULES, OTHERS } from "../modules/index.ts";
 import { THINKING_LEVELS } from "../modules/types.ts";
 import { isModuleColor, PALETTE_NAMES } from "../palettes.ts";
 import { changes, isPresetName, isProfileName, restore, startCustom, use } from "../presets.ts";
@@ -51,7 +51,7 @@ export type Action =
 export type Change = Exclude<Action, { readonly type: "undo" }>;
 
 /** Why an action was not taken: a word key of `copy.ts`'s `web.refused`. */
-export type Refusal = "unknown" | "othersStay" | "alwaysShown" | "tooMany" | "lastRow";
+export type Refusal = "unknown" | "othersStay" | "tooMany" | "lastRow";
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown, most = 200): value is string => typeof value === "string" && value.length > 0 && value.length <= most;
@@ -104,10 +104,10 @@ export function changeFor(action: Change, settings: Settings): { readonly change
   const hidden = settings.hide;
   /**
    * A status text or another extension's item that no row names is drawn at `*`: taken out of the rows, it is hidden
-   * too, so it goes to Not shown as a module does. One that is always shown stays at `*`.
+   * too, so it goes to Not shown as a module does.
    */
   const hideGathered = (one: Document, ids: readonly string[]) => {
-    const more = ids.filter((id) => id !== OTHERS && !MODULES.has(id) && !id.startsWith(CUSTOM) && !ALWAYS_SHOWN.has(id) && !hidden.includes(id));
+    const more = ids.filter((id) => id !== OTHERS && !MODULES.has(id) && !id.startsWith(CUSTOM) && !hidden.includes(id));
     if (more.length) one.hide = [...hidden, ...more];
   };
   const styled = (id: string, change: (style: Record<string, unknown>) => void) => entry((one) => {
@@ -134,7 +134,6 @@ export function changeFor(action: Change, settings: Settings): { readonly change
       return rows ? entry((one) => { one.rows = rows; hideGathered(one, [action.id]); }) : { refused: "unknown" };
     }
     case "show": {
-      if (!action.shown && ALWAYS_SHOWN.has(action.id)) return { refused: "alwaysShown" };
       if (!action.shown && action.id === OTHERS) return { refused: "othersStay" };
       return entry((one) => { one.hide = action.shown ? hidden.filter((name) => name !== action.id) : [...hidden.filter((name) => name !== action.id), action.id]; });
     }

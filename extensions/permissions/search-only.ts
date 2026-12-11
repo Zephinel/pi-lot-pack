@@ -4,8 +4,7 @@
  * hands handlers a copy, so the model's call in the session stays as the model wrote it.
  */
 import type { Catalog } from "../../src/permissions/catalog.ts";
-import { searchPlan } from "../../src/permissions/evaluate/search.ts";
-import { searchRules } from "../../src/permissions/evaluate/index.ts";
+import { searchPlan, searchRules } from "../../src/permissions/evaluate/search.ts";
 import { fileTool } from "../../src/permissions/evaluate/tools.ts";
 import { absolutize } from "../../src/permissions/evaluate/paths.ts";
 import type { Environment } from "../../src/permissions/evaluate/types.ts";

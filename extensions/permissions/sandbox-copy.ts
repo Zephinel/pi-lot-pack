@@ -12,7 +12,7 @@ const trimDot = (value: string) => value.replace(/\.+$/, "");
 const list = (items: readonly string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
 /** The names of the settings on the sandbox's page, which the page draws apart from their values. */
-const SETTINGS = { state: "Sandbox", caches: "Cache folders it can change", sites: "Sites it can download from", variables: "Password and key variables it can see", ssh: "Use your SSH keys (SSH agent)", outside: "Commands that run outside the sandbox" } as const;
+const SETTINGS = { state: "Sandbox", caches: "Cache folders it can change", sites: "Sites it can download from", variables: "Password and key variables it can see", ssh: "Use your SSH agent", inPass: "Use it in You Shall Pass", outside: "Commands that run outside the sandbox" } as const;
 
 export const sandboxText = {
   site: {
@@ -30,6 +30,9 @@ export const sandboxText = {
     pausedNotice: "The sandbox is paused until your next message. Until then, Pi asks about commands as it does without the sandbox.",
     notRun: (why: Told) => `This command did not run because the sandbox is not available (${trimDot(why)}). Run it again to use the normal permission settings.`,
     gone: ours("it stopped"),
+    pausedReason: ours("it is paused until the user's next message"),
+    cannotHold: ours("it cannot hold this command"),
+    heldReason: (rules: readonly string[]) => ours(`it cannot enforce the rule for ${rules.join(", ")}`),
     notStarted: ours("it could not start"),
     /** Standalone notice for pages on non-macOS; plain `string` so it cannot slip into a `Told` fragment slot. */
     onlyMac: "For now, the sandbox works only on macOS.",
@@ -38,6 +41,8 @@ export const sandboxText = {
     /** Said once: without the sandbox mode, commands could not run with password and key files blocked. */
     secretsNotClosed: "Commands on this computer could not be blocked from password and key files. Commands run as usual, and your permission rules still apply.",
     notListed: (host: string) => `${host} is not on the sandbox's list of sites. Ask the user to allow it.`,
+    /** For the model: in You Shall Pass with the sandbox, nobody is asked about a site. */
+    passNotListed: (host: string) => `${host} is not on the sandbox's list of sites. In You Shall Pass the user is not asked. If the command needs this site, run it again with outsideSandbox: true and outsideReason.`,
     readOnly: (host: string) => `the sandbox allows reading from ${host}, but not writing to it`,
     runsOutside: (alwaysLabel?: string) => `If you allow it, the command runs outside the sandbox, with your full access.${alwaysLabel ? ` “${alwaysLabel}” lets Pi run it outside again without asking.` : ""}`,
     outsideTitle: "Pi wants to run a command outside the sandbox",
@@ -84,24 +89,26 @@ export const sandboxText = {
     help: {
       state: "When the sandbox is on, most commands run in it without asking. The sandbox limits the folders that commands can change and the sites that they can reach.",
       caches: "Package tools keep downloaded files in these folders. When commands can change these folders, installs can use files that are already downloaded. Commands can also change the folders that you let Pi read and change, and /tmp.",
-      sites: "Commands in the sandbox can download from these sites without asking. Pi asks you about other sites. A command can also send data to a site that it reaches.",
+      sites: "Commands in the sandbox can download from these sites without asking. Pi asks you about other sites. When the sandbox is used in You Shall Pass, other sites are denied and Pi does not ask. A command can also send data to a site that it reaches.",
       variables: "Environment variables that can hold passwords or keys. Commands in the sandbox cannot see them unless you allow them here.",
-      ssh: "When this is on, commands such as git push can use your SSH keys through the SSH agent. Commands still cannot read the key files.",
+      ssh: "When this is on, commands in the sandbox can ask your SSH agent to use its keys, for example to sign a commit. Commands still cannot read the key files. They cannot connect over SSH either.",
+      inPass: "When this is on, commands run in the sandbox in You Shall Pass too, and nothing is asked. Pi can still run a command outside the sandbox when it needs to. When the sandbox is used in You Shall Pass, sites that are not on the list are denied and Pi does not ask.",
       outside: "These commands always run outside the sandbox, with your full access. Your normal permission settings apply to them.",
     },
     state: (on: boolean) => `${SETTINGS.state}: ${on ? "on" : "off"}`,
     caches: (paths: readonly string[]) => `${SETTINGS.caches}: ${paths.length ? paths.join(", ") : "none"}`,
     addCache: "Add a folder…", addCacheInput: "A folder that commands in the sandbox can change",
-    sites: (more: number) => `${SETTINGS.sites}: package sites${more ? `, and ${more} more` : ""}`,
+    sites: (more: number, allSites = false) => `${SETTINGS.sites}: ${allSites ? "all recommended sites" : "package sites"}${more ? `, and ${more} more` : ""}`,
     all: (count: number) => `All recommended sites (${count})…`,
     allTitle: "All recommended sites",
     allBody: (count: number) => `This lets commands in the sandbox download from ${count} sites, including cloud providers and Linux package sources. A command can also send data to any site that it reaches. Allow these sites?`,
-    saved: (host: string) => `${host}: always allowed`, takeBack: "Remove",
+    saved: (host: string) => `${host}: always allowed`, remove: "Remove",
     variables: (names: readonly string[]) => `${SETTINGS.variables}: ${names.length ? names.join(", ") : "none"}`,
     ssh: (on: boolean) => `${SETTINGS.ssh}: ${on ? "on" : "off"}`,
+    inPass: (on: boolean, session: boolean) => `${SETTINGS.inPass}: ${on ? "on" : "off"}${session ? " (this session)" : ""}`,
     outside: (list: readonly string[]) => `${SETTINGS.outside}: ${list.length ? list.join(", ") : "none"}`,
-    addOutside: "Add a command…", addOutsideInput: "A command that always runs outside the sandbox, for example docker compose", takeOut: "Remove",
-    again: "Run the guide again…", notSaved: "The sandbox settings could not be saved.",
+    addOutside: "Add a command…", addOutsideInput: "A command that always runs outside the sandbox, for example docker compose",
+    again: "Run setup again…", notSaved: "The sandbox settings could not be saved.",
   },
   /** The groups of sites a project's files suggest (scope table 8.5). */
   groups: table({ go: "Go", java: "Java (Maven, Gradle)", ruby: "Ruby", php: "PHP (Packagist)", dart: "Dart (pub.dev)", elixir: "Elixir (Hex)", dotnet: ".NET (NuGet)", cocoapods: "CocoaPods", docker: "Docker images", conda: "Conda" }) as Record<string, string>,

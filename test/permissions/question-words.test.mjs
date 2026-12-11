@@ -156,7 +156,7 @@ test("a look that fails while watched says so once, in its view, which offers to
   await investigations.settled();
   stop();
   assert.equal(transcript.state, "failed");
-  assert.match(transcript.ended, /^Could not read the code of frob: .+\.$/);
+  assert.match(transcript.ended, /^Could not read the code of frob( because [^()]+| \([^)]+\))\.$/);
   assert.doesNotMatch(transcript.ended, /\/permissions/, "no way back to where the user already is");
   assert.equal(said.length, 0, "nothing more is said: the view says it");
   const { showLook } = await import("../../extensions/permissions/pages/look-view.ts");

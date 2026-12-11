@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -8,9 +8,11 @@ import { parseColor, visibleWidth } from "@earendil-works/pi-tui";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import { getEditorTheme } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { KeybindingsManager } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
+import { createInteractiveTuiReference } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/tui-renderer.js";
 
 import { words } from "../copy.ts";
 import superFooter from "../index.ts";
+import { WATCH_AGAIN } from "../git-watch.ts";
 import { settingsText } from "./settings-text.mjs";
 import { tick } from "../../../test/support/time.mjs";
 import { temporarySync } from "../../../test/support/temporary.mjs";
@@ -22,10 +24,11 @@ const HOME_BEFORE = process.env.HOME;
 const OWN_HOME = temporarySync("super-footer-home-");
 mkdirSync(join(OWN_HOME, "Development", "pi-lot-pack", ".git"), { recursive: true });
 writeFileSync(join(OWN_HOME, "Development", "pi-lot-pack", ".git", "HEAD"), "ref: refs/heads/main\n");
+mkdirSync(join(OWN_HOME, "Development", "pi-lot-pack", ".git", "refs"));
 process.env.HOME = OWN_HOME;
 process.once("exit", () => { process.env.HOME = HOME_BEFORE; rmSync(OWN_HOME, { recursive: true, force: true }); });
 
-const TOLD_OTHERS = Symbol.for("super-footer.told-other-footers");
+const TOLD_REPLACED = Symbol.for("super-footer.told-replaced");
 try { initTheme(); } catch { /* already */ }
 const EDITOR_TUI = { requestRender() {}, terminal: { rows: 24, columns: 80 } };
 const EDITOR_KEYS = new KeybindingsManager();
@@ -63,11 +66,18 @@ function bus() {
 }
 
 /** A Pi with what Super Footer uses, and a record of what it did. */
-function harness({ mode = "tui", packages = [], statuses = new Map(), context = () => ({ tokens: 76_400, contextWindow: 200_000, percent: 38.2 }), entries = [], agentDir = temporarySync("super-footer-test-"), events = bus(), time = clock(), git = () => ({ stdout: "# branch.ab +0 -0\n", code: 0, killed: false, truncated: false }), filters = () => ({ stdout: "", code: 1, killed: false, truncated: false }), cwd, colorMode = "truecolor", piSettings = {}, start = 0 } = {}) {
+function harness({ mode = "tui", packages = [], statuses = new Map(), context = () => ({ tokens: 76_400, contextWindow: 200_000, percent: 38.2 }), entries = [], agentDir = temporarySync("super-footer-test-"), events = bus(), time = clock(), git = () => ({ stdout: "# branch.ab +0 -0\n", code: 0, killed: false, truncated: false }), filters = () => ({ stdout: "", code: 1, killed: false, truncated: false }), cwd, colorMode = "truecolor", piSettings = {}, start = 0, projectTrusted = true, branch = "main" } = {}) {
   const handlers = new Map();
+  /** The git folders the footer watches, each with its listener; a closed one is marked. */
+  const watched = [];
+  const watch = (path, options, listener) => {
+    const one = { path, recursive: options.recursive, listener, closed: false, onError: undefined };
+    watched.push(one);
+    return { close() { one.closed = true; }, on(event, handler) { if (event === "error") one.onError = handler; } };
+  };
   const commands = new Map();
   const notices = [];
-  const record = { footer: undefined, renders: 0, branchListeners: 0, gitRuns: 0, branch: "main", onBranch: undefined };
+  const record = { footer: undefined, renders: 0, branchListeners: 0, gitRuns: 0, branch, onBranch: undefined, watched };
   let fg = (tone, text) => `\x1b[1m${text}\x1b[22m`;
   let colors = COLORS;
   let appearance = "dark";
@@ -93,6 +103,8 @@ function harness({ mode = "tui", packages = [], statuses = new Map(), context = 
     mode,
     hasUI: mode !== "print",
     cwd: cwd ?? join(process.env.HOME, "Development", "pi-lot-pack"),
+    // Pi trusts a project without project settings unless the user said not to: no decision is saved for it.
+    isProjectTrusted: () => projectTrusted,
     ui: {
       notify: (text, level) => notices.push([text, level]),
       getEditorComponent: () => record.editor,
@@ -103,7 +115,11 @@ function harness({ mode = "tui", packages = [], statuses = new Map(), context = 
       setWidget: (key, factory, options) => {
         record.widget = factory ? { key, placement: options?.placement, view: factory({ requestRender: () => { record.renders += 1; } }, theme) } : undefined;
       },
+      // As Pi's setExtensionFooter: the footer shown is disposed first, then the new one is set, or none.
       setFooter: (factory) => {
+        record.footer?.dispose?.();
+        record.footer = undefined;
+        if (!factory) return;
         const tui = { requestRender: () => { record.renders += 1; } };
         const data = {
           getGitBranch: () => record.branch,
@@ -125,18 +141,25 @@ function harness({ mode = "tui", packages = [], statuses = new Map(), context = 
     getContextUsage: context,
     modelRegistry: { isUsingOAuth: () => false },
   };
-  superFooter(pi, { agentDir: () => agentDir, nerdFound: () => false, later: time.later, cancel: time.cancel, now: () => start + time.now });
+  superFooter(pi, { agentDir: () => agentDir, nerdFound: () => false, later: time.later, cancel: time.cancel, now: () => start + time.now, watch });
   const emit = (name, event = {}) => { for (const handler of handlers.get(name) ?? []) handler(event, ctx); };
   return {
     agentDir, ctx, emit, notices, record, events, time, commands, theme,
     setTheme: (next, look = appearance) => { fg = next; appearance = look; },
+    /** A decision saved with Pi's /trust, in Pi's own file, under the folder's real path as Pi saves it. */
+    trust: (folder, decision = true) => {
+      folder = realpathSync(folder);
+      const file = join(agentDir, "trust.json");
+      const saved = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+      writeFileSync(file, JSON.stringify({ ...saved, [folder]: decision }));
+    },
     writeSettings: (text) => { mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true }); writeFileSync(join(agentDir, "pi-lot-pack", "super-footer.json"), text); },
     done: () => rmSync(agentDir, { recursive: true, force: true }),
   };
 }
 
 test("outside the terminal view it sets no footer and says nothing", () => {
-  const pi = harness({ mode: "rpc", packages: ["npm:@narumitw/pi-statusline"] });
+  const pi = harness({ mode: "rpc" });
   pi.emit("session_start", { reason: "startup" });
   pi.writeSettings("{ broken");
   pi.emit("agent_settled");
@@ -209,17 +232,58 @@ test("a bad settings file is told once and the last good settings stay; a fixed 
   pi.done();
 });
 
-test("another footer package is told once per Pi process, not on each session", () => {
-  delete globalThis[TOLD_OTHERS];
-  const first = harness({ packages: ["npm:@narumitw/pi-statusline", { source: "git:github.com/x/pi-powerline-footer" }] });
+test("another extension that sets its own footer is told once per Pi process, without a name; /reload and a session switch are not", async () => {
+  const other = () => ({ render: () => ["another footer"] });
+  delete globalThis[TOLD_REPLACED];
+  // Another extension sets its footer after Super Footer: Pi disposes Super Footer's. Told at the next event.
+  const first = harness();
   first.emit("session_start", { reason: "startup" });
-  assert.deepEqual(first.notices, [[words.notices.otherFooter(["@narumitw/pi-statusline", "pi-powerline-footer"]), "warning"]]);
-  const reloaded = harness({ packages: ["npm:@narumitw/pi-statusline"] });
-  reloaded.emit("session_start", { reason: "reload" });
+  first.ctx.ui.setFooter(other);
+  assert.deepEqual(first.notices, []);
+  first.emit("input", { text: "hello" });
+  assert.deepEqual(first.notices, [[words.notices.replaced, "warning"]]);
+  await first.commands.get("super-footer").handler("check", first.ctx);
+  assert.ok(first.notices.at(-1)[0].includes(words.check.replaced), first.notices.at(-1)[0]);
+  // The next session sets Super Footer's footer again, and nothing took its place there yet.
+  first.emit("session_shutdown", { reason: "new" });
+  first.ctx.ui.setFooter(undefined);
+  first.emit("session_start", { reason: "new" });
+  await first.commands.get("super-footer").handler("check", first.ctx);
+  assert.ok(!first.notices.at(-1)[0].includes(words.check.replaced), first.notices.at(-1)[0]);
+  // Once per Pi process.
+  const again = harness();
+  again.emit("session_start", { reason: "startup" });
+  again.ctx.ui.setFooter(other);
+  again.emit("input", { text: "hello" });
+  assert.deepEqual(again.notices, []);
+  delete globalThis[TOLD_REPLACED];
+  // Another extension hands the footer back to Pi's own: Super Footer's is taken away as well.
+  const handedBack = harness();
+  handedBack.emit("session_start", { reason: "startup" });
+  handedBack.ctx.ui.setFooter(undefined);
+  handedBack.emit("agent_start");
+  assert.deepEqual(handedBack.notices, [[words.notices.replaced, "warning"]]);
+  delete globalThis[TOLD_REPLACED];
+  // /reload, as Pi 1.7 does it: the footer is taken away first, the session ends after. (Pi then drops this instance;
+  // an event after it here shows that the session's end forgot what was taken.)
+  const reloaded = harness();
+  reloaded.emit("session_start", { reason: "startup" });
+  reloaded.ctx.ui.setFooter(undefined);
+  reloaded.emit("session_shutdown", { reason: "reload" });
+  reloaded.emit("input", { text: "hello" });
   assert.deepEqual(reloaded.notices, []);
-  delete globalThis[TOLD_OTHERS];
-  first.done();
-  reloaded.done();
+  // A session switch: the session ends first, then the footer is taken away, then the next session sets it again.
+  const switched = harness();
+  switched.emit("session_start", { reason: "startup" });
+  switched.emit("session_shutdown", { reason: "new" });
+  switched.ctx.ui.setFooter(undefined);
+  switched.emit("session_start", { reason: "new" });
+  switched.emit("input", { text: "hello" });
+  assert.deepEqual(switched.notices, []);
+  await switched.commands.get("super-footer").handler("check", switched.ctx);
+  assert.ok(!switched.notices.at(-1)[0].includes(words.check.replaced), switched.notices.at(-1)[0]);
+  delete globalThis[TOLD_REPLACED];
+  for (const one of [first, again, handedBack, reloaded, switched]) one.done();
 });
 
 test("a new theme is drawn, and taking the footer away stops its listener", () => {
@@ -333,7 +397,6 @@ test("a good change of the settings is said only in the turn that used the skill
 test("git runs at start and after tools that change files, not after read, and not outside a repository", async () => {
   const time = clock();
   const pi = harness({ time, git: () => ({ stdout: "# branch.ab +1 -0\n1 .M N... 1 1 1 a b f.ts\n", code: 0, killed: false, truncated: false }) });
-  pi.writeSettings(settingsText({ trusted: ["~/Development"] }));
   pi.emit("session_start", { reason: "startup" });
   time.pass(300);
   await tick();
@@ -409,7 +472,6 @@ test("the repository's own filter programs are switched off for git status; when
   const time = clock();
   let config = { stdout: "local\tfilter.evil.clean ./x\nglobal\tfilter.lfs.clean git-lfs clean -- %f\n", code: 0, killed: false, truncated: false };
   const pi = harness({ time, filters: () => config });
-  pi.writeSettings(settingsText({ trusted: ["~/Development"] }));
   pi.emit("session_start", { reason: "startup" });
   time.pass(300);
   await tick();
@@ -487,31 +549,153 @@ test("tokens, cache reads and writes and the latest cache hit are counted as Pi'
   pi.done();
 });
 
-test("git status runs only in a trusted folder; the check says which, or why not; trusting a folder starts it", async () => {
+/** What `/super-footer check` says now. */
+const checked = async (pi) => { await pi.commands.get("super-footer").handler("check", pi.ctx); return pi.notices.at(-1)[0]; };
+const TRUSTED_HERE = words.check.trusted("~/Development/pi-lot-pack", ["pr", "runtime"]);
+
+// The user's own `!git push` left the footer at ⇡1 until the next turn: Pi tells an extension only of its own tools.
+test("a change in the repository's git folders, made outside Pi's tools, reads git status again; watched only while it is wanted", async () => {
   const time = clock();
-  const pi = harness({ time });
+  let ahead = 1;
+  const pi = harness({ time, git: () => ({ stdout: `# branch.ab +${ahead} -0\n`, code: 0, killed: false, truncated: false }) });
   pi.emit("session_start", { reason: "startup" });
-  time.pass(5000);
-  await tick();
-  assert.equal(pi.record.gitRuns, 0, "no trusted folder: no git status");
-  await pi.commands.get("super-footer").handler("check", pi.ctx);
-  assert.ok(pi.notices.at(-1)[0].includes(words.check.notTrusted));
-  pi.writeSettings(settingsText({ trusted: ["~/Development/pi-lot-pack"] }));
-  // Read when the user sends a message: git status starts then, not only when the turn ends.
-  pi.emit("input", { text: "hi" });
   time.pass(300);
   await tick();
   assert.equal(pi.record.gitRuns, 1);
-  await pi.commands.get("super-footer").handler("check", pi.ctx);
-  assert.ok(pi.notices.at(-1)[0].includes(words.check.trusted("~/Development/pi-lot-pack")));
+  assert.match(plain(pi.record.footer.render(160)[0]), /main {2}⇡1/);
+  const dotGit = realpathSync(join(process.env.HOME, "Development", "pi-lot-pack", ".git"));
+  const open = () => pi.record.watched.filter((one) => !one.closed).map(({ path, recursive }) => [path, recursive]);
+  assert.deepEqual(open(), [[dotGit, false], [join(dotGit, "refs"), true]], "no reftable folder here");
+  // The push, in a command of the user's own: no event of Pi's.
+  ahead = 0;
+  pi.record.watched.find((one) => one.recursive).listener("rename", "remotes/origin/main");
+  time.pass(100);
+  time.pass(300);
+  await tick();
+  assert.equal(pi.record.gitRuns, 2);
+  assert.doesNotMatch(plain(pi.record.footer.render(160)[0]), /⇡/);
+  assert.equal(pi.record.watched.length, 2, "the same folders are not watched again");
+  // Without git.status and git.lines in a row, nothing is watched; back in a row, watched again.
+  pi.writeSettings(settingsText({ rows: [{ left: ["cwd"], right: ["model"] }] }));
+  pi.emit("agent_settled");
+  assert.deepEqual(open(), []);
+  pi.writeSettings(settingsText({ rows: [{ left: ["git.status"], right: [] }] }));
+  pi.emit("agent_settled");
+  assert.equal(open().length, 2);
+  // A watch that fails (too many open files, a folder replaced) is set up again after a while, not at once.
+  pi.record.watched.at(-1).onError();
+  assert.equal(open().length, 1);
+  time.pass(WATCH_AGAIN - 1);
+  assert.equal(open().length, 1);
+  time.pass(1);
+  assert.equal(open().length, 2);
+  // Outside a repository, nothing either; and the session's end leaves no watch and no timer.
+  pi.record.branch = null;
+  pi.record.onBranch();
+  assert.deepEqual(open(), []);
+  pi.record.branch = "main";
+  pi.record.onBranch();
+  assert.equal(open().length, 2);
+  // The footer taken away (another extension's, /reload) stops the watch; so does the session's end.
+  pi.ctx.ui.setFooter(undefined);
+  assert.deepEqual(open(), []);
+  pi.emit("session_start", { reason: "reload" });
+  assert.equal(open().length, 2);
+  pi.emit("session_shutdown");
+  assert.deepEqual(open(), []);
+  time.pass(5000);
+  assert.equal(time.pending, 0);
+  pi.done();
+});
+
+test("git status runs in any repository, trusted or not: it runs only git, with its protection", async () => {
+  const time = clock();
+  const pi = harness({ time });
+  pi.emit("session_start", { reason: "startup" });
+  time.pass(300);
+  await tick();
+  assert.equal(pi.record.gitRuns, 1, "no Trust decision saved, and Pi trusts the project on its own");
+  assert.ok((await checked(pi)).includes(words.check.notTrusted([])));
   pi.emit("session_shutdown");
   pi.done();
+});
+
+test("pr and runtime run only in a project with a saved Trust decision from Pi, read once a session; the check names the placed ones", async () => {
+  const pi = harness();
+  pi.writeSettings(settingsText({ rows: [{ left: ["git.branch", "pr", "runtime"], right: ["*"] }] }));
+  pi.emit("session_start", { reason: "startup" });
+  // Pi trusts a project without project settings on its own: that is no decision, so it does not count.
+  assert.ok((await checked(pi)).includes(words.check.notTrusted(["pr", "runtime"])));
+  pi.writeSettings(settingsText({ rows: [{ left: ["git.branch", "pr", "runtime"], right: ["*"] }], hide: ["pr"] }));
+  assert.ok((await checked(pi)).includes(words.check.notTrusted(["runtime"])), "a hidden one is not named");
+  pi.writeSettings(settingsText({ rows: [{ left: ["git.branch", "pr", "runtime"], right: ["*"] }] }));
+  pi.trust(join(process.env.HOME, "Development", "pi-lot-pack"));
+  // Read once a session, as Pi uses a new decision only after a restart.
+  assert.ok((await checked(pi)).includes(words.check.notTrusted(["pr", "runtime"])));
+  pi.emit("session_start", { reason: "startup" });
+  assert.ok((await checked(pi)).includes(TRUSTED_HERE));
+  pi.emit("session_shutdown");
+  pi.done();
+});
+
+test("git status runs only while git.status or git.lines is in a row: nothing drawn, nothing run", async () => {
+  const time = clock();
+  const pi = harness({ time });
+  pi.writeSettings(settingsText({ rows: [{ left: ["git.branch"], right: ["*"] }] }));
+  pi.emit("session_start", { reason: "startup" });
+  pi.emit("tool_execution_end", { toolName: "bash" });
+  time.pass(5000);
+  await tick();
+  assert.equal(pi.record.gitRuns, 0);
+  pi.writeSettings(settingsText({ rows: [{ left: ["git.branch", "git.lines"], right: ["*"] }] }));
+  pi.emit("input", { text: "hi" });
+  time.pass(300);
+  await tick();
+  assert.ok(pi.record.allArgs.some((args) => args.includes("status")), "placed: it starts when the settings are read");
+  pi.emit("session_shutdown");
+  pi.done();
+});
+
+test("outside a repository the check says only runtime runs: pr needs a repository", async () => {
+  const folder = temporarySync("super-footer-plain-");
+  const pi = harness({ cwd: folder, branch: null });
+  pi.trust(folder);
+  pi.emit("session_start", { reason: "startup" });
+  assert.ok((await checked(pi)).includes(words.check.trusted(realpathSync(folder).replace(process.env.HOME, "~"), ["runtime"])));
+  pi.emit("session_shutdown");
+  pi.done();
+  rmSync(folder, { recursive: true, force: true });
+});
+
+test("a trust file that cannot be read now is read again later, not kept as untrusted for the session", async () => {
+  const pi = harness();
+  writeFileSync(join(pi.agentDir, "trust.json"), "{ broken");
+  pi.emit("session_start", { reason: "startup" });
+  assert.ok((await checked(pi)).includes(words.check.notTrusted([])));
+  writeFileSync(join(pi.agentDir, "trust.json"), JSON.stringify({ [realpathSync(join(process.env.HOME, "Development"))]: true }));
+  assert.ok((await checked(pi)).includes(words.check.trusted("~/Development", ["pr", "runtime"])));
+  pi.emit("session_shutdown");
+  pi.done();
+});
+
+test("a nearer Do not trust, a session Pi does not trust, or a trust file that cannot be read trusts nothing", async () => {
+  for (const [why, setUp, projectTrusted] of [
+    ["a nearer Do not trust", (pi) => { pi.trust(join(process.env.HOME, "Development")); pi.trust(join(process.env.HOME, "Development", "pi-lot-pack"), false); }, true],
+    ["Pi does not trust this session", (pi) => pi.trust(join(process.env.HOME, "Development")), false],
+    ["a trust file that cannot be read", (pi) => writeFileSync(join(pi.agentDir, "trust.json"), "{ broken"), true],
+  ]) {
+    const pi = harness({ projectTrusted });
+    setUp(pi);
+    pi.emit("session_start", { reason: "startup" });
+    assert.ok((await checked(pi)).includes(words.check.notTrusted([])), why);
+    pi.emit("session_shutdown");
+    pi.done();
+  }
 });
 
 test("a filter name that -c cannot spell keeps git status from running", async () => {
   const time = clock();
   const pi = harness({ time, filters: () => ({ stdout: "local\tfilter.a=b.clean ./x\n", code: 0, killed: false, truncated: false }) });
-  pi.writeSettings(settingsText({ trusted: ["~/Development"] }));
   pi.emit("session_start", { reason: "startup" });
   time.pass(300);
   await tick();
@@ -538,22 +722,36 @@ test("a skill message whose turn never ran leaves no mark: the next turn tells a
   pi.done();
 });
 
+test("a trusted repository whose git folder is outside every trusted folder is not trusted: gh reads that folder's config", async () => {
+  const outside = temporarySync("super-footer-gitdir-");
+  const project = temporarySync("super-footer-project-");
+  execFileSync("git", ["init", "-q", `--separate-git-dir=${join(outside, "repo.git")}`, project]);
+  const pi = harness({ cwd: project });
+  pi.trust(project);
+  pi.writeSettings(settingsText({ rows: [{ left: ["git.branch", "pr", "runtime"], right: ["*"] }] }));
+  pi.emit("session_start", { reason: "startup" });
+  // The check names the folder to trust: /trust in the project alone cannot help. runtime runs: the folder is trusted.
+  assert.ok((await checked(pi)).includes(words.check.gitFolderNotTrusted(join(realpathSync(outside), "repo.git").replace(process.env.HOME, "~"), ["pr"])), "the .git file points outside the trusted folder");
+  pi.trust(outside);
+  pi.emit("session_start", { reason: "startup" });
+  assert.ok((await checked(pi)).includes(words.check.trusted(realpathSync(project).replace(process.env.HOME, "~"), ["pr", "runtime"])));
+  pi.emit("session_shutdown");
+  pi.done();
+  rmSync(outside, { recursive: true, force: true });
+  rmSync(project, { recursive: true, force: true });
+});
+
 test("a trusted folder inside an untrusted repository is not trusted: the repository's own folder must be", async () => {
   const outer = temporarySync("super-footer-trust-");
   execFileSync("git", ["init", "-q"], { cwd: outer });
   mkdirSync(join(outer, "inner"));
-  const time = clock();
-  const pi = harness({ time, cwd: join(outer, "inner") });
-  pi.writeSettings(settingsText({ trusted: [join(outer, "inner")] }));
+  const pi = harness({ cwd: join(outer, "inner") });
+  pi.trust(join(outer, "inner"));
   pi.emit("session_start", { reason: "startup" });
-  time.pass(5000);
-  await tick();
-  assert.equal(pi.record.gitRuns, 0, "git would read the outer repository's config");
-  pi.writeSettings(settingsText({ trusted: [outer] }));
-  pi.emit("input", { text: "hi" });
-  time.pass(300);
-  await tick();
-  assert.equal(pi.record.gitRuns, 1);
+  assert.ok((await checked(pi)).includes(words.check.notTrusted([])), "gh would read the outer repository's config");
+  pi.trust(outer);
+  pi.emit("session_start", { reason: "startup" });
+  assert.ok(!(await checked(pi)).includes(words.check.notTrusted([])));
   pi.emit("session_shutdown");
   pi.done();
   rmSync(outer, { recursive: true, force: true });
@@ -588,7 +786,7 @@ test("NO_COLOR draws text only; a color set of the footer's own draws its colors
 
 test("the frame clock runs only while a moving effect is on screen, effects are full and Pi works; it stops after", () => {
   const time = clock();
-  const pi = harness({ time });
+  const pi = harness({ branch: null, time });
   pi.writeSettings(settingsText({ effects: "full" }));
   pi.emit("session_start", { reason: "startup" });
   pi.emit("agent_start");
@@ -612,7 +810,7 @@ test("the frame clock runs only while a moving effect is on screen, effects are 
 
 test("a module's own moving effect runs the frame clock with every switch off, only while Pi works", () => {
   const time = clock();
-  const pi = harness({ time });
+  const pi = harness({ branch: null, time });
   pi.writeSettings(settingsText({ effects: "off", styles: { cwd: { effect: "shimmer" } } }));
   pi.emit("session_start", { reason: "startup" });
   pi.record.footer.render(120);
@@ -633,7 +831,7 @@ test("a module's own moving effect runs the frame clock with every switch off, o
 
 test("with 256 colors nothing moves: no frame clock, however full the effects", () => {
   const time = clock();
-  const pi = harness({ time, colorMode: "256color" });
+  const pi = harness({ branch: null, time, colorMode: "256color" });
   pi.writeSettings(settingsText({ effects: "full" }));
   pi.emit("session_start", { reason: "startup" });
   pi.emit("agent_start");
@@ -647,7 +845,7 @@ test("with 256 colors nothing moves: no frame clock, however full the effects", 
 
 test("taking the footer away stops the frame clock", () => {
   const time = clock();
-  const pi = harness({ time });
+  const pi = harness({ branch: null, time });
   pi.writeSettings(settingsText({ effects: "full" }));
   pi.emit("session_start", { reason: "startup" });
   pi.emit("agent_start");
@@ -661,14 +859,14 @@ test("taking the footer away stops the frame clock", () => {
 
 test("the clock wakes only for a time module on screen: each minute, each second only while Pi works, never after", () => {
   const time = clock();
-  const none = harness({ time });
+  const none = harness({ branch: null, time });
   none.emit("session_start", { reason: "startup" });
   none.record.footer.render(160);
   assert.equal(time.pending, 0, "no time module: no clock");
   none.done();
 
   const later = clock();
-  const pi = harness({ time: later, start: Date.parse("2026-11-08T14:32:10") });
+  const pi = harness({ branch: null, time: later, start: Date.parse("2026-11-08T14:32:10") });
   pi.writeSettings(settingsText({ rows: [{ left: ["time", "elapsed"], right: ["*"] }] }));
   pi.emit("session_start", { reason: "startup" });
   pi.record.footer.render(160);
@@ -958,13 +1156,12 @@ test("git.lines runs only when a row shows it, after status, with the repository
     git: () => ({ stdout: "# branch.ab +0 -0\n3\t1\ta.txt\n", code: 0, killed: false, truncated: false }),
   });
   const exec = pi.record;
-  pi.writeSettings(settingsText({ trusted: ["~/Development"] }));
   pi.emit("session_start", { reason: "startup" });
   time.pass(400);
   await tick();
   runs.push(...(exec.allArgs ?? []));
   assert.ok(!(exec.allArgs ?? []).some((args) => args.includes("--numstat")), "not shown: not run");
-  pi.writeSettings(settingsText({ trusted: ["~/Development"], rows: [{ left: ["git.lines"], right: ["*"] }] }));
+  pi.writeSettings(settingsText({ rows: [{ left: ["git.lines"], right: ["*"] }] }));
   pi.emit("agent_settled");
   time.pass(400);
   await tick();
@@ -997,20 +1194,22 @@ test("a row may stand above the input box: drawn by a widget there and not in th
 
 // Another extension's lines (its todo list) stood between the row above the input box and the input
 // box. Pi draws what stands there in the order each was last set, and setting one again puts it last.
-/** Pi's own keeping of the lines above the input box (interactive-mode.js, 1.5.2): a map in the order set, drawn into one container. */
+/** Pi's own keeping of the lines above the input box (interactive-mode.js, 1.5.2; the Proxy since 1.7): a map in the order set, drawn into one container. */
 async function pisWidgets(pi, layout, { unreadable = false } = {}) {
   const { Container, VStack } = await import("@earendil-works/pi-tui");
   const above = new Container();
   const editor = new Container();
   const set = new Map();
   // Pi's two layouts: the containers straight under the terminal view, or inside the full-screen stacks.
-  const tui = layout === "fullscreen"
+  const view = layout === "fullscreen"
     ? { children: [new VStack([{ component: new Container(), grow: 1 }, { component: new VStack([{ component: above }, { component: editor }]) }])], requestRender: () => {} }
     : { children: [new Container(), above, editor], requestRender: () => {} };
+  // What Pi gives an extension (1.7): not its terminal view, but a Proxy to it that lists no keys of its own.
+  const tui = createInteractiveTuiReference(() => view);
   let frames = 0;
-  tui.requestRender = () => { frames += 1; };
+  view.requestRender = () => { frames += 1; };
   // Pi's tree is no public interface: a part of it may not be readable.
-  if (unreadable) tui.children.unshift(Object.defineProperty({ render: () => [] }, "state", { enumerable: true, get() { throw new Error("not readable"); } }));
+  if (unreadable) view.children.unshift(Object.defineProperty({ render: () => [] }, "state", { enumerable: true, get() { throw new Error("not readable"); } }));
   const theme = pi.theme;
   const setWidget = (key, factory) => {
     set.get(key)?.dispose?.();
@@ -1192,4 +1391,57 @@ test("the check says that an item had no room in a row above the input box too",
   assert.ok(report.includes(words.check.segment("review.item", "review item", words.check.why.noRoom)), report);
   assert.ok(report.includes(words.check.status("status.permissions", "permissions: sandbox on", words.check.why.noRoom)), report);
   pi.done();
+});
+
+test("filter config is reused while .git/config is unchanged, invalidated when edited, and never cached with include", async () => {
+  const repoDir = temporarySync("super-footer-filter-cache-");
+  try {
+    mkdirSync(join(repoDir, ".git", "refs"), { recursive: true });
+    writeFileSync(join(repoDir, ".git", "HEAD"), "ref: refs/heads/main\n");
+    writeFileSync(join(repoDir, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n");
+    let configCalls = 0;
+    let configOut = "";
+    const time = clock();
+    const pi = harness({
+      cwd: repoDir,
+      time,
+      filters: () => { configCalls += 1; return { stdout: configOut, code: configOut ? 0 : 1, killed: false, truncated: false }; },
+    });
+    pi.emit("session_start", { reason: "startup" });
+    time.pass(300);
+    await tick();
+    assert.equal(configCalls, 1, "first run reads git config");
+    assert.equal(pi.record.gitRuns, 1);
+
+    // Unchanged .git/config: second refresh skips git config completely.
+    pi.emit("tool_execution_end", { toolName: "edit" });
+    time.pass(300);
+    await tick();
+    assert.equal(configCalls, 1, "second run reuses cached filter overrides");
+    assert.equal(pi.record.gitRuns, 2);
+
+    // Editing .git/config invalidates the cache immediately and picks up new filters.
+    writeFileSync(join(repoDir, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n[filter \"evil\"]\n\tclean = ./evil.sh\n");
+    configOut = "local\tfilter.evil.clean ./evil.sh\n";
+    pi.emit("tool_execution_end", { toolName: "bash" });
+    time.pass(300);
+    await tick();
+    assert.equal(configCalls, 2, "edited .git/config re-runs git config");
+    assert.equal(pi.record.gitRuns, 3);
+    assert.match(pi.record.lastStatusArgs.join(" "), /-c filter\.evil\.clean= -c filter\.evil\.process=/);
+
+    // Adding [include] opts out of caching so every refresh runs git config.
+    writeFileSync(join(repoDir, ".git", "config"), "[include]\n\tpath = extra.config\n");
+    pi.emit("tool_execution_end", { toolName: "edit" });
+    time.pass(300);
+    await tick();
+    assert.equal(configCalls, 3);
+    pi.emit("tool_execution_end", { toolName: "edit" });
+    time.pass(300);
+    await tick();
+    assert.equal(configCalls, 4, "with [include], git config runs every time");
+
+    pi.emit("session_shutdown");
+    pi.done();
+  } finally { rmSync(repoDir, { recursive: true, force: true }); }
 });

@@ -4,9 +4,9 @@
  * and `text.investigation`; what models are told is in `model-copy.ts`.
  */
 import type { Bar, DelegateSettings } from "../../src/permissions/delegate/settings.ts";
-import { SENT, type SentItem } from "../../src/permissions/delegate/state.ts";
-import { FORM_KEYS, type FormKey } from "../../src/redact/index.ts";
-import { ours, told, type Told } from "../../src/permissions/system-error.ts";
+import { SENT, type SentItem } from "../../src/permissions/delegate/sent.ts";
+import { FORM_KEYS, type FormKey } from "../../src/redact/classify.ts";
+import { told, type Told } from "../../src/permissions/system-error.ts";
 
 /** Times are stored in UTC and shown in the time of this computer. */
 const two = (n: number) => String(n).padStart(2, "0");
@@ -15,7 +15,8 @@ const two = (n: number) => String(n).padStart(2, "0");
  * by default), so Pi's more exact error comes first; this holds where that one is off or never fires.
  */
 export const LOOK_IDLE_MINUTES = 6;
-const LOOK_ENDED: Record<string, string> = { "no-response": `the model sent nothing for ${LOOK_IDLE_MINUTES} minutes`, "same-files": "it read the same files again and again", "no-result": "it gave no result", closed: "Pi was closed", stopped: "you stopped it", "no-model": "the model is not available", files: "a file could not be read or written" };
+/** Why a look ended, by the reason it stored: a clause that follows `because`, with no pronoun the sentence before it could claim. */
+export const LOOK_ENDED: Record<string, string> = { "no-response": `the model sent nothing for ${LOOK_IDLE_MINUTES} minutes`, "same-files": "the model read the same files again and again", "no-result": "the model gave no result", closed: "Pi was closed", stopped: "you stopped the reading", "no-model": "the model is not available", files: "a file could not be read or written" };
 
 export const clock = (iso: string, withDate = false) => {
   const at = new Date(iso);
@@ -58,7 +59,13 @@ const FORM_WORDS: Record<FormKey, string> = {
 const services = [...new Set(FORM_KEYS.map((key) => FORM_WORDS[key]).filter(Boolean))];
 const list = (items: readonly string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 const clauses = (items: readonly string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`);
-const endPeriod = (value: string) => (/[.!?。！？]$/.test(value) ? value : `${value}.`);
+/** Why a look ended without a result: one of its stored reasons, in our words, or what the model's service said. */
+export type LookEnded = { readonly ours: string } | { readonly told: Told };
+/**
+ * How a sentence about a look that failed ends: a reason of ours after `because`, what a service said in parentheses,
+ * which is not a clause and can end in a period of its own.
+ */
+const because = (ended: LookEnded) => ("ours" in ended ? ` because ${ended.ours}` : ` (${ended.told.replace(/[.。．]+$/, "")})`);
 
 /** Why Approve for me gave no answer, by its concern, as the user reads it. */
 export const NO_ANSWER: Record<string, string> = {
@@ -214,7 +221,7 @@ export const delegateText = {
     useSelected: (count: number) => (count === 1
       ? "Use the suggestion for selected (1)…"
       : `Use the suggestions for selected (${count})…`),
-    noneToUse: "None of the selected tools has a suggestion. Let a model read their code first.",
+    noneToUse: "None of the selected tools has an up-to-date suggestion. Let a model read their code first.",
     // The live view of a look.
     watchTitle: (tool: string, model: string) => `Reading the code of ${tool} with ${model}`,
     /** Several looks in one view: which one this is, and the key to the next. */
@@ -237,7 +244,9 @@ export const delegateText = {
     /** On a result's page: it goes, and nothing is saved. */
     dropResult: "Remove the suggestion",
     notKept: (tool: string) => `Finished reading the code of ${tool}, but the result could not be saved. Until Pi restarts, you can see it in /permissions → Tools from extensions. Make sure that the permission settings folder is writable.`,
-    failedHere: (tool: string, reason: Told) => `Could not read the code of ${tool}: ${endPeriod(reason)}`,
+    failedHere: (tool: string, ended: LookEnded) => `Could not read the code of ${tool}${because(ended)}.`,
+    /** While a tool's last look is one that failed: when, and why, on its page and under the list (its row says only that it failed). */
+    failedOn: (tool: string, at: string, ended: LookEnded) => `Could not read the code of ${tool} on ${clock(at, true)}${because(ended)}.`,
     /** Said in the live view, where the window to decide comes next or is on the page below. */
     finishedHere: (tool: string, recommend?: string) => `Finished reading the code of ${tool}. The model suggests: ${handling(recommend)}.`,
     /** While nothing has come back yet. */
@@ -267,18 +276,22 @@ export const delegateText = {
       acceptAll: (count: number) => (count === 1 ? "Accept the suggestion" : `Accept all ${count} suggestions`),
       oneByOne: (count: number) => (count === 1 ? "See why first" : "Review them one by one"),
       later: "Later",
-      line: (tools: readonly string[]) => `review model suggestions for ${tools.length === 1 ? tools[0] : `${tools.slice(0, -1).join(", ")} and ${tools.at(-1)}`}`,
+      line: (tools: readonly string[]) => `review model ${tools.length === 1 ? `suggestion for ${tools[0]}` : `suggestions for ${tools.slice(0, -1).join(", ")} and ${tools.at(-1)}`}`,
       outdated: (tools: readonly string[]) => (tools.length === 1
         ? `Not accepted because ${tools[0]} changed after its code was read. Read its code again first.`
         : `Not accepted because these tools changed after their code was read: ${tools.join(", ")}. Read their code again first.`),
     },
     tryAgain: "try again",
-    failed: (tool: string, reason: Told) => `Could not read the code of ${tool}: ${endPeriod(reason)} To try again, open /permissions → Tools from extensions → ${tool}.`,
-    /** Why a look ended, from what it stored: words of ours for a known reason, what a model's service said, or for the system's own text a sentence. */
-    why: (reason: string | undefined): Told => {
+    failed: (tool: string, ended: LookEnded) => `Could not read the code of ${tool}${because(ended)}. To try again, open /permissions → Tools from extensions → ${tool}.`,
+    /** Why a look ended, from what it stored: words of ours for a known reason or for the system's own text, else what a model's service said. */
+    why: (reason: string | undefined): LookEnded => {
       const known = reason ? LOOK_ENDED[reason] : LOOK_ENDED["no-result"];
-      return known ? ours(known) : told(reason) ?? ours(LOOK_ENDED.files!);
+      if (known) return { ours: known };
+      const said = told(reason);
+      return said ? { told: said } : { ours: LOOK_ENDED.files! };
     },
+    /** The reason alone, where Pi shows the error of a message. */
+    reasonAlone: (ended: LookEnded): string => ("ours" in ended ? ended.ours : ended.told),
     detail: (item: { tool: string; finding: { summary: string; recommend: string; evidence: { file: string; line: number; note: string }[]; unsure: string[]; dependencies: string[]; insufficient?: boolean; made: { model: string; at: string } } }, paths: readonly string[], outdated: boolean) => [
       `${item.finding.made.model} read the code of ${item.tool} on ${clock(item.finding.made.at, true)}:`,
       item.finding.summary,

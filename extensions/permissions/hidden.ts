@@ -42,7 +42,7 @@ export function hideValues(pi: ExtensionAPI, env: Readonly<Record<string, string
   });
 
   return {
-    /** When a session starts, not when the extension loads, which reads only the tool sets' file. */
+    /** When a session starts, not when the extension loads, which reads no file. */
     learn(cwd: string): void {
       const home = homedir();
       const at = (value: string) => (value === "~" ? home : value.startsWith("~/") ? join(home, value.slice(2)) : value);

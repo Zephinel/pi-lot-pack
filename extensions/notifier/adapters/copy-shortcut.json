@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "source": "copy-shortcut",
+  "about": "Pi-lot Pack's copy-shortcut: copy-shortcut:dialog for the pages its command opens",
+  "dialogs": [
+    { "on": "copy-shortcut:dialog", "match": { "v": 1, "open": true }, "open": true },
+    { "on": "copy-shortcut:dialog", "match": { "v": 1, "open": false }, "open": false }
+  ]
+}

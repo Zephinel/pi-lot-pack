@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "source": "permissions",
+  "about": "Pi-lot Pack's permissions extension: permissions:question when a question is shown, permissions:dialog for its own screens",
+  "events": [
+    { "id": "permission", "on": "permissions:question", "match": { "v": 1, "kind": "command", "program": "" }, "message": "Pi wants to run a command" },
+    { "id": "permission", "on": "permissions:question", "match": { "v": 1, "kind": "command" }, "message": "Pi wants to run {program}" },
+    { "id": "permission", "on": "permissions:question", "match": { "v": 1, "kind": "tool" }, "message": "Pi wants to use the tool {tool}" },
+    { "id": "permission", "on": "permissions:question", "match": { "v": 1, "kind": "site" }, "message": "Pi wants to reach {host} from the sandbox" }
+  ],
+  "dialogs": [
+    { "on": "permissions:dialog", "match": { "v": 1, "open": true }, "open": true },
+    { "on": "permissions:dialog", "match": { "v": 1, "open": false }, "open": false }
+  ]
+}

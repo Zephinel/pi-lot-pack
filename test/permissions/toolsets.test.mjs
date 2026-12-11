@@ -11,15 +11,21 @@ import { readSets, toolsetsFile, writeSet } from "../../src/toolsets/store.ts";
 import { pureArguments, replaceProcess } from "../../extensions/toolsets/restart.ts";
 import { noteOf } from "../../extensions/toolsets/pages.ts";
 import { words } from "../../extensions/toolsets/copy.ts";
-import { machine, startPi, trusting, BUILTINS } from "./support/fake-pi.mjs";
+import { machine, startPi, trusting, BUILTINS, TOOLSETS_ENTRY } from "./support/fake-pi.mjs";
 import { mergeSettings, putSandbox, readSettings } from "./support/settings.mjs";
 import { temporarySync } from "../support/temporary.mjs";
+import { capability, removeFolders } from "../../extensions/shared/capabilities.ts";
+import { toModel } from "../../extensions/permissions/model-copy.ts";
 
-const stateOf = (box) => `${box.folder}/state`;
+const stateOf = (box) => box.runtimeDir;
 const saveSets = (box, sets) => { const file = toolsetsFile(stateOf(box)); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify({ sets })); };
 const extension = (name, extra = {}) => ({ name, description: name, parameters: { type: "object", properties: {} }, sourceInfo: { source: "npm:x", path: "/x/index.ts" }, ...extra });
 const start = async (box, more = {}) => { await trusting(box); return startPi(box, { tools: [...BUILTINS, extension("web_search"), extension("delete_all")], ...more }); };
 const toolset = (pi, args) => pi.commands.get("toolset").handler(args, pi.context);
+/** The tools a request declares, of those active in Pi. */
+const declared = async (pi) => { const messages = [{ role: "system", content: "", toolsAdded: [...pi.active].map((name) => ({ name })) }]; return ((await pi.fire("context_with_system", { messages }))?.messages ?? messages)[0].toolsAdded?.map((tool) => tool.name).sort() ?? []; };
+/** What a request tells the model about tool sets, at its start. */
+const noteOn = async (pi) => (await pi.fire("context_with_system", { messages: [{ role: "system", content: "" }] }))?.messages[0].sections?.tool_set;
 const run = (pi) => pi.fire("before_agent_start", { systemPromptOptions: { sections: {}, skills: [] } });
 
 test("normal takes nothing away and tells the model nothing", async () => {
@@ -36,9 +42,10 @@ test("read-only: the model is shown the read tools and bash, and not the others"
   const box = await machine();
   const pi = await start(box);
   await toolset(pi, "read-only");
-  assert.deepEqual([...pi.active].sort(), ["bash", "find", "grep", "ls", "read"]);
+  assert.deepEqual(await declared(pi), ["bash", "find", "grep", "ls", "read"]);
+  assert.ok(pi.active.has("write"), "Pi's own list is left alone");
   assert.match(pi.ui.status.get("toolset"), /read-only/);
-  assert.match((await pi.fire("context_with_system", { messages: [] })).messages.at(-1).content, /read-only/);
+  assert.match(await noteOn(pi), /read-only/);
 });
 
 test("a tool outside the set is refused without a question, also when another tool calls it", async () => {
@@ -53,40 +60,35 @@ test("a tool outside the set is refused without a question, also when another to
   assert.equal(pi.ui.selects.length, 0, "no question");
 });
 
-test("a tool that activates itself is taken away again after the turn", async () => {
+test("a tool that activates itself is not declared either, and its call is refused", async () => {
   const box = await machine();
   const pi = await start(box);
   await toolset(pi, "read-only");
-  pi.active = new Set([...[...pi.active], "delete_all"]);
-  await pi.fire("turn_end");
-  assert.equal([...pi.active].includes("delete_all"), false);
+  pi.active.delete("delete_all");
+  pi.active.add("delete_all");
+  assert.equal((await declared(pi)).includes("delete_all"), false);
+  assert.equal((await pi.call("delete_all", {}))?.block, true);
 });
 
-test("back to normal: what the set took away is back, what it added is not, and a tool off by Pi's choice stays off", async () => {
-  const box = await machine();
-  const pi = await start(box);
-  pi.active = new Set([...pi.active].filter((tool) => tool !== "grep"));
-  const before = [...pi.active].sort();
-  await toolset(pi, "read-only");
-  assert.equal([...pi.active].includes("grep"), true, "the set adds what it names");
-  await toolset(pi, "normal");
-  assert.deepEqual([...pi.active].sort(), before);
-});
-
-test("from one set to another: what the first took away comes back when the second holds it, and what the first brought in goes", async () => {
+test("from set to set and back to normal: no tool of the user's is turned off, and one a set names is on", async () => {
   const box = await machine();
   saveSets(box, { web: { tools: ["web_search"], bash: "off" } });
   const pi = await start(box);
-  pi.active = new Set([...pi.active].filter((tool) => tool !== "grep"));
-  const before = [...pi.active].sort();
+  pi.active = new Set([...pi.active].filter((tool) => tool !== "grep" && tool !== "delete_all"));
+  const before = [...pi.active];
   await toolset(pi, "chat-only");
+  assert.deepEqual([...pi.active], before);
   await toolset(pi, "read-only");
-  assert.ok(pi.active.has("bash"), "bash is back");
-  assert.ok(pi.active.has("grep"), "the set names it");
+  assert.deepEqual([...pi.active].sort(), [...before, "grep"].sort(), "the set names it");
   await toolset(pi, "web");
-  assert.equal(pi.active.has("grep"), false);
+  assert.deepEqual(await declared(pi), ["web_search"]);
   await toolset(pi, "normal");
-  assert.deepEqual([...pi.active].sort(), before, "exactly as it was");
+  assert.deepEqual([...pi.active].sort(), [...before, "grep"].sort(), "all that were on, and delete_all, off by the user's choice, stays off");
+  // Turned off again during the set, by the user or another extension: on again before the next run.
+  await toolset(pi, "read-only");
+  pi.active.delete("grep");
+  await run(pi);
+  assert.ok(pi.active.has("grep"));
 });
 
 test("the ask-for-approval tool is not the set's to take away, and a tool it asks about stays refused", async () => {
@@ -96,15 +98,14 @@ test("the ask-for-approval tool is not the set's to take away, and a tool it ask
   const { block } = (await pi.call("delete_all", {})) ?? {};
   assert.equal(block, true);
   pi.active = new Set([...[...pi.active], "request_approval"]);
-  await pi.fire("turn_end");
-  assert.equal([...pi.active].includes("request_approval"), true);
+  assert.ok((await declared(pi)).includes("request_approval"));
 });
 
 test("chat-only: no tools and no commands", async () => {
   const box = await machine();
   const pi = await start(box);
   await toolset(pi, "chat-only");
-  assert.deepEqual([...pi.active], []);
+  assert.deepEqual(await declared(pi), []);
   assert.equal((await pi.bash("ls")).block, true);
   assert.equal((await pi.call("read", { path: "README.md" })).block, true);
 });
@@ -114,7 +115,7 @@ test("the user's own set: only the two tools chosen, by name, from any source", 
   saveSets(box, { search: { tools: ["read", "web_search"], bash: "off" } });
   const pi = await start(box);
   await toolset(pi, "search");
-  assert.deepEqual([...pi.active].sort(), ["read", "web_search"]);
+  assert.deepEqual(await declared(pi), ["read", "web_search"]);
   assert.equal((await pi.bash("ls")).block, true);
   assert.equal((await pi.call("edit", { path: "README.md" })).block, true);
 });
@@ -164,7 +165,7 @@ test("a resumed session gets its set back, as it was, even if the saved one is g
   again.context.sessionManager.getBranch = () => entries;
   await again.fire("session_start", { reason: "resume" });
   await again.settle();
-  assert.deepEqual([...again.active], ["read"]);
+  assert.deepEqual(await declared(again), ["read"]);
   assert.match(again.ui.notices.map((notice) => notice.message).join(), /mine no longer exists/);
 });
 
@@ -189,14 +190,14 @@ test("a whole name offers nothing to complete, so Enter runs the command (seen i
   assert.equal(complete("read-only"), null);
   assert.equal(complete("zzz"), null);
   assert.deepEqual(complete("re").map((item) => item.value), ["read-only"]);
-  assert.ok(complete("").some((item) => item.value === "pi-only"));
+  assert.ok(complete("").some((item) => item.value === "pure-pi"));
 });
 
 test("an unknown name changes nothing and lists the names", async () => {
   const box = await machine();
   const pi = await start(box);
   await toolset(pi, "nope");
-  assert.match(pi.ui.notices.at(-1).message, /normal, read-only, chat-only, pi-only/);
+  assert.match(pi.ui.notices.at(-1).message, /normal, read-only, chat-only, pure-pi/);
   assert.equal(pi.ui.status.has("toolset"), false);
 });
 
@@ -204,20 +205,21 @@ test("the flag starts with a set, in a mode without a screen too", async () => {
   const box = await machine();
   await trusting(box);
   const pi = await startPi(box, { hasUI: false, flags: { toolset: "chat-only" } });
-  assert.deepEqual([...pi.active], []);
+  await run(pi);
+  assert.deepEqual(await declared(pi), []);
 });
 
-test("pi-only without the terminal view says why and stays", async () => {
+test("pure-pi without the terminal view says why and stays", async () => {
   const box = await machine();
   const pi = await start(box);
   let down = 0;
   pi.context.shutdown = () => { down++; };
-  await toolset(pi, "pi-only");
+  await toolset(pi, "pure-pi");
   assert.equal(down, 0);
-  assert.equal(pi.ui.notices.at(-1).message, words.piOnly.noScreen);
+  assert.equal(pi.ui.notices.at(-1).message, words.purePi.noScreen);
 });
 
-test("pi-only: the switches reach what a new install shows, and keep its sessions apart", () => {
+test("pure-pi: the switches reach what a new install shows, and keep its sessions apart", () => {
   const args = pureArguments("a/b", "high", "/s");
   for (const flag of ["-ne", "-ns", "-np", "--no-mcp", "-nc", "-na"]) assert.ok(args.includes(flag), flag);
   assert.equal(args[args.indexOf("--append-system-prompt") + 1], "");
@@ -227,7 +229,7 @@ test("pi-only: the switches reach what a new install shows, and keep its session
   assert.deepEqual(pureArguments(undefined, undefined, "/s").filter((arg) => arg === "--model" || arg === "--thinking"), []);
 });
 
-test("pi-only: no execve means the old process waits; neither way working says so", () => {
+test("pure-pi: no execve means the old process waits; neither way working says so", () => {
   const seen = [];
   replaceProcess(["-ne"], "failed", { execve: () => { throw new Error("no"); }, spawn: (file, args) => { seen.push(args.at(-1)); return { status: 0 }; } });
   assert.deepEqual(seen, ["-ne"]);
@@ -237,7 +239,7 @@ test("pi-only: no execve means the old process waits; neither way working says s
   process.exitCode = undefined;
 });
 
-test("the key that goes round never reaches pi-only", () => {
+test("the key that goes round never reaches pure-pi", () => {
   const seen = new Set();
   let name = "normal";
   for (let i = 0; i < 6; i++) { name = nextSet(PRESETS, name).name; seen.add(name); }
@@ -317,7 +319,7 @@ test("macOS, the real package: a read-only set stops every write in the project,
     // The model is told what holds.
     const options = { sections: {}, skills: [] };
     await pi.fire("before_agent_start", { messageType: "user", systemPromptOptions: options });
-    assert.match((await pi.fire("context_with_system", { messages: [] })).messages.at(-1).content, /Operation not permitted/);
+    assert.match(await noteOn(pi), /Operation not permitted/);
     assert.ok(!options.sections.sandbox?.includes(box.project), "the project is not named as writable");
   } finally { await pi.permissions.sandbox.stop(); }
 });
@@ -346,19 +348,48 @@ test("macOS, the real package: a read-only set that turned the network off has n
   try { assert.ok(unsaid.pi.permissions.sandbox.boundary().domains.length > 0); } finally { await unsaid.pi.permissions.sandbox.stop(); }
 });
 
-const stand = () => ({ wrapped: [], async initialize() {}, updateConfig() {}, async wrapWithSandbox(command, _shell, custom) { this.wrapped.push(custom); return command; }, getSandboxViolationStore: () => ({ getViolationsForCommand: () => [] }), async reset() {} });
-const withStandIn = async (rules = {}, project) => {
+const stand = () => ({ wrapped: [], starts: 0, async initialize(config, ask) { this.starts++; this.config = config; this.ask = ask; }, updateConfig(config) { this.config = config; }, async wrapWithSandbox(command, _shell, custom) { this.wrapped.push({ ...custom, command }); return command; }, getSandboxViolationStore: () => ({ getViolationsForCommand: () => [] }), async reset() {} });
+const withStandIn = async (rules = {}, project, more = {}, backendMore = {}) => {
   const box = await machine();
   if (project) { box.project = project; writeFileSync(join(project, "README.md"), "x"); }
   await trusting(box);
   mergeSettings(box.runtimeDir, { rules: { ...readSettings(box.runtimeDir).rules, ...rules } });
   putSandbox(box.runtimeDir, { enabled: true, guided: true });
-  const backend = stand();
-  const pi = await startPi(box, { sandbox: { load: async () => backend, platform: "darwin", ...(project ? {} : { temporary: box.temporary }), run: async () => 0, environment: () => ({ PATH: process.env.PATH ?? "" }) } });
+  if (backendMore.sets) saveSets(box, backendMore.sets);
+  const backend = { ...stand(), ...(backendMore.denyReason ? { askCallbackDenyReason: true } : {}) };
+  const pi = await startPi(box, { sandbox: { load: async () => backend, platform: "darwin", ...(project ? {} : { temporary: box.temporary }), run: async () => 0, environment: () => ({ PATH: process.env.PATH ?? "" }) }, ...more });
   await pi.permissions.sandbox.whenStarted();
   await toolset(pi, "read-only");
   return { box, pi, backend };
 };
+
+test("in You Shall Pass a read-only set still holds commands in its sandbox, also one the model asks to run outside", async () => {
+  const { pi, backend } = await withStandIn();
+  await pi.permissions.rules.apply({ kind: "level", level: "pass" });
+  assert.equal(await pi.call("bash", { command: "echo hi", outsideSandbox: true }, "c-out"), undefined);
+  await pi.registered[0].execute("c-out", { command: "echo hi", outsideSandbox: true }, undefined, undefined, pi.context);
+  assert.equal(backend.wrapped.length, 1);
+  await pi.permissions.sandbox.stop();
+});
+
+test("a read-only set with the network off refuses every site without a question, and says why to the model where the sandbox can", async () => {
+  for (const denyReason of [true, false]) {
+    const { pi, backend } = await withStandIn({}, undefined, {}, { denyReason, sets: { "read-only": { tools: ["read"], bash: "read-only", network: false } } });
+    assert.deepEqual(await backend.ask({ host: "example.org" }), denyReason ? { allow: false, reason: toModel.readOnlySiteRefused } : false);
+    assert.equal(pi.ui.selects.length, 0);
+    await pi.permissions.sandbox.stop();
+  }
+});
+
+test("read-only from the command line, before the sandbox is up: the status line stops saying it is not fully read-only once it is", async () => {
+  const box = await machine();
+  await trusting(box);
+  putSandbox(box.runtimeDir, { enabled: true, guided: true });
+  const pi = await startPi(box, { flags: { toolset: "read-only" }, sandbox: { load: async () => stand(), platform: "darwin", temporary: box.temporary, run: async () => 0, environment: () => ({ PATH: process.env.PATH ?? "" }) } });
+  await pi.permissions.sandbox.whenStarted();
+  assert.equal(pi.ui.status.get("toolset"), words.status("read-only", false, true), "at once, before the first message");
+  await pi.permissions.sandbox.stop();
+});
 
 test("read-only keeps the question the user's own ask rule asks for", async () => {
   const { pi } = await withStandIn({ commands: [{ prefix: ["cat"], decision: "ask" }] });
@@ -416,36 +447,15 @@ test("with the default temporary folder, a project in /tmp is not writable in re
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
-test("after /reload or a resume, going back to normal gives back the tools from before", async () => {
-  const box = await machine();
-  const first = await start(box);
-  const before = [...first.active].sort();
-  const entries = [];
-  await toolset(first, "read-only");
-  const saved = first.saved?.at(-1);
-  assert.ok(saved, "the session keeps what it takes to go back");
-  entries.push({ type: "custom", customType: "toolset", data: saved });
-  const again = await start(box, { settle: false, reason: "reload" });
-  again.active = new Set(first.active);
-  again.context.sessionManager.getBranch = () => entries;
-  await again.fire("session_start", { reason: "reload" });
-  await again.settle();
-  await toolset(again, "normal");
-  assert.deepEqual([...again.active].sort(), before);
-});
-
-const noteOn = async (pi) => { const result = await pi.fire("context_with_system", { messages: [{ role: "system" }] }); return result?.messages.at(-1); };
-
 test("each request says the set in force, from the set itself, and nothing is kept in the session", async () => {
   const box = await machine();
   const pi = await start(box);
   assert.equal(await noteOn(pi), undefined, "never limited: nothing is added");
   await toolset(pi, "read-only");
-  for (let i = 0; i < 2; i++) assert.match((await noteOn(pi)).content, /read-only/, "every request, also a retry");
-  assert.equal((await noteOn(pi)).display, false);
+  for (let i = 0; i < 2; i++) assert.match(await noteOn(pi), /read-only/, "every request, also a retry");
   await toolset(pi, "chat-only");
   await toolset(pi, "normal");
-  assert.match((await noteOn(pi)).content, /usual tools/, "the last switch is what counts");
+  assert.match(await noteOn(pi), /usual tools/, "the last switch is what counts");
   assert.ok(pi.entries.every((entry) => entry.data.set), "only the set is kept: no message to go stale");
 });
 
@@ -454,10 +464,10 @@ test("a set changed on the page while in force is what the next request says", a
   saveSets(box, { mine: { tools: ["read"], bash: "read-only" } });
   const pi = await start(box);
   await toolset(pi, "mine");
-  assert.match((await noteOn(pi)).content, /Commands/);
+  assert.match(await noteOn(pi), /Commands/);
   pi.ui.answer = (() => { const picks = ["Change a tool set", "mine", "Commands Pi can run: read-only"]; return (_title, options) => { const text = picks.shift(); return text && options.find((option) => option.includes(text)); }; })();
   await toolset(pi, "");
-  assert.match((await noteOn(pi)).content, /cannot run commands/);
+  assert.match(await noteOn(pi), /cannot run commands/);
 });
 
 test("after /reload the note follows the branch: normal after a limit still says so; a fresh session says nothing", async () => {
@@ -466,7 +476,7 @@ test("after /reload the note follows the branch: normal after a limit still says
   pi.context.sessionManager.getBranch = () => [{ type: "custom", customType: "toolset", data: { set: { name: "read-only", tools: ["read"], bash: "read-only" }, base: ["read", "edit"] } }, { type: "custom", customType: "toolset", data: { set: { name: "normal", tools: "all", bash: "all" } } }];
   await pi.fire("session_start", { reason: "reload" });
   await pi.settle();
-  assert.match((await noteOn(pi)).content, /usual tools/);
+  assert.match(await noteOn(pi), /usual tools/);
   pi.context.sessionManager.getBranch = () => [];
   await pi.fire("session_start", { reason: "new" });
   await pi.settle();
@@ -504,20 +514,20 @@ test("macOS, the real package, F2: a project in /tmp with the default temporary 
   } finally { await pi.permissions.sandbox.stop(); rmSync(project, { recursive: true, force: true }); }
 });
 
-test("second round: the read-only folder goes before Pi only replaces the process, whichever came first", async () => {
+test("second round: the read-only folder goes before Pure Pi replaces the process, whichever came first", async () => {
   const project = realpathSync(temporarySync("plp-toolset-", { short: true }));
   try {
     const { pi } = await withStandIn({}, project);
     await pi.registered[0].execute("c1", { command: "true" }, undefined, undefined, pi.context);
-    const { removeReadOnlyFolders } = await import("../../extensions/permissions/sandbox.ts");
     const folder = realpathSync(`/tmp`) + `/pi-read-only-${process.pid}`;
     assert.equal(existsSync(folder), true);
-    removeReadOnlyFolders();
+    // What Pure Pi runs before it replaces the process.
+    removeFolders();
     assert.equal(existsSync(folder), false);
     await pi.registered[0].execute("c2", { command: "true" }, undefined, undefined, pi.context);
     assert.equal(existsSync(folder), true, "made again when needed");
     await pi.permissions.sandbox.stop();
-    removeReadOnlyFolders();
+    removeFolders();
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
@@ -618,8 +628,8 @@ test("a program the rules do not know: a path may be what it reads, so outside t
 
 test("the note says what holds with the network on: reading, without claiming nothing can be sent", () => {
   const set = { name: "read-only", tools: [], bash: "read-only", network: true };
-  assert.doesNotMatch(words.toModel.section(set, true), /not send anything/);
-  assert.match(words.toModel.section(set, true), /read from the network/);
+  assert.doesNotMatch(words.toModel.section(set, true, []), /not send anything/);
+  assert.match(words.toModel.section(set, true, []), /read from the network/);
 });
 
 test("a set of the user's with no limit is called by its name, not normal, on the screen and to the model", async () => {
@@ -630,8 +640,8 @@ test("a set of the user's with no limit is called by its name, not normal, on th
   await toolset(pi, "mine");
   assert.ok(pi.ui.notices.some((notice) => /Tool set: mine/.test(notice.message)), JSON.stringify(pi.ui.notices));
   const note = await noteOn(pi);
-  assert.match(note.content, /"mine"/);
-  assert.doesNotMatch(note.content, /"normal"/);
+  assert.match(note, /"mine"/);
+  assert.doesNotMatch(note, /"normal"/);
 });
 
 test("the page opened by the command says what holds here: without a sandbox, commands cannot reach the internet", async () => {
@@ -673,4 +683,202 @@ test("a page that cannot open says which tool set is in use", async () => {
   const ui = Object.create(pi.ui, { notify: { value: (message) => notices.push(message) }, custom: { value: () => { throw new Error("no view"); } } });
   await pi.commands.get("toolset").handler("", Object.create(pi.context, { mode: { value: "tui" }, hasUI: { value: true }, ui: { value: ui } }));
   assert.deepEqual(notices, ["Tool set: normal."]);
+});
+
+// Installed as two packages, the extensions may load in either order: the permission extension then asks the tool sets'
+// check itself, before its question.
+test("the permission extension loaded first: a tool outside the set is refused without a question, also one another tool calls", async () => {
+  const box = await machine();
+  const pi = await start(box, { toolsets: "last", answer: () => { throw new Error("no question is asked"); } });
+  await toolset(pi, "read-only");
+  for (const [tool, input, extra] of [["delete_all", {}], ["web_search", {}], ["write", { path: "src/a.ts", content: "x" }, { parentToolCallId: "p1" }]]) {
+    const refused = await pi.call(tool, input, undefined, extra);
+    assert.match(refused?.reason ?? "", /tool set "read-only"/, tool);
+  }
+  assert.equal(pi.ui.selects.length, 0, "no question");
+});
+
+test("the permission extension loaded first: a set changed while a question waits still refuses the answer", async () => {
+  const box = await machine();
+  const pi = await start(box, { toolsets: "last", answer: async (_title, options) => { await toolset(pi, "chat-only"); return options[0]; } });
+  const result = await pi.call("web_search", {});
+  assert.match(result?.reason ?? "", /tool set "chat-only"/);
+});
+
+test("the permission extension loaded first: a read-only set still holds commands in the sandbox, writing only to its own folder", async () => {
+  const project = realpathSync(temporarySync("plp-toolset-", { short: true }));
+  try {
+    const { pi, backend } = await withStandIn({}, project, { toolsets: "last" });
+    assert.equal(await pi.bash("git push"), undefined, "no question about what cannot happen");
+    assert.equal(pi.ui.selects.length, 0);
+    await pi.registered[0].execute("c1", { command: "printf changed > notes.txt" }, undefined, undefined, pi.context);
+    const { allowWrite } = backend.wrapped.at(-1).filesystem;
+    assert.equal(allowWrite.filter((entry) => project === entry.path || project.startsWith(`${entry.path}/`)).length, 0, JSON.stringify(allowWrite));
+    await pi.permissions.sandbox.stop();
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+/**
+ * Two sessions in one process, as a subagent's: the first owns the sandbox package, of which the process has one, the
+ * second is its guest. A command of either runs until `end()`.
+ */
+const twoSessions = async () => {
+  const box = await machine();
+  await trusting(box);
+  putSandbox(box.runtimeDir, { enabled: true, guided: true, domains: ["listed.example"] });
+  saveSets(box, { offline: { tools: ["read"], bash: "read-only", network: false } });
+  const backend = stand();
+  const waiting = [];
+  const sandbox = { load: async () => backend, platform: "darwin", temporary: box.temporary, run: () => new Promise((done) => waiting.push(() => done(0))), environment: () => ({ PATH: process.env.PATH ?? "" }) };
+  const open = (sessionId) => startPi(box, { sessionId, tools: [...BUILTINS, extension("web_search")], sandbox });
+  const a = await open("a");
+  const b = await open("b");
+  await Promise.all([a.permissions.sandbox.whenStarted(), b.permissions.sandbox.whenStarted()]);
+  assert.equal(backend.starts, 1, "one sandbox, which the second session joins");
+  let id = 0;
+  const begin = async (pi) => {
+    const from = waiting.length;
+    const ended = pi.registered[0].execute(`c${++id}`, { command: "printf changed > notes.txt" }, undefined, undefined, pi.context);
+    await until(() => waiting.length > from, "the command runs");
+    return { wrapped: backend.wrapped.at(-1), end: async () => { waiting[from](); await ended; } };
+  };
+  const stop = async () => { await b.permissions.sandbox.stop(); await a.permissions.sandbox.stop(); };
+  const sites = () => backend.config.network.allowedDomains.includes("listed.example");
+  return { box, backend, a, b, begin, sites, stop };
+};
+const writesIn = (wrapped, folder) => wrapped.filesystem.allowWrite.some((entry) => folder === (entry.path ?? entry));
+const offNetwork = (wrapped) => /\bunset [^;]*\bHTTPS_PROXY\b/.test(wrapped.command);
+
+test("two sessions in one process, as a subagent's: one in read-only leaves the other's tools, calls and sandbox as they are", async () => {
+  const { box, a, b, begin, stop } = await twoSessions();
+  const before = [...b.active].sort();
+  await toolset(a, "chat-only");
+  await toolset(b, "normal");
+  await run(b);
+  assert.deepEqual([...b.active].sort(), before);
+  assert.equal(await b.call("write", { path: "src/a.ts", content: "x" }), undefined);
+  assert.equal((await a.call("read", { path: "README.md" }))?.block, true);
+  assert.equal(b.ui.status.has("toolset"), false);
+  await toolset(a, "read-only");
+  assert.equal(capability(b.context.sessionManager, "readOnly")(), undefined);
+  assert.deepEqual(capability(a.context.sessionManager, "readOnly")(), { network: true });
+  // Each session's commands follow its own set, also at the same time: read-only writes only to its own folder, normal to the project.
+  const limited = await begin(a);
+  const free = await begin(b);
+  assert.equal(writesIn(limited.wrapped, box.project), false, "read-only in its own session");
+  assert.equal(writesIn(free.wrapped, box.project), true, "still normal in the other");
+  await limited.end();
+  await free.end();
+  await stop();
+});
+
+for (const limitedOne of ["owner", "guest"]) {
+  test(`two sessions in one process, the sandbox's ${limitedOne} without the network: its commands have none, the other's keep theirs`, async () => {
+    const { backend, a, b, begin, sites, stop } = await twoSessions();
+    const [limited, free] = limitedOne === "owner" ? [a, b] : [b, a];
+    await toolset(limited, "offline");
+    // Alone, the process reaches no site at all.
+    const alone = await begin(limited);
+    assert.equal(offNetwork(alone.wrapped), true);
+    assert.equal(sites(), false);
+    assert.equal(await backend.ask({ host: "other.example" }), false, "refused without a question");
+    await alone.end();
+    const other = await begin(free);
+    assert.equal(offNetwork(other.wrapped), false);
+    assert.equal(sites(), true, "the other session's command has the sites of the list");
+    // Both at once: the list is the process's, so the limited command is kept off it by itself.
+    const both = await begin(limited);
+    assert.equal(offNetwork(both.wrapped), true);
+    assert.equal(sites(), true, "the other's command keeps its network");
+    a.ui.answer = b.ui.answer = (_title, options) => options[0];
+    assert.equal(await backend.ask({ host: "other.example" }), true, "the other's site is asked about as usual");
+    assert.equal(a.ui.selects.length, 1);
+    await other.end();
+    assert.equal(await backend.ask({ host: "third.example" }), false, "only the limited one still runs");
+    await both.end();
+    assert.equal([...a.ui.selects, ...b.ui.selects].length, 1);
+    await stop();
+  });
+}
+
+test("the session closes: until its sandbox is down, what the extensions lend holds and a limited command is still refused its sites", async () => {
+  const { backend, a, b, begin } = await twoSessions();
+  await toolset(a, "offline");
+  const running = await begin(a);
+  const closing = a.fire("session_shutdown");
+  assert.equal(capability(a.context.sessionManager, "sandboxed")(), false, "still lent, and says the sandbox goes");
+  assert.deepEqual(capability(a.context.sessionManager, "internalTools")(), ["request_approval"]);
+  assert.equal(await backend.ask({ host: "other.example" }), false);
+  assert.equal(a.ui.selects.length, 0);
+  await running.end();
+  await closing;
+  for (const key of ["toolFilter", "readOnly", "sandboxed", "internalTools", "codeReader"]) assert.equal(capability(a.context.sessionManager, key), undefined, key);
+  await b.fire("session_shutdown");
+});
+
+test("what keeps a command off the network is every way the sandbox package tells one to its proxy", async () => {
+  const { generateProxyEnvVars } = await import(new URL("../../node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/sandbox-utils.js", import.meta.url));
+  const { PROXY_ROUTES, SSH_ROUTE } = await import("../../extensions/permissions/sandbox.ts");
+  const named = generateProxyEnvVars(43210, 43210, "/ca.pem", "the-token", false, "some-command").map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]);
+  const told = named.filter(([name, value]) => /^NO_PROXY$/i.test(name) === false && (/proxy/i.test(name) || /the-token|43210/.test(value))).map(([name]) => name);
+  assert.ok(told.length > 10, told.join());
+  for (const name of told) assert.ok([...PROXY_ROUTES, ...SSH_ROUTE].includes(name), name);
+});
+
+test("a foreground subagent that starts from a copy of the conversation keeps its tool set; one that starts empty has none", async () => {
+  const registry = () => globalThis[Symbol.for("pi-subagents.required-child-extensions.v1")].bySession;
+  const box = await machine();
+  saveSets(box, { helped: { tools: ["read", "subagent"], bash: "read-only" } });
+  const parent = await start(box, { sessionId: "forks" });
+  await toolset(parent, "helped");
+  // pi-subagents loads in the child what the session asks for, and nothing else of the parent's.
+  const loads = registry().get("forks").map((one) => one.path);
+  const child = (sessionId, branch) => start(box, { sessionId, toolsets: loads.includes(TOOLSETS_ENTRY) ? "first" : false, sessionManager: { getSessionId: () => sessionId, getSessionFile: () => undefined, getBranch: () => branch } });
+  const forked = await child("forked", [...parent.entries]);
+  assert.match((await forked.call("write", { path: "src/a.ts", content: "x" }))?.reason ?? "", /tool set "helped"/);
+  assert.match((await forked.bash("npm test"))?.reason ?? "", /only read-only commands/);
+  assert.ok(registry().get("forked").some((one) => one.path === TOOLSETS_ENTRY), "its own children too");
+  const fresh = await child("fresh", []);
+  assert.equal(await fresh.call("write", { path: "src/a.ts", content: "x" }), undefined);
+  for (const pi of [forked, fresh, parent]) await pi.fire("session_shutdown");
+  for (const session of ["forks", "forked", "fresh"]) assert.equal(registry().has(session), false);
+});
+
+test("another session in the same Pi: the one before no longer asks for its subagents", async () => {
+  const registry = () => globalThis[Symbol.for("pi-subagents.required-child-extensions.v1")].bySession;
+  const box = await machine();
+  const pi = await start(box, { sessionId: "before" });
+  pi.context.sessionManager = { ...pi.context.sessionManager, getSessionId: () => "after" };
+  await pi.fire("session_start", { reason: "new" });
+  await pi.settle();
+  assert.equal(registry().has("before"), false);
+  assert.equal(registry().get("after").length, 2);
+  await pi.fire("session_shutdown");
+  assert.equal(registry().has("after"), false);
+});
+
+test("another extension's tool named as the permission extension's own way to ask is a tool like any other to a set", async () => {
+  const box = await machine();
+  const pi = await start(box);
+  pi.tools = [extension("request_approval"), ...pi.tools.filter((tool) => tool.name !== "request_approval")];
+  pi.active = new Set([...pi.active, "request_approval"]);
+  await toolset(pi, "read-only");
+  assert.equal((await declared(pi)).includes("request_approval"), false);
+  assert.match((await pi.call("request_approval", {}))?.reason ?? "", /tool set "read-only"/);
+});
+
+test("/reload: the old instances shut down after the new ones loaded, and the session keeps what the new ones lend", async () => {
+  const box = await machine();
+  const old = await start(box);
+  const again = await start(box, { sessionManager: old.context.sessionManager, reason: "reload" });
+  await toolset(again, "read-only");
+  await old.fire("session_shutdown");
+  const session = old.context.sessionManager;
+  for (const key of ["toolFilter", "readOnly", "sandboxed", "internalTools", "codeReader"]) assert.ok(capability(session, key), key);
+  assert.deepEqual(capability(session, "readOnly")(), { network: true }, "the new instance's set");
+  assert.equal((await again.call("delete_all", {}))?.block, true);
+  again.active = new Set([...again.active, "request_approval"]);
+  assert.ok((await declared(again)).includes("request_approval"), "the ask-for-approval tool is still the permission extension's own");
+  await again.fire("session_shutdown");
+  for (const key of ["toolFilter", "readOnly", "sandboxed", "internalTools", "codeReader"]) assert.equal(capability(session, key), undefined, `${key} goes with the last instance`);
 });

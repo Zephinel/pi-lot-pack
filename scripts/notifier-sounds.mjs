@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// The sounds of pi-notifier, made here from sine waves, noise and a plucked-string model: no recording, nothing of
+// The sounds of notifier, made here from sine waves, noise and a plucked-string model: no recording, nothing of
 // anyone else's, under this repository's licence. Each event has several sounds made for it, and each is its own idea
 // (a tune, a rhythm and a way of making the sound), so that they can be told apart; the settings choose one for each
-// event, and its names and defaults are in extensions/pi-notifier/sounds.ts.
+// event, and its names and defaults are in extensions/notifier/sounds.ts.
 //
-//   node scripts/notifier-sounds.mjs [folder]   every sound as <name>.wav, into extensions/pi-notifier/sounds/ by default
+//   node scripts/notifier-sounds.mjs [folder]   every sound as <name>.wav, into extensions/notifier/sounds/ by default
 //
 // 32 kHz, 16-bit, mono WAV, as `afplay` plays them. 32 kHz holds everything up to 16 kHz, which a laptop's speakers barely
 // play and few ears hear; it keeps the files a third smaller than 48 kHz would.
@@ -12,10 +12,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const RATE = 32_000;
+import { filter, fit, HIGHEST, loudness, RATE, wav } from "../extensions/notifier/wave.ts";
+
+export { loudness, wav };
+
 const TAU = 2 * Math.PI;
-// Overtones above this are left out: a WAV of this rate cannot hold them, and they would fold back as other pitches.
-const HIGHEST = RATE / 2.2;
 
 /** A note's pitch by name, equal temperament from A4 = 440 Hz. */
 const pitch = (name) => {
@@ -86,24 +87,6 @@ function wave(frequencyOf, seconds, odd = false) {
       value += Math.sin(phases[k]) / k;
     }
     out[i] = value;
-  }
-  return out;
-}
-
-/** A two-pole filter ("lowpass", "highpass" or "bandpass"), its frequency a number or a function of time. */
-function filter(signal, type, frequency, q = 0.707) {
-  const out = new Float64Array(signal.length);
-  let x1 = 0, x2 = 0, y1 = 0, y2 = 0, b0, b1, b2, a1, a2;
-  for (let i = 0; i < signal.length; i++) {
-    if (i % 16 === 0) {
-      const f = Math.min(HIGHEST, Math.max(20, typeof frequency === "function" ? frequency(i / RATE) : frequency));
-      const w = (TAU * f) / RATE, cos = Math.cos(w), alpha = Math.sin(w) / (2 * q), a0 = 1 + alpha;
-      [b0, b1, b2] = type === "lowpass" ? [(1 - cos) / 2, 1 - cos, (1 - cos) / 2] : type === "highpass" ? [(1 + cos) / 2, -(1 + cos), (1 + cos) / 2] : [alpha, 0, -alpha];
-      [b0, b1, b2, a1, a2] = [b0 / a0, b1 / a0, b2 / a0, (-2 * cos) / a0, (1 - alpha) / a0];
-    }
-    const y = b0 * signal[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-    [x2, x1, y2, y1] = [x1, signal[i], y1, y];
-    out[i] = y;
   }
   return out;
 }
@@ -296,49 +279,15 @@ export const SOUNDS = {
   },
 };
 
-/** How loud a sound is heard, in dBFS: its loudest 0.3 s, without what is below 250 Hz (a laptop's speakers barely play it). */
-export function loudness(signal) {
-  const heard = filter(signal, "highpass", 250);
-  const window = Math.round(0.3 * RATE);
-  const sums = new Float64Array(heard.length + 1);
-  for (let i = 0; i < heard.length; i++) sums[i + 1] = sums[i] + heard[i] * heard[i];
-  let loudest = 0;
-  for (let start = 0; start < heard.length; start += Math.round(0.01 * RATE)) loudest = Math.max(loudest, (sums[Math.min(heard.length, start + window)] - sums[start]) / window);
-  return 10 * Math.log10(loudest || 1e-12);
-}
-
-/**
- * One sound as samples from -1 to 1, as loud as its event's level. A sharp sound (a pluck, a tick) whose peak would
- * pass 0.95 first has its peaks rounded off softly, by at most 6 dB, rather than all of it turned down.
- */
+/** One sound as samples from -1 to 1, as loud as its event's level (`fit`). */
 export function render(event, id) {
   const { level, sounds } = SOUNDS[event];
-  const made = sounds[id]();
-  const peak = made.reduce((most, value) => Math.max(most, Math.abs(value)), 0) || 1;
-  const gain = Math.min(10 ** ((level - loudness(made)) / 20), (2 * 0.95) / peak);
-  const fade = Math.round(0.02 * RATE);
-  return made.map((value, i) => {
-    let out = value * gain;
-    if (Math.abs(out) > 0.7) out = Math.sign(out) * (0.7 + 0.25 * Math.tanh((Math.abs(out) - 0.7) / 0.25));
-    return out * Math.min(1, (made.length - 1 - i) / fade);
-  });
-}
-
-/** Samples as a 16-bit mono WAV file. */
-export function wav(samples) {
-  const data = Buffer.alloc(samples.length * 2);
-  samples.forEach((value, i) => data.writeInt16LE(Math.round(Math.max(-1, Math.min(1, value)) * 32767), i * 2));
-  const head = Buffer.alloc(44);
-  head.write("RIFF", 0); head.writeUInt32LE(36 + data.length, 4); head.write("WAVE", 8);
-  head.write("fmt ", 12); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
-  head.writeUInt32LE(RATE, 24); head.writeUInt32LE(RATE * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
-  head.write("data", 36); head.writeUInt32LE(data.length, 40);
-  return Buffer.concat([head, data]);
+  return fit(sounds[id](), level);
 }
 
 // As a URL, so that a path with a space or a letter outside ASCII is the same on both sides.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const folder = resolve(process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), "../extensions/pi-notifier/sounds"));
+  const folder = resolve(process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), "../extensions/notifier/sounds"));
   mkdirSync(folder, { recursive: true });
   for (const [event, { sounds }] of Object.entries(SOUNDS)) for (const id of Object.keys(sounds)) {
     const made = render(event, id);

@@ -61,11 +61,6 @@ export function statusArgs(filters: string): string[] | undefined {
   return overrides && [...overrides, ...GIT_ARGS];
 }
 
-/**
- * The trusted folder `cwd` is in, if any: git status runs only there, as powerline-gitstatus's
- * `trusted_paths` and the git list's advice on CVE-2022-24765 have it. `~` is the home folder; `real` resolves links,
- * so a link into a trusted folder counts as that folder and a link out of one does not.
- */
 /** What `locateRepository` reads: whether a path is a folder or a file, and a file's text. */
 export interface RepositoryFiles {
   kind(path: string): "folder" | "file" | undefined;
@@ -77,8 +72,8 @@ const joinPath = (base: string, path: string) => (path.startsWith("/") ? path : 
 
 /**
  * The repository git would use from `cwd`, as git finds it: the nearest `.git` going up, a `.git` file's `gitdir:`, and
- * that folder's `commondir` (a worktree's shared folder, whose config git reads). Trust is checked on all of them, not
- * on `cwd`: a trusted folder inside an untrusted repository is not trusted (last round of the phase 2 review).
+ * that folder's `commondir` (a worktree's shared folder, whose config git reads). A caller that decides trust checks all
+ * of them, not `cwd`: a trusted folder inside an untrusted repository is not trusted (last round of the phase 2 review).
  * Undefined when there is none, or when a `.git` file cannot be read.
  */
 export function locateRepository(cwd: string, files: RepositoryFiles): { readonly root: string; readonly folders: readonly string[] } | undefined {
@@ -97,16 +92,6 @@ export function locateRepository(cwd: string, files: RepositoryFiles): { readonl
   }
 }
 
-export function trustedFolder(cwd: string, trusted: readonly string[], home: string | undefined, real: (path: string) => string = (path) => path): string | undefined {
-  const here = real(cwd);
-  for (const folder of trusted) {
-    const expanded = folder === "~" ? home : folder.startsWith("~/") && home ? `${home}${folder.slice(1)}` : folder;
-    if (!expanded || !expanded.startsWith("/")) continue;
-    const root = real(expanded).replace(/\/+$/, "") || "/";
-    if (here === root || here.startsWith(root === "/" ? "/" : `${root}/`)) return folder;
-  }
-  return undefined;
-}
 export const GIT_TIMEOUT = 3000;
 export const GIT_MAX_BUFFER = 1024 * 1024;
 /** Requests closer than this run once. */

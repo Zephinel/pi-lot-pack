@@ -204,7 +204,7 @@ test("sandboxed commands can keep temporary files in /tmp at every level, strict
 
 // --- The trial in a scripted Pi, with a stand-in for the sandbox package (scope table 12). ---
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { OWN_ENTRY, machine, startPi, trusting } from "./support/fake-pi.mjs";
@@ -224,17 +224,17 @@ function fakeBackend({ fails, violations = [] } = {}) {
   return backend;
 }
 
-async function trial({ on = true, level = "balanced", platform = "darwin", fails, violations, environment, guided = true } = {}) {
+async function trial({ on = true, level = "balanced", platform = "darwin", fails, violations, environment, guided = true, modelRegistry, mode, inPass } = {}) {
   const box = await machine();
   await trusting(box, level);
   if (on !== undefined) {
-    putSandbox(box.runtimeDir, { enabled: on, writable: ["~/.npm"], ...(guided ? { guided: true } : {}) });
+    putSandbox(box.runtimeDir, { enabled: on, writable: ["~/.npm"], ...(guided ? { guided: true } : {}), ...(inPass ? { inPass: true } : {}) });
   }
   const backend = fakeBackend({ fails, violations });
   const runs = [];
   const run = async (wrapped, cwd, env, options) => { runs.push({ wrapped, cwd, env }); options.onData(Buffer.from("ran\n")); return 0; };
   // The variables the sandbox sees: none that look secret, unless a test says so (the machine running the tests may have some).
-  const pi = await startPi(box, { answer: (_title, options) => options[0], sandbox: { load: async () => backend, platform, temporary: box.temporary, run, environment: environment ?? (() => ({ PATH: process.env.PATH ?? "" })) } });
+  const pi = await startPi(box, { answer: (_title, options) => options[0], modelRegistry, ...(mode ? { mode } : {}), sandbox: { load: async () => backend, platform, temporary: box.temporary, run, environment: environment ?? (() => ({ PATH: process.env.PATH ?? "" })) } });
   // Wait for the start itself, not for a number of turns of the event loop.
   await pi.permissions.sandbox.whenStarted();
   await pi.settle();
@@ -299,7 +299,7 @@ test("the command runs wrapped, with TMPDIR set, secret-looking variables left o
     assert.equal(runs.length, 1);
     // The system's temporary folder is read only in the sandbox: TMPDIR is the one commands may change. zsh
     // makes a here-document's file from TMPPREFIX, not TMPDIR (A/B run 2): it goes there too.
-    assert.equal(backend.wrapped[0].command, `export TMPDIR='${box.temporary}' TMPPREFIX='${box.temporary}/zsh'; npm test`);
+    assert.equal(backend.wrapped[0].command, `export TMPDIR='${box.temporary}' TMPPREFIX='${box.temporary}/zsh'; unset GIT_SSH_COMMAND SRT_SSH_PROXY_COMMAND; npm test`);
     assert.ok(shown(backend.wrapped[0].custom.filesystem.allowWrite).includes(`=${box.temporary}`));
     assert.equal(backend.wrapped[0].options.commandText, "npm test");
     assert.ok(backend.wrapped[0].options.commandId.length >= 22, "an unguessable id");
@@ -367,6 +367,218 @@ test("not on macOS: the trial says so; its bash runs commands as Pi's own does",
   const { pi } = await trial({ platform: "linux" });
   assert.equal(pi.registered.length, 1);
   assert.match(pi.ui.status.get("permissions") ?? "", /only on macOS/);
+});
+
+// A rule for the exact line almost never comes up again; what holds for the session instead.
+const LINE = "npm ci && echo $(date)";
+/** Without the network: where no sandbox runs, only such a line is offered for the session. */
+const LOCAL = "make build && echo $(date)";
+const SANDBOX_FOR_SESSION = "Allow, and turn on the sandbox for this session";
+const FOLDERS_FOR_SESSION = "Allow commands that name only the folders that you let Pi use, for this session";
+
+test("session offer, switch off: a question the sandbox would take over offers to turn it on for this session, never a rule for the exact line", async () => {
+  const { pi, box, backend, runs } = await trial({ on: false });
+  pi.ui.answer = (_title, options) => options.find((option) => option === SANDBOX_FOR_SESSION);
+  assert.equal(await pi.call("bash", { command: LINE }, "c1"), undefined);
+  assert.deepEqual(pi.ui.selects[0].options, ["Allow once", SANDBOX_FOR_SESSION, "Deny", "Allow once, and add a note…", "Deny, and tell Pi why…", "Deny, and stop what Pi is doing"]);
+  assert.equal(backend.initialized.length, 1, "the sandbox started");
+  assert.equal(readSandbox(box.runtimeDir).enabled, false, "the switch in the file is not changed");
+  assert.match(pi.ui.status.get("permissions") ?? "", /sandbox on for this session/);
+  assert.equal(lastLog(pi).answer, "sandbox");
+  // The call it was asked about runs in the sandbox.
+  await pi.registered[0].execute("c1", { command: LINE }, undefined, undefined, pi.context);
+  assert.match(runs[0].wrapped, /^SANDBOXED /);
+  // What the sandbox takes over is no longer asked about in this session.
+  assert.equal(await pi.bash("make build"), undefined);
+  assert.equal(pi.ui.selects.length, 1);
+  assert.equal(lastLog(pi).by, "sandbox");
+  // What the sandbox does not take over is asked about as before, without the offer.
+  await pi.bash("git push");
+  assert.equal(pi.ui.selects.length, 2);
+  assert.equal(pi.ui.selects[1].options.includes(SANDBOX_FOR_SESSION), false);
+  // A new session starts with the switch as the file says, and the offer comes again.
+  pi.context.sessionManager.getSessionId = () => "s2";
+  pi.fire("session_start", { reason: "new" });
+  await pi.settle();
+  await pi.permissions.sandbox.whenStarted();
+  assert.doesNotMatch(pi.ui.status.get("permissions") ?? "", /sandbox on/);
+  pi.ui.answer = () => undefined;
+  await pi.bash("make build");
+  assert.equal(pi.ui.selects.length, 3);
+  assert.equal(pi.ui.selects[2].options.includes(SANDBOX_FOR_SESSION), true);
+});
+
+test("session offer: where the sandbox cannot start, the call it was chosen for does not run, and the status says why", async () => {
+  const { pi, runs } = await trial({ on: false, fails: "sandbox-exec missing" });
+  pi.ui.answer = (_title, options) => options.find((option) => option === SANDBOX_FOR_SESSION);
+  const blocked = await pi.bash(LINE);
+  assert.equal(blocked?.block, true);
+  assert.match(blocked.reason, /did not run because the sandbox is not available \(sandbox-exec missing\)/);
+  assert.equal(runs.length, 0);
+  assert.match(pi.ui.status.get("permissions") ?? "", /sandbox not running \(sandbox-exec missing\)/);
+  assert.equal(lastLog(pi).outcome, "deny");
+  // Asked again, nothing is offered for the session: the sandbox's own line says what is wrong.
+  await pi.bash("make build");
+  assert.equal(pi.ui.selects.length, 2);
+  assert.equal(pi.ui.selects[1].options.includes(SANDBOX_FOR_SESSION), false);
+});
+
+test("session offer, not on macOS: the same questions offer to allow, for this session, the commands that name only the folders", async () => {
+  const { pi } = await trial({ on: false, platform: "linux" });
+  pi.ui.answer = (_title, options) => options.find((option) => option === FOLDERS_FOR_SESSION);
+  assert.equal(await pi.bash(LOCAL), undefined);
+  assert.deepEqual(pi.ui.selects[0].options, ["Allow once", FOLDERS_FOR_SESSION, "Deny", "Allow once, and add a note…", "Deny, and tell Pi why…", "Deny, and stop what Pi is doing"]);
+  assert.equal(lastLog(pi).answer, "folders");
+  assert.match(pi.ui.status.get("permissions") ?? "", /run without asking \(this session\)/);
+  assert.equal(await pi.bash("for f in src/*.ts; do wc -l $f; done"), undefined);
+  assert.equal(pi.ui.selects.length, 1, "not asked");
+  assert.equal(lastLog(pi).reason, "session-folders");
+  assert.equal(lastLog(pi).by, "rule");
+  // A push, a write outside the folders: asked as before.
+  await pi.bash("git push");
+  await pi.bash("cp a.txt /work/Outside/a.txt");
+  assert.equal(pi.ui.selects.length, 3);
+  // The text status lists it; forget takes it back.
+  assert.match(await pi.command("status"), /commands that name only the folders that you let Pi use/);
+  await pi.command("forget");
+  assert.doesNotMatch(pi.ui.status.get("permissions") ?? "", /this session/);
+  await pi.bash("make build");
+  assert.equal(pi.ui.selects.length, 4, "asked again");
+  // Strict never lets it decide (Q9), and offers nothing for it.
+  const strict = await trial({ on: false, platform: "linux", level: "strict" });
+  assert.equal((await strict.pi.bash(LOCAL))?.block, true);
+});
+
+test("session offer: a question in line behind the answer is settled by it, not shown; one offered nothing is asked on its own", async () => {
+  const { pi } = await trial({ on: false, platform: "linux" });
+  pi.ui.answer = (_title, options) => options.find((option) => option === FOLDERS_FOR_SESSION);
+  const [first, second, outside] = await Promise.all([pi.bash(LOCAL), pi.bash("make build"), pi.call("bash", { command: LOCAL, outsideSandbox: true })]);
+  assert.equal(first, undefined);
+  assert.equal(second, undefined);
+  assert.equal(pi.permissions.log.recent().find((entry) => entry.summary === "make build")?.reason, "session-folders");
+  // The same line asked to run outside the sandbox was offered nothing for the session: its own question, unanswered here.
+  assert.equal(outside?.block, true);
+  assert.equal(pi.ui.selects.length, 2);
+  assert.equal(pi.ui.selects[1].options.includes(FOLDERS_FOR_SESSION), false);
+});
+
+test("session offer: with a protection of the user's own that the sandbox cannot hold, nothing is offered for the session; Strict hides the folders line", async () => {
+  for (const platform of ["darwin", "linux"]) {
+    const { pi } = await trial({ on: false, platform });
+    await pi.permissions.rules.apply({ kind: "add", scope: "global", rule: { type: "secret", pattern: "credentials.json" } });
+    await pi.bash(LOCAL);
+    assert.deepEqual(pi.ui.selects[0].options.filter((option) => option === SANDBOX_FOR_SESSION || option === FOLDERS_FOR_SESSION), [], platform);
+  }
+  const { pi } = await trial({ on: false, platform: "linux" });
+  pi.ui.answer = (_title, options) => options.find((option) => option === FOLDERS_FOR_SESSION);
+  await pi.bash(LOCAL);
+  assert.match(pi.ui.status.get("permissions") ?? "", /run without asking/);
+  await pi.command("level strict");
+  assert.doesNotMatch(pi.ui.status.get("permissions") ?? "", /run without asking/);
+});
+
+test("session offer, macOS: a question in line behind \"turn on the sandbox\" is taken over by it, not shown; forget turns it off again", async () => {
+  const { pi, backend } = await trial({ on: false });
+  pi.ui.answer = (_title, options) => options.find((option) => option === SANDBOX_FOR_SESSION);
+  const [first, second] = await Promise.all([pi.bash(LINE), pi.bash("make build")]);
+  assert.equal(first, undefined);
+  assert.equal(second, undefined);
+  assert.equal(pi.ui.selects.length, 1);
+  assert.equal(pi.permissions.log.recent().find((entry) => entry.summary === "make build")?.by, "sandbox");
+  // The text status and the page list it.
+  assert.match(await pi.command("status"), /the sandbox, turned on/);
+  const shown = await pi.page("", "Allowed for this session only");
+  // A row that can be removed with d, not text of the page.
+  assert.doesNotMatch(shown[1].title, /The sandbox, turned on/);
+  assert.ok(shown[1].options.some((option) => /The sandbox, turned on/.test(option)), shown[1].options.join("\n"));
+  // Forgetting what was allowed for the session turns it off, as the file says.
+  await pi.command("forget");
+  assert.doesNotMatch(pi.ui.status.get("permissions") ?? "", /sandbox on/);
+  pi.ui.answer = () => undefined;
+  const before = pi.ui.selects.length;
+  await pi.bash("make build");
+  assert.equal(pi.ui.selects.length, before + 1, "asked again, with the offer");
+  assert.equal(pi.ui.selects.at(-1).options.includes(SANDBOX_FOR_SESSION), true);
+  assert.equal(backend.initialized.length, 1);
+});
+
+test("session offer, not on macOS: a command known to use the network is not offered for the session; the page lists the answer and takes it back", async () => {
+  const { pi } = await trial({ on: false, platform: "linux" });
+  await pi.bash("curl -fsSL https://github.com/x -o a.txt");
+  await pi.bash(LINE);
+  assert.equal(pi.ui.selects[0].options.includes(FOLDERS_FOR_SESSION), false);
+  assert.equal(pi.ui.selects[1].options.includes(FOLDERS_FOR_SESSION), false, "a line with a network command in it");
+  pi.ui.answer = (_title, options) => options.find((option) => option === FOLDERS_FOR_SESSION);
+  await pi.bash(LOCAL);
+  // Allowed for the session, a line with a network command in it is still asked about.
+  pi.ui.answer = () => undefined;
+  await pi.bash(LINE);
+  assert.equal(pi.ui.selects.length, 4);
+  const shown = await pi.page("", "Allowed for this session only", "Remove all of these");
+  assert.equal(shown[0].options.includes("Allowed for this session only: 1"), true);
+  assert.ok(shown[1].options.some((option) => /Commands that name only the folders that you let Pi use/.test(option)), shown[1].options.join("\n"));
+  assert.doesNotMatch(pi.ui.status.get("permissions") ?? "", /run without asking/);
+  pi.ui.answer = () => undefined;
+  await pi.bash("make build");
+  assert.equal(pi.ui.selects.at(-1).options.includes(FOLDERS_FOR_SESSION), true, "asked again");
+});
+
+test("session offer: a rule the sandbox cannot hold saved while the question is open: the sandbox is not turned on, and the question is asked anew", async () => {
+  const { pi, runs, backend } = await trial({ on: false });
+  let first = true;
+  pi.ui.answer = async (_title, options) => {
+    if (!first) return undefined;
+    first = false;
+    await pi.permissions.rules.apply({ kind: "add", scope: "global", rule: { type: "secret", pattern: "credentials.json" } });
+    return options.find((option) => option === SANDBOX_FOR_SESSION);
+  };
+  assert.equal((await pi.bash(LINE))?.block, true);
+  assert.equal(pi.ui.selects.length, 2);
+  assert.equal(pi.ui.selects[1].options.includes(SANDBOX_FOR_SESSION), false);
+  assert.equal(backend.initialized.length, 0);
+  assert.equal(runs.length, 0);
+});
+
+test("session offer: the model's ask about a call Approve for me refused is shown, also when the folders answer covers it", async () => {
+  const modelRegistry = {
+    findOfType: (type, provider, model) => (type === "classifier" ? { provider, id: model } : undefined),
+    async classify(_model, context) { return { stopReason: "stop", usage: { cost: { total: 0 } }, answers: Object.fromEntries(Object.keys(context.questions).map((key) => [key, { type: "bool", probability: key === "no_system" ? 0.9 : 0.01 }])) }; },
+  };
+  const { pi } = await trial({ on: false, platform: "linux", modelRegistry, mode: "tui" });
+  await pi.permissions.rules.apply({ kind: "delegate", settings: { answering: { provider: "typesafe", model: "jev-latest", sends: SENDS } } });
+  pi.say("build it");
+  assert.equal((await pi.call("bash", { command: "make build" }, "call-m"))?.block, true);
+  await pi.permissions.rules.apply({ kind: "delegate", settings: { answering: undefined } });
+  pi.ui.answer = (_title, options) => options.find((option) => option === FOLDERS_FOR_SESSION);
+  await pi.bash(LOCAL);
+  const asked = pi.ui.selects.length;
+  pi.ui.answer = (_title, options) => options[0];
+  await pi.tools.find((item) => item.name === "request_approval").execute("t", { call: "call-m", reason: "The build is the task." }, undefined, undefined, pi.context);
+  assert.equal(pi.ui.selects.length, asked + 1);
+});
+
+test("session offer: an offer that no longer holds is not shown, and not used when chosen; the question is asked anew", async () => {
+  // Off macOS, a protection the sandbox cannot hold is saved while the question is open: the answer is out of date.
+  const linux = await trial({ on: false, platform: "linux" });
+  let first = true;
+  linux.pi.ui.answer = async (_title, options) => {
+    if (!first) return undefined;
+    first = false;
+    await linux.pi.permissions.rules.apply({ kind: "add", scope: "global", rule: { type: "secret", pattern: "credentials.json" } });
+    return options.find((option) => option === FOLDERS_FOR_SESSION);
+  };
+  assert.equal((await linux.pi.bash(LOCAL))?.block, true);
+  assert.equal(linux.pi.ui.selects.length, 2, "asked anew");
+  assert.equal(linux.pi.ui.selects[1].options.includes(FOLDERS_FOR_SESSION), false);
+  assert.equal(linux.pi.permissions.sandbox.state().folders, false);
+  // On macOS, the sandbox chosen for one question does not start: the question in line behind it no longer offers it.
+  const mac = await trial({ on: false, fails: "sandbox-exec missing" });
+  mac.pi.ui.answer = (_title, options) => options.find((option) => option === SANDBOX_FOR_SESSION);
+  const [one, two] = await Promise.all([mac.pi.bash(LINE), mac.pi.bash("make build")]);
+  assert.equal(one?.block, true);
+  assert.equal(two?.block, true);
+  assert.equal(mac.pi.ui.selects.length, 2);
+  assert.equal(mac.pi.ui.selects[1].options.includes(SANDBOX_FOR_SESSION), false);
 });
 
 test("another extension's bash in its place: the sandbox takes nothing over", async () => {
@@ -964,6 +1176,187 @@ test("in You Shall Pass commands run as Pi runs them, outside the sandbox; the m
   assert.equal(backend.wrapped.length, 1);
 });
 
+test("You Shall Pass with the sandbox used in it: commands run in it and nothing is asked; the model can still run one outside", async () => {
+  const { pi, backend, runs, box } = await trial({ level: "pass", inPass: true });
+  assert.equal(await pi.bash("echo hi"), undefined);
+  await pi.registered[0].execute("call-1", { command: "echo hi" }, undefined, undefined, pi.context);
+  assert.equal(backend.wrapped.length, 1, "in the sandbox");
+  assert.equal(runs.length, 1);
+  // A command the usual modes ask about runs too, in the sandbox.
+  assert.equal(await pi.call("bash", { command: "make build" }, "call-2"), undefined);
+  await pi.registered[0].execute("call-2", { command: "make build" }, undefined, undefined, pi.context);
+  assert.equal(backend.wrapped.length, 2);
+  // Asked for by the model, or listed by the user, a command runs outside, without a question.
+  assert.equal(await pi.call("bash", { command: "make build", outsideSandbox: true, outsideReason: "make needs the keychain" }, "call-3"), undefined);
+  assert.match(output(await pi.registered[0].execute("call-3", { command: "make build", outsideSandbox: true }, undefined, undefined, pi.context)), /./);
+  assert.equal(backend.wrapped.length, 2, "outside");
+  assert.equal(await pi.permissions.sandbox.update({ add: { outside: ["make deploy"] } }), "saved");
+  assert.equal(await pi.call("bash", { command: "make deploy" }, "call-4"), undefined);
+  await pi.registered[0].execute("call-4", { command: "make deploy" }, undefined, undefined, pi.context);
+  assert.equal(backend.wrapped.length, 2, "outside");
+  assert.equal(pi.ui.selects.length, 0, "no question");
+  // A site not on the list is not asked about: refused, and the model is told how to reach it.
+  const site = await backend.initialized[0].ask({ host: "example.org", port: 443 });
+  assert.equal(site.allow, false);
+  assert.match(site.reason, /example\.org/);
+  assert.match(site.reason, /outsideSandbox/);
+  assert.equal(pi.ui.selects.length, 0, "no question");
+  // The model is told where commands may write, and the status line says that the sandbox is on.
+  const event = { prompt: "x", systemPrompt: "", systemPromptOptions: { cwd: pi.context.cwd, sections: {} } };
+  await pi.fire("before_agent_start", event);
+  assert.match(event.systemPromptOptions.sections.sandbox ?? "", /They can change files only in/);
+  assert.match(pi.ui.status.get("permissions") ?? "", /you shall pass.*sandbox on/);
+  const [main] = await pi.page("");
+  assert.ok(main.options.includes("Sandbox: on"), main.options.join("\n"));
+  assert.equal(readSandbox(box.runtimeDir).inPass, true);
+});
+
+test("You Shall Pass with the sandbox used in it: only the model's request and the user's list take a command outside; nothing else opens the sandbox", async () => {
+  const { pi, backend, box } = await trial({ level: "pass", inPass: true });
+  let id = 0;
+  const run = async (command, input = {}) => {
+    const call = `call-${++id}`;
+    assert.equal(await pi.call("bash", { command, ...input }, call), undefined, command);
+    const before = backend.wrapped.length;
+    await pi.registered[0].execute(call, { command, ...input }, undefined, undefined, pi.context);
+    return backend.wrapped.length > before ? shown(backend.wrapped.at(-1).custom.filesystem.allowWrite) : undefined;
+  };
+  // A write outside the folders: in the sandbox, which is not opened for it.
+  const opened = await run(`echo x > ${join(box.outside, "out.txt")}`);
+  assert.ok(opened, "in the sandbox");
+  assert.ok(!opened.includes(`=${box.outside}`), opened.join(" "));
+  // Protected configuration, and a push: in the sandbox too.
+  assert.ok(await run("echo x > .git/hooks/pre-commit"), "configuration: in the sandbox");
+  assert.ok(await run("git push --force origin main"), "a push: in the sandbox");
+  // The model's request and the user's list: outside.
+  assert.equal(await run("git push origin main", { outsideSandbox: true, outsideReason: "the push needs the key" }), undefined);
+  assert.equal(await pi.permissions.sandbox.update({ add: { outside: ["git push"] } }), "saved");
+  assert.equal(await run("git push origin main"), undefined);
+  assert.equal(pi.ui.selects.length, 0, "no question");
+});
+
+test("forget ends this session's choice of the sandbox in You Shall Pass, also with the sandbox not turned on for the session", async () => {
+  const { pi, box } = await trial({ level: "pass", inPass: true });
+  await pi.command("pass-sandbox off --session");
+  assert.equal(pi.permissions.sandbox.state().inPass, false);
+  await pi.command("forget");
+  assert.equal(pi.permissions.sandbox.state().inPass, true, "the saved choice again");
+  assert.equal(pi.permissions.sandbox.state().inPassForSession, false);
+  assert.equal(readSandbox(box.runtimeDir).inPass, true);
+});
+
+test("forget takes back the sites allowed for this session: the next request is asked about again", async () => {
+  const { pi, backend } = await trial();
+  const ask = backend.initialized[0].ask;
+  pi.ui.answer = pick("Allow for this session");
+  assert.equal(await ask({ host: "example.org", port: 443 }), true);
+  assert.equal(await ask({ host: "example.org", port: 443 }), true);
+  assert.equal(pi.ui.selects.length, 1, "not asked again in this session");
+  await pi.command("forget");
+  pi.ui.answer = pick("Deny");
+  assert.equal((await ask({ host: "example.org", port: 443 })).allow, false);
+  assert.equal(pi.ui.selects.length, 2, "asked again after forget");
+});
+
+test("You Shall Pass with the sandbox used in it, but not running: commands run outside, as in You Shall Pass", async () => {
+  const { pi, backend, runs } = await trial({ level: "pass", inPass: true, fails: "no sandbox here" });
+  assert.equal(await pi.bash("echo hi"), undefined);
+  await pi.registered[0].execute("call-1", { command: "echo hi" }, undefined, undefined, pi.context);
+  assert.equal(backend.wrapped.length, 0);
+  assert.equal(runs.length, 0, "run by Pi's own bash");
+  assert.equal(pi.ui.selects.length, 0);
+  assert.match(pi.ui.status.get("permissions") ?? "", /sandbox not running/, "the status line says so");
+  assert.deepEqual(pi.permissions.sandbox.state().untranslatable, []);
+  // Nothing says that commands run in it: not the confirmation of You Shall Pass, not the command that sets it.
+  await pi.permissions.rules.apply({ kind: "level", level: "balanced" });
+  pi.ui.agree = false;
+  await pi.command("level pass");
+  assert.match(pi.ui.confirms.at(-1).message, /Commands do not run in the sandbox/);
+  assert.match(await pi.command("pass-sandbox on"), /The sandbox is not running, so commands still run outside it\./);
+});
+
+test("/permissions pass-sandbox turns the sandbox in You Shall Pass on or off, saved or for this session", async () => {
+  const { pi, backend, box } = await trial({ level: "pass" });
+  const runsIn = async (id) => { const before = backend.wrapped.length; await pi.call("bash", { command: "echo hi" }, id); await pi.registered[0].execute(id, { command: "echo hi" }, undefined, undefined, pi.context); return backend.wrapped.length > before; };
+  assert.equal(await runsIn("call-1"), false, "off by default");
+  assert.equal(await pi.command("pass-sandbox on --session"), "Sandbox in You Shall Pass for this session: on.");
+  assert.equal(pi.ui.notices.at(-1).type, "info");
+  assert.equal(await runsIn("call-2"), true);
+  assert.equal(readSandbox(box.runtimeDir).inPass, undefined, "not saved");
+  assert.match(pi.ui.status.get("permissions") ?? "", /you shall pass.*sandbox on/, "the status line follows");
+  const [sandboxPage] = (await pi.page("", "Sandbox")).slice(1);
+  assert.ok(sandboxPage.options.includes("Use it in You Shall Pass: on (this session)"), sandboxPage.options.join("\n"));
+  // Another setting saved keeps the choice for this session.
+  assert.equal(await pi.permissions.sandbox.update({ sshAgent: true }), "saved");
+  assert.equal(await runsIn("call-2b"), true);
+  // A new session starts from what is saved.
+  pi.context.sessionManager.getSessionId = () => "s2";
+  pi.fire("session_start", { reason: "new" });
+  await pi.settle();
+  await pi.permissions.sandbox.whenStarted();
+  assert.equal(await runsIn("call-3"), false);
+  // Without a word it turns the other way, and is saved.
+  assert.equal(await pi.command("pass-sandbox"), "Sandbox in You Shall Pass: on.");
+  assert.equal(readSandbox(box.runtimeDir).inPass, true);
+  assert.equal(await runsIn("call-4"), true);
+  assert.equal(await pi.command("pass-sandbox"), "Sandbox in You Shall Pass: off.");
+  assert.equal(readSandbox(box.runtimeDir).inPass, false);
+  assert.equal(await runsIn("call-5"), false);
+  // Another window's choice is followed.
+  putSandbox(box.runtimeDir, { ...readSandbox(box.runtimeDir), inPass: true });
+  assert.equal(await runsIn("call-5b"), true);
+  await pi.command("pass-sandbox off");
+  // A saved choice ends a choice for this session.
+  await pi.command("pass-sandbox on --session");
+  await pi.command("pass-sandbox off");
+  assert.equal(await runsIn("call-6"), false);
+  assert.match(await pi.command("pass-sandbox maybe"), /on, off/);
+  assert.equal(pi.ui.notices.at(-1).type, "warning");
+  assert.equal(readSandbox(box.runtimeDir).inPass, false, "nothing changed");
+  // A choice that cannot be saved holds for this session, and the user is told.
+  const { chmod } = await import("node:fs/promises");
+  const folder = join(box.runtimeDir, "permissions", "state");
+  await chmod(folder, 0o500);
+  try {
+    assert.match(await pi.command("pass-sandbox on"), /This was not saved/);
+    assert.equal(pi.ui.notices.at(-1).type, "warning");
+    assert.equal(await runsIn("call-7"), true);
+  } finally { await chmod(folder, 0o700); }
+  await pi.command("pass-sandbox off");
+  // The confirmation of You Shall Pass says where commands run: in the sandbox only when it is on and used in it.
+  await pi.permissions.rules.apply({ kind: "level", level: "balanced" });
+  pi.ui.agree = false;
+  const confirmed = async () => { await pi.command("level pass"); return pi.ui.confirms.at(-1).message; };
+  assert.match(await confirmed(), /Commands do not run in the sandbox/);
+  await pi.command("pass-sandbox on");
+  assert.match(await confirmed(), /Commands run in the sandbox\. Pi can still run a command outside the sandbox without asking/);
+  // Choosing You Shall Pass says where commands run.
+  await pi.permissions.rules.apply({ kind: "level", level: "balanced" });
+  await pi.command("pass-sandbox on");
+  const shown = await pi.page("", "Permission mode", "You Shall Pass", "No, keep");
+  const confirm = shown.find((dialog) => dialog.title.startsWith("Run everything without asking?"));
+  assert.match(confirm?.title ?? "", /Commands run in the sandbox\. Pi can still run a command outside the sandbox without asking/);
+  assert.doesNotMatch(await pi.command("pass-sandbox on"), /The sandbox is off/);
+  // With the sandbox off, it is not used in it.
+  await pi.permissions.sandbox.save(false);
+  assert.match(await confirmed(), /Commands do not run in the sandbox/);
+  assert.match(await pi.command("pass-sandbox on"), /The sandbox is off, so this applies after you turn it on in \/permissions\./);
+});
+
+test("the sandbox's page turns the sandbox in You Shall Pass on and off", async () => {
+  const { pi, box } = await trial({ level: "pass" });
+  const shown = await pi.page("", "Sandbox: on, but not used in You Shall Pass", "Use it in You Shall Pass: off");
+  assert.ok(shown.some((dialog) => dialog.options.includes("Use it in You Shall Pass: off")), shown.map((dialog) => dialog.options.join("\n")).join("\n\n"));
+  assert.equal(readSandbox(box.runtimeDir).inPass, true);
+  assert.match(pi.ui.status.get("permissions") ?? "", /you shall pass.*sandbox on/, "the status line follows");
+  const [main] = await pi.page("");
+  assert.ok(main.options.includes("Sandbox: on"), main.options.join("\n"));
+  // Turned off on the same page, the sandbox leaves the status line.
+  await pi.page("", "Sandbox: on", "Sandbox: on");
+  assert.equal(readSandbox(box.runtimeDir).enabled, false);
+  assert.doesNotMatch(pi.ui.status.get("permissions") ?? "", /sandbox/);
+});
+
 test("macOS, the real package: a request that would write is refused with the reason; a read goes through", { skip: realSkip || !existsSync("/usr/bin/curl") }, async () => {
   const { createServer } = await import("node:http");
   const seen = [];
@@ -1017,6 +1410,14 @@ test("a site not on the list is asked about on the spot; for this session, it is
   assert.equal(pi.ui.selects.length, 1);
   assert.match(pi.ui.selects[0].title, SITE_TITLE);
   assert.deepEqual(pi.ui.selects[0].options, ["Allow while this command runs", "Allow for this session", "Always allow example.org", "Deny, and pause the sandbox until your next message"]);
+  // It is said on the bus as a question about its site only, and its dialog is this extension's own: a notifier's
+  // adapter tells it once.
+  const told = () => pi.events.filter((one) => one.channel.startsWith("permissions:"));
+  assert.deepEqual(told(), [
+    { channel: "permissions:question", payload: { v: 1, kind: "site", host: "example.org" } },
+    { channel: "permissions:dialog", payload: { v: 1, open: true } },
+    { channel: "permissions:dialog", payload: { v: 1, open: false } },
+  ]);
   assert.equal(await ask({ host: "example.org", port: 443 }), true);
   assert.equal(pi.ui.selects.length, 1, "not asked again");
   // The model is told it may now read from it (sb-10), and the log has the answer with how long it took.
@@ -1272,13 +1673,13 @@ test("at strict, asking to run outside is refused as any question is; with the s
 });
 
 // B5: the guide (scope table 8.4) and the sandbox's own page.
-async function guideTrial({ platform = "darwin", environment = () => ({ PATH: "/usr/bin", GH_TOKEN: TOKEN }), files = ["go.mod"], caches = [".npm"] } = {}) {
+async function guideTrial({ platform = "darwin", environment = () => ({ PATH: "/usr/bin", GH_TOKEN: TOKEN }), files = ["go.mod"], caches = [".npm"], mode } = {}) {
   const box = await machine();
   await trusting(box);
   for (const file of files) await writeFile(join(box.project, file), "x");
   for (const cache of caches) await mkdir(join(box.home, cache), { recursive: true });
   const backend = fakeBackend();
-  const pi = await startPi(box, { sandbox: { load: async () => backend, platform, temporary: box.temporary, run: async () => 0, environment } });
+  const pi = await startPi(box, { ...(mode ? { mode } : {}), sandbox: { load: async () => backend, platform, temporary: box.temporary, run: async () => 0, environment } });
   await pi.permissions.sandbox.whenStarted();
   const saved = async () => readSandbox(box.runtimeDir);
   return { box, pi, backend, saved };
@@ -1317,6 +1718,53 @@ test("sb-11: the guide asks only what applies here, and turns the sandbox on onc
   assert.equal((await plain.pi.page("", "Sandbox", "Turn it on")).length, 3);
   assert.ok(plain.pi.ui.selects.some((shown) => /^Turn the sandbox on\?/.test(shown.title) && shown.options.join() === "Turn it on,Not now"), "no choice about caches");
   assert.equal((await plain.saved()).enabled, true);
+});
+
+test("sb-11, on the screen: b ends the choice of variables and the guide goes on; Esc there goes to the first page, saving nothing and keeping what was chosen", async () => {
+  const { piScreen } = await import("./support/pi-screen.mjs");
+  const { initTheme } = await import("@earendil-works/pi-coding-agent");
+  try { initTheme(); } catch { /* already */ }
+  const plain = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "");
+  const onScreen = async () => {
+    const trial = await guideTrial({ mode: "tui" });
+    const terminal = piScreen();
+    trial.pi.ui.custom = Object.assign((factory, options) => terminal.ui.custom(factory, options), { whole: true });
+    const text = () => terminal.shown().map(plain).join(" ").replace(/\s+/g, " ");
+    const at = (pattern) => until(() => !terminal.editorShown && pattern.test(text()), () => `${pattern}: ${text()}`);
+    const visit = trial.pi.command("");
+    await at(/→ /);
+    // Down to the Sandbox row of the main page.
+    for (let row = 0; row < 40 && !/→ Sandbox/.test(text()); row++) { terminal.press("\x1b[B"); await settled(); }
+    terminal.press("\r");
+    await at(/package sites/);
+    terminal.press("\r"); // Yes
+    await at(/Should commands in the sandbox see it\?/);
+    terminal.press("\x1b[B", "\r"); // Choose whether to allow it
+    await at(/Variables that commands in the sandbox can see/);
+    // Inside the main page: b goes on with the guide, and Esc to the first page, each said in the keys.
+    assert.ok(/b next/.test(text()) && /first page/.test(text()), text());
+    terminal.press("\r"); // GH_TOKEN: allowed
+    await at(/\[x\] GH_TOKEN/);
+    return { ...trial, terminal, text, at, visit };
+  };
+
+  const goesOn = await onScreen();
+  goesOn.terminal.press("b");
+  await goesOn.at(/Turn the sandbox on\?/);
+  goesOn.terminal.press("\r"); // Turn it on
+  await goesOn.at(/Permissions/);
+  assert.deepEqual((await goesOn.saved()).keep, ["GH_TOKEN"]);
+  goesOn.terminal.press("\x1b");
+  await goesOn.visit;
+
+  const home = await onScreen();
+  home.terminal.press("\x1b");
+  await home.at(/→ Sandbox/);
+  assert.ok(!/Turn the sandbox on\?/.test(home.text()), home.text());
+  assert.equal(("sandbox" in readSettings(home.box.runtimeDir)), false, "nothing saved");
+  assert.deepEqual(home.pi.permissions.sandbox.guideAnswers.keep, ["GH_TOKEN"], "what was chosen is kept for the next time");
+  home.terminal.press("\x1b");
+  await home.visit;
 });
 
 test("sb-12: where the sandbox cannot run, the page says so and nothing is saved", async () => {
@@ -1533,6 +1981,58 @@ test("macOS, the real package, sb-05: sockets are closed; with the SSH agent ope
       assert.doesNotMatch(await opened.run(connect(other)), /connected/);
     } finally { await opened.pi.permissions.sandbox.stop(); }
   } finally { for (const server of servers) server.close(); }
+});
+
+test("macOS, the real package: git over ssh fails at once in the sandbox, with no site question that no answer can help", { skip: realSkip }, async () => {
+  const { box, pi, run } = await realSandbox();
+  try {
+    // The network here reads only, so a tunnel that cannot be read is refused after the question. The package's
+    // route for git's ssh asked about the host anyway: an alias from ~/.ssh/config looked like a key to the user.
+    execFileSync("git", ["init", "-q"], { cwd: box.project });
+    // The write outside shows that the command ran in the sandbox: outside it, git fails the same way without a question.
+    // The machine's own git settings are left out: a ProxyCommand or hook there would change the result.
+    await writeFile(join(box.project, "outside.sh"), `echo x > '${box.outside}/ran-outside.txt'\n`);
+    const result = await run("GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git ls-remote git@pi-lot-pack-alias.invalid:owner/repo.git; echo status=$?; bash outside.sh");
+    await assert.rejects(readFile(join(box.outside, "ran-outside.txt")), result);
+    assert.deepEqual(pi.ui.selects.filter((one) => /wants to reach/.test(one.title)), [], result);
+    assert.match(result, /status=128/);
+    assert.match(result, /Could not resolve hostname|Operation not permitted/);
+  } finally { await pi.permissions.sandbox.stop(); }
+});
+
+test("macOS, the real package, sb-05: with the SSH agent on, git signs a commit with a key that only the agent holds; with it off, it cannot", { skip: realSkip }, async () => {
+  // Socket paths are short on macOS: a folder of their own under /tmp.
+  const folder = temporarySync("plp-sign-", { short: true });
+  const agent = join(folder, "agent.sock");
+  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", join(folder, "key")]);
+  const started = execFileSync("ssh-agent", ["-a", agent], { encoding: "utf8" });
+  const pid = /SSH_AGENT_PID=(\d+)/.exec(started)[1];
+  try {
+    execFileSync("ssh-add", ["-q", join(folder, "key")], { env: { ...process.env, SSH_AUTH_SOCK: agent } });
+    const key = (await readFile(join(folder, "key.pub"), "utf8")).trim();
+    rmSync(join(folder, "key"));
+    // Pi's own environment reaches the command, as in real use: the agent's socket is passed on only when the switch
+    // keeps it. Off, the command names the socket itself, and the sandbox still refuses the connection.
+    const before = process.env.SSH_AUTH_SOCK;
+    process.env.SSH_AUTH_SOCK = agent;
+    const environment = () => ({ ...process.env });
+    try { for (const on of [true, false]) {
+      const { box, pi, run } = await realSandbox({ environment, settings: { sshAgent: on } });
+      try {
+        execFileSync("git", ["init", "-q"], { cwd: box.project });
+        // The key is written in the setting itself, as an agent such as 1Password's sets it: git does not read ~/.ssh.
+        for (const [name, value] of [["user.name", "t"], ["user.email", "t@example.invalid"], ["gpg.format", "ssh"], ["user.signingkey", `key::${key}`]]) execFileSync("git", ["config", name, value], { cwd: box.project });
+        const result = await run(`echo a > a.txt && git add a.txt && GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 ${on ? "" : `SSH_AUTH_SOCK='${agent}' `}git commit -q -S -m signed; echo status=$?`);
+        assert.match(result, on ? /status=0/ : /status=128/, result);
+        if (on) assert.match(execFileSync("git", ["cat-file", "-p", "HEAD"], { cwd: box.project, encoding: "utf8" }), /BEGIN SSH SIGNATURE/);
+        else {
+          // Off, the signing is what failed: ssh-keygen cannot reach the agent, and no commit was made.
+          assert.match(result, /agent/i, result);
+          assert.throws(() => execFileSync("git", ["rev-parse", "--verify", "-q", "HEAD"], { cwd: box.project, stdio: "ignore" }));
+        }
+      } finally { await pi.permissions.sandbox.stop(); }
+    } } finally { if (before === undefined) delete process.env.SSH_AUTH_SOCK; else process.env.SSH_AUTH_SOCK = before; }
+  } finally { process.kill(Number(pid)); }
 });
 
 // Fourth A/B run (RESULT-4): what it showed.
@@ -2282,6 +2782,24 @@ test("a no to running a command outside the sandbox does not pause it; a no to a
   assert.equal(lastLog(pi).by, "sandbox");
   assert.equal((await pi.bash("git push"))?.block, true);
   assert.equal(pi.permissions.sandbox.state().paused, true, "a no to a push pauses it, as before");
+});
+
+// Pi stopped the call while its question, or the box for a note, was open: nobody said no.
+test("a question that ends because Pi stopped the call does not pause the sandbox; one the user leaves does", async () => {
+  for (const [how, ended] of [["the question", "Allow once"], ["the box for a note", "Allow once, and add a note…"]]) {
+    const { pi } = await trial();
+    const stop = new AbortController();
+    pi.context.signal = stop.signal;
+    pi.ui.answer = (_title, options) => { if (ended === "Allow once") { stop.abort(); return undefined; } return options.find((option) => option === ended); };
+    pi.ui.input = async () => { stop.abort(); return undefined; };
+    assert.equal((await pi.bash("git push"))?.block, true, how);
+    assert.equal(lastLog(pi).answer, "cancel", how);
+    assert.equal(pi.permissions.sandbox.state().paused, false, how);
+  }
+  const { pi } = await trial();
+  pi.ui.answer = () => undefined;
+  assert.equal((await pi.bash("git push"))?.block, true);
+  assert.equal(pi.permissions.sandbox.state().paused, true);
 });
 
 // Review of 2c (Astra): Pi runs a call another tool made (codemode) with the tools as they are when it is made, not as

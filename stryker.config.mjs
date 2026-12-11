@@ -3,7 +3,7 @@
 // package without devDependencies.
 //
 // A whole run mutates the decision core (`decisionCore`); a change is checked in the whole safety core (`safetyCore`:
-// the decision, rules and storage, hiding secrets, the gate and sandbox, the shared terminal parts) by
+// the decision, rules and storage, hiding secrets, the gate and sandbox, the tool sets, the shared terminal parts) by
 // `npm run mutation:changed`. Pages, copy files, Super Footer and the other extensions are in neither; run them on
 // demand with --mutate. test/permissions/on-demand/ (open-dialogs) is left out, as from `npm test`: every surviving
 // mutant would run it, and the store it touches has three test files of its own. The test files are read from the folders each
@@ -33,13 +33,14 @@ const decisionCore = ["src/permissions/evaluate/**/*.ts", "src/redact/**/*.ts"];
 
 /** What `npm run mutation:changed` checks: the safety core, of which a change's lines are mutated. */
 export const safetyCore = [
-  "src/permissions/**/*.ts", "src/redact/**/*.ts", "extensions/permissions/**/*.ts", "extensions/shared/**/*.ts",
-  "!extensions/**/test/**", "!extensions/**/copy.ts", "!extensions/**/*-copy.ts", "!extensions/permissions/pages/**",
+  "src/permissions/**/*.ts", "src/redact/**/*.ts", "src/toolsets/**/*.ts", "extensions/permissions/**/*.ts", "extensions/toolsets/**/*.ts", "extensions/shared/**/*.ts",
+  "!extensions/**/test/**", "!extensions/**/copy.ts", "!extensions/**/*-copy.ts", "!extensions/permissions/pages/**", "!extensions/toolsets/pages.ts",
 ];
 
 const allTests = [
   "test/permissions/*.test.mjs", "test/*.test.mjs",
-  "extensions/copy-shortcut/test/*.test.mjs", "extensions/pi-notifier/test/*.test.mjs", "extensions/super-footer/test/*.test.mjs",
+  "extensions/copy-shortcut/test/*.test.mjs", "extensions/notifier/test/*.test.mjs", "extensions/super-footer/test/*.test.mjs",
+  "extensions/sync/test/*.test.mjs", "extensions/toolsets/test/*.test.mjs",
 ].flatMap((pattern) => globSync(pattern)).sort();
 
 /**

@@ -12,6 +12,7 @@ import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@ear
 
 import { dependencyDir, findOperations, lsOperations, packageDirOf, readOperations } from "../../src/investigation/scope.ts";
 import { text } from "../../extensions/permissions/copy.ts";
+import { capability } from "../../extensions/shared/capabilities.ts";
 import { BUILTINS, builtin, machine, startPi, trusting } from "./support/fake-pi.mjs";
 
 /** An extension package on disk: its code, a dependency, a secret, and a link that points out of it. */
@@ -885,6 +886,34 @@ test("a result written before results carried their tool is never taken for the 
   assert.ok(shown[2].options.includes("Read it again"));
 });
 
+test("the tool sets' page gets each result with what it found, and whether it is about the tool as it is now", async () => {
+  const { box, tools, faux, pi } = await setUp();
+  faux.setResponses([step(report())]);
+  await look(pi, "frob_tool", "Read it with");
+  await pi.permissions.investigations.settled();
+  const found = async (on) => (await capability(on.context.sessionManager, "codeReader").all()).find((item) => item.tool === "frob_tool");
+  const now = await found(pi);
+  assert.equal(now.current, true);
+  const file = join(box.runtimeDir, "permissions", "state", "investigations.json");
+  const saved = JSON.parse(await readFile(file, "utf8"));
+  const { changes, sendsOut } = saved.items.find((item) => item.tool === "frob_tool").finding;
+  assert.deepEqual(now.finding, { changes, sendsOut });
+  await pi.fire("session_shutdown");
+  // The tool's code, or what it takes, changed since: the result may be out of date.
+  for (const [field, session] of [["source", "s2"], ["schema", "s3"]]) {
+    const changed = structuredClone(saved);
+    changed.items.find((item) => item.tool === "frob_tool").finding.made[field] = "something else";
+    await writeFile(file, JSON.stringify(changed));
+    const again = await startPi(box, { tools, sessionId: session, modelRegistry: models().registry });
+    assert.equal((await found(again)).current, false, field);
+    await again.fire("session_shutdown");
+  }
+  // The tool is gone: its result stays, and is not about any tool there is now.
+  await writeFile(file, JSON.stringify(saved));
+  const without = await startPi(box, { tools: tools.filter((tool) => tool.name !== "frob_tool"), sessionId: "s4", modelRegistry: models().registry });
+  assert.equal((await found(without)).current, false);
+});
+
 /** A first result, and a second look held until `finish()`; the second reports `extra`. */
 async function twoLooks(extra) {
   const set = await setUp();
@@ -1248,6 +1277,122 @@ test("a tool's choices say which one it has now", async () => {
   assert.match(shown[1].title, /Now: allow/, shown[1].title);
 });
 
+// A row said "could not read its code" weeks after the look failed; when and why were only in the file.
+test("a tool's page and its row's help say when its last look failed and why, until a look gives a result", async () => {
+  const { initTheme } = await import("@earendil-works/pi-coding-agent");
+  try { initTheme(); } catch { /* already */ }
+  const { pi, faux } = await setUp({ mode: "tui" });
+  faux.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 rate limit exceeded" })]);
+  await look(pi, "frob_tool", "Read it with");
+  await pi.permissions.investigations.settled();
+  let shown = await pi.toolPage("frob_tool");
+  assert.match(shown[1].title, /\nNow: not set\nCould not read the code of frob_tool on \d{4}-\d\d-\d\d \d\d:\d\d \(429 rate limit exceeded\)\.$/, shown[1].title);
+  // The row says only that it failed; the same sentence is said under the list while the cursor is on the row.
+  const strip = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "");
+  const drawn = async () => {
+    const screens = [];
+    pi.ui.custom = Object.assign((factory) => new Promise((resolve) => {
+      const component = factory({ requestRender() {}, terminal: { rows: 40 } }, plain, {}, resolve);
+      const screen = () => component.render(120).map(strip).join("\n");
+      for (let step = 0; step < 20 && !/→ .*frob_tool/.test(screen()); step++) component.handleInput("\x1b[B");
+      screens.push(screen());
+      component.handleInput("\x1b");
+    }), { lists: true });
+    await pi.command("tools");
+    pi.ui.custom = undefined;
+    return screens;
+  };
+  let [on] = await drawn();
+  assert.match(on, /→ frob_tool +not set · could not read its code +›\n/, on);
+  assert.match(on, /\n Could not read the code of frob_tool on \d{4}-\d\d-\d\d \d\d:\d\d \(429 rate limit exceeded\)\. *\n/, on);
+  faux.setResponses([step(report())]);
+  await look(pi, "frob_tool", "Read it with");
+  await pi.permissions.investigations.settled();
+  shown = await pi.toolPage("frob_tool");
+  assert.ok(!shown[1].title.includes("Could not read"), shown[1].title);
+  [on] = await drawn();
+  assert.doesNotMatch(on, /Could not read/, on);
+});
+
+// A tool set by hand still said "could not read its code", on its row and under the list, until a look gave a result.
+test("a rule saved by hand for a tool ends what its looks left; a look that fails after it is said again", async () => {
+  const { initTheme } = await import("@earendil-works/pi-coding-agent");
+  try { initTheme(); } catch { /* already */ }
+  const { pi, faux } = await setUp({ mode: "tui" });
+  const strip = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "");
+  const drawn = async () => {
+    let screen = "";
+    pi.ui.custom = Object.assign((factory) => new Promise((resolve) => {
+      const component = factory({ requestRender() {}, terminal: { rows: 40 } }, plain, {}, resolve);
+      const now = () => component.render(120).map(strip).join("\n");
+      for (let step = 0; step < 20 && !/→ .*frob_tool/.test(now()); step++) component.handleInput("\x1b[B");
+      screen = now();
+      component.handleInput("\x1b");
+    }), { lists: true });
+    await pi.command("tools");
+    pi.ui.custom = undefined;
+    return screen;
+  };
+  const fails = async () => {
+    faux.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 rate limit exceeded" })]);
+    await look(pi, "frob_tool", "Read it with");
+    await pi.permissions.investigations.settled();
+  };
+  await fails();
+  assert.match(await drawn(), /→ frob_tool +not set · could not read its code +›\n/);
+  // For this session only it is not decided: the look still says what it left.
+  await pi.permissions.rules.apply({ kind: "add", scope: "session", rule: { type: "tool", tool: "frob_tool", decision: "allow" } });
+  assert.match(await drawn(), /→ frob_tool +.* · could not read its code +›\n/);
+  await pi.permissions.rules.apply({ kind: "remove", scope: "session", rule: { type: "tool", tool: "frob_tool", decision: "allow" } });
+  await pi.toolPage("frob_tool", "Allow");
+  await pi.permissions.investigations.settled();
+  let on = await drawn();
+  assert.match(on, /→ frob_tool +allow +›\n/, on);
+  assert.doesNotMatch(on, /Could not read/, on);
+  assert.ok(!(await pi.toolPage("frob_tool"))[1].title.includes("Could not read"));
+  await fails();
+  on = await drawn();
+  assert.match(on, /→ frob_tool +allow · could not read its code +›\n/, on);
+  assert.match(on, /\n Could not read the code of frob_tool on /, on);
+  // A result not acted on yet waits no more either.
+  faux.setResponses([step(report())]);
+  await look(pi, "frob_tool", "Read it with");
+  await pi.permissions.investigations.settled();
+  assert.match(await drawn(), /→ frob_tool +allow · suggests: /);
+  await pi.toolPage("frob_tool", "Ask");
+  await pi.permissions.investigations.settled();
+  on = await drawn();
+  assert.match(on, /→ frob_tool +ask +›\n/, on);
+});
+
+test("answering a tool's question with Always allow ends what its looks left", async () => {
+  const { pi, faux } = await setUp();
+  faux.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 rate limit exceeded" })]);
+  await look(pi, "frob_tool", "Read it with");
+  await pi.permissions.investigations.settled();
+  const failed = async () => (await pi.toolPage("frob_tool"))[1].title.includes("Could not read");
+  assert.ok(await failed());
+  pi.ui.answer = (_title, options) => options.find((option) => option.startsWith("Always allow"));
+  await pi.call("frob_tool", { query: "x" });
+  pi.ui.answer = () => undefined;
+  // Saved while the call goes on, and the looks told after.
+  await waitUntil(async () => !(await failed()), "the failure no longer said");
+});
+
+// An accepted result leaves the file's list of what waits, so a later look that failed was said nowhere.
+test("a tool whose earlier result was accepted says on its page when a later look failed and why", async () => {
+  const { pi, faux } = await setUp();
+  faux.setResponses([step(report({ changes: "no", sendsOut: "no" }))]);
+  await look(pi, "frob_tool", "Read it with");
+  await pi.permissions.investigations.settled();
+  await pi.toolPage("frob_tool", "See what the model suggests", "Always allow frob_tool");
+  faux.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 rate limit exceeded" })]);
+  await look(pi, "frob_tool", "Read it with");
+  await pi.permissions.investigations.settled();
+  const shown = await pi.toolPage("frob_tool");
+  assert.match(shown[1].title, /\nNow: allow\nCould not read the code of frob_tool on \d{4}-\d\d-\d\d \d\d:\d\d \(429 rate limit exceeded\)\.$/, shown[1].title);
+});
+
 // A title of two lines left its second line above the view's border; and Pi's tool rows say
 // "ctrl+o to expand", which did nothing here.
 test("the live view keeps a title of several lines whole on a short screen, and ctrl+o opens the tools' output as in Pi", async () => {
@@ -1326,11 +1471,17 @@ test("while a look reads in the background, ctrl+shift+w under the editor opens 
   assert.equal(pi.ui.widget(HINT), "", "not drawn while a view has the focus");
   assert.equal(pi.ui.press(ALT_W), false, "not taken in the view");
   pi.ui.focused = editor;
+  // What the key opens the user asked for: the notifier is told it is this extension's own, from when it is drawn until
+  // it closes, not a question from Pi.
+  const claims = () => pi.events.filter((one) => one.channel === "permissions:dialog").map((one) => one.payload.open);
+  const claimed = claims().length;
   assert.equal(pi.ui.press("\x1b[C"), false, "→ is the editor's");
   assert.equal(pi.ui.press("\x17"), false, "ctrl+w is the editor's");
   assert.equal(pi.ui.press(ALT_W), true, "taken in the editor");
   await settled();
   assert.equal(views.length, 3, "ctrl+shift+w opened the live view");
+  await closes();
+  assert.deepEqual(claims().slice(claimed), [true, false], "its own dialog while it was open");
   assert.ok(views[2].length <= 12 - 4, `within the room:\n${views[2].join("\n")}`);
   assert.ok(views[2].some((line) => /Reading the entry point|src\/index\.ts/.test(line)), views[2].join("\n"));
   assert.ok(!pi.ui.notices.some((notice) => /Tools, then/.test(notice.message)), "no way through the tools pages is told");
@@ -1338,7 +1489,7 @@ test("while a look reads in the background, ctrl+shift+w under the editor opens 
   await pi.permissions.investigations.settled();
   await settled();
   // Ended with a result: the line offers to decide about it; once the window was shown it goes.
-  assert.match(strip(pi.ui.widget(HINT) ?? ""), /ctrl\+shift\+w review model suggestions for frob_tool/);
+  assert.match(strip(pi.ui.widget(HINT) ?? ""), /ctrl\+shift\+w review model suggestion for frob_tool/);
   pi.ui.answer = (title) => (title.startsWith("Finished reading the code of frob_tool") ? "Later" : undefined);
   assert.equal(pi.ui.press(ALT_W), true);
   await settled();
@@ -1378,8 +1529,8 @@ test("a look asked for in a question during a task does not open its view; ctrl+
   assert.equal(views, 1, "ctrl+shift+w opened it");
   release();
   await pi.permissions.investigations.settled();
-  await waitUntil(async () => !(!/review model suggestions/.test(pi.ui.widget(HINT) ?? "")), "what the test waits for");
-  assert.match(pi.ui.widget(HINT) ?? "", /review model suggestions for frob_tool/, "ended: the line offers to decide, still not in the way");
+  await waitUntil(async () => !(!/review model suggestion/.test(pi.ui.widget(HINT) ?? "")), "what the test waits for");
+  assert.match(pi.ui.widget(HINT) ?? "", /review model suggestion for frob_tool/, "ended: the line offers to decide, still not in the way");
   assert.equal(views, 1);
 });
 
@@ -1529,7 +1680,7 @@ test("the live view's module is loaded in one place only", async () => {
     const source = await readFile(join(root, file), "utf8");
     if (/import\(\s*["'][^"']*look-view\.ts["']\s*\)(?!\s*>)/.test(source.replace(/typeof import\([^)]*\)/g, ""))) loading.push(file);
   }
-  assert.deepEqual(loading, ["index.ts"]);
+  assert.deepEqual(loading, ["runtime.ts"]);
 });
 
 // A live view in the editor's place, which a later page replaced, was closed when its tool was
@@ -2129,7 +2280,7 @@ test("a look that gets nothing for too long ends, and the round goes on; one tha
   assert.ok(quiet >= 60 && quiet <= 80, `ended after ${quiet} ms of silence, with a limit of 60`);
   const ended = silent.transcript("frob_tool");
   assert.equal(ended.state, "failed");
-  assert.equal(ended.ended, "Could not read the code of frob_tool: the model sent nothing for 6 minutes.");
+  assert.equal(ended.ended, "Could not read the code of frob_tool because the model sent nothing for 6 minutes.");
   assert.deepEqual(silent.running(), []);
 
   // Four turns, each shorter than the limit, the whole much longer.
@@ -2441,7 +2592,7 @@ test("a real compaction counts as silence: a summary that never answers ends the
   const silent = await run("compaction-silent", () => { nextTurn(() => t.mock.timers.tick(400)); return never(); });
   assert.equal(silent.summaries, 1, "Pi asked for a summary");
   assert.equal(silent.look.state, "failed");
-  assert.equal(silent.look.ended, "Could not read the code of frob_tool: the model sent nothing for 6 minutes.");
+  assert.equal(silent.look.ended, "Could not read the code of frob_tool because the model sent nothing for 6 minutes.");
   const answered = await run("compaction-answered", () => fauxAssistantMessage("Summary of what was read."));
   assert.ok(answered.summaries >= 1, "Pi asked for a summary");
   assert.equal(answered.look.state, "done", "a compaction that answers does not end the look");
@@ -2466,7 +2617,7 @@ test("reviewed one by one, what was left undecided still waits; what was decided
   assert.deepEqual(pi.permissions.investigations.deciding(), ["aaa_tool"]);
   // The view stays, as something still waits; the line under the editor offers what was left.
   assert.match(screen(), /Finished reading the code of aaa_tool\. The model suggests: allow\./);
-  assert.match(pi.ui.widget(HINT) ?? "", /review model suggestions for aaa_tool/);
+  assert.match(pi.ui.widget(HINT) ?? "", /review model suggestion for aaa_tool/);
   press("\x1b");
   await until(page);
   key();

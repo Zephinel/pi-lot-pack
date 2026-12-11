@@ -1,11 +1,19 @@
 /** Path resolution, glob matching and zones. Pure apart from the injected `realpath`. */
 import { DEFAULT_CONFIG_PATHS, TRUSTED_ONLY } from "./defaults.ts";
 import { unmark } from "./shell.ts";
-import type { Access, Environment, PathFact, Rules, Zone } from "./types.ts";
+import type { Access, DirectoryRule, Environment, PathFact, Rules, Zone } from "./types.ts";
 
 export function expandHome(value: string, home: string): string {
   if (value === "~") return home;
   return value.startsWith("~/") ? `${home}/${value.slice(2)}` : value;
+}
+
+/** Per-environment path resolution cache: lives only for one call's `Environment` so symlink changes between calls are always seen. */
+const resolvedPaths = new WeakMap<Environment, Map<string, string>>();
+function pathCache(env: Environment): Map<string, string> {
+  let cache = resolvedPaths.get(env);
+  if (!cache) { cache = new Map(); resolvedPaths.set(env, cache); }
+  return cache;
 }
 
 /**
@@ -13,12 +21,46 @@ export function expandHome(value: string, home: string): string {
  * `link/..` is the parent of the link's target, not of the link.
  */
 export function resolveAbsolute(absolute: string, env: Environment): string {
-  let current = "/";
-  for (const part of absolute.split("/")) {
-    if (!part || part === ".") continue;
-    if (part === "..") current = current.slice(0, current.lastIndexOf("/")) || "/";
-    else current = env.realpath(current === "/" ? `/${part}` : `${current}/${part}`);
+  const cache = pathCache(env);
+  const hit = cache.get(absolute);
+  if (hit !== undefined) return hit;
+  const len = absolute.length;
+  const lastSlash = absolute.lastIndexOf("/");
+  if (lastSlash > 0 && lastSlash < len - 1) {
+    const leaf = absolute.slice(lastSlash + 1);
+    if (leaf !== "." && leaf !== "..") {
+      const parent = cache.get(absolute.slice(0, lastSlash));
+      if (parent !== undefined) {
+        const resolved = env.realpath(parent === "/" ? `/${leaf}` : `${parent}/${leaf}`);
+        cache.set(absolute, resolved);
+        return resolved;
+      }
+    }
   }
+  let current = "/";
+  let clean = absolute.charCodeAt(0) === 47;
+  let prefix = "";
+  let i = clean ? 1 : 0;
+  while (i < len) {
+    let next = absolute.indexOf("/", i);
+    if (next === -1) next = len;
+    const partLen = next - i;
+    if (partLen === 0 || (partLen === 1 && absolute.charCodeAt(i) === 46)) {
+      clean = false;
+    } else if (partLen === 2 && absolute.charCodeAt(i) === 46 && absolute.charCodeAt(i + 1) === 46) {
+      clean = false;
+      current = current.slice(0, current.lastIndexOf("/")) || "/";
+    } else {
+      const part = absolute.slice(i, next);
+      current = env.realpath(current === "/" ? `/${part}` : `${current}/${part}`);
+      if (clean) {
+        prefix = `${prefix}/${part}`;
+        if (!cache.has(prefix)) cache.set(prefix, current);
+      }
+    }
+    i = next + 1;
+  }
+  cache.set(absolute, current);
   return current;
 }
 
@@ -26,6 +68,7 @@ export function resolveAbsolute(absolute: string, env: Environment): string {
 export function absolutize(raw: string, cwd: string, env: Environment): string {
   const expanded = expandHome(raw, env.home);
   const absolute = expanded.startsWith("/") ? expanded : `${cwd}/${expanded}`;
+  if (!absolute.includes("//") && !absolute.includes("/.") && !absolute.endsWith("/")) return absolute;
   return `/${absolute.split("/").filter((part) => part && part !== ".").join("/")}`;
 }
 
@@ -37,40 +80,66 @@ export function contains(directory: string, candidate: string): boolean {
   return candidate === directory || candidate.startsWith(directory === "/" ? "/" : `${directory}/`);
 }
 
+function globSource(pattern: string, home: string): string {
+  const expanded = expandHome(pattern, home);
+  let source = "";
+  for (let i = 0; i < expanded.length; i++) {
+    const char = expanded[i]!;
+    if (char === "*" && expanded[i + 1] === "*") {
+      if (expanded[i + 2] === "/") { source += "(?:.*/)?"; i += 2; }
+      else { source += ".*"; i += 1; }
+    } else if (char === "*") source += "[^/]*";
+    else if (char === "?") source += "[^/]";
+    else source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return `^(?:${expanded.startsWith("/") ? "" : "(?:.*/)?"}${source})$`;
+}
+
 const globCache = new Map<string, RegExp>();
 /** `**` spans directories, `*` and `?` stay inside one segment. Case-insensitive on purpose. */
 export function globMatches(pattern: string, path: string, home: string): boolean {
   const key = `${home}\u0000${pattern}`;
   let regex = globCache.get(key);
   if (!regex) {
-    const expanded = expandHome(pattern, home);
-    let source = "";
-    for (let i = 0; i < expanded.length; i++) {
-      const char = expanded[i]!;
-      if (char === "*" && expanded[i + 1] === "*") {
-        if (expanded[i + 2] === "/") { source += "(?:.*/)?"; i += 2; }
-        else { source += ".*"; i += 1; }
-      } else if (char === "*") source += "[^/]*";
-      else if (char === "?") source += "[^/]";
-      else source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-    }
-    regex = new RegExp(`^${expanded.startsWith("/") ? "" : "(?:.*/)?"}${source}$`, "i");
+    regex = new RegExp(globSource(pattern, home), "i");
     globCache.set(key, regex);
   }
   return regex.test(path);
 }
 
+const protectSetCache = new WeakMap<readonly string[], Map<string, RegExp | null>>();
+function compiledProtects(patterns: readonly string[], home: string): RegExp | null {
+  let byHome = protectSetCache.get(patterns);
+  if (!byHome) { byHome = new Map(); protectSetCache.set(patterns, byHome); }
+  let regex = byHome.get(home);
+  if (regex === undefined) {
+    if (!patterns.length) regex = null;
+    else {
+      const sources: string[] = [];
+      for (const pattern of patterns) {
+        sources.push(globSource(pattern, home));
+        const folder = pattern.replace(/\/+$/, "");
+        if (folder !== pattern && /[^/*?~]/.test(folder)) {
+          sources.push(globSource(folder, home), globSource(`${folder}/**`, home));
+        }
+      }
+      regex = new RegExp(sources.join("|"), "i");
+    }
+    byHome.set(home, regex);
+  }
+  return regex;
+}
 
-/**
- * What protection a pattern gives: its match, and, for a pattern that ends in a slash and has a name in it, that name and
- * what is in it (security audit B9). A bare `.env` stays one name: a virtual environment may be called so.
- * Only protection widens this way: an exception must open no more than it names.
- */
-function protects(pattern: string, path: string, home: string): boolean {
-  if (globMatches(pattern, path, home)) return true;
-  const folder = pattern.replace(/\/+$/, "");
-  if (folder === pattern || !/[^/*?~]/.test(folder)) return false;
-  return globMatches(folder, path, home) || globMatches(`${folder}/**`, path, home);
+const globSetCache = new WeakMap<readonly string[], Map<string, RegExp | null>>();
+function compiledGlobs(patterns: readonly string[], home: string): RegExp | null {
+  let byHome = globSetCache.get(patterns);
+  if (!byHome) { byHome = new Map(); globSetCache.set(patterns, byHome); }
+  let regex = byHome.get(home);
+  if (regex === undefined) {
+    regex = patterns.length ? new RegExp(patterns.map((pattern) => globSource(pattern, home)).join("|"), "i") : null;
+    byHome.set(home, regex);
+  }
+  return regex;
 }
 
 /** A folder's protection holds for the folder too: replaced whole, what is in it changes (`mv scripts .git/hooks`). */
@@ -101,7 +170,10 @@ export function zoned(resolved: string, access: Access, rules: Rules, env: Envir
 }
 
 function secretHere(path: string, rules: Rules, env: Environment): boolean {
-  return rules.secrets.some((pattern) => protects(pattern, path, env.home)) && !rules.secretExceptions.some((pattern) => globMatches(pattern, path, env.home));
+  const secrets = compiledProtects(rules.secrets, env.home);
+  if (!secrets || !secrets.test(path)) return false;
+  const exceptions = compiledGlobs(rules.secretExceptions, env.home);
+  return !(exceptions && exceptions.test(path));
 }
 
 /** The path as it was written, links left as they are: absolute, `..` taken away by the letter. */
@@ -116,24 +188,51 @@ export function writtenPath(raw: string, cwd: string, env: Environment): string 
  * Code). Each form is judged on its own, so an exception on one form never opens the other, and a link cannot widen it.
  */
 export function isSecret(resolved: string, rules: Rules, env: Environment, written?: string): boolean {
-  return secretHere(resolved, rules, env) || (written !== undefined && secretHere(written, rules, env));
+  return secretHere(resolved, rules, env) || (written !== undefined && written !== resolved && secretHere(written, rules, env));
+}
+
+interface ResolvedDir { readonly directory: DirectoryRule; readonly resolved: string }
+const dirCaches = new WeakMap<Environment, WeakMap<readonly DirectoryRule[], readonly ResolvedDir[]>>();
+function resolvedDirectories(directories: readonly DirectoryRule[], env: Environment): readonly ResolvedDir[] {
+  let byRules = dirCaches.get(env);
+  if (!byRules) { byRules = new WeakMap(); dirCaches.set(env, byRules); }
+  let cached = byRules.get(directories);
+  if (!cached) {
+    cached = directories.map((directory) => ({ directory, resolved: resolveAbsolute(expandHome(directory.path, env.home), env) }));
+    byRules.set(directories, cached);
+  }
+  return cached;
 }
 
 /** Zone of an already resolved path. Secrets win, then protected configuration when written. */
 export function zoneOf(resolved: string, access: Access, rules: Rules, env: Environment, written?: string): Zone {
   if (access !== "list" && isSecret(resolved, rules, env, written)) return "secret";
   // A refused directory is refused for everything in it, also for its names, and whatever directory Pi may work in lies around or inside it.
-  const holding = rules.directories.filter((directory) => contains(resolveAbsolute(expandHome(directory.path, env.home), env), resolved));
-  if (holding.some((directory) => directory.access === "blocked")) return "refused";
+  const dirs = resolvedDirectories(rules.directories, env);
+  let hasBlocked = false;
+  let hasOwn = false;
+  let hasOwnTrusted = false;
+  let hasSharedTrusted = false;
+  let hasAny = false;
+  for (const { directory, resolved: dirPath } of dirs) {
+    if (!contains(dirPath, resolved)) continue;
+    hasAny = true;
+    if (directory.access === "blocked") { hasBlocked = true; break; }
+    if (!directory.shared) {
+      hasOwn = true;
+      if (directory.access === "read-and-change") hasOwnTrusted = true;
+    } else if (directory.access === "read-and-change") {
+      hasSharedTrusted = true;
+    }
+  }
+  if (hasBlocked) return "refused";
   if (access === "write" && !rules.configExceptions?.includes(resolved)) {
-    const matched = rules.configPaths.filter((pattern) => protectsConfig(pattern, resolved, env.home) || (written !== undefined && protectsConfig(pattern, written, env.home)));
-    if (matched.length && !(matched.every((pattern) => TRUSTED_ONLY.includes(pattern)) && onlyTemporary(resolved, holding, env))) return "config";
+    const matched = rules.configPaths.filter((pattern) => protectsConfig(pattern, resolved, env.home) || (written !== undefined && written !== resolved && protectsConfig(pattern, written, env.home)));
+    if (matched.length && !(matched.every((pattern) => TRUSTED_ONLY.includes(pattern)) && onlyTemporary(resolved, dirs, env))) return "config";
   }
   // A built-in shared rule (/tmp) gives way to any folder the user or the baseline set inside it.
-  const own = holding.filter((directory) => !directory.shared);
-  const deciding = own.length ? own : holding;
-  if (deciding.some((directory) => directory.access === "read-and-change")) return "trusted";
-  if (deciding.length) return "readonly";
+  if (hasOwn ? hasOwnTrusted : hasSharedTrusted) return "trusted";
+  if (hasAny) return "readonly";
   // Below every folder of the user's: only what no rule speaks of. A file it names, whose real place was judged above, or a
   // folder's names; never reading a whole folder, as a search that follows a link inside it leaves every path unseen.
   const opens = access === "list" || (access === "read" && env.isDirectory?.(resolved) !== true);
@@ -177,26 +276,33 @@ export function globBase(word: string): string {
  * Whether only temporary folders hold a path: it is inside one (the system's, `/tmp`, the session's), and no folder
  * of the user's inside a temporary folder holds it (`/tmp/proj`, where Pi may be started and load its `.pi`).
  */
-function onlyTemporary(resolved: string, holding: readonly { path: string }[], env: Environment): boolean {
+function onlyTemporary(resolved: string, dirs: readonly ResolvedDir[], env: Environment): boolean {
   const temporary = (env.temporary ?? []).map((directory) => resolveAbsolute(directory, env)).filter((directory) => contains(directory, resolved));
   if (!temporary.length) return false;
   // The folder Pi works in is the user's, also inside /tmp: Pi loads its .pi once the user trusts it.
   const cwd = resolveAbsolute(env.cwd, env);
   if (contains(cwd, resolved) && !temporary.includes(cwd) && temporary.some((folder) => contains(folder, cwd))) return false;
-  return !holding.some((directory) => {
-    const path = resolveAbsolute(expandHome(directory.path, env.home), env);
-    return !temporary.includes(path) && temporary.some((folder) => contains(folder, path));
-  });
+  return !dirs.some(({ resolved: path }) => contains(path, resolved) && !temporary.includes(path) && temporary.some((folder) => contains(folder, path)));
 }
 
 /** Whether the only folders that hold a path are the built-in read-only baseline: no folder the user set. */
 export function onlyBaseline(resolved: string, rules: Rules, env: Environment): boolean {
-  const holding = rules.directories.filter((directory) => contains(resolveAbsolute(expandHome(directory.path, env.home), env), resolved));
-  return holding.length > 0 && holding.every((directory) => directory.baseline === true);
+  let hasAny = false;
+  for (const { directory, resolved: dirPath } of resolvedDirectories(rules.directories, env)) {
+    if (!contains(dirPath, resolved)) continue;
+    if (directory.baseline !== true) return false;
+    hasAny = true;
+  }
+  return hasAny;
 }
 
 /** Whether the only folders that hold a path are built-in ones shared with other programs (`/tmp`): no folder the user set. */
 export function onlyShared(resolved: string, rules: Rules, env: Environment): boolean {
-  const holding = rules.directories.filter((directory) => contains(resolveAbsolute(expandHome(directory.path, env.home), env), resolved));
-  return holding.length > 0 && holding.every((directory) => directory.shared === true);
+  let hasAny = false;
+  for (const { directory, resolved: dirPath } of resolvedDirectories(rules.directories, env)) {
+    if (!contains(dirPath, resolved)) continue;
+    if (directory.shared !== true) return false;
+    hasAny = true;
+  }
+  return hasAny;
 }

@@ -11,7 +11,7 @@ export const PUBLIC_DOCS = [
   "docs/permissions/limits.md",
   "docs/super-footer/looks.md",
   "docs/super-footer/settings-page.md",
-  "docs/pi-notifier/settings.md",
+  "docs/notifier/settings.md",
 ];
 
 /** Folders and files published as they are. */

@@ -18,7 +18,7 @@
   --danger-ink: #f7768e;
   --on-danger: #000;
   --radius: 10px;
-  --mono: "MesloLGS NF", "MesloLGS Nerd Font", "JetBrainsMono Nerd Font", "JetBrainsMono NF", "FiraCode Nerd Font", "Hack Nerd Font", "Symbols Nerd Font Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --mono: "Maple Mono NF CN", "Maple Mono NF", "MesloLGS NF", "MesloLGS Nerd Font", "JetBrainsMono Nerd Font", "JetBrainsMono NF", "FiraCode Nerd Font", "Hack Nerd Font", "Symbols Nerd Font Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --sans: ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
   --cell: 8.4px;
   --font: 14px;
@@ -99,7 +99,6 @@ input { caret-color: var(--accent); }
 .switch .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--text); transition: transform 0.2s; }
 .switch[aria-checked="true"] .track { background: var(--accent); }
 .switch[aria-checked="true"] .track::after { transform: translateX(14px); background: var(--on-accent); }
-.switch:disabled { cursor: default; opacity: 0.6; }
 
 /* The screen: Pi as the terminal shows it. */
 .stage { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
@@ -143,11 +142,16 @@ input { caret-color: var(--accent); }
 .row-remove:hover { opacity: 1; }
 .row.pointed .row-remove, .row-remove:focus-visible { opacity: 1; }
 .row-remove:hover { color: var(--danger-ink); border-color: var(--danger-ink); }
-.mod { cursor: grab; border-radius: 3px; outline: 1px solid transparent; outline-offset: 1px; }
-.mod:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.mod.pointed { outline-color: color-mix(in oklab, var(--accent) 70%, transparent); }
+/* A module's frame: inside the line, which clips what stands above or below it, and clear of the text at the sides. */
+.mod { position: relative; display: inline-block; vertical-align: top; cursor: grab; outline: none; }
+.mod::after { content: ""; position: absolute; inset: 1px -2px; border: 1px solid transparent; border-radius: 3px; pointer-events: none; transition: border-color 0.15s; }
+/* Drawn from the sample, not what the terminal shows: dashed, as a ghost chip is. Pointing and opening color it after. */
+.mod.sample::after { border-style: dashed; border-color: var(--muted); }
+.chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mod:focus-visible::after { border: 2px solid var(--accent); }
+.mod.pointed::after { border-color: color-mix(in oklab, var(--accent) 70%, transparent); }
 .mod.picked { opacity: 0.25; }
-.mod.open { outline-color: var(--accent); }
+.mod.open::after { border-color: var(--accent); }
 .caret { position: absolute; width: 2px; height: 1.5em; background: var(--accent); border-radius: 1px; box-shadow: 0 0 8px var(--accent); pointer-events: none; }
 
 .row-tools { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -161,10 +165,16 @@ input { caret-color: var(--accent); }
 .group-name { font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; font: var(--font)/1.5 var(--mono); }
 .drag { --cell: 0.6em; }
-.chip { display: inline-flex; align-items: center; white-space: pre; cursor: grab; border-radius: 4px; padding: 1px 2px; background: var(--ground); outline: 1px solid var(--line); transition: outline-color 0.15s, transform 0.15s; }
+.chip { display: inline-flex; align-items: center; white-space: pre; cursor: grab; border-radius: 4px; padding: 1px 6px; min-height: calc(1.5em + 2px); box-sizing: border-box; background: var(--ground); outline: 1px solid var(--line); transition: outline-color 0.15s, transform 0.15s; }
 .chip:hover { outline-color: var(--accent); }
-.chip .name { font: 11px var(--sans); color: var(--muted); padding: 0 6px 0 4px; }
-.chip.ghost { outline-style: dashed; opacity: 0.75; }
+/* The chip gives the same room on both sides; the name keeps its own only from what is drawn before it. */
+.chip .name { font: 11px/1 var(--sans); color: var(--muted); padding-left: 6px; }
+.chip .name:first-child { padding-left: 0; }
+.chip .star { font-family: var(--mono); }
+/* Not drawn now: a dashed line as bright as the sample's; only what is inside is dimmed, so the line stays clear. */
+.chip.ghost { outline: 1px dashed var(--muted); }
+.chip.ghost:hover { outline-color: var(--accent); }
+.chip.ghost > * { opacity: 0.6; }
 
 .drag { position: fixed; z-index: 50; pointer-events: none; white-space: pre; font: var(--font)/1.5 var(--mono); transform: translate(-50%, -60%) rotate(-1.5deg); filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.45)); }
 

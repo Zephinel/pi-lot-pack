@@ -1,4 +1,4 @@
-# copy-shortcut
+# Copy Shortcut
 
 **Copies the last assistant message to the clipboard with a shortcut (`ctrl+alt+y` by default). `/copy-shortcut` changes the shortcut and checks it for conflicts.**
 
@@ -17,7 +17,7 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 - **Text first**: like Pi's own `/copy`, it copies the text blocks of the last assistant message on the current branch (`aborted` messages with no content are skipped).
 - **Without text**: when the last assistant message has only thinking or tool calls, it copies `thinking` and `[Tool: <name> <json-args>]` instead.
 - **Commands**:
-  - `/copy-shortcut` (with a UI): opens an input in the shared terminal view (`extensions/shared/screen.ts`) that names the current shortcut. After you type and save a new one, `/reload` puts it in use.
+  - `/copy-shortcut` (with a UI): opens an input that names the current shortcut. After you type and save a new one, `/reload` puts it in use.
   - `/copy-shortcut` (without a UI): says the shortcut in use.
   - `/copy-shortcut <shortcut>` (such as `/copy-shortcut ctrl+shift+k`): checks and saves it directly, with no input.
 
@@ -69,6 +69,6 @@ One copy may take 5,000 ms in all, and each program gets what is left of it. A n
 From the repository root:
 
 ```bash
-node --no-warnings --test extensions/copy-shortcut/test/*.test.mjs test/copy-shortcut-key-contract.test.mjs
+node --no-warnings --import ./test/support/own-agent-dir.mjs --test extensions/copy-shortcut/test/*.test.mjs test/copy-shortcut-key-contract.test.mjs
 npm run check
 ```

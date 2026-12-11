@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "source": "toolsets",
+  "about": "Pi-lot Pack's toolsets: toolsets:dialog for the pages its command opens",
+  "dialogs": [
+    { "on": "toolsets:dialog", "match": { "v": 1, "open": true }, "open": true },
+    { "on": "toolsets:dialog", "match": { "v": 1, "open": false }, "open": false }
+  ]
+}

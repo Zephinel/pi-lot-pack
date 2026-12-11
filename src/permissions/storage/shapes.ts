@@ -74,7 +74,7 @@ export const ANSWERING: Shape = { fields: { provider: text, model: text, sends: 
 /** The delegate's own fields; `answering` is checked on its own. */
 export const DELEGATE: Shape = { fields: { answering: isRecord, bar: oneOf("high", "medium", "low"), quiet: flag } };
 export const SANDBOX: Shape = {
-  fields: { enabled: flag, keep: names, writable: names, domains: names, outside: names, groups: names, allSites: flag, sshAgent: flag, guided: flag },
+  fields: { enabled: flag, keep: names, writable: names, domains: names, outside: names, groups: names, allSites: flag, sshAgent: flag, guided: flag, inPass: flag },
 };
 
 /** The fields a file may hold at its top, beside those of a bucket of rules. */

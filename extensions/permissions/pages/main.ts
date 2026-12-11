@@ -11,7 +11,9 @@ import { neverAssignable } from "../../../src/permissions/evaluate/variables.ts"
 import { runsCode } from "../../../src/permissions/evaluate/programs.ts";
 import { ruleKey, ruleOf, stillFor, type StoredToolRule } from "../../../src/permissions/rules/model.ts";
 import { mergeToolRules, toolRuleApplies, type Change, type RuleEntry, type RuleInput, type RulesStore, type Scope, type Seen as RulesSeen } from "../../../src/permissions/rules/store.ts";
-import { fromHome, LEVEL_CHOICES, text } from "../copy.ts";
+import { LEVEL_CHOICES, text } from "../copy.ts";
+import { fromHome } from "../../shared/paths.ts";
+import { pickPath } from "../../shared/path-picker.ts";
 import { pathInputs } from "../delegate-copy.ts";
 import { trustDirectory } from "../commands.ts";
 import type { SandboxSeen } from "../sandbox.ts";
@@ -21,7 +23,7 @@ import { dialogs, type Acted, type Batch, type Dialogs, type Option, type Shown 
 import { confirmPass } from "./setup.ts";
 import { openDelegate, type DelegateContext } from "./delegate.ts";
 import type { Spent } from "../delegate.ts";
-import { openSandbox, type SandboxControl } from "./sandbox.ts";
+import { openSandbox, sandboxedInPass, type SandboxControl } from "./sandbox.ts";
 
 export interface PageContext extends LookContext {
   mode?: string;
@@ -172,15 +174,14 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
       batch: [removeAll(seen)],
     }));
   }
-  /** A folder that is not listed yet: this one, its project's, or one typed; then what Pi may do there. */
+  /** A folder chosen from this one (its own and its project's are under Go to, unless listed); then what Pi may do there. */
   async function addDirectory(): Promise<void> {
     const cwd = dependencies.resolve(context.cwd);
     const root = dependencies.resolve(dependencies.projectRoot());
     // A folder already on the list is changed from its own row.
     const listed = entries("directory").map((entry) => (entry.rule as { path: string }).path);
-    const choices = [...new Set([cwd, root])].filter((path) => !listed.includes(path));
-    const picked = choices.length ? await ui.ask(() => ({ title: page.directories.which, actions: [...choices.map((path) => ({ id: `path:${path}`, label: fromHome(path, dependencies.home) })), { id: "typed", label: page.directories.typePath }] })) : "typed";
-    const path = picked === "typed" ? await context.ui.input?.(page.directories.inputTitle, cwd) : picked?.slice("path:".length);
+    const shortcuts = [...new Set([cwd, root])].filter((path) => !listed.includes(path)).map((path) => ({ label: fromHome(path, dependencies.home), path }));
+    const path = await pickPath(context, { title: page.directories.which, pick: "folder", start: cwd, shortcuts });
     if (!path) return;
     const access = await ui.ask(() => ({ title: page.directories.whatMay(path), actions: [{ id: "read-and-change", label: page.directories.readAndChange }, { id: "read-only", label: page.directories.onlyRead }] }));
     if (access === "read-and-change" || access === "read-only") context.ui.notify(await trustDirectory(context, dependencies, path, access));
@@ -374,12 +375,14 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
      * looked at, how each look stands, and what each result suggests, for the tool as it is or not.
      */
     const looks = async () => {
-      if (!look) return { items: [] as Investigation[], canLook: new Set<string>(), state: new Map<string, string>(), reason: new Map<string, string>(), found: new Map<string, { recommend?: string; paths: readonly string[]; reads?: readonly string[]; outdated: boolean }>() };
+      if (!look) return { items: [] as Investigation[], entries: [] as Investigation[], canLook: new Set<string>(), state: new Map<string, string>(), reason: new Map<string, string>(), found: new Map<string, { recommend?: string; paths: readonly string[]; reads?: readonly string[]; outdated: boolean }>() };
       const investigations = await look.investigations();
       const running = new Set(investigations.running());
       const all = await investigations.list();
       return {
         items: all,
+        // Each tool's entry as the file has it: what a choice made by hand is checked against.
+        entries: await investigations.all(),
         canLook: new Set((await lookable(look)).map((item) => item.name)),
         state: new Map(all.map((item) => [item.tool, running.has(item.tool) ? "running" : item.reason === "unfinished" ? "unfinished" : item.state])),
         reason: new Map(all.map((item) => [item.tool, item.reason ?? ""])),
@@ -387,6 +390,15 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
       };
     };
     type Looks = Awaited<ReturnType<typeof looks>>;
+    /**
+     * When and why the last look at a tool failed, while it is the last and the user has not decided about the tool
+     * since: its row says only that it failed, so this is said under the list while the cursor is on the row, and on
+     * the tool's page.
+     */
+    const failedOf = (name: string, now: Looks) => {
+      const last = now.items.find((item) => item.tool === name);
+      return last?.state === "failed" ? words.failedOn(name, last.ended ?? last.started, words.why(last.reason)) : undefined;
+    };
     /** How the looks that read while this page was open ended, newest last, said on the page. */
     const ended: string[] = [];
     let before: Looks["state"] | undefined;
@@ -423,19 +435,34 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
       if (!existing.length) return [{ kind: "add", scope: "global", rule: fresh }];
       return existing.map((entry) => ({ kind: "add", scope: entry.scope, rule: forThisTool(entry.rule) ? { ...entry.rule, decision } : fresh }));
     };
+    /**
+     * Rules chosen by hand for tools, as the page showed them and their looks. A tool's rule saved for good is the
+     * user's decision about it: what its looks left waits no more. When the entry of a look it ends reads otherwise by
+     * then, nothing is done, as when the rules do.
+     */
+    const choose = async (changes: Change[], now: Looks, seen: Seen): Promise<Acted> => {
+      const decided = [...new Set(changes.flatMap((change) => (change.kind === "add" && change.scope !== "session" && change.rule.type === "tool" ? [change.rule.tool] : [])))];
+      const investigations = look && decided.length ? await look.investigations() : undefined;
+      if (investigations && !investigations.asShown(decided.map((tool) => ({ tool, shown: now.entries.find((item) => item.tool === tool) })))) return "changed";
+      const result = await rules.apply(changes, seen.rules);
+      if (result.changed) return "changed";
+      if (result.saved) investigations?.decidedByHand(decided);
+    };
     const keep = (offers: readonly { offered: Offered; decision: RuleDecision }[], seen?: Seen) => store(offers, false, seen);
     // Each tool opens its own choices, with a look at its code apart below them.
     const toolPage = (name: string) => ui.ask(async (seen): Promise<Shown> => {
-      const { items: all, canLook, state, found } = await looks();
+      const now = await looks();
+      const { items: all, canLook, state, found } = now;
       const shown = shownTools();
       const suggestion = found.get(name);
       const usable = suggestion && !suggestion.outdated;
       // Its name, what it says it does, and what applies now with for how long; the choices as the question words them.
       const suggested = suggestion ? words.suggestedHandling(suggestion.recommend, pathInputs({ pathFields: suggestion.paths, readFields: suggestion.reads }), suggestion.outdated) : "";
+      const failed = failedOf(name, now);
       const lookAgain = async () => { if (look) await startLook(context, look, name, { watch: true }); };
       return {
-        title: page.tools.about(name, look?.tool(name)?.description, shownValue(name), suggested),
-        items: TOOL_VALUES.map((choice) => ({ id: `set:${choice}`, label: page.tools.choice(choice), act: () => apply(set(name, choice, found, shown), seen) })),
+        title: page.tools.about(name, look?.tool(name)?.description, shownValue(name), suggested, failed),
+        items: TOOL_VALUES.map((choice) => ({ id: `set:${choice}`, label: page.tools.choice(choice), act: () => choose(set(name, choice, found, shown), now, seen) })),
         actions: [
           // A result left for later can be used at once, unless the tool has changed since; seen and acted
           // on while the tool is read again.
@@ -466,7 +493,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
       // A finished look is said by what it suggests, until that is accepted or dropped.
       return now.state.get(name) !== "running" && found ? words.suggests(found.recommend, found.outdated) : words.state[now.state.get(name) as keyof typeof words.state] ?? "";
     };
-    const row = (name: string, now: Looks): Option => ({ id: `name:${name}`, label: page.tools.line(name.padEnd(width()), `${shownValue(name)}${stateOf(name, now)}`), opens: true, act: async () => { await toolPage(name); } });
+    const row = (name: string, now: Looks): Option => ({ id: `name:${name}`, label: page.tools.line(name.padEnd(width()), `${shownValue(name)}${stateOf(name, now)}`), opens: true, description: failedOf(name, now), act: async () => { await toolPage(name); } });
     const namesOf = (rows: readonly Option[]) => rows.map((row) => row.id.slice("name:".length));
     // Two things to do with the ticked tools, shown before any is ticked: change them, on a page of
     // the same choices a tool has alone, or have a model read their code, after one question for them all.
@@ -479,7 +506,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
           const picked = await ui.ask(() => ({ title: page.batch.changeTitle(namesOf(rows)), items: labels.map((label, place) => ({ id: TOOL_VALUES[place]!, label })) }));
           if (!picked) return [];
           // Each as the list showed it, with the value chosen, as one change.
-          const acted = await apply(namesOf(rows).flatMap((name) => set(name, picked, now.found, shown)), seen);
+          const acted = await choose(namesOf(rows).flatMap((name) => set(name, picked, now.found, shown)), now, seen);
           return acted === "changed" ? "changed" : rows.map((row) => row.id);
         } },
         ...(look && lookPages ? [
@@ -505,7 +532,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
     };
     const status = () => ended.slice(-3);
     const title = `${page.tools.title}\n${page.tools.note}`;
-    if (!names().length) return ui.list(() => ({ title, items: [{ id: "nothing", label: page.tools.nothing }] }));
+    if (!names().length) { await ui.list(() => ({ title, items: [{ id: "nothing", label: page.tools.nothing }] })); return; }
     // One list, the tools not set yet first.
     const notSetFirst = () => [...names().filter((name) => TOOL_VALUES[0] === value(name) || value(name) === page.toolChangedValue), ...names().filter((name) => TOOL_VALUES[0] !== value(name) && value(name) !== page.toolChangedValue)];
     await ui.list(async (seen) => {
@@ -528,19 +555,26 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
       const snapshot = rules.current();
       const shown = shownRules();
       const granted = snapshot.entries.filter((entry) => entry.scope === "session");
-      const something = granted.length || snapshot.sessionLevel;
+      // Allowed by a question in place of a rule: not rules, taken back with the rest.
+      const folders = dependencies.sandbox?.state().folders === true;
+      const sandboxOn = dependencies.sandbox?.state().forSession === true;
+      const forgetFolders = async () => { if (folders || sandboxOn) await dependencies.sandbox?.forget?.(); };
+      const something = granted.length || snapshot.sessionLevel || folders || sandboxOn;
       return {
         title: page.session.title,
         items: [
           ...(snapshot.sessionLevel ? [{ id: "level", label: page.session.level(snapshot.sessionLevel), opens: true as const, act: async () => { await level(); } }] : []),
           ...granted.map((entry) => ({ id: idOf(entry), label: describe(entry.rule), opens: true as const, act: async () => { await grant(idOf(entry)); }, remove: () => apply({ kind: "remove", scope: "session", rule: entry.rule }, seen) })),
+          ...(folders ? [{ id: "folders", label: page.session.folders, remove: forgetFolders }] : []),
+          ...(sandboxOn ? [{ id: "sandbox", label: page.session.sandbox, remove: forgetFolders }] : []),
           ...(something ? [] : [{ id: "nothing", label: page.session.nothing }]),
         ],
         // What the page shows is what is forgotten: one granted by another window meanwhile stays.
-        actions: something ? [{ id: "forget", label: page.session.forgetAll, removes: true, act: () => apply([
+        actions: something ? [{ id: "forget", label: page.session.forgetAll, removes: true, act: async () => { await forgetFolders(); return apply([
           ...granted.map((entry) => ({ kind: "remove" as const, scope: "session" as const, rule: entry.rule })), ...(snapshot.sessionLevel ? [{ kind: "reset-level" as const }] : []),
-        ], seen) }] : [],
-        batch: [{ id: "take-back", removes: true, label: (rows) => page.batch.takeBack(rows.length), act: async (rows) => {
+        ], seen); } }] : [],
+        batch: [{ id: "take-back", removes: true, label: (rows) => page.batch.remove(rows.length), act: async (rows) => {
+          if (rows.some((row) => row.id === "folders" || row.id === "sandbox")) await forgetFolders();
           const changes: Change[] = rows.flatMap((row): Change[] => {
             if (row.id === "level") return [{ kind: "reset-level" }];
             const entry = shown.get(row.id);
@@ -600,7 +634,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
       return {
         title: latest.length ? page.log.title : `${page.log.title}\n\n${page.log.nothing}`,
         items: latest.map(({ entry, key }, index) => ({ id: key, label: page.log.line(entry, Date.now(), index > 0 && page.log.sameDay(latest[index - 1]!.entry.time, entry.time)), opens: true as const, act: async () => { await decision(key); } })),
-        // In the terminal the list can be searched by typing.
+        // In the terminal `/` opens a search of the list.
         search: true, style: page.log.style,
       };
     });
@@ -615,7 +649,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
     level: () => ui.ask((seen) => ({
       title: text.setup.levelTitle,
       items: LEVEL_CHOICES.map((choice) => ({ id: choice.level, label: page.levelChoice(choice, choice.level === rules.current().savedLevel), description: choice.help, ...(choice.level === rules.current().savedLevel ? {} : { act: async (): Promise<Acted> => {
-        if (choice.level === "pass" && !(await confirmPass(ui))) return;
+        if (choice.level === "pass" && !(await confirmPass(ui, sandboxedInPass(dependencies.sandbox)))) return;
         const result = await rules.apply({ kind: "level", level: choice.level }, seen.rules);
         if (result.changed) return "changed";
         if (!result.saved) notSaved(page.settingNotSaved);
@@ -686,7 +720,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
         door("tools", page.rows.tools, page.rows.toolsValue(toolCount(["global", "project"]), toolCount(["session"]), suggested), page.rows.toolsHelp),
         door("protected", page.rows.protected, page.rows.protectedValue(count("secret", OWN) + count("exception", OWN), count("secret", ["built-in"]) + count("exception", ["built-in"])), page.rows.protectedHelp),
         door("log", page.rows.log, page.rows.logValue(decidedThisWeek), page.rows.logHelp, page.groups.happened),
-        door("session", page.rows.session, `${snapshot.entries.filter((entry) => entry.scope === "session").length}`, page.rows.sessionHelp),
+        door("session", page.rows.session, `${snapshot.entries.filter((entry) => entry.scope === "session").length + (sandbox?.state().folders ? 1 : 0) + (sandbox?.state().forSession ? 1 : 0)}`, page.rows.sessionHelp),
       ],
     };
   }, { main: true });

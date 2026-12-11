@@ -9,7 +9,7 @@ import { moduleForms } from "../compose.ts";
 import type { Words } from "../copy.ts";
 import { EFFECT_CHOICES, EFFECT_NAMES } from "../effects.ts";
 import { FORMAT_MOST } from "../format.ts";
-import { ALWAYS_SHOWN, isStatusId, MODULES, OTHERS } from "../modules/index.ts";
+import { isStatusId, MODULES, OTHERS } from "../modules/index.ts";
 import { MODULE_GROUPS, type Snapshot, THINKING_LEVELS } from "../modules/types.ts";
 import { SAMPLE } from "../preview.ts";
 import { COLOR_TONES, COLORS, MOODS, PALETTE_MOODS, PALETTE_NAMES, PI_COLORS, sourceOf } from "../palettes.ts";
@@ -25,8 +25,10 @@ export interface Inputs {
   /** The settings in use, the Nerd Font guess made (`withGlyphs`). */
   readonly settings: Settings;
   readonly words: Words;
-  /** The session as it is, with sample data where it has nothing, so every module has something to show. */
+  /** The session as it is. The page fills in the sample where it has nothing (`withSample`), and says which modules show it. */
   readonly snapshot: Snapshot;
+  /** The modules that do not run here because Pi does not trust the project: their sample says so. */
+  readonly untrusted?: readonly string[];
   readonly segments: readonly Segment[];
   /** The columns the footer is drawn in: the terminal's, so the page shows what the terminal shows. */
   readonly width: number;
@@ -38,10 +40,10 @@ export interface Inputs {
 }
 
 /**
- * The session as it is, and the preview's sample where the session has nothing (no git outside a trusted folder, no
- * cost yet): every module has something to show, so every one can be seen and dragged.
+ * The session as it is, and the preview's sample where the session has nothing (no pr in a project Pi does not trust,
+ * no cost yet): every module has something to show, so every one can be seen and dragged.
  */
-export function withSample(live: Snapshot): Snapshot {
+function withSample(live: Snapshot): Snapshot {
   const filled: Record<string, unknown> = { ...live };
   for (const [key, value] of Object.entries(SAMPLE)) if (filled[key] === undefined) filled[key] = value;
   return filled as unknown as Snapshot;
@@ -82,7 +84,7 @@ const GROUPS = [...MODULE_GROUPS, "extensions", "custom"] as const;
 const groupOf = (id: string): (typeof GROUPS)[number] => MODULES.get(id)?.group ?? (id.startsWith(CUSTOM) ? "custom" : "extensions");
 
 /** What is drawn at `at`: the session, with the demo's step of that moment while Pi is idle. */
-const drawingOf = (inputs: Inputs, at = inputs.at): Drawing => ({ theme: inputs.theme, settings: inputs.settings, words: inputs.words, snapshot: withDemo(inputs.snapshot, at), segments: inputs.segments, width: inputs.width, at });
+const drawingOf = (inputs: Inputs, at = inputs.at): Drawing => ({ theme: inputs.theme, settings: inputs.settings, words: inputs.words, snapshot: withDemo(withSample(inputs.snapshot), at), segments: inputs.segments, width: inputs.width, at });
 
 /** Every module the page can place: the built-in ones, the user's own, other extensions' items and status texts, and `*`. */
 function moduleIds(inputs: Inputs): string[] {
@@ -130,9 +132,12 @@ export function stateOf(inputs: Inputs) {
   const { settings } = inputs;
   const still = drawingOf(inputs, 0);
   const ids = moduleIds(inputs);
+  const filled = withSample(inputs.snapshot);
+  // Built-in modules with nothing to show in this session now, read from the session itself: drawn from the sample.
+  const sampled = [...MODULES.values()].filter((module) => !moduleForms(module, inputs.snapshot, inputs.words, settings.styles[module.id] ?? {})).map((module) => module.id);
   return {
-    // Built-in modules with nothing to show in this session now: drawn from the sample (`compose`'s fallback).
-    sampled: [...MODULES.values()].filter((module) => !moduleForms(module, inputs.snapshot, inputs.words, settings.styles[module.id] ?? {})).map((module) => module.id),
+    sampled,
+    untrusted: (inputs.untrusted ?? []).filter((id) => sampled.includes(id)),
     words: wordsOf(inputs.words),
     widthSaid: inputs.words.web.width(inputs.width),
     surround: surroundOf(inputs.theme, settings),
@@ -153,12 +158,11 @@ export function stateOf(inputs: Inputs) {
     padding: settings.padding,
     roomForRow: roomForRow(settings),
     others: OTHERS,
-    alwaysShown: [...ALWAYS_SHOWN],
     // A built-in module's values for a format and the settings only it has.
     modules: ids.map((id) => {
       const module = MODULES.get(id);
       // Each value with what it shows now, so its name is not all the page has to go by.
-      const values = module && Object.entries(module.values).map(([name, value]) => ({ name, label: inputs.words.web.valueNames[id]?.[name] ?? name, now: (value(inputs.snapshot, inputs.words, settings.styles[id] ?? {}) ?? []).map((piece) => piece.text).join("") }));
+      const values = module && Object.entries(module.values).map(([name, value]) => ({ name, label: inputs.words.web.valueNames[id]?.[name] ?? name, now: (value(filled, inputs.words, settings.styles[id] ?? {}) ?? []).map((piece) => piece.text).join("") }));
       return { id, group: groupOf(id), help: helpOf(inputs.words, id), ...(module ? { values, options: module.options ?? [], stateEffects: module.stateEffects ?? [] } : {}) };
     }),
     chips: chipsOf(still, ids.filter((id) => id !== OTHERS)),

@@ -6,17 +6,16 @@ import { DEFAULT_ASSIGNABLE, neverAssignable, transparentAssignment } from "./va
 import { analyzeCommand, changesShell, gitOptions, matchCommandRules, PATH_STATE, runnerOf, rawTextIsDangerous, scriptAtStart, scriptOf, suggestPrefix, unknownRunner, unwrapLayers, type CommandAnalysis } from "./commands.ts";
 import { absolutize, writtenPath, expandHome, globBase, isSecret, looksLikePath, onlyBaseline, onlyShared, pathFact, protection, resolveAbsolute, resolvePath, zoned, zoneOf } from "./paths.ts";
 import { markWords, parseShell, unmark, type ParsedShell, type SimpleCommand } from "./shell.ts";
-import { refusedBelow, searchPlan } from "./search.ts";
+import { passingViewsOf, refusedBelow, searchPlan, searchRules } from "./search.ts";
 import { toolPaths } from "./tools.ts";
-import { onceOnly, type Decision, type DecisionKind, type Environment, type Facts, type PathFact, type Reason, type RuleDecision, type Rules, type Suggestion, type ToolCall, type ToolInfo } from "./types.ts";
-import { DEFAULT_SECRETS } from "./defaults.ts";
+import { onceOnly, type Decision, type DecisionKind, type Environment, type Facts, type PathFact, type Reason, type RuleDecision, type Rules, type Suggestion, type ToolCall, type ToolInfo, type Zone } from "./types.ts";
 
 export type * from "./types.ts";
 export { onceOnly } from "./types.ts";
 export { DEFAULT_CONFIG_PATHS, DEFAULT_SECRETS, DEFAULT_SECRET_EXCEPTIONS } from "./defaults.ts";
 export { DEFAULT_ASSIGNABLE, neverAssignable } from "./variables.ts";
 export { UNREADABLE } from "./shell.ts";
-export { searchPlan, type SearchPlan } from "./search.ts";
+export { searchPlan, searchRules, type SearchPlan } from "./search.ts";
 
 /** Questions the approve-for-me delegate may answer. A line too involved to follow is one. */
 const DELEGABLE: ReadonlySet<Reason> = new Set(["no-command-rule", "no-tool-rule", "outside-directories", "readonly-directory", "shared-removal", "network-command", "complex-shell"]);
@@ -489,6 +488,9 @@ function addPath(line: ShellLine, reading: CommandReading, fact: PathFact, guess
   reading.paths.push(kept);
 }
 
+/** Places that stay protected however a path to them is read. */
+const PROTECTED_ZONES: ReadonlySet<Zone> = new Set(["secret", "refused", "config"]);
+
 /**
  * The paths a command names, in every directory it may run in: its words and its redirections, as written, as a glob's
  * matches, or where a copy lands.
@@ -508,10 +510,13 @@ function commandPaths(line: ShellLine, reading: CommandReading, listed: ReturnTy
   const named = [
     // Each path still carries the kind of the word it was taken from.
     ...analysis.paths.map((path) => ({ access: path.access, guessed: path.guessed, removes: path.removes, into: path.into, unsure: path.unsure, macos: path.macos, ...unmark(path.raw) })).filter((path) => path.kind !== "unfollowed")
-      .map((path) => ({ raw: path.text, access: path.access, glob: path.kind === "glob", guessed: path.guessed, removes: path.removes, into: path.into, unsure: path.unsure, macos: path.macos, ownWord: ownWords.has(path.text) })),
+      .map((path) => ({ raw: path.text, access: path.access, glob: path.kind === "glob", guessed: path.guessed, removes: path.removes, into: path.into, unsure: path.unsure, macos: path.macos, ownWord: ownWords.has(path.text),
+        // A quoted `~` names a folder called `~` here, for a program this core models; one it does not may expand `~`
+        // itself (`unsure`), as ssh does. `~user` is set aside below (`known`), as before.
+        literal: path.tilde && !path.unsure && !line.cwdUnknown })),
     // /dev/null and the shell's own terminal and descriptors touch no file (`> /dev/stderr` is `>&2`), when written literally.
     ...simple.redirects.filter((redirect) => !(!redirect.glob && /^\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)$/.test(redirect.target)) && !redirect.unfollowed)
-      .map((redirect) => ({ raw: redirect.target, access: redirect.write ? "write" as const : "read" as const, glob: redirect.glob === true, guessed: undefined, removes: undefined, into: undefined, unsure: undefined, macos: undefined, ownWord: true })),
+      .map((redirect) => ({ raw: redirect.target, access: redirect.write ? "write" as const : "read" as const, glob: redirect.glob === true, guessed: undefined, removes: undefined, into: undefined, unsure: undefined, macos: undefined, ownWord: true, literal: false })),
   ].filter(known);
   for (const cwd of line.cwds) {
     // A match such as `-rf` takes the place of the glob and is read as an option, unless the
@@ -522,9 +527,10 @@ function commandPaths(line: ShellLine, reading: CommandReading, listed: ReturnTy
       if (index === 0 || line.cwdUnknown || simple.kinds[index] !== "glob" || /^(?:[/~]|\.\.?\/)/.test(word) || (guard !== -1 && guard < index)) return;
       if (expand(line, word, cwd)?.some((match) => match.startsWith(`${base}/-`))) reading.opaque ??= "a glob match that would be read as an option";
     });
-    for (const { raw, access, glob, guessed, removes, into, unsure, macos, ownWord } of named) {
+    for (const { raw: written, access, glob, guessed, removes, into, unsure, macos, ownWord, literal } of named) {
       reading.fromOwnWord = ownWord;
       reading.macos = macos;
+      const raw = literal ? `./${written}` : written;
       // Relative to the directory, or to HOME with ~.
       const home = raw === "~" || raw.startsWith("~/");
       const relative = !raw.startsWith("/") && !home;
@@ -541,7 +547,13 @@ function commandPaths(line: ShellLine, reading: CommandReading, listed: ReturnTy
         if (landed.length && env.isDirectory?.(path.resolved)) for (const word of landed) addPath(line, reading, marked(fact(`${path.raw.replace(/\/+$/, "")}/${word}`)), guessed, relative, home);
         else addPath(line, reading, marked(removes ? removing(path, cwd, rules, env, follows, spelledIn(line, cwd)) : path), guessed, relative, home);
       };
-      if (!glob) { put(fact(raw)); continue; }
+      if (!glob) {
+        put(fact(raw));
+        // Read as under home too, only for what is protected there: a quoted `~/.ssh/id_rsa` is still refused.
+        const atHome = literal ? fact(written) : undefined;
+        if (atHome && PROTECTED_ZONES.has(atHome.zone)) put(atHome);
+        continue;
+      }
       // A glob is judged by what it expands to. Unmatched, the shell passes it on as a literal name.
       const matches = expand(line, raw, cwd);
       if (matches === undefined) { reading.opaque ??= "a glob that cannot be expanded"; put(fact(globBase(raw)), true); continue; }
@@ -810,24 +822,8 @@ function protectedPieces(rules: Rules, env: Environment): RegExp[][] {
  * the facts the log keeps, and once without the built-in protections, so that a refusal of the user's is not hidden
  * behind one of them (`cat .env && make` with `make` refused).
  */
-const PASSING = new WeakMap<Rules, { full: Rules; own: Rules }>();
-function viewsOf(rules: Rules): { full: Rules; own: Rules } {
-  let views = PASSING.get(rules);
-  if (!views) {
-    const full: Rules = { ...rules, level: "balanced" };
-    views = { full, own: { ...full, secrets: rules.secrets.filter((pattern) => !DEFAULT_SECRETS.includes(pattern)), configPaths: [] } };
-    PASSING.set(rules, views);
-  }
-  return views;
-}
-
-/** The rules a search of Pi's grep is judged and rewritten by: in You Shall Pass, only the user's own protections, as `passing` refuses. */
-export function searchRules(rules: Rules): Rules {
-  return rules.level === "pass" ? viewsOf(rules).own : rules;
-}
-
 function passing(call: ToolCall, rules: Rules, env: Environment, info?: ToolInfo): Decision {
-  const views = viewsOf(rules);
+  const views = passingViewsOf(rules);
   const full = evaluate(call, views.full, env, info);
   if (full.kind === "deny" && full.reason === "user-deny-rule") return full;
   const own = evaluate(call, views.own, env, info);

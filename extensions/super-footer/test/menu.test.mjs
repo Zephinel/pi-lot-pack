@@ -52,7 +52,7 @@ function harness({ width = 100, rows = 40, statuses = new Map() } = {}) {
     });
   };
   const ctx = {
-    mode: "tui", hasUI: true, cwd: agentDir, ui: terminal.ui,
+    mode: "tui", hasUI: true, isProjectTrusted: () => true, cwd: agentDir, ui: terminal.ui,
     sessionManager: { getCwd: () => agentDir, getSessionId: () => "s1", getLeafId: () => "l", getEntries: () => [], getSessionName: () => undefined, getHeader: () => null },
     model: { id: "claude-opus-5-5", provider: "anthropic", reasoning: true, contextWindow: 200_000 },
     getContextUsage: () => ({ tokens: 1000, contextWindow: 200_000, percent: 0.5 }),
@@ -73,6 +73,7 @@ function harness({ width = 100, rows = 40, statuses = new Map() } = {}) {
     write: (text) => { mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true }); writeFileSync(file, text); },
     saved: () => JSON.parse(readFileSync(file, "utf8")),
     notices: () => terminal.ui.notices,
+    saw: (message) => terminal.saw(message),
     async open() {
       let closed = false;
       const page = command.handler("", ctx).finally(() => { closed = true; });
@@ -90,19 +91,31 @@ function harness({ width = 100, rows = 40, statuses = new Map() } = {}) {
 /** Whether the page says `text`, however its lines wrap: a long path in a sentence wraps it. */
 const says = (lines, text) => lines.join(" ").replace(/\s+/g, " ").includes(text);
 
+test("/super-footer offers check, web and preset, then the presets, each with what it does; nothing once one is typed in full", () => {
+  const pi = harness();
+  const complete = pi.command.getArgumentCompletions;
+  assert.deepEqual(complete("").map((item) => item.value), ["check", "web", "preset "]);
+  assert.deepEqual(complete("p").map((item) => item.value), ["preset "]);
+  assert.deepEqual(complete("preset ").map((item) => item.label), [...PRESET_NAMES]);
+  assert.deepEqual(complete("preset d").map((item) => item.value), ["preset detailed", "preset dashboard"]);
+  for (const typed of ["", "preset "]) for (const item of complete(typed)) assert.ok(item.description, item.value);
+  for (const typed of ["check", "web", "preset minimal", "x", "preset x"]) assert.equal(complete(typed), null, typed);
+  pi.done();
+});
+
 test("each preset parses, has a place for other extensions' texts and the speed, and keeps its own changes", () => {
   const read = (document) => { const parsed = parseSettings(JSON.stringify(document), words); assert.ok(parsed.ok, parsed.why); return parsed.settings; };
   assert.deepEqual([DEFAULTS.use, DEFAULTS.customStarted], ["balanced", false]);
   for (const name of PRESET_NAMES) {
-    const document = { glyphs: "nerd", trusted: ["~/x"], mine: 1 };
+    const document = { glyphs: "nerd", mine: 1 };
     use(document, name);
     const settings = read(document);
     assert.equal(settings.use, name);
     assert.deepEqual([settings.rows, settings.skin, settings.effects], [PRESETS[name].rows, PRESETS[name].skin, PRESETS[name].effects]);
     assert.ok(settings.rows.some((one) => [...one.left, ...one.right].includes(OTHERS)), name);
     assert.ok(settings.rows.some((one) => [...one.left, ...one.right].includes("speed")), `${name}: speed`);
-    // The font, the trusted folders and keys it does not know are outside every preset.
-    assert.deepEqual([settings.glyphs, settings.trusted, document.mine], ["nerd", ["~/x"], 1]);
+    // The font and keys it does not know are outside every preset.
+    assert.deepEqual([settings.glyphs, document.mine], ["nerd", 1]);
   }
   // A change is the preset's in use, and stays with it while another is used.
   const document = {};
@@ -176,7 +189,7 @@ test("a save that would leave the file out of use, or overwrite one that is not 
 
 test("the page in the terminal is thin: the presets and Custom, the browser, the font, the commands and the check; Enter puts a preset in use and the page stays", async () => {
   const pi = harness();
-  pi.write(settingsText({ trusted: ["~/Development"], mine: true }));
+  pi.write(settingsText({ mine: true }));
   const page = await pi.open();
   const first = page.shown();
   assert.ok(row(first, words.menu.title), first.join("\n"));
@@ -193,7 +206,7 @@ test("the page in the terminal is thin: the presets and Custom, the browser, the
   const dashboard = await page.go(DOWN, DOWN, ENTER);
   assert.ok(row(dashboard, words.menu.title), "the page stays");
   assert.match(row(dashboard, "Dashboard"), new RegExp(`Dashboard\\s+${words.menu.inUse}`));
-  assert.deepEqual(pi.saved(), { trusted: ["~/Development"], mine: true, use: "dashboard" });
+  assert.deepEqual(pi.saved(), { mine: true, use: "dashboard" });
   assert.ok(pi.record.renders > renders, "the footer is drawn with the change");
   // The font is outside every preset: auto, then on, then off, then auto again.
   await reachRow(page, "Nerd Font");
@@ -284,7 +297,7 @@ test("with a file that is not used, the page says so and a change is not saved o
   assert.ok(says(page.shown(), "is not used because"), page.shown().join("\n"));
   await page.go(DOWN, ENTER);
   assert.equal(readFileSync(pi.file, "utf8"), "{ mine");
-  assert.equal(pi.notices().at(-1), words.menu.notSaved(pi.file, words.settings.notJson));
+  assert.ok(pi.saw(words.menu.notSaved(pi.file, words.settings.notJson)), "said in the page");
   await page.close();
   pi.done();
 });
@@ -333,7 +346,11 @@ test("Commands shows only with commands of your own; a tick allows one in its ow
   assert.match(row(commands, "custom.k8s"), /\[ \] custom\.k8s/);
   assert.match(row(commands, words.menu.askFirst.label), /Ask before a new command runs\s+on/, "ask is the default");
   const allowed = join(pi.file, "..", "super-footer-allowed.json");
+  const before = pi.notices().length;
   assert.match(row(await page.go(SPACE), words.menu.askFirst.label), /\s+off/);
+  // What the change makes the footer say is said here, in the page.
+  assert.ok(pi.saw(words.notices.commandRuns("custom.k8s", "kubectl config current-context", 30)), "said in the page");
+  assert.equal(pi.notices().length, before, "not in the chat");
   assert.equal(JSON.parse(readFileSync(allowed, "utf8")).mode, "notify", "the mode is kept with the allowed commands, not in the settings");
   assert.match(row(await page.go(SPACE), words.menu.askFirst.label), /\s+on/);
   const k8s = await page.go(DOWN);
@@ -357,7 +374,7 @@ test("an allowed-commands file that cannot be used: the choice is not saved, and
   await page.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
   await page.go(SPACE);
   assert.equal(readFileSync(allowed, "utf8"), "[]", "not saved over");
-  assert.equal(pi.notices().at(-1), `That choice was not saved. Check ${allowed}, then try again.`);
+  assert.ok(pi.saw(`That choice was not saved. Check ${allowed}, then try again.`), "said in the page");
   await page.close();
   pi.done();
 });

@@ -21,6 +21,7 @@
  * No UI module is imported here; Pi's text box and list come from `screen-view.ts` when they are drawn.
  */
 import { words } from "./copy.ts";
+import { DRAWN, ORIGIN } from "./own-dialogs.ts";
 
 interface Component { render(width: number): string[]; handleInput?(data: string): void; handleMouse?(event: unknown): unknown; invalidate?(): void; dispose?(): void; focused?: boolean; showing?(): unknown }
 /** What draws something, as Pi's `ui.custom` takes it. `list`: what a list shows, for whatever drives it without a screen. */
@@ -28,10 +29,14 @@ export type Draw = ((tui: never, theme: never, keys: never, done: (result: never
 /** Whatever drives the view without a screen, such as a test: handed each thing to show, it answers for it. */
 export type Driver = (draw: Draw) => unknown;
 type Ask<A extends unknown[], T> = ((...args: A) => Promise<T>) | undefined;
+/** A sentence said with `notify` while a page was open. */
+export interface Said { message: string; type?: "info" | "warning" | "error" }
+
 interface Ui {
   custom?(factory: unknown, options?: unknown): Promise<unknown>;
+  notify?(message: string, type?: Said["type"]): void;
   select?: Ask<[string, string[], { signal?: AbortSignal }?], string | undefined>;
-  input?: Ask<[string, string?, { signal?: AbortSignal }?], string | undefined>;
+  input?: Ask<[string, string?, { signal?: AbortSignal; secret?: boolean }?], string | undefined>;
   confirm?: Ask<[string, string, { signal?: AbortSignal }?], boolean>;
   getEditorText?(): string;
   setEditorText?(text: string): void;
@@ -52,8 +57,12 @@ const isEditor = (component: unknown) => typeof (component as { getText?: unknow
 
 /** `finish`: answers for it; what is taken away unanswered answers nothing. */
 interface Shown { component?: Component; live: boolean; seq: number; finish(result: unknown): void }
-/** `coming`: it has yet to show its first thing and will; the view stays for it. */
-interface Flow { shown?: Shown; ended: boolean; coming: boolean }
+/**
+ * `coming`: it has yet to show its first thing and will; the view stays for it. `told`: what its page said and has not
+ * shown yet, shared by the flows held from the page's own (each list of a page is a flow of its own), so only that page's
+ * next list or box shows it, never another page's; `page`: this flow is the page's own, and its end ends the page.
+ */
+interface Flow { shown?: Shown; ended: boolean; coming: boolean; told: { said: Said[] }; page: boolean }
 /** One view Pi opened: the component it was given, and how Pi closes it. `placed`: Pi gave it the keys, once it put it on the screen. */
 interface Opened { component: Component; tui: Screen; theme: unknown; keys: unknown; done: (result: unknown) => void; overlay: boolean; blocked: boolean; hide?: () => void; placed?: boolean }
 
@@ -76,10 +85,16 @@ class Host {
 
   constructor(ui: Ui) { this.ui = ui; }
 
+  /** What `flow` said, for its list or box about to be drawn to show; said once, so taken. */
+  take(flow: Flow): Said[] { const said = flow.told.said; flow.told.said = []; return said; }
+
+  /** What `flow` said that none of its lists or boxes shows (Pi's own dialog comes next, or it ended): in Pi's chat. */
+  pass(flow: Flow): void { for (const said of this.take(flow)) this.ui.notify?.(said.message, said.type); }
+
   /** Driven without a screen: Pi's own dialogs answer what would be drawn with its components. */
   get headless(): boolean { return this.driver !== undefined; }
 
-  begin(coming: boolean): Flow { const flow: Flow = { ended: false, coming: false }; this.flows.add(flow); if (coming) this.expect(flow); return flow; }
+  begin(coming: boolean, told?: Flow["told"]): Flow { const flow: Flow = { ended: false, coming: false, told: told ?? { said: [] }, page: told === undefined }; this.flows.add(flow); if (coming) this.expect(flow); return flow; }
 
   /** `flow` shows something next: the view stays for it, with what is drawn now, until it does or ends. */
   expect(flow: Flow): void {
@@ -93,6 +108,8 @@ class Host {
     flow.ended = true;
     flow.coming = false;
     this.flows.delete(flow);
+    // A list of a page that goes on leaves what was said for the page's next one.
+    if (flow.page) this.pass(flow);
     const shown = flow.shown;
     flow.shown = undefined;
     if (shown) {
@@ -264,6 +281,8 @@ class Host {
 
 const hosts = new WeakMap<object, Host>();
 const HELD = Symbol("held");
+/** On a held `ui`: its flow, whose page's notices a list drawn with it shows. */
+const TOLD = Symbol("told");
 
 /**
  * The context one flow shows things with, and what ends it. Where no view can be drawn (not the terminal, or no
@@ -274,43 +293,70 @@ const HELD = Symbol("held");
  * before it shows anything, or show nothing; the view does not stay for it until `coming()` says that it shows next.
  */
 export function hold<C extends { ui?: unknown; mode?: string }>(context: C, options: { over?: boolean; waiting?: boolean } = {}): { context: C; end(): void; coming(): void } {
-  const given = context.ui as (Ui & { [HELD]?: Ui }) | undefined;
-  const ui = given?.[HELD] ?? given;
+  const given = context.ui as (Ui & { [HELD]?: Ui; [ORIGIN]?: Ui; [DRAWN]?: () => void }) | undefined;
+  // A `ui` that says what it draws is its own (`own-dialogs.ts`) shares the view of the `ui` under it, and is told here
+  // when this draws in it.
+  const ui = given?.[HELD] ?? given?.[ORIGIN] ?? given;
+  const drawn = () => given?.[DRAWN]?.();
   if (!ui || context.mode !== "tui" || typeof ui.custom !== "function") return { context, end: () => undefined, coming: () => undefined };
   let host = hosts.get(ui);
   if (!host) { host = new Host(ui); hosts.set(ui, host); }
   const screen = host;
-  const flow = screen.begin(options.waiting !== true);
+  // Held from a page's context (a list of the page): what is said is the page's.
+  const page = (given as { [TOLD]?: unknown } | undefined)?.[TOLD] as { flow: Flow } | undefined;
+  const flow = screen.begin(options.waiting !== true, page && !page.flow.ended ? page.flow.told : undefined);
   const over = options.over === true;
   /** After the flow ended: the same, in a flow of its own. */
   const own = <T>(ask: (ui: Ui) => Promise<T> | undefined): Promise<T> => { const again = hold(context, { over }); return Promise.resolve(ask(again.context.ui as Ui)).finally(again.end) as Promise<T>; };
   /** Pi's own dialog drawn in the view with Pi's component; without a screen, Pi's own dialog. */
-  const inView = async <T>(signal: AbortSignal | undefined, make: (views: typeof import("./screen-view.ts")) => Draw, pi: () => Promise<T | undefined> | undefined): Promise<T | undefined> => {
+  // What was said before it shows above it, taken when it is drawn, as a list takes it; Pi's own dialog, drawn
+  // elsewhere, leaves it to Pi's chat. Stopped before it shows, it is left for the page.
+  const inView = async <T>(signal: AbortSignal | undefined, make: (views: typeof import("./screen-view.ts"), told: () => Said[]) => Draw, pi: () => Promise<T | undefined> | undefined): Promise<T | undefined> => {
     const views = await import("./screen-view.ts").catch(() => undefined);
-    if (views && !signal?.aborted) {
+    if (signal?.aborted) return pi();
+    if (views) {
       screen.start(over);
-      if (!screen.headless) return screen.show<T>(flow, make(views), over);
+      if (!screen.headless) return screen.show<T>(flow, make(views, () => screen.take(flow)), over);
     }
+    screen.pass(flow);
     return pi();
   };
   const held: Ui & { [HELD]: Ui } = Object.create(ui as object, {
     [HELD]: { value: ui },
-    custom: { value: (factory: Draw, options?: { blocked?: Blocked }) => (flow.ended ? own((again) => again.custom!(factory, options)) : screen.show(flow, factory, over, options?.blocked)) },
+    [TOLD]: { value: { flow } },
+    // A flow held again from this one still tells what it draws.
+    [DRAWN]: { value: drawn },
+    // A list takes what its flow said when it is drawn (`said`); a view that only passes, such as one that waits, leaves
+    // it for the flow's next list.
+    custom: { value: (factory: Draw, options?: { blocked?: Blocked }) => (drawn(), flow.ended ? own((again) => again.custom!(factory, options)) : screen.show(flow, factory, over, options?.blocked)) },
+    notify: { value: (message: string, type?: Said["type"]) => (flow.ended || screen.headless ? ui.notify?.(message, type) : flow.told.said.push({ message, ...(type ? { type } : {}) })) },
+    // `secret`: what is typed is drawn as dots. Pi's own box, where nothing is drawn in the view, cannot hide it.
     input: {
-      value: (title: string, placeholder?: string, opts?: { signal?: AbortSignal }) => (flow.ended ? own((again) => again.input!(title, placeholder, opts))
-        : inView<string>(opts?.signal, (views) => views.input(title, placeholder, opts?.signal), () => ui.input?.(title, placeholder, opts))),
+      value: (title: string, placeholder?: string, opts?: { signal?: AbortSignal; secret?: boolean }) => (drawn(), flow.ended ? own((again) => again.input!(title, placeholder, opts))
+        : inView<string>(opts?.signal, (views, told) => views.input(title, placeholder, opts?.signal, told, opts?.secret === true), () => ui.input?.(title, placeholder, opts))),
     },
     select: {
-      value: (title: string, choices: string[], opts?: { signal?: AbortSignal }) => (flow.ended ? own((again) => again.select!(title, choices, opts))
-        : inView<string>(opts?.signal, (views) => views.select(title, choices, opts?.signal), () => ui.select?.(title, choices, opts))),
+      value: (title: string, choices: string[], opts?: { signal?: AbortSignal }) => (drawn(), flow.ended ? own((again) => again.select!(title, choices, opts))
+        : inView<string>(opts?.signal, (views, told) => views.select(title, choices, opts?.signal, told), () => ui.select?.(title, choices, opts))),
     },
     confirm: {
       value: async (title: string, message: string, opts?: { signal?: AbortSignal }) => {
+        drawn();
         if (flow.ended) return own((again) => again.confirm!(title, message, opts));
         const pi = ui.confirm && (() => ui.confirm!(title, message, opts).then((yes) => (yes ? words.screen.yes : words.screen.no)));
-        return (await inView<string>(opts?.signal, (views) => views.select([title, message].join("\n"), [words.screen.yes, words.screen.no], opts?.signal), () => pi?.())) === words.screen.yes;
+        return (await inView<string>(opts?.signal, (views, told) => views.select([title, message].join("\n"), [words.screen.yes, words.screen.no], opts?.signal, told), () => pi?.())) === words.screen.yes;
       },
     },
   });
   return { context: Object.create(context as object, { ui: { value: held } }) as C, end: () => screen.end(flow), coming: () => screen.expect(flow) };
+}
+
+/**
+ * What the flow that holds `ui` said with `notify` and has not shown, for a list about to be drawn with it to show
+ * above its keys, in the page rather than at the top of the chat. Taken: no other list shows it again.
+ */
+export function said(ui: unknown): Said[] {
+  const held = (ui as { [TOLD]?: { flow: Flow } } | undefined)?.[TOLD];
+  const host = held && hosts.get((ui as { [HELD]?: object })[HELD] as object);
+  return held && host ? host.take(held.flow) : [];
 }

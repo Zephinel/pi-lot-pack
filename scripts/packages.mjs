@@ -3,13 +3,18 @@
 // `pi-lot-pack` with every extension, and one package for each extension alone. All of them have the version of
 // `package.json` and are published together; each is cut from the same folders, so no import is rewritten.
 //
-//   node scripts/packages.mjs <out>          then `npm publish <out>/<name>` for each
+//   node scripts/packages.mjs <out> [--release]          then `npm publish <out>/<name>` for each
+//
+// No version is published by accident: the packages are `private`, which npm refuses to publish, unless `--release` is
+// given and the maintainer types the version in a terminal. A prerelease (`0.2.0-alpha.0`) goes out under the tag
+// `next`, so nobody gets it without asking for it.
 //
 // What a package holds follows the `files` list of `package.json`: its folders, without the tests and pictures there.
 // The README is the package's own (the public one, or the extension's), its relative links made absolute, as the npm
 // page cannot follow a link inside the repository.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, relative, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPOSITORY = "Zephinel/pi-lot-pack";
@@ -19,17 +24,26 @@ const BLOB = `https://github.com/${REPOSITORY}/blob/${BRANCH}/`;
 const PEERS = ["@earendil-works/pi-coding-agent", "@earendil-works/pi-tui"];
 
 /**
- * Each package alone: its folders (with what they import: `extensions/shared/` for every one, `src/` for the
- * permission extension), its entries, its README and its gallery picture. `pi-lot-pack` is every extension.
+ * Each package alone: its folders (with what they import: `extensions/shared/` for every one, the folders of `src/`
+ * for the permission extension and the tool sets), its entries, its README and its gallery picture. `pi-lot-pack` is
+ * every extension.
  */
 export const SINGLES = [
   {
     name: "pi-lot-pack-permissions",
-    description: "Pi asks before a tool call that no rule covers, remembers the answer, keeps secrets closed, and can sandbox commands on macOS. With tool sets.",
-    folders: ["extensions/permissions", "extensions/toolsets", "extensions/shared", "src"],
+    description: "Pi asks before a tool call that no rule covers, remembers the answer, keeps secrets closed, and can sandbox commands on macOS.",
+    folders: ["extensions/permissions", "extensions/shared", "src/permissions", "src/investigation", "src/redact"],
     extensions: ["./extensions/permissions/index.ts"],
     readme: "extensions/permissions/README.md",
     image: "extensions/permissions/images/question.png",
+  },
+  {
+    name: "pi-lot-pack-toolsets",
+    description: "Chooses which tools and commands Pi can use, with presets, tool sets of your own and shortcuts.",
+    // A command that only reads is known by the permission extension's tables, which import nothing of it.
+    folders: ["extensions/toolsets", "extensions/shared", "src/toolsets", "src/permissions/evaluate"],
+    extensions: ["./extensions/toolsets/index.ts"],
+    readme: "extensions/toolsets/README.md",
   },
   {
     name: "pi-lot-pack-super-footer",
@@ -42,11 +56,12 @@ export const SINGLES = [
   },
   {
     name: "pi-lot-pack-notifier",
-    description: "A desktop notification, a sound, the terminal bell or a command of yours when Pi finishes, fails or asks.",
-    folders: ["extensions/pi-notifier", "extensions/shared"],
-    extensions: ["./extensions/pi-notifier/index.ts"],
-    readme: "extensions/pi-notifier/README.md",
-    image: "extensions/pi-notifier/images/settings.png",
+    description: "A desktop notification, a sound, the terminal bell or a command of yours when Pi finishes, fails or asks, and for the events of any extension.",
+    folders: ["extensions/notifier", "extensions/shared"],
+    extensions: ["./extensions/notifier/index.ts"],
+    skills: ["./extensions/notifier/skills"],
+    readme: "extensions/notifier/README.md",
+    image: "extensions/notifier/images/settings.png",
   },
   {
     name: "pi-lot-pack-copy-shortcut",
@@ -54,6 +69,13 @@ export const SINGLES = [
     folders: ["extensions/copy-shortcut", "extensions/shared"],
     extensions: ["./extensions/copy-shortcut/index.ts"],
     readme: "extensions/copy-shortcut/README.md",
+  },
+  {
+    name: "pi-lot-pack-sync",
+    description: "Keeps Pi's settings and files the same on your computers, through a folder or a Git repository.",
+    folders: ["extensions/sync", "extensions/shared"],
+    extensions: ["./extensions/sync/index.ts"],
+    readme: "extensions/sync/README.md",
   },
 ];
 
@@ -94,14 +116,19 @@ export function absoluteLinks(text, at) {
     .replace(/(<img\b[^>]*\bsrc=")([^"]+)(")/g, (_, before, link, after) => `${before}${target(link, true)}${after}`);
 }
 
-/** Builds every package into `out/<name>/`. `root` is the public tree; in the development repository, its `public/` holds the README, licence and changelog. */
-export function buildPackages(root, out) {
+/** Whether a version is a prerelease: `0.2.0-alpha.0`, not `0.2.0` or `0.2.0+a-b`. */
+export const isPrerelease = (version) => /^\d+\.\d+\.\d+-/.test(version);
+
+/** Builds every package into `out/<name>/`; npm publishes them only with `confirmed`. `root` is the public tree; in the development repository, its `public/` holds the README, licence and changelog. */
+export function buildPackages(root, out, { confirmed = false } = {}) {
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   const top = existsSync(join(root, "public", "LICENSE")) ? join(root, "public") : root;
   const kept = filesRule(manifest);
   const everything = [...new Set(manifest.files.filter((entry) => !entry.startsWith("!") && !entry.includes("*")).map((entry) => entry.replace(/\/$/, "")))];
   const shared = {
     version: manifest.version,
+    ...(confirmed ? {} : { private: true }),
+    ...(isPrerelease(manifest.version) ? { publishConfig: { tag: "next" } } : {}),
     keywords: manifest.keywords,
     license: "Apache-2.0",
     author: "Zephinel",
@@ -127,7 +154,10 @@ export function buildPackages(root, out) {
   const built = [];
   for (const one of [all, ...SINGLES]) {
     const folder = join(out, one.name);
-    const files = [...new Set(one.folders.flatMap((entry) => walk(root, entry)))].filter(kept);
+    // The notifier's adapter for an extension of this pack goes only with that extension: without it, the adapter would
+    // say an extension sends what none does.
+    const carries = (file) => { const source = /^extensions\/notifier\/adapters\/([^/]+)\.json$/.exec(file)?.[1]; return !source || one.extensions.includes(`./extensions/${source}/index.ts`); };
+    const files = [...new Set(one.folders.flatMap((entry) => walk(root, entry)))].filter(kept).filter(carries);
     for (const file of files) {
       mkdirSync(dirname(join(folder, file)), { recursive: true });
       cpSync(join(root, file), join(folder, file));
@@ -199,12 +229,27 @@ export function problemsOf({ folder, files }) {
 
 // As a URL, so that a path with a space or a letter outside ASCII is the same on both sides.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const out = process.argv[2];
-  if (!out) { console.error("Usage: node scripts/packages.mjs <out>"); process.exit(1); }
+  const args = process.argv.slice(2);
+  const release = args.includes("--release");
+  const [out, ...more] = args.filter((arg) => arg !== "--release");
+  if (!out || more.length || out.startsWith("-")) { console.error("Usage: node scripts/packages.mjs <out> [--release]"); process.exit(1); }
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const built = buildPackages(root, resolve(out));
+  const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  let confirmed = false;
+  // What an earlier run left there goes first: it may be confirmed, and Ctrl+C at the question ends this one.
+  rmSync(resolve(out), { recursive: true, force: true });
+  if (release) {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) console.error("--release needs a terminal: the maintainer types the version there.");
+    else {
+      const terminal = createInterface({ input: process.stdin, output: process.stdout });
+      confirmed = (await terminal.question(`${version} is ${isPrerelease(version) ? "a prerelease: only who asks for it gets it" : "a STABLE release: everyone who installs or updates gets it"}. Its number can never be used again.\nType ${version} to allow it: `)).trim() === version;
+      terminal.close();
+    }
+  }
+  const built = buildPackages(root, resolve(out), { confirmed });
   const problems = built.flatMap(problemsOf);
   for (const one of built) console.log(`${one.name}  ${one.files.length} files  ${one.folder}`);
   for (const problem of problems) console.error(problem);
-  if (problems.length) process.exit(1);
+  if (!confirmed) console.log(`${version} is not confirmed: npm will refuse to publish these packages.`);
+  if (problems.length || (release && !confirmed)) process.exit(1);
 }

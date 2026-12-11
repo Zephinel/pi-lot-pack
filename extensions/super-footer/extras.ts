@@ -1,6 +1,6 @@
 /**
- * The modules of phase 5 that run a program, in the background: `pr` (gh) and `runtime` only in a trusted folder
- *, and the user's own commands (`custom`), which run only once allowed, or are said when they
+ * The modules of phase 5 that run a program, in the background: `pr` (gh) and `runtime` only in a project Pi trusts
+ * (a saved /trust decision), and the user's own commands (`custom`), which run only once allowed, or are said when they
  * first run. Nothing here runs while drawing; `update` decides what runs, on the extension's events.
  */
 import { allowedPath, changeChoices, type Choices, commandKey, type Mode, readChoices } from "./allowed.ts";
@@ -17,9 +17,9 @@ export interface ExtrasOptions {
   readonly cwd: string;
   readonly agentDir: string;
   settings(): Settings;
-  /** The repository is in a trusted folder: gh may run (it runs git). */
+  /** Pi trusts the repository and every git folder it uses: gh may run (it runs git). */
   repositoryTrusted(): boolean;
-  /** The folder itself is in a trusted folder: a runtime's version may be asked. */
+  /** Pi trusts the folder itself: a runtime's version may be asked. */
   folderTrusted(): boolean;
   inRepository(): boolean;
   /** Whether a file is in the folder Pi works in, to tell which runtime the project uses. */
@@ -114,7 +114,8 @@ export function createExtras(options: ExtrasOptions, words: Words) {
   const commands = new Map<string, { key: string; poll: Poll<string> }>();
   const commandOf = (entry: Custom) => ("cmd" in entry ? entry : undefined);
 
-  function update(): void {
+  /** `notify`: where what changed is said; the page that changed it gives its own, so it shows there. */
+  function update(notify: ExtrasOptions["notify"] = options.notify): void {
     choices = readChoices(allowedFile);
     const settings = options.settings();
     if (placed("runtime") && options.folderTrusted()) { if (!runtimeAsked) runtime.request(); runtimeAsked = true; } else { runtime.clear(); runtimeAsked = false; }
@@ -129,12 +130,12 @@ export function createExtras(options: ExtrasOptions, words: Words) {
         if (choices.mode === "notify") {
           // Runs, and is said once. Kept as seen, not as allowed: back in `ask` it waits.
           if (!choices.seen.has(key) && !told.has(id)) {
-            options.notify(words.notices.commandRuns(`${CUSTOM}${name}`, spoken(command.cmd), command.every), "warning");
+            notify(words.notices.commandRuns(`${CUSTOM}${name}`, spoken(command.cmd), command.every), "warning");
             try { changeChoices(allowedFile, (next) => { next.seen.add(key); }); } catch { /* said again after a restart */ }
           }
           told.add(id);
         } else {
-          if (!told.has(id)) options.notify(words.notices.commandWaits(`${CUSTOM}${name}`, spoken(command.cmd), command.every), "warning");
+          if (!told.has(id)) notify(words.notices.commandWaits(`${CUSTOM}${name}`, spoken(command.cmd), command.every), "warning");
           told.add(id);
           continue;
         }
@@ -194,15 +195,15 @@ export function createExtras(options: ExtrasOptions, words: Words) {
     /** Whether a new command waits for a yes. */
     get mode(): Mode { return choices.mode; },
     /** From the page: the user allows a command or takes it back. Throws, writing nothing, when it cannot be saved. */
-    allow(cmd: readonly string[], yes: boolean): void {
+    allow(cmd: readonly string[], yes: boolean, notify?: ExtrasOptions["notify"]): void {
       changeChoices(allowedFile, (next) => { if (yes) next.allowed.add(commandKey(cmd)); else next.allowed.delete(commandKey(cmd)); });
-      update();
+      update(notify);
       options.changed();
     },
     /** From the page: ask before a new command runs, or run it and say so. */
-    setMode(mode: Mode): void {
+    setMode(mode: Mode, notify?: ExtrasOptions["notify"]): void {
       changeChoices(allowedFile, (next) => { next.mode = mode; });
-      update();
+      update(notify);
       options.changed();
     },
     dispose(): void {

@@ -1,0 +1,599 @@
+// /sync in the real list view and the one view, on a modelled Pi screen: what the user does from a computer with no
+// sync yet to files on a location, the question a sync asks, and the sync when Pi starts.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { initTheme } from "@earendil-works/pi-coding-agent";
+
+import { piScreen } from "../../../test/permissions/support/pi-screen.mjs";
+import { temporarySync } from "../../../test/support/temporary.mjs";
+import { ends, settled, until } from "../../../test/support/time.mjs";
+
+const home = temporarySync("sync-page-");
+const agentDir = join(home, "agent");
+// The folder picker starts in the home folder: this test's own, not the user's.
+process.env.HOME = process.env.USERPROFILE = home;
+process.env.PI_CODING_AGENT_DIR = agentDir;
+const { default: extension } = await import("../index.ts");
+const { fsDriver } = await import("../drivers/fs.ts");
+const { addToList } = await import("./list.mjs");
+const { syncAll } = await import("../service.ts");
+const { withRunLock } = await import("../run.ts");
+
+const DOWN = "\x1b[B";
+const UP = "\x1b[A";
+const ENTER = "\r";
+const ESC = "\x1b";
+/** How many times the page drew its wait for the list of items. */
+const reads = (view) => view.terminal.frames.filter((frame) => frame.lines.join(" ").includes("Reading the list of items")).length;
+const TAB = "\t";
+const strip = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "");
+const row = (lines, text) => lines.find((line) => line.includes(text));
+const text = (lines) => lines.join(" ").replace(/[│╭╮╰╯─]/g, " ").replace(/\s+/g, " ");
+const target = join(home, "target");
+const settings = { id: "pi-settings", path: "settings.json", kind: "file", json: { mode: "omit", keys: ["deviceId"], keepLocalPackages: true } };
+
+test.beforeEach(() => {
+  for (const path of [agentDir, target]) rmSync(path, { recursive: true, force: true });
+  mkdirSync(agentDir, { recursive: true });
+});
+
+/** The extension as Pi loads it: its command, and what it does when a session starts. */
+function loaded() {
+  let command;
+  const handlers = new Map();
+  extension({ on: (event, handler) => handlers.set(event, handler), events: { on() {}, emit() {} }, registerCommand: (_name, options) => { command = options; } });
+  return { command, start: handlers.get("session_start") };
+}
+
+/** Adds `folder` as a folder location from the first step of /sync, as the user does. */
+async function addFolder(view, folder) {
+  await view.go(DOWN, ENTER, TAB, ENTER, folder, ENTER);
+  await until(() => row(view.shown(), "Name"), "the folder's step");
+  await view.go(TAB, ENTER);
+}
+
+async function opened() {
+  try { initTheme(); } catch { /* already */ }
+  const { command } = loaded();
+  const terminal = piScreen({ rows: 40, width: 110 });
+  let closed = false;
+  const page = command.handler("", { mode: "tui", hasUI: true, ui: terminal.ui }).finally(() => { closed = true; });
+  await settled();
+  const shown = () => terminal.shown().map(strip);
+  const go = async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } return shown(); };
+  const close = async () => { for (let i = 0; i < 6 && !closed; i++) { terminal.press(ESC); await settled(); } await ends(page, "the page"); await until(() => terminal.editorShown, "the view closed"); };
+  return { go, shown, close, terminal };
+}
+
+test("/sync offers now, with what it does, and nothing once it is typed in full", () => {
+  const complete = loaded().command.getArgumentCompletions;
+  for (const typed of ["", "n", "no"]) assert.deepEqual(complete(typed).map((item) => item.value), ["now"], typed);
+  assert.match(complete("")[0].description, /every location now/);
+  for (const typed of ["now", "x", "now "]) assert.equal(complete(typed), null, typed);
+});
+
+test("from no sync at all: /sync starts by asking where; a folder is added, Pi's settings from a template, and one sync puts the list and them there", async () => {
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ deviceId: "d", theme: "dark" }, null, 2));
+  const view = await opened();
+  const where = view.shown();
+  assert.ok(text(where).includes("Where should Pi's settings be kept?"), where.join("\n"));
+  assert.ok(row(where, "A Git repository") && row(where, "A folder on this computer") && row(where, "A network folder"), where.join("\n"));
+  const folder = await view.go(DOWN, ENTER);
+  assert.ok(text(folder).includes("Folder to sync with"), folder.join("\n"));
+  // A folder that is not there yet is typed: Type a path… is the action under the folders. The box shows an example.
+  const typing = await view.go(TAB, ENTER);
+  assert.ok(text(typing).includes("Folder to sync with, new or existing (a full path, or one in ~)"), typing.join("\n"));
+  assert.ok(text(typing).includes("~/Documents/Pi settings"), typing.join("\n"));
+  await view.go(target, ENTER);
+  await until(() => row(view.shown(), "Name"), "the folder's step");
+  const details = view.shown();
+  assert.match(row(details, "Folder"), /Folder\s+.*target/, details.join("\n"));
+  assert.match(row(details, "Name"), /Name\s+target/, details.join("\n"));
+  await view.go(TAB, ENTER);
+  await until(() => text(view.shown()).includes("This location has no items yet."), "the location's page");
+  // The page is drawn when it is asked for; the screen shows it on its next frame.
+  await until(() => view.terminal.saw("Added target."), () => view.shown().join("\n"));
+  assert.ok(!view.terminal.saw("Turn on the items"), "no item to turn on");
+  // With no item, a sync or a preview has nothing to do: the actions are for adding, the keys on the first.
+  const empty = view.shown();
+  assert.ok(!row(empty, "Sync now") && !row(empty, "Preview changes"), empty.join("\n"));
+  assert.ok(text(empty).includes("Sets of items for Pi"), empty.join("\n"));
+  const templates = await view.go(ENTER);
+  assert.ok(row(templates, "Agents and extensions"), templates.join("\n"));
+  const pi = await view.go(ENTER);
+  assert.match(row(pi, "settings.json"), /\[x\] settings\.json/);
+  assert.match(row(pi, "keybindings.json"), /\[ \] keybindings\.json\s+not on this computer/);
+  // b goes back to the templates, one step; nothing was added, so the list is not read again.
+  const readsBefore = reads(view);
+  const back = await view.go("b");
+  assert.ok(row(back, "Agents and extensions"), back.join("\n"));
+  assert.equal(reads(view), readsBefore, "no new reading of the list");
+  await view.go(ENTER, TAB, ENTER);
+  // Added: back on the templates, to add from another, with the paths said.
+  await until(() => row(view.shown(), "Agents and extensions") && view.terminal.saw("Added settings.json. The next sync puts it on this location."), () => view.shown().join("\n"));
+  // Kept on this computer only: nothing was written to the location.
+  assert.equal(existsSync(join(target, "_sync/items.json")), false);
+  await view.go("b");
+  await until(() => /settings\.json\s+to add/.test(row(view.shown(), "settings.json") ?? ""), "back on the location's page with the item to add");
+  // With items to add, Sync now says how many, right below the adding; the keys stay on Add from a template.
+  const listed = view.shown();
+  assert.ok(row(listed, "Sync now (adds 1 item)") && row(listed, "Preview changes"), listed.join("\n"));
+  const at = (label) => listed.findIndex((line) => line.includes(label));
+  assert.ok(at("Add a file or folder") < at("Sync now (adds 1 item)"), listed.join("\n"));
+  // The preview says what the sync adds, and writes nothing.
+  await view.go(DOWN, DOWN, DOWN, ENTER);
+  await until(() => view.terminal.saw("1 item added on this computer goes on target's list."), () => view.shown().join("\n"));
+  assert.equal(existsSync(join(target, "_sync/items.json")), false);
+  await view.go("b");
+  await until(() => row(view.shown(), "Sync now (adds 1 item)"), "back on the location's page");
+  await view.go(UP, ENTER);
+  await until(() => view.terminal.saw("Added 1 item to target.") && view.terminal.saw("Synced. Nothing changed on this computer."), "the sync's result");
+  assert.deepEqual(JSON.parse(readFileSync(join(target, "settings.json"), "utf8")), { theme: "dark" });
+  assert.ok(existsSync(join(target, "_sync/items.json")));
+  await until(() => /settings\.json\s+on/.test(row(view.shown(), "settings.json") ?? "") && row(view.shown(), "Sync now") && !row(view.shown(), "Sync now (adds"), "the item on, and Sync now back at the top");
+  // Once a location is added, the first page follows: whether Pi syncs when it starts, the locations, a sync and a preview.
+  const main = await view.go(ESC);
+  assert.match(row(main, "Sync when Pi starts"), /Sync when Pi starts\s+on/);
+  assert.ok(row(main, "target"), main.join("\n"));
+  assert.ok(row(main, "Sync now") && row(main, "Preview changes"), main.join("\n"));
+  await view.close();
+  assert.equal(view.terminal.opened, 1, "one view from the first page to the last");
+});
+
+test("Add a file or folder… starts in the Pi folder and goes above it; the Pi folder itself is not added; what is chosen in it is added by its path there", async () => {
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "dark" }));
+  mkdirSync(join(agentDir, "prompts"), { recursive: true });
+  writeFileSync(join(agentDir, "prompts", "review.md"), "r");
+  const view = await opened();
+  await addFolder(view, target);
+  await until(() => text(view.shown()).includes("This location has no items yet."), "the location's page");
+  // With no item yet, the keys are on the actions: Add a file or folder is the second.
+  const picker = await view.go(DOWN, ENTER);
+  assert.ok(text(picker).includes("File or folder to sync Current folder: ~/agent "), picker.join("\n"));
+  const up = (lines) => lines.some((line) => line.replace(/[│›→>\s]/g, "") === "..");
+  assert.ok(up(picker), `.. above the Pi folder\n${picker.join("\n")}`);
+  // The Pi folder itself, typed, is not added, and the notice says why; the list is not read again for it.
+  const readsBeforeRefused = reads(view);
+  await view.go(TAB, ENTER, agentDir, ENTER);
+  await until(() => view.terminal.saw("The Pi folder itself cannot sync. Choose a file or folder in it."), "the notice");
+  // The folders open again where they were: a path that was not added does not move them.
+  await until(() => view.terminal.saw("The Pi folder itself cannot sync.") && text(view.shown()).includes("Current folder: ~/agent "), () => view.shown().join("\n"));
+  assert.equal(reads(view), readsBeforeRefused, "no new reading of the list");
+  const inside = await view.go("/", "prompts", ENTER);
+  assert.ok(text(inside).includes("prompts") && row(inside, "review.md") && up(inside), inside.join("\n"));
+  await view.go("/", "review", ENTER);
+  // Added: the folders open again where it was, so that the next is near.
+  await until(() => view.terminal.saw("Added prompts/review.md. The next sync puts it on this location.") && row(view.shown(), "review.md") && text(view.shown()).includes("prompts"), () => view.shown().join("\n"));
+  // The same again, while it waits for a sync: not added twice.
+  await view.go("/", "review", ENTER);
+  await until(() => view.terminal.saw("This path is in another item on this location or added on this computer, or holds one."), () => view.shown().join("\n"));
+  await view.go("b");
+  await until(() => row(view.shown(), "review"), "the item on the location's page");
+  // The cursor is back on Add a file or folder…: Esc in a folder inside the first goes to the first page at once,
+  // here the location's page.
+  await view.go(ENTER, "/", "prompts", ENTER);
+  await until(() => row(view.shown(), "review.md"), "a folder inside the first");
+  await view.go(ESC);
+  await until(() => row(view.shown(), "Remove this location") && /review\.md\s+to add/.test(row(view.shown(), "review") ?? ""), () => view.shown().join("\n"));
+  // Not on the location yet: removed with d at once, on this computer only, and the page is empty again.
+  await view.go(TAB, "d");
+  await until(() => view.terminal.saw("Removed prompts/review.md from the items to add.") && text(view.shown()).includes("This location has no items yet."), () => view.shown().join("\n"));
+  assert.ok(Object.values(JSON.parse(readFileSync(join(agentDir, "pi-lot-pack/sync.json"), "utf8")).targets).every((one) => one.pending === undefined));
+  assert.equal(existsSync(join(target, "_sync/items.json")), false);
+  await view.close();
+});
+
+test("Add a file or folder… outside the Pi folder adds it as ~/… and syncs it there; not the home folder itself, a path that holds the Pi folder or leads into it, a name not usable everywhere, or a path outside the home folder", async () => {
+  mkdirSync(join(home, "notes"), { recursive: true });
+  writeFileSync(join(home, "notes", "todo.md"), "t");
+  writeFileSync(join(home, "notes", "a:b.md"), "t");
+  mkdirSync(join(agentDir, "prompts"), { recursive: true });
+  for (const link of ["pi-link", "my-prompts"]) rmSync(join(home, link), { force: true });
+  symlinkSync(agentDir, join(home, "pi-link"));
+  symlinkSync(join(agentDir, "prompts"), join(home, "my-prompts"));
+  const view = await opened();
+  await addFolder(view, target);
+  await until(() => text(view.shown()).includes("This location has no items yet."), "the location's page");
+  await view.go(DOWN, ENTER);
+  await until(() => text(view.shown()).includes("File or folder to sync"), "the folders");
+  const typed = (path) => view.go(TAB, ENTER, path, ENTER);
+  await typed(home);
+  await until(() => view.terminal.saw("The home folder itself cannot sync. Choose a file or folder in it."), "the home folder");
+  await typed(join(home, "pi-link"));
+  await until(() => view.terminal.saw("This path is inside or contains the Pi folder, including through a link."), "a folder that holds the Pi folder");
+  await typed(join(home, "my-prompts"));
+  await typed(join(home, "notes", "a:b.md"));
+  await until(() => view.terminal.saw("This name is not usable on every computer."), "a name not usable everywhere");
+  await typed("/");
+  await until(() => view.terminal.saw("This path is not in your home folder or in the Pi folder."), "outside the home folder");
+  // As the folders above it really are (on a Mac the temporary folder is /private/var, not /var).
+  await typed(realpathSync(join(home, "notes", "todo.md")));
+  await until(() => view.terminal.saw("Added ~/notes/todo.md. The next sync puts it on this location."), () => view.shown().join("\n"));
+  await view.go("b");
+  await until(() => row(view.shown(), "~/notes/todo.md"), "the item on the location's page");
+  // Only it: none of the paths before it was added.
+  assert.deepEqual(view.shown().filter((line) => /~\//.test(line)).map((line) => line.match(/~\/\S+/)[0]), ["~/notes/todo.md"]);
+  // Sync now, with the item to add, is right below Add a file or folder.
+  await view.go(DOWN, ENTER);
+  await until(() => view.terminal.saw(/Synced\./), () => view.shown().join("\n"));
+  assert.equal(readFileSync(join(target, "~/notes/todo.md"), "utf8"), "t");
+  await view.close();
+});
+
+test("a folder this computer cannot write is not added, and the notice says what to check", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  mkdirSync(target, { recursive: true });
+  chmodSync(target, 0o500);
+  try {
+    const view = await opened();
+    await addFolder(view, target);
+    await until(() => view.terminal.saw(/is not writable/), "the notice");
+    // Closed before the check: a page left open would keep the test from ending.
+    await view.close();
+    assert.ok(view.terminal.saw("target is not writable. Make sure that this computer can write to the folder. The location was not added."));
+  } finally { chmodSync(target, 0o700); }
+});
+
+test("a location that could not be saved is not said to be added", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+  chmodSync(join(agentDir, "pi-lot-pack"), 0o500);
+  try {
+    const view = await opened();
+    await addFolder(view, target);
+    await until(() => view.terminal.saw("That setting was not saved."), "the failure");
+    assert.ok(!view.terminal.saw(/\bAdded\b/), view.shown().join("\n"));
+    await view.close();
+  } finally { chmodSync(join(agentDir, "pi-lot-pack"), 0o755); }
+});
+
+test("a setting changed differently here and on the location is asked about, and the answer is written", async () => {
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "dark", quietStartup: false }, null, 2));
+  mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "fs", label: "Home", options: { folder: target }, joined: ["pi-settings"] } } }));
+  assert.equal(await addToList(fsDriver.create({ folder: target }, { folder: home }), settings), "done");
+  assert.ok(Array.isArray(await syncAll(agentDir, { now: new Date(Date.UTC(2026, 0, 1)), message: "test" })));
+  writeFileSync(join(target, "settings.json"), JSON.stringify({ theme: "light", quietStartup: false }, null, 2));
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "solarized", quietStartup: true }, null, 2));
+  // Also an item added here: the round before the question puts it on the list, and the result says so.
+  mkdirSync(join(agentDir, "prompts"), { recursive: true });
+  writeFileSync(join(agentDir, "prompts/a.md"), "a");
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "fs", label: "Home", options: { folder: target }, joined: ["pi-settings"], pending: [{ id: "prompts", path: "prompts", kind: "folder" }] } } }));
+  const view = await opened();
+  await view.go(TAB, ENTER);
+  await until(() => text(view.shown()).includes("settings.json: theme changed differently on this computer and on Home."), () => view.shown().join("\n"));
+  assert.ok(row(view.shown(), "Keep the value on this computer"));
+  assert.ok(row(view.shown(), "Decide later"));
+  await view.go(DOWN, ENTER);
+  await until(() => view.terminal.saw("Added 1 item to Home.\nSynced. 1 file changed on this computer."), () => view.terminal.lines?.() ?? view.shown().join("\n"));
+  assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8")), { theme: "light", quietStartup: true });
+  assert.deepEqual(JSON.parse(readFileSync(join(target, "settings.json"), "utf8")), { theme: "light", quietStartup: true });
+  await view.close();
+});
+
+test("items added here: one another computer put on the list is to turn on, one it cannot take is not counted; d that cannot be saved says so; what the first round added is said after the questions", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "dark" }, null, 2));
+  mkdirSync(join(agentDir, "prompts"), { recursive: true });
+  writeFileSync(join(agentDir, "prompts/a.md"), "a");
+  const prompts = { id: "prompts", path: "prompts", kind: "folder" };
+  // On the list already, as added here; the same id with another path; and one new.
+  const pending = [settings, { id: "pi-settings", path: "other.json", kind: "file" }, prompts];
+  mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+  const config = (more) => JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "fs", label: "Home", options: { folder: target }, joined: [], ...more } } });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), config({ pending: pending.slice(0, 2) }));
+  assert.equal(await addToList(fsDriver.create({ folder: target }, { folder: home }), settings), "done");
+  const view = await opened();
+  await view.go(DOWN, ENTER);
+  const page = await until(() => row(view.shown(), "Remove this location") && view.shown(), () => view.shown().join("\n"));
+  assert.ok(page.some((line) => /settings\.json\s+to turn on/.test(line)), page.join("\n"));
+  assert.match(row(page, "other.json") ?? "", /to add/, page.join("\n"));
+  // Neither goes on the list: the sync adds nothing.
+  assert.ok(row(page, "Sync now") && !row(page, "adds"), page.join("\n"));
+  // d on a row, with the settings that cannot be written: said, and the row stays.
+  chmodSync(join(agentDir, "pi-lot-pack"), 0o500);
+  try {
+    await view.go(DOWN, DOWN, "d");
+    await until(() => view.terminal.saw("That setting was not saved."), () => view.shown().join("\n"));
+    assert.ok(!view.terminal.saw("from the items to add"), view.shown().join("\n"));
+    await view.close();
+  } finally { chmodSync(join(agentDir, "pi-lot-pack"), 0o755); }
+});
+
+test("a preview says which files a sync would leave out, and does not say that it changes nothing", async () => {
+  writeFileSync(join(agentDir, "settings.json"), "{ not json");
+  mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "fs", label: "Home", options: { folder: target }, joined: ["pi-settings"] } } }));
+  assert.equal(await addToList(fsDriver.create({ folder: target }, { folder: home }), settings), "done");
+  const view = await opened();
+  await view.go(TAB, DOWN, ENTER);
+  await until(() => text(view.shown()).includes("What a sync changes"), "the preview");
+  assert.ok(text(view.shown()).includes("settings.json on this computer is not synced because it is not valid JSON."), view.shown().join("\n"));
+  assert.ok(!text(view.shown()).includes("A sync now changes nothing."));
+  await view.close();
+});
+
+test("Pi syncs when it starts only in a session someone sees, and only at the start", async () => {
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "dark" }));
+  mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: true, targets: { home: { type: "fs", label: "Home", options: { folder: target }, joined: ["pi-settings"] } } }));
+  assert.equal(await addToList(fsDriver.create({ folder: target }, { folder: home }), settings), "done");
+  const { start } = loaded();
+  const statuses = [];
+  const ui = { notify() { throw new Error("a sync at the start says nothing in the chat"); }, setStatus: (key, value) => statuses.push([key, value]) };
+  start({ type: "session_start", reason: "startup" }, { hasUI: false, ui });
+  start({ type: "session_start", reason: "resume" }, { hasUI: true, ui });
+  start({ type: "session_start", reason: "new" }, { hasUI: true, ui });
+  await settled();
+  assert.equal(existsSync(join(target, "settings.json")), false);
+  start({ type: "session_start", reason: "startup" }, { hasUI: true, ui });
+  await until(() => statuses.length > 0, "the status after the sync");
+  assert.deepEqual(statuses, [["sync", undefined]]);
+  assert.deepEqual(JSON.parse(readFileSync(join(target, "settings.json"), "utf8")), { theme: "dark" });
+});
+
+test("without a screen, /sync says where it syncs, and /sync now syncs and says the result", async () => {
+  const { command } = loaded();
+  const notices = [];
+  const ui = { notify: (message) => notices.push(message), setStatus() {} };
+  await command.handler("", { hasUI: false, ui });
+  assert.deepEqual(notices, ["There is no sync location. Open /sync to add one."]);
+  mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "fs", label: "Home", options: { folder: target }, joined: [] } } }));
+  await command.handler("", { hasUI: false, ui });
+  assert.equal(notices.at(-1), "This computer syncs with Home. To sync now, run /sync now.");
+  await command.handler("now", { hasUI: false, ui });
+  assert.equal(notices.at(-1), "Synced. Nothing changed on this computer.");
+});
+
+test("with no location, Esc on the first step leaves /sync; the next /sync starts there again", async () => {
+  const view = await opened();
+  assert.ok(text(view.shown()).includes("Where should Pi's settings be kept?"));
+  await view.close();
+  assert.equal(existsSync(join(agentDir, "pi-lot-pack/sync.json")), false, "nothing is saved");
+  const again = await opened();
+  assert.ok(text(again.shown()).includes("Where should Pi's settings be kept?"));
+  await again.close();
+});
+
+test("a Git repository: the box shows an example, the way that works is found and saved with the repository's branch, and its page shows both", async () => {
+  const remote = join(home, "remote.git");
+  rmSync(remote, { recursive: true, force: true });
+  execFileSync("git", ["init", "--bare", "--quiet", "--initial-branch=main", remote]);
+  const view = await opened();
+  const box = await view.go(ENTER);
+  assert.ok(text(box).includes("Repository (a URL, or owner/name on GitHub)"), box.join("\n"));
+  assert.ok(text(box).includes("git@github.com:your-name/pi-settings.git"), "the example is in the box");
+  const details = await view.go(remote, ENTER);
+  // A long value is shortened in its row, and shown whole under the list while the row is chosen.
+  assert.ok(row(details, "Repository") && text(details).includes(remote), details.join("\n"));
+  assert.match(row(details, "Name"), /Name\s+remote/);
+  assert.match(row(details, "Branch"), /Branch\s+the repository's default/);
+  // The name, typed, with its example in the box.
+  const name = await view.go(DOWN, ENTER);
+  assert.ok(text(name).includes("Pi settings"), name.join("\n"));
+  await view.go("Home repo", ENTER, TAB, ENTER);
+  await until(() => text(view.shown()).includes("This location has no items yet."), "the location's page");
+  await until(() => view.terminal.saw("Added Home repo."), "the notice");
+  assert.ok(!view.terminal.saw("Turn on the items"), "no item to turn on");
+  const { targets } = JSON.parse(readFileSync(join(agentDir, "pi-lot-pack/sync.json"), "utf8"));
+  assert.deepEqual(targets["home-repo"], { type: "git", label: "Home repo", options: { url: remote, branch: "main" }, joined: [] });
+  assert.ok(text(view.shown()).includes(`Repository: ${remote}`), view.shown().join("\n"));
+  assert.match(row(view.shown(), "Branch"), /Branch\s+main/);
+  await view.close();
+});
+
+test("a repository that this computer cannot reach as it is: the sign-in page says why, and what was made for the check goes when the user leaves", { skip: process.platform === "win32" }, async () => {
+  const ssh = join(home, "refusing-ssh");
+  writeFileSync(ssh, "#!/bin/sh\necho 'git@nas.test: Permission denied (publickey).' >&2\nexit 255\n", { mode: 0o755 });
+  const before = process.env.GIT_SSH_COMMAND;
+  process.env.GIT_SSH_COMMAND = ssh;
+  try {
+    const view = await opened();
+    await view.go(ENTER, "git@nas.test:pi.git", ENTER, TAB, ENTER);
+    await until(() => text(view.shown()).includes("How should this computer sign in to pi?"), "the sign-in page");
+    const page = view.shown();
+    assert.ok(text(page).includes("pi was not found, or this computer has no access to it."), page.join("\n"));
+    assert.ok(row(page, "Use a key for this repository only"), page.join("\n"));
+    // A server with a name takes a token over HTTPS too, also when its SSH address was typed.
+    assert.ok(row(page, "Use a token"), page.join("\n"));
+    assert.ok(row(page, "Try again"));
+    await view.go("b");
+    await until(() => text(view.shown()).includes("A Git repository") && row(view.shown(), "Branch"), "back on the repository step, with what was typed");
+    assert.match(row(view.shown(), "Repository"), /git@nas\.test:pi\.git/);
+    await view.close();
+    assert.equal(existsSync(join(agentDir, "pi-lot-pack/sync/targets/pi")), false, "nothing is left of the check");
+  } finally {
+    if (before === undefined) delete process.env.GIT_SSH_COMMAND; else process.env.GIT_SSH_COMMAND = before;
+  }
+});
+
+/**
+ * A computer whose SSH config has `names`, all for other servers; SSH signs in only as `user@name` in `lets`, to a
+ * repository on this disk. `ssh` is a program of the test, so nothing reads this computer's own SSH settings.
+ */
+async function withSshNames(names, lets, run) {
+  const remote = join(home, "by-name.git");
+  rmSync(remote, { recursive: true, force: true });
+  execFileSync("git", ["init", "--bare", "--quiet", "--initial-branch=main", remote]);
+  mkdirSync(join(home, ".ssh"), { recursive: true });
+  writeFileSync(join(home, ".ssh/config"), `Host ${names.join(" ")}\n  HostName proxy.test\n`);
+  const bin = join(home, "ssh-bin");
+  mkdirSync(bin, { recursive: true });
+  const ssh = join(bin, "ssh");
+  writeFileSync(ssh, `#!/bin/sh
+if [ "$1" = -G ]; then echo 'hostname proxy.test'; exit; fi
+for last; do :; done
+case " $* " in *" ${lets} "*) exec sh -c "$last";; *" unknown "*) echo 'Host key verification failed.' >&2; exit 255;; esac
+echo 'Permission denied (publickey).' >&2
+exit 255
+`, { mode: 0o755 });
+  const before = { GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, PATH: process.env.PATH };
+  Object.assign(process.env, { GIT_SSH_COMMAND: ssh, PATH: `${bin}:${before.PATH}` });
+  try { await run(remote); } finally {
+    rmSync(join(home, ".ssh"), { recursive: true, force: true });
+    for (const [name, value] of Object.entries(before)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  }
+}
+
+test("a name of the SSH config, chosen on the sign-in page, is checked and saved as the location's way; one that does not work says so and the names stay", { skip: process.platform === "win32" }, () => withSshNames(["wrong-key", "unknown", "right-key"], "git@right-key", async (remote) => {
+  const view = await opened();
+  await view.go(ENTER, `nas-test:${remote}`, ENTER, TAB, ENTER);
+  await until(() => text(view.shown()).includes("How should this computer sign in to by-name?"), "the sign-in page");
+  // Tab goes to the actions: an alias has no token, so the key is first and the names are second.
+  await view.go(TAB, DOWN, ENTER);
+  await until(() => row(view.shown(), "wrong-key") && row(view.shown(), "right-key"), () => view.shown().join("\n"));
+  await view.go(ENTER);
+  await until(() => view.terminal.saw("through wrong-key") || view.terminal.saw("wrong-key."), () => view.shown().join("\n"));
+  await until(() => row(view.shown(), "right-key"), "the names are still shown");
+  await view.go(DOWN, ENTER);
+  await until(() => view.terminal.saw("Run ssh -T unknown once in a terminal"), () => view.shown().join("\n"));
+  await until(() => row(view.shown(), "right-key"), "the names are still shown");
+  await view.go(DOWN, ENTER);
+  await until(() => view.terminal.saw("This computer can now read and write by-name."), () => view.shown().join("\n"));
+  const file = join(agentDir, "pi-lot-pack/sync.json");
+  await until(() => existsSync(file), () => view.shown().join("\n"));
+  // The name alone was refused; with the user name git it was not.
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).targets["by-name"].options, { url: `git@right-key:${remote}`, branch: "main" });
+  await view.close();
+}));
+
+for (const busy of [false, true]) test(`Sign in again with a name of the SSH config: ${busy ? "when the new address cannot be saved, the location keeps its address and its sign-in" : "the location gets the new address, keeps the rest, and what it signed in with before goes"}`, { skip: process.platform === "win32" }, () => withSshNames(["right-key"], "right-key", async (remote) => {
+  const file = join(agentDir, "pi-lot-pack/sync.json");
+  const token = join(agentDir, "pi-lot-pack/sync/targets/by-name/secrets/token");
+  const was = { type: "git", label: "by-name", options: { url: `nas-test:${remote}`, branch: "dev" }, joined: ["pi-settings"] };
+  mkdirSync(join(token, ".."), { recursive: true });
+  writeFileSync(token, "old");
+  writeFileSync(file, JSON.stringify({ v: 1, atStart: false, targets: { "by-name": was } }));
+  const view = await opened();
+  await view.go(DOWN, ENTER);
+  await until(() => row(view.shown(), "Sign in again"), () => view.shown().join("\n"));
+  // The actions: Sync now, Preview changes, the two that add, Sign in again.
+  await view.go(TAB, DOWN, DOWN, DOWN, DOWN, ENTER);
+  await until(() => text(view.shown()).includes("How should this computer sign in to by-name?"), () => view.shown().join("\n"));
+  await view.go(TAB, DOWN, ENTER);
+  await until(() => row(view.shown(), "right-key"), () => view.shown().join("\n"));
+  let release;
+  let held;
+  if (busy) await new Promise((locked) => { held = withRunLock(agentDir, () => new Promise((done) => { release = done; locked(); })); });
+  await view.go(ENTER);
+  await until(() => row(view.shown(), "Sign in again"), () => view.shown().join("\n"));
+  const now = JSON.parse(readFileSync(file, "utf8")).targets["by-name"];
+  if (busy) {
+    assert.deepEqual(now, was);
+    assert.equal(readFileSync(token, "utf8"), "old");
+    release();
+    await ends(held, "the other sync");
+  } else {
+    assert.deepEqual(now, { ...was, options: { url: `right-key:${remote}`, branch: "dev" } });
+    assert.equal(existsSync(token), false, "the sign-in before goes");
+  }
+  await view.close();
+}));
+
+test("a location whose list cannot be read now still offers a sync, to try again, and adding, which waits for a sync; a list that is not one offers no adding", async () => {
+  // The location's folder is a file: its list cannot be read.
+  writeFileSync(target, "not a folder");
+  mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "fs", label: "Home", options: { folder: target }, joined: [] } } }));
+  const view = await opened();
+  await view.go(DOWN, ENTER);
+  const page = await until(() => row(view.shown(), "Remove this location") && view.shown(), () => view.shown().join("\n"));
+  assert.ok(row(page, "Sync now") && row(page, "Preview changes"), page.join("\n"));
+  assert.ok(row(page, "Add from a template") && !text(page).includes("has no items yet"), page.join("\n"));
+  await view.close();
+  // A list that is there but is not a list of items: an item added could not go on it.
+  rmSync(target, { force: true });
+  mkdirSync(join(target, "_sync"), { recursive: true });
+  writeFileSync(join(target, "_sync/items.json"), "not a list");
+  const again = await opened();
+  await again.go(DOWN, ENTER);
+  const broken = await until(() => row(again.shown(), "Remove this location") && again.shown(), () => again.shown().join("\n"));
+  assert.ok(!row(broken, "Add from a template") && !row(broken, "Add a file or folder"), broken.join("\n"));
+  await again.close();
+});
+
+test("a second computer that adds a location with items on it: they are turned on, except what runs as code and what is outside the Pi folder", async () => {
+  mkdirSync(target, { recursive: true });
+  const backend = fsDriver.create({ folder: target }, { folder: home });
+  assert.equal(await addToList(backend, [settings, { id: "pi-extensions", path: "extensions", kind: "folder", include: ["*.ts"] }, { id: "zshrc", path: "~/.zshrc", kind: "file" }]), "done");
+  const view = await opened();
+  await addFolder(view, target);
+  await until(() => row(view.shown(), "extensions"), "the location's page");
+  await until(() => view.terminal.saw("Added target. Turned on 1 item already on target. 1 item on target runs as code and stays off. 1 item on target is outside the Pi folder and stays off. Turn them on only if you trust every computer that syncs target."), () => view.shown().join("\n"));
+  assert.match(row(view.shown(), "settings.json"), /settings\.json\s+on/);
+  assert.match(row(view.shown(), "extensions"), /extensions\s+off/);
+  assert.match(row(view.shown(), "~/.zshrc"), /~\/\.zshrc\s+off/);
+  await view.close();
+});
+
+test("a Git location's branch is changed on its page: its items stay, and what this computer remembered of the old branch goes", async () => {
+  const remote = join(home, "remote.git");
+  rmSync(remote, { recursive: true, force: true });
+  execFileSync("git", ["init", "--bare", "--quiet", "--initial-branch=main", remote]);
+  mkdirSync(join(agentDir, "pi-lot-pack/sync"), { recursive: true });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "git", label: "Home", options: { url: remote, branch: "main" }, joined: ["pi-settings"] } } }));
+  writeFileSync(join(agentDir, "pi-lot-pack/sync/state.json"), JSON.stringify({ v: 1, targets: { home: { "settings.json": { hash: "h", rev: "r", item: "pi-settings" } } } }));
+  const view = await opened();
+  // The location is the row under Sync when Pi starts; on its page the keys start on Branch, its first row to change.
+  await view.go(DOWN, ENTER);
+  await until(() => row(view.shown(), "Branch"), "the location's page");
+  const box = await view.go(ENTER);
+  assert.ok(text(box).includes("main"), "the example is in the box");
+  await view.go("dev", ENTER);
+  await until(() => view.terminal.saw("This computer now syncs with the branch dev. The first sync with it compares both sides again."), "the notice");
+  const { targets } = JSON.parse(readFileSync(join(agentDir, "pi-lot-pack/sync.json"), "utf8"));
+  assert.deepEqual(targets.home, { type: "git", label: "Home", options: { url: remote, branch: "dev" }, joined: ["pi-settings"] });
+  assert.equal(JSON.parse(readFileSync(join(agentDir, "pi-lot-pack/sync/state.json"), "utf8")).targets.home, undefined);
+  await view.close();
+});
+
+test("a token for a server other than GitHub: its user name, then the token, each box with an example, the token as dots; a token that does not work is not kept", { skip: process.platform === "win32" }, async () => {
+  const ssh = join(home, "refusing-ssh");
+  writeFileSync(ssh, "#!/bin/sh\necho 'Permission denied (publickey).' >&2\nexit 255\n", { mode: 0o755 });
+  // HTTPS goes to a port where nothing listens: no request leaves this computer.
+  const names = ["GIT_SSH_COMMAND", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"];
+  const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  Object.assign(process.env, { GIT_SSH_COMMAND: ssh, HTTPS_PROXY: "http://127.0.0.1:9", https_proxy: "http://127.0.0.1:9" });
+  delete process.env.NO_PROXY; delete process.env.no_proxy;
+  try {
+    const view = await opened();
+    await view.go(ENTER, "https://git.example.test/team/pi.git", ENTER, TAB, ENTER);
+    await until(() => text(view.shown()).includes("How should this computer sign in to pi?"), "the sign-in page");
+    assert.ok(row(view.shown(), "Use a token"), view.shown().join("\n"));
+    await view.go(TAB, ENTER);
+    await until(() => text(view.shown()).includes("create a token that can read and write this repository"), "the token's steps");
+    assert.ok(text(view.shown()).includes("On GitLab, type oauth2 as the user name."), view.shown().join("\n"));
+    const user = await view.go(TAB, ENTER);
+    assert.ok(text(user).includes("User name on git.example.test") && text(user).includes("your-name"), user.join("\n"));
+    const token = await view.go("oauth2", ENTER);
+    assert.ok(text(token).includes("Token") && text(token).includes("github_pat_11ABCDEFG0123456789_example"), token.join("\n"));
+    // The token is shown as dots as it is pasted.
+    const pasted = await view.go("glpat-SECRET");
+    assert.ok(!text(pasted).includes("glpat-SECRET") && text(pasted).includes("••••••••••••"), pasted.join("\n"));
+    await view.go(ENTER);
+    // The notice says what to do on this page: the token is pasted again here.
+    await until(() => view.terminal.saw("pi could not be reached. Check the network connection, then paste the token again."), "the notice");
+    assert.equal(existsSync(join(agentDir, "pi-lot-pack/sync/targets/pi/secrets/token")), false, "the token that did not work is not kept");
+    assert.ok(!view.terminal.ui.notices.some((notice) => notice.includes("SECRET")), "the token is in no notice");
+    await view.close();
+    assert.equal(existsSync(join(agentDir, "pi-lot-pack/sync/targets/pi")), false);
+  } finally {
+    for (const name of names) if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name];
+  }
+});
+
+test("Esc from a step back to the first one, and the same kind again: what was typed is still there", async () => {
+  const view = await opened();
+  await view.go(ENTER, "git@nas.test:pi.git", ENTER);
+  await until(() => row(view.shown(), "Branch"), "the repository's step");
+  await view.go(DOWN, ENTER, "NAS settings", ENTER);
+  await view.go(ESC);
+  await until(() => text(view.shown()).includes("Where should Pi's settings be kept?"), "the first step");
+  await view.go(ENTER);
+  await until(() => row(view.shown(), "Branch"), "the repository's step, without asking again");
+  assert.match(row(view.shown(), "Repository"), /git@nas\.test:pi\.git/);
+  assert.match(row(view.shown(), "Name"), /NAS settings/);
+  await view.close();
+});

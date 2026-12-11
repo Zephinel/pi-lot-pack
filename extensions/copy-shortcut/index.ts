@@ -3,7 +3,6 @@ import type {
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, type KeyId } from "@earendil-works/pi-tui";
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   lstatSync,
@@ -13,17 +12,15 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
-import { platform } from "node:os";
 import { dirname, join } from "node:path";
 
 import { packageFolder } from "../shared/folder.ts";
-import { onStop } from "../shared/stop.ts";
+import { registerCommand } from "../shared/command.ts";
+import { copyToClipboard } from "../shared/clipboard.ts";
 import { words } from "./copy.ts";
 
 const CONFIG_PATH = join(packageFolder(), "copy-shortcut.json");
 const DEFAULT_SHORTCUT = "ctrl+alt+y";
-const CLIPBOARD_TIMEOUT_MS = 5000;
-const MAX_OSC52_ENCODED_LENGTH = 100_000;
 
 type MessageEntryLike = {
   type: "message";
@@ -285,97 +282,6 @@ function getLastAssistantText(entries: readonly unknown[]): string | undefined {
   return getLastAssistantTextMatching(entries, blockToFallbackText) ?? undefined;
 }
 
-function isWaylandSession(env = process.env): boolean {
-  return Boolean(env.WAYLAND_DISPLAY) || env.XDG_SESSION_TYPE === "wayland";
-}
-
-function isRemoteSession(env = process.env): boolean {
-  return Boolean(env.SSH_CONNECTION || env.SSH_CLIENT || env.MOSH_CONNECTION);
-}
-
-export async function copyToClipboard(text: string, options: {
-  signal?: AbortSignal;
-  platform?: string;
-  env?: NodeJS.ProcessEnv;
-  spawn?: typeof spawn;
-  output?: Pick<NodeJS.WriteStream, "write">;
-  timeoutMs?: number;
-  /** The clock the time limit is counted by: a test gives its own, as it moves the timers by hand. */
-  now?: () => number;
-} = {}): Promise<void> {
-  const signal = options.signal;
-  const now = options.now ?? (() => performance.now());
-  const deadline = now() + (options.timeoutMs ?? CLIPBOARD_TIMEOUT_MS);
-  const env = options.env ?? process.env;
-  const p = options.platform ?? platform();
-  const commands: Array<[string, string[]]> = p === "darwin" ? [["pbcopy", []]]
-    : p === "win32" ? [["clip", []]] : [
-      ...(env.TERMUX_VERSION ? [["termux-clipboard-set", []] as [string, string[]]] : []),
-      ...(isWaylandSession(env) && env.WAYLAND_DISPLAY ? [["wl-copy", []] as [string, string[]]] : []),
-      ...(env.DISPLAY ? [["xclip", ["-selection", "clipboard"]], ["xsel", ["--clipboard", "--input"]]] as Array<[string, string[]]> : []),
-    ];
-  let expired = false;
-  const remaining = () => expired ? 0 : Math.max(0, deadline - now());
-  const cancelled = () => { if (signal?.aborted) throw new Error("Clipboard copy cancelled"); };
-  let copied = false;
-  for (const [command, args] of commands) {
-    cancelled();
-    if (remaining() === 0) break;
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const child = (options.spawn ?? spawn)(command, args, { stdio: ["pipe", "ignore", "ignore"], env });
-        let failure: Error | undefined;
-        let finishedInput = false;
-        const abort = () => stop(new Error("Clipboard copy cancelled"));
-        const stop = (error: Error) => {
-          failure ??= error;
-          // Only this operation's process is owned here. SIGKILL also settles
-          // backends which ignore SIGTERM; close remains the completion event.
-          child.kill("SIGKILL");
-        };
-        const timer = setTimeout(() => { expired = true; stop(new Error("Clipboard copy timed out")); }, remaining());
-        let stopListening = () => {};
-        const cleanup = () => { clearTimeout(timer); stopListening(); };
-        child.once("error", error => { failure ??= error; });
-        child.stdin?.once("error", error => stop(error));
-        child.stdin?.once("finish", () => { finishedInput = true; });
-        child.once("close", code => {
-          cleanup();
-          if (failure || code !== 0 || !finishedInput || signal?.aborted) reject(failure ?? new Error("Clipboard backend failed"));
-          else resolve();
-        });
-        child.stdin?.end(text);
-        stopListening = onStop(signal, abort);
-      });
-      copied = true;
-      break;
-    } catch { cancelled(); }
-  }
-  cancelled();
-  if (isRemoteSession(env) || !copied) {
-    const encoded = Buffer.from(text).toString("base64");
-    if (encoded.length <= MAX_OSC52_ENCODED_LENGTH && remaining() > 0) {
-      try {
-        await new Promise<void>((resolve, reject) => {
-          const abort = () => finish(new Error("Clipboard copy cancelled"));
-          let settled = false;
-          let stopListening = () => {};
-          const finish = (error?: Error | null) => {
-            if (settled) return;
-            settled = true; clearTimeout(timer); stopListening();
-            if (error) reject(error); else resolve();
-          };
-          const timer = setTimeout(() => finish(new Error("Clipboard output timed out")), remaining());
-          stopListening = onStop(signal, abort);
-          try { (options.output ?? process.stdout).write(`\x1b]52;c;${encoded}\x07`, finish); }
-          catch (error) { finish(error instanceof Error ? error : new Error(String(error))); }
-        });
-        copied = true;
-      } catch { cancelled(); }
-    }
-  }
-  if (!copied) throw new Error("Failed to copy to clipboard");
-}
 
 async function handleCopyShortcut(ctx: ExtensionContext, signal?: AbortSignal): Promise<void> {
   const config = loadConfig();
@@ -409,7 +315,7 @@ export default function copyShortcutExtension(pi: ExtensionAPI): void {
     await copySettlement;
   });
 
-  pi.registerCommand?.("copy-shortcut", {
+  registerCommand(pi, "copy-shortcut", "copy-shortcut", {
     description: words.commandHelp,
     handler: async (args, ctx) => changeShortcut(args, ctx),
   });

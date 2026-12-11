@@ -26,7 +26,12 @@ export function placeOf(root: unknown, component: Component): Place | undefined 
     seen.add(node);
     // A part that cannot be read (a property that throws) is passed over: the tree is Pi's, and reading it stops no frame.
     let entries: [string, unknown][];
-    try { entries = Object.entries(node); } catch { return undefined; }
+    try {
+      entries = Object.entries(node);
+      // Pi 1.7 gives extensions its terminal view behind a Proxy that lists no keys of its own: its children are read by
+      // name.
+      if (!entries.some(([key]) => key === "children") && "children" in node) entries.push(["children", (node as { children?: unknown }).children]);
+    } catch { return undefined; }
     for (const [key, value] of entries) {
       if (Array.isArray(value) && value.includes(component)) return () => (node as Record<string, unknown>)[key];
       const found = visit(value, depth + 1);

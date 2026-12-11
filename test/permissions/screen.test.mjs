@@ -9,7 +9,7 @@ import test, { afterEach, beforeEach, mock } from "node:test";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
 
-import { hold } from "../../extensions/shared/screen.ts";
+import { hold, said } from "../../extensions/shared/screen.ts";
 import { machine, startPi, trusting } from "./support/fake-pi.mjs";
 import { piScreen } from "./support/pi-screen.mjs";
 import { settled, tick, until as waitUntil } from "../support/time.mjs";
@@ -214,7 +214,7 @@ async function terminalPi() {
   return { pi, terminal, release: () => { for (const answer of held.splice(0)) answer(); } };
 }
 
-test("one view: the wait for Approve for me, Esc, the question, Tab and the box to say why take each other's place", async () => {
+test("one view: the wait for Approve for me, Esc, the question, Tab and the box for a reason take each other's place", async () => {
   const { pi, terminal, release } = await terminalPi();
   await pi.permissions.rules.apply({ kind: "delegate", settings: ON });
   pi.say("build the app");
@@ -222,8 +222,9 @@ test("one view: the wait for Approve for me, Esc, the question, Tab and the box 
   await asking(terminal);
   terminal.press("\x1b");
   await until(terminal, /Allow once/);
-  terminal.press("\t");
-  await until(terminal, /Tell Pi why you deny this/);
+  // The last option is Deny.
+  terminal.press("\x1b[A", "\t");
+  await until(terminal, /The call does not run\. Pi reads your reason\./);
   terminal.press(..."not now", "\r");
   const result = await call;
   assert.ok(result?.block, "refused");
@@ -232,7 +233,7 @@ test("one view: the wait for Approve for me, Esc, the question, Tab and the box 
   await pi.permissions.gate.idle();
   await pause();
   // Opened once more for the question: only a view opened as waiting tells Pi so. Nothing shows in between.
-  assert.equal(terminal.opened, 2, "the wait, then the question and the box to say why");
+  assert.equal(terminal.opened, 2, "the wait, then the question with its box");
   assert.equal(gaps(terminal), 0, "nothing between them");
   assert.ok(terminal.editorShown, "closed after");
 });
@@ -604,4 +605,33 @@ test("through the gate: a question tells Pi that it waits, after the wait for Ap
   release();
   await call;
   await pause();
+});
+
+// What a page says with notify while it is open waits for that page's next list or box drawn in the view; no other
+// flow's list shows it. What it never drew by the time it ended goes to Pi's chat then, even while another flow stays
+// open (a permission question waiting for Approve for me), so nothing said is lost or shown late in another page.
+test("what a flow says waits for its own next list; never drawn, it goes to Pi's chat when that flow ends", async () => {
+  try { initTheme(); } catch { /* already */ }
+  const terminal = piScreen();
+  const waiting = hold({ mode: "tui", ui: terminal.ui }, { waiting: true });
+  const page = hold({ mode: "tui", ui: terminal.ui });
+  const other = hold({ mode: "tui", ui: terminal.ui });
+  void waiting.context.ui.custom(view("waiting"));
+  await settled();
+  // A list of the page is a flow held from the page's own: what the page says is for it, and its end leaves the rest.
+  const list = hold(page.context);
+  page.context.ui.notify("Kept.", "info");
+  assert.deepEqual(said(list.context.ui), [{ message: "Kept.", type: "info" }]);
+  page.context.ui.notify("Saved.", "info");
+  list.end();
+  assert.deepEqual(terminal.ui.notices, [], "left for the page's next list");
+  // Another flow's list does not take it.
+  assert.deepEqual(said(other.context.ui), []);
+  other.end();
+  assert.deepEqual(terminal.ui.notices, []);
+  page.end();
+  assert.deepEqual(terminal.ui.notices, ["Saved."], "in the chat once its page ended, with a flow still open");
+  waiting.end();
+  await settled();
+  assert.deepEqual(terminal.ui.notices, ["Saved."]);
 });

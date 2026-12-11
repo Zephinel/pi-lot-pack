@@ -1241,3 +1241,25 @@ test("a secret anywhere in another tool's input is a guess the delegate never an
   assert.equal(tool("x_tool", wide, { tools: [{ tool: "x_tool", decision: "allow" }] }).reason, "secret-guess");
   assert.equal(tool("x_tool", { items: wide.items.slice(0, 10_000) }, { tools: [{ tool: "x_tool", decision: "allow" }] }).kind, "allow");
 });
+
+test("a quoted ~ names a folder called ~ here, and what is protected under home stays so", () => {
+  const tildes = (text) => [...parseShell(text).commands[0].tildes ?? []];
+  assert.deepEqual(tildes(`cat "~/a" '~/b' \\~/c "~"/d ""~/e ~/f ~"/g" x"~/h"`), ["~/a", "~/b", "~/c", "~/d", "~/e"]);
+  assert.deepEqual(parseShell(`cat "~/a" '~/b'`).commands[0].kinds, ["plain", "plain", "plain"], "the words are plain for every other reader");
+  assert.deepEqual(tildes(`cat "~/a" ~/a`), [], "the same text written with a bare ~ is the home folder");
+  assert.deepEqual(tildes(`cat ~/a > "~/b"`), [], "a redirection's target is read as before");
+  assert.deepEqual(tildes(`cat "~/a*" ~/a*`), [], "the same text as a wildcard is the home folder");
+  assert.deepEqual(bash(`cd "~/notes"`).facts.paths.map((path) => path.resolved), [`${HOME}/notes`], "cd is followed to the home folder");
+  assert.deepEqual(parseShell(`X="~/a" cat > "~/b"`).commands[0].values, ["~/a"], "an assignment's value is read as before");
+  assert.equal(parseShell(`X="~/a" cat`).complex, undefined);
+  const refused = { directories: [{ path: PROJECT, access: "read-and-change" }, { path: `${HOME}/vault`, access: "blocked" }] };
+  assert.equal(bash(`cat "~/vault/a.txt"`, refused).kind, "deny", "a refused folder under home");
+  assert.equal(bash(`cat "~/notes/a.txt"`, refused).kind, "allow");
+  assert.deepEqual(bash(`cat "~/notes/a.txt"`).facts.paths.map((path) => path.resolved), [`${PROJECT}/~/notes/a.txt`]);
+  // What follows a word as a folder or a script reads a quoted ~ as before: the home folder.
+  for (const [command, reason] of [
+    [`cd "~/notes"`, "outside-directories"], [`cd "~/notes" && cat a.md`, "outside-directories"], [`git -C "~/notes" status`, "outside-directories"],
+    [`bash "~/notes/x.sh"`, "no-command-rule"], [`"~/notes/x.sh" run`, "no-command-rule"],
+  ]) assert.equal(bash(command).reason, reason, command);
+  assert.equal(bash(`cd "~/.ssh" && cat id_rsa`).reason, "secret-path");
+});

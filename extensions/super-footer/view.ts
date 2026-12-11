@@ -139,9 +139,12 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
       ? { ...rule.hues, vcs: hueOf(theme.colors.accent), ok: hueOf(theme.colors.success), warn: hueOf(theme.colors.warning), bad: hueOf(theme.colors.error) }
       : rule?.hues;
     const ground: Color = parseColor(scheme ? scheme.background : RULE_GROUND[kind]);
+    const groundRgb = colorToRgb(ground);
+    const away = toOklch(groundRgb).l > 0.5 ? -1 : 1;
+    const mode = theme.getColorMode();
     const lch = (lightness: number, chroma: number, hue: number) => toColor(fromOklch(lightness, chroma, hue));
     /** A color as the terminal draws it: in 256 colors, the one pi-tui picks for it, read back. */
-    const shown = (color: Rgb): Rgb => shownIn(theme.getColorMode(), color);
+    const shown = (color: Rgb): Rgb => shownIn(mode, color);
     const mix = (from: Color, to: Color, amount: number) => mixColors(from, to, clamp(amount), "srgb");
     const vivid = rule?.vivid ?? 1;
     // The directory has a color of its own in a rule; in a scheme it is gray, as other neutral pills are.
@@ -184,18 +187,25 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
      * almost no hue, and gave a scheme's bluish or warm gray a color of the cube, teal or brown.
      */
     const plain = (color: Color): Color => {
-      if (theme.getColorMode() === "truecolor") return color;
+      if (mode === "truecolor") return color;
       return lch(toOklch(colorToRgb(color)).l, 0, 0);
     };
+    const pens = new Map<string, { fill: Color; text: Color; bold: boolean }>();
     const pen = (as: Role, form: BlockForm, bright: 0 | 1): { fill: Color; text: Color; bold: boolean } => {
-      const drawn = penOf(as, form, bright);
-      return grayIn(as, form) ? { ...drawn, fill: plain(drawn.fill) } : drawn;
+      const key = `${as}|${form}|${bright}`;
+      let known = pens.get(key);
+      if (known === undefined) {
+        const drawn = penOf(as, form, bright);
+        known = grayIn(as, form) ? { ...drawn, fill: plain(drawn.fill) } : drawn;
+        pens.set(key, known);
+      }
+      return known;
     };
     const penOf = (as: Role, form: BlockForm, bright: 0 | 1): { fill: Color; text: Color; bold: boolean } => {
       if (as === "spectrum") {
         // A rainbow's block: a tint is the model's own; a full one is deep, so the rainbow letters keep their colors.
         if (tinted(form)) return pen("model", form, bright);
-        const { l, h } = toOklch(colorToRgb(ground));
+        const { l, h } = toOklch(groundRgb);
         const deep = !dark ? 0.3 : l <= 0.25 ? l + 0.14 : Math.max(0.04, l - 0.14);
         return { fill: lch(deep + bright * 0.05, 0.02, h), text: lch(0.9, 0.01, h), bold: true };
       }
@@ -212,7 +222,7 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
         const toned = tonedOf(as);
         const own = pen(colorRole(toned[0]), form, bright);
         // From where the color is drawn, clear of the background, so a tone is never on its other side.
-        const at = toOklch(colorToRgb(clearOfGround(own.fill, toOklch(colorToRgb(ground)).l > 0.5 ? -1 : 1)));
+        const at = toOklch(colorToRgb(clearOfGround(own.fill, away)));
         const deep = toned[1] === "deep";
         // A tint is as close to the background as it may be: one tone steps away from that, the other changes strength,
         // on a dark terminal a deep tone a little lightness too.
@@ -248,18 +258,16 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
      * A pill never sinks into the background (in some light schemes the neutral color is the
      * background itself): a fill too close to it moves in lightness away from it until it stands out.
      */
-    const clearOfGround = (color: Color, away: number): Color => {
-      // The terminal's background: the footer does not draw it, so it is not one of the 256 colors.
-      const from = colorToRgb(ground);
+    const clearOfGround = (color: Color, direction: number): Color => {
       // Measured as the screen gets it, in whole numbers and in 256 colors the nearest of them: a
       // mix just past the line can round back over it.
       const whole = toColor(colorToRgb(color));
-      if (distance(shown(colorToRgb(whole)), from) >= CLEAR) return whole;
+      if (distance(shown(colorToRgb(whole)), groundRgb) >= CLEAR) return whole;
       const { l, c, h } = toOklch(colorToRgb(color));
       // From inside the range: white or black itself, picked by the user, starts at its very end.
-      for (let moved = Math.min(0.98, Math.max(0.03, l)); moved > 0.02 && moved < 0.99; moved += away * 0.01) {
+      for (let moved = Math.min(0.98, Math.max(0.03, l)); moved > 0.02 && moved < 0.99; moved += direction * 0.01) {
         const candidate = lch(moved, c, h);
-        if (distance(shown(colorToRgb(candidate)), from) >= CLEAR) return candidate;
+        if (distance(shown(colorToRgb(candidate)), groundRgb) >= CLEAR) return candidate;
       }
       return color;
     };
@@ -267,8 +275,7 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
     /**
      * The fill of a role in a look, in its shade (`Shade`): its own color, its bright one, or its own made lighter or
      * darker by twice the distance that tells two pills apart, away from the background first.
-     * A pill's fill is the same for each of its letters and edges, so it is worked out once in a drawing
-     * (worked out for each letter, an animated frame took ten times as long).
+     * Kept per palette and theme across frames so animated frames reuse the resolved colors.
      */
     const fillOf = (tone: Tone, role: Role | undefined, shade?: Shade, form: BlockForm = "capsule"): Color => {
       const key = `${tone}|${role ?? ""}|${shade ?? 0}|${form}`;
@@ -276,12 +283,17 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
       if (fill === undefined) fills.set(key, (fill = fillAnew(tone, role, shade, form)));
       return fill;
     };
+    const drawnFills = new Map<string, Rgb>();
     /** A fill as the terminal draws it: what pills are told apart by and their letters are read on. */
-    const drawnFill = (tone: Tone, role: Role | undefined, shade: Shade | undefined, form: BlockForm): Rgb => shown(colorToRgb(fillOf(tone, role, shade, form)));
+    const drawnFill = (tone: Tone, role: Role | undefined, shade: Shade | undefined, form: BlockForm): Rgb => {
+      const key = `${tone}|${role ?? ""}|${shade ?? 0}|${form}`;
+      let known = drawnFills.get(key);
+      if (known === undefined) drawnFills.set(key, (known = shown(colorToRgb(fillOf(tone, role, shade, form)))));
+      return known;
+    };
     /** A fill worked out (`fillOf`). */
     const fillAnew = (tone: Tone, role: Role | undefined, shade?: Shade, form: BlockForm = "capsule"): Color => {
       const as = blockRole(tone, role, form);
-      const away = toOklch(colorToRgb(ground)).l > 0.5 ? -1 : 1;
       // A tint stays a tint: a full step would be a middle lightness, where its letters lose their hue.
       if (shade && tinted(form)) {
         const own = toOklch(colorToRgb(clearOfGround(pen(as, form, 0).fill, away)));
@@ -322,7 +334,7 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
      */
     const drawnStep = (own: { l: number; c: number; h: number }, size: number, at: (more: number) => Color): Color => {
       let step = at(0);
-      if (theme.getColorMode() === "truecolor") return step;
+      if (mode === "truecolor") return step;
       const from = shown(colorToRgb(lch(own.l, own.c, own.h)));
       for (let more = 0.01; more < 0.5 && distance(shown(colorToRgb(step)), from) < size; more += 0.01) {
         const next = at(more);
@@ -342,9 +354,10 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
       const drawn = drawnFill(tone, role, shade, form);
       const key = `${drawn.r},${drawn.g},${drawn.b}`;
       let letters = lettersOn.get(key);
-      if (!letters) lettersOn.set(key, (letters = rainbowOn(drawn, RAINBOW_LETTER, theme.getColorMode())));
+      if (!letters) lettersOn.set(key, (letters = rainbowOn(drawn, RAINBOW_LETTER, mode)));
       return letters;
     };
+    const letterMetrics = new Map<string, { colored: number; kept: boolean }>();
     /**
      * What a shade of a rainbow's tint leaves its letters, at every hue a rainbow can take, at rest and flowing, as drawn
      *: how many hues keep a color at all, and whether each keeps half the color it has on the tint itself.
@@ -352,49 +365,80 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
      */
     const letters = (tone: Tone, role: Role | undefined, shade: Shade | undefined, form: BlockForm): { colored: number; kept: boolean } => {
       if (role !== "spectrum" || !shade || !tinted(form)) return { colored: 360, kept: true };
-      const own = rainbowIn(tone, role, 0, form);
-      const got = rainbowIn(tone, role, shade, form);
-      return { colored: got.filter((c) => c > 0).length, kept: got.every((c, at) => c >= own[at]! * RAINBOW_KEEP) };
+      const key = `${tone}|${role}|${shade}|${form}`;
+      let known = letterMetrics.get(key);
+      if (known === undefined) {
+        const own = rainbowIn(tone, role, 0, form);
+        const got = rainbowIn(tone, role, shade, form);
+        known = { colored: got.filter((c) => c > 0).length, kept: got.every((c, at) => c >= own[at]! * RAINBOW_KEEP) };
+        letterMetrics.set(key, known);
+      }
+      return known;
     };
     /** A step in lightness only, as drawn: a gray's, and a tint's when more chroma does not tell it apart. */
-    const lighter = (own: { l: number; c: number; h: number }, toward: number, size: number, fit: (lightness: number) => number): Color => {
-      const away = toOklch(colorToRgb(ground)).l > 0.5 ? -1 : 1;
-      return drawnStep(own, size, (more) => clearOfGround(lch(fit(own.l + toward * (size + more)), own.c, own.h), away));
-    };
+    const lighter = (own: { l: number; c: number; h: number }, toward: number, size: number, fit: (lightness: number) => number): Color =>
+      drawnStep(own, size, (more) => clearOfGround(lch(fit(own.l + toward * (size + more)), own.c, own.h), away));
     /** Text on a fill: a scheme's own foreground or background, or black or white, whichever stands out more. */
     function onSolid(under: Color): Color {
-      const [fore, back] = scheme ? [colorToRgb(parseColor(scheme.foreground)), colorToRgb(ground)] : [{ r: 0, g: 0, b: 0 }, { r: 255, g: 255, b: 255 }];
+      const [fore, back] = scheme ? [colorToRgb(parseColor(scheme.foreground)), groundRgb] : [{ r: 0, g: 0, b: 0 }, { r: 255, g: 255, b: 255 }];
       const at = colorToRgb(under);
       return toColor(contrast(fore, at) >= contrast(back, at) ? fore : back);
     }
+    const texts = new Map<string, Color>();
     /** Text with no fill (the plain and bracket looks): the role's hue, the neutral ones in the text colors. */
     const textOf = (tone: Tone, role: Role | undefined): Color => {
+      const key = `${tone}|${role ?? ""}`;
+      let known = texts.get(key);
+      if (known !== undefined) return known;
       const as = roleOf(tone, role);
-      if (isHex(as) || isPiRole(as)) return ownColor(as)!;
-      if (isToned(as)) {
+      if (isHex(as) || isPiRole(as)) known = ownColor(as)!;
+      else if (isToned(as)) {
         const toned = tonedOf(as);
         const { l, c, h } = toOklch(colorToRgb(textOf("text", colorRole(toned[0]))));
         // Letters near black or white: a tone goes as far as there is room, never past its color.
-        return lch(toned[1] === "deep" ? l - Math.min(0.12, l / 2) : l + Math.min(0.1, (1 - l) / 2), c, h);
+        known = lch(toned[1] === "deep" ? l - Math.min(0.12, l / 2) : l + Math.min(0.1, (1 - l) / 2), c, h);
+      } else if (NEUTRAL_ROLES.has(as) || as === "spectrum") {
+        known = scheme
+          ? parseColor(tone === "dim" || tone === "muted" ? scheme.white : scheme.foreground)
+          : lch(dark ? (tone === "text" ? 0.88 : 0.72) : tone === "text" ? 0.3 : 0.45, 0.01, rule!.neutralHue);
+      } else if (scheme) {
+        known = slot(as, 0);
+      } else {
+        known = lch(between((dark ? 0.8 : 0.5) + liftFor(as) / 2), (dark ? 0.12 : 0.13) * strongFor(as), hueFor(as));
       }
-      if (NEUTRAL_ROLES.has(as) || as === "spectrum") {
-        if (scheme) return parseColor(tone === "dim" || tone === "muted" ? scheme.white : scheme.foreground);
-        return lch(dark ? (tone === "text" ? 0.88 : 0.72) : tone === "text" ? 0.3 : 0.45, 0.01, rule!.neutralHue);
-      }
-      if (scheme) return slot(as, 0);
-      return lch(between((dark ? 0.8 : 0.5) + liftFor(as) / 2), (dark ? 0.12 : 0.13) * strongFor(as), hueFor(as));
+      texts.set(key, known);
+      return known;
     };
+    const ontoCache = new Map<string, Color>();
     /** A text color that reads on what it is drawn on: `least` at least (4.5:1 at rest), moved toward black or white only as far as needed. */
-    const onto = (text: Color, under: Color, least = READABLE, drawn = true): Color =>
-      toColor(readable(colorToRgb(text), drawn ? shown(colorToRgb(under)) : colorToRgb(under), least, shown));
+    const onto = (text: Color, under: Color, least = READABLE, drawn = true): Color => {
+      const tRgb = colorToRgb(text);
+      const uRgb = colorToRgb(under);
+      const key = `${tRgb.r},${tRgb.g},${tRgb.b}|${uRgb.r},${uRgb.g},${uRgb.b}|${least}|${drawn ? 1 : 0}`;
+      let known = ontoCache.get(key);
+      if (known === undefined) {
+        if (ontoCache.size >= 1024) ontoCache.clear();
+        known = toColor(readable(tRgb, drawn ? shown(uRgb) : uRgb, least, shown));
+        ontoCache.set(key, known);
+      }
+      return known;
+    };
     /** The user's color for a module's letters, as it is. */
     const lettersOf = (color: ModuleColor): Color => ownColor(colorRole(color)) ?? textOf("text", colorRole(color));
     return { dark, ground, pen, fillOf, drawnFill, letters, textOf, onto, onSolid, lch, mix, lettersOf, shown, tinted, blockRole, RAINBOW_LETTER };
   };
 
+  let cachedColors: { key: string; colors: Theme["colors"]; value: ReturnType<typeof colors> } | undefined;
+  const colorsFor = (look: Look): ReturnType<typeof colors> => {
+    const themeColors = theme.colors;
+    const colorKey = `${version}|${theme.appearance}|${theme.getColorMode()}|${look.palette}`;
+    if (cachedColors?.key !== colorKey || cachedColors.colors !== themeColors) cachedColors = { key: colorKey, colors: themeColors, value: colors(look) };
+    return cachedColors.value;
+  };
+
   const toolsFor = (look: Look, moment: Moment, seen: { animated: boolean }): Tools => {
     const mode = theme.getColorMode();
-    const { dark, ground, pen, fillOf, drawnFill, letters, textOf, onto, mix, lettersOf, shown, tinted, blockRole, RAINBOW_LETTER } = colors(look);
+    const { dark, ground, pen, fillOf, drawnFill, letters, textOf, onto, mix, lettersOf, tinted, blockRole, RAINBOW_LETTER } = colorsFor(look);
     // A light passing over text without a fill goes toward the side away from the background.
     const glare = parseColor(dark ? "#ffffff" : "#000000");
     /** A breath fades the whole pill toward the background, as an opacity does. */

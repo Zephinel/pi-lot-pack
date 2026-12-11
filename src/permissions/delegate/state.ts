@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import type { Facts } from "../evaluate/types.ts";
 import { clean, type Places } from "../places.ts";
 import { redactCommand, redactInput, redactMessage, redactOutgoing, redactText, RULES } from "../../redact/index.ts";
+import { SENT, type SentItem } from "./sent.ts";
 
 /** One question, as the gate has it. */
 export interface DelegateCall {
@@ -35,23 +36,7 @@ export interface DelegateCall {
  */
 export const PI_FILE_TOOLS: ReadonlySet<string> = new Set(["read", "write", "edit", "ls", "grep", "find"]);
 
-/**
- * Everything that may be sent, item by item, with its limits. The agreement question has one line for each, from
- * `delegate-copy.ts`; `stateFor()` writes nothing else (a test walks what it writes).
- */
-export const SENT = {
-  /** The user's latest message. */
-  message: { characters: 1000 },
-  /** For the shell: the whole command, in one rendering, so that one masking covers what is sent. */
-  command: { characters: 2000 },
-  /** For a tool from an extension: where it comes from, its description and its inputs, cut. */
-  extension: { value: 200, description: 300, depth: 3, items: 30 },
-  /** The paths the step uses and the working folder, as placeholders; for Pi's file tools nothing else. */
-  paths: { path: 200, items: 30 },
-  /** The tool's name, whether it uses the network, why it is asked about and how strict the settings are. */
-  call: {},
-} as const;
-export type SentItem = keyof typeof SENT;
+export { SENT, type SentItem };
 
 /** Where in what is sent each item lies: the first key, or the first two under `tool_call`. */
 const ITEM_OF: Readonly<Record<string, SentItem>> = {

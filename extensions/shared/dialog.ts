@@ -42,6 +42,8 @@ export interface Option {
   group?: string;
   /** Taking it away without a page of its own, from what the list read: the key for it in the terminal. */
   remove?: (seen: never) => Promise<Acted> | Acted;
+  /** Something to hear, such as a sound, without choosing it: its key plays it, and the page stays as it is. */
+  play?: () => void;
 }
 
 /** One thing to do with the ticked rows: its words for them, why it cannot be used for them, and what it does. */
@@ -63,7 +65,7 @@ export interface Shown {
   /** On a short screen the rows scroll before the help gives way. */
   helpFirst?: boolean;
   batch?: readonly Batch[];
-  /** Typing narrows the list. */
+  /** `/` opens a search: typing then narrows the list. */
   search?: boolean;
   /** How an item is drawn, with the theme's colors. */
   style?: ListOptions["style"];
@@ -106,8 +108,10 @@ interface Options {
   main?: true;
   /** A list that ends with an action of its own, such as Done: no Back row in Pi's dialog, where Esc goes back. */
   noBack?: true;
-  /** What Esc does here, in the keys, where it is not going back. */
-  leave?: string;
+  /** What `b` does here, in the keys, where it is not going back one page (one folder, say). */
+  back?: string;
+  /** The first list, or a question: Esc closes it rather than going back to the first list. Set here, not by a page. */
+  root?: true;
   /** What is typed in a list's search, kept between showings. */
   search?: { text: string };
 }
@@ -135,20 +139,32 @@ export function distinct(labels: readonly string[]): string[] {
 }
 
 /**
- * In a list, an item that says something and does nothing is part of the page's text, not a row to choose. In a question every item is an answer.
+ * In a list, an item that says something and does nothing is part of the page's text, not a row to choose. One that can
+ * be removed does something: it is a row, on which Enter does nothing. In a question every item is an answer.
  */
-const isNote = (shown: Shown, item: Option) => shown.list === true && !item.act;
+const isNote = (shown: Shown, item: Option) => shown.list === true && !item.act && !item.remove;
 const listedOf = (shown: Shown) => (shown.items ?? []).filter((item) => !isNote(shown, item));
 const headingOf = (shown: Shown) => { const notes = (shown.items ?? []).filter((item) => isNote(shown, item)).map((item) => item.label); return notes.length ? `${shown.title}\n\n${notes.join("\n")}` : shown.title; };
 const BACK: Option = { id: "back", label: words.page.back };
+
+/**
+ * The lists open now, one inside the other, on a page: by the context the page made its dialogs with, which what it
+ * opens (a folder picker) is given too. Esc in a list inside the first goes back to the first: each list between
+ * closes, and one that opens meanwhile (a page that opens its list again after the one it opened ended) closes at once.
+ */
+const opened = new WeakMap<object, { lists: number; unwinding: boolean }>();
 
 /** A switch among the actions has no box of the list's: its words carry it. */
 const boxed = (item: Option) => `${item.toggle === undefined ? "" : item.toggle ? "[x] " : "[ ] "}${item.label}`;
 
 /** What was answered: an option, the ticked rows for one of `batch`, or nothing (Esc, Back). */
-type Answer = { option: Option } | { remove: Option } | { batch: Batch; rows: readonly Option[] } | undefined;
+type Answer = { option: Option } | { remove: Option } | { batch: Batch; rows: readonly Option[] } | { quit: true } | undefined;
 
 export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
+  const open = opened.get(context) ?? { lists: 0, unwinding: false };
+  opened.set(context, open);
+  /** Whether Esc is taking the user back to the first list, which is not reached yet: nothing opened now shows. */
+  const back = () => open.unwinding && open.lists > 0;
   const notify = (message: string) => context.ui.notify(message, "warning");
   /**
    * Several things to do with the ticked rows are one row of the list, which opens them: the page
@@ -216,14 +232,16 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
       const all = labels();
       const picked: Picked = await view.showList(on.ui, headingOf(shown), all.slice(0, listed.length), all.slice(listed.length), {
         ticked, keys: listed.map((item) => item.id), columns: listed.map((item) => item.column ?? (item.value !== undefined && item.value !== "" ? [item.label, item.value] as const : undefined)), descriptions: listed.map((item) => item.description),
-        ...(options.leave ? { leave: options.leave } : {}),
-        toggles: listed.map((item) => item.toggle), switches: listed.map((item) => item.onOff), groups: listed.map((item) => item.group), opens: listed.map((item) => item.opens), actionOpens: [...(shown.actions ?? []), ...ending].map((item) => item.opens), actionToggles: [...(shown.actions ?? []), ...ending].map((item) => item.toggle), actionDescriptions: [...(shown.actions ?? []), ...ending].map((item) => item.description), ...(shown.helpFirst ? { helpFirst: true } : {}), ...(shown.search && options.search ? { filter: options.search.text, onFilter: (filter: string) => { options.search!.text = filter; } } : {}), removable: listed.map((item) => item.remove !== undefined),
+        ...(options.back ? { back: options.back } : {}), ...(options.list && !options.root ? { inside: true } : {}),
+        toggles: listed.map((item) => item.toggle), switches: listed.map((item) => item.onOff), groups: listed.map((item) => item.group), opens: listed.map((item) => item.opens), actionOpens: [...(shown.actions ?? []), ...ending].map((item) => item.opens), actionToggles: [...(shown.actions ?? []), ...ending].map((item) => item.toggle), actionDescriptions: [...(shown.actions ?? []), ...ending].map((item) => item.description), ...(shown.helpFirst ? { helpFirst: true } : {}), ...(shown.search && options.search ? { filter: options.search.text, onFilter: (filter: string) => { options.search!.text = filter; } } : {}), removable: listed.map((item) => item.remove !== undefined), ...(options.list ? { idle: listed.map((item) => !item.act && item.remove !== undefined) } : {}),
         ...(shown.search ? { search: true } : {}), ...(shown.style ? { style: shown.style } : {}), ...(selected ? { selected } : {}), ...(shown.header ? { header: shown.header } : {}),
         ...(batch ? { batch: (chosen: readonly number[]) => choices(chosen.flatMap((index) => { const row = listedOf(current.shown)[index]; return row ? [row] : []; }), inView(current.shown) ?? inView(shown)) } : {}),
         ...(live ? { live } : shown.status?.length ? { live: { items: () => all.slice(0, listed.length), actions: () => all.slice(listed.length), status: () => shown.status ?? [], on: () => () => undefined } } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
+        ...(listed.some((item) => item.play) ? { playable: listed.map((item) => item.play !== undefined), onPlay: (key: string) => listedOf(current.shown).find((item) => item.id === key)?.play?.() } : {}),
       });
       if (!picked) return undefined;
+      if ("quit" in picked) return picked;
       if ("remove" in picked) { const option = listedOf(current.shown).find((item) => item.id === picked.remove); return option ? { remove: option } : undefined; }
       if ("item" in picked) { const option = listedOf(current.shown).find((item) => item.id === picked.key); return option ? { option } : undefined; }
       if ("action" in picked) { const option = [...(current.shown.actions ?? []), ...ending][picked.action]; return option && option !== BACK ? { option } : undefined; }
@@ -275,9 +293,9 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
     },
 
     /** A list shown again after each choice (`listing`), likewise. */
-    async list(render: (seen: Seen) => Shown | Promise<Shown>, options: Options = {}): Promise<void> {
+    async list(render: (seen: Seen) => Shown | Promise<Shown>, options: Options = {}): Promise<"quit" | void> {
       const screen = hold(context);
-      try { await listing(screen.context, render, options); } finally { screen.end(); }
+      try { return await listing(screen.context, render, options); } finally { screen.end(); }
     },
   };
   return ask;
@@ -289,9 +307,11 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
    */
   async function asking(on: DialogContext, render: (seen: Seen) => Shown | undefined | Promise<Shown | undefined>, options: Options): Promise<string | undefined> {
     for (;;) {
+      // Going back to the first list: a question asked on the way (again, after a list it opened) does not show.
+      if (back()) return undefined;
       const shown = await read(render);
       if (!shown) return undefined;
-      const answer = await show(on, { shown }, new Set(), undefined, { ...options, list: false });
+      const answer = await show(on, { shown }, new Set(), undefined, { ...options, list: false, root: true });
       if (!answer || !("option" in answer)) return undefined;
       const { option } = answer;
       // An answer that does nothing, such as Back, needs nothing compared.
@@ -313,7 +333,17 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
    * A list, shown again after each choice until the user goes back. Ticks and the row last opened are kept between
    * showings, by what each row is.
    */
-  async function listing(on: DialogContext, render: (seen: Seen) => Shown | Promise<Shown>, options: Options): Promise<void> {
+  async function listing(on: DialogContext, render: (seen: Seen) => Shown | Promise<Shown>, options: Options): Promise<"quit" | void> {
+    // Going back to the first list: one inside it does not show.
+    if (back()) return "quit";
+    open.unwinding = false;
+    open.lists++;
+    try { return await listed(on, render, { ...options, ...(open.lists === 1 ? { root: true } : {}) }); } finally { open.lists--; }
+  }
+
+  async function listed(on: DialogContext, render: (seen: Seen) => Shown | Promise<Shown>, options: Options): Promise<"quit" | void> {
+    /** After what a row did: back at the first list, its showing goes on; inside it, this list closes too. */
+    const goesBack = () => { if (!open.unwinding) return false; if (options.root) { open.unwinding = false; return false; } return true; };
     const ticked = new Set<string>();
     const search = { text: "" };
     let last: string | undefined;
@@ -325,6 +355,7 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
       const live = options.live && ((update: () => void) => options.live!(() => { void read(render, true).then((now) => { if (now) { current.shown = now; update(); } }); }));
       const answer = await show(on, current, ticked, last, { ...options, ...(live ? { live } : {}), ...(options.main ? { noBack: true as const } : {}), list: true, search });
       if (!answer) return;
+      if ("quit" in answer) { open.unwinding = true; return "quit"; }
       const shown = current.shown;
       if ("remove" in answer) {
         // As any option: what it shows now is compared with what was shown; gone, it is as good as done (⑥).
@@ -338,6 +369,7 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
         if (!there) continue;
         if (there.label !== remove.label) { last = remove.id; notify(words.page.changed); continue; }
         if (await remove.remove?.(seen as never) === "changed") { last = remove.id; notify(words.page.changed); }
+        if (goesBack()) return "quit";
         continue;
       }
       const now = await read(render, true);
@@ -356,6 +388,7 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
         for (const row of gone) ticked.delete(row.id);
         if (!rows.length) continue;
         const done = await answer.batch.act(rows);
+        if (goesBack()) return "quit";
         if (done === "changed") { notify(words.page.changed); continue; }
         for (const id of done) ticked.delete(id);
         continue;
@@ -369,6 +402,7 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
         continue;
       }
       const acted = await option.act?.();
+      if (goesBack()) return "quit";
       if (acted === "changed") notify(words.page.changed);
       if (acted === "leave") return;
     }

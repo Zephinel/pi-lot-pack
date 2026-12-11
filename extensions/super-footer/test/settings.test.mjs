@@ -103,12 +103,11 @@ test("a name with a dot that is not built in is another extension's item; a bare
   assert.deepEqual(parseSettings(settingsText({ rows: [{ left: ["todo"] }] }), words), { ok: false, why: inBalanced(words.settings.unknownModule("todo")) });
 });
 
-test("trusted: a list of folders from / or ~; the old git.trusted is only an unknown key", () => {
-  const parsed = parseSettings(settingsText({ trusted: ["~/Development", "/work"], git: { trusted: ["/x"] } }), words);
+test("trusted is no setting: Pi's /trust decides, so the key is only an unknown one", () => {
+  const parsed = parseSettings(settingsText({ trusted: ["~/Development"] }), words);
   assert.equal(parsed.ok, true);
-  assert.deepEqual(parsed.settings.trusted, ["~/Development", "/work"]);
-  assert.deepEqual(parsed.unknown, ["git"]);
-  for (const trusted of [{}, "~", ["relative"]]) assert.deepEqual(parseSettings(settingsText({ trusted }), words), { ok: false, why: words.settings.trusted }, JSON.stringify(trusted));
+  assert.equal(parsed.settings.trusted, undefined);
+  assert.deepEqual(parsed.unknown, ["trusted"]);
 });
 
 test("custom: a text or a command of words with every of 5 seconds or more; custom. names must be defined", () => {
@@ -126,7 +125,7 @@ test("custom: a text or a command of words with every of 5 seconds or more; cust
 });
 
 test("a known key given as null, or a row given as a list, makes the file unusable; the last good settings stay", () => {
-  for (const wrong of [{ use: null }, { trusted: null }, { glyphs: null }, { presets: null }, { presets: { balanced: null } }, { presets: { balanced: { rowGap: null } } }, { presets: { balanced: { padding: null } } }, { presets: { balanced: { rows: [[]] } } }]) {
+  for (const wrong of [{ use: null }, { glyphs: null }, { presets: null }, { presets: { balanced: null } }, { presets: { balanced: { rowGap: null } } }, { presets: { balanced: { padding: null } } }, { presets: { balanced: { rows: [[]] } } }]) {
     assert.equal(parseSettings(JSON.stringify(wrong), words).ok, false, JSON.stringify(wrong));
   }
   let text = JSON.stringify({ use: "detailed" });
