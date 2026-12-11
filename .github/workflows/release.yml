@@ -1,0 +1,57 @@
+# Hands every package to npm, when the maintainer runs it with the version to release (the one in `package.json`).
+# npm knows this workflow by its GitHub identity (OIDC, npm's trusted publishing), so no npm token is kept anywhere. It
+# may only stage: a version is public once the maintainer approves it at npm, with two-factor authentication.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to release, as in package.json
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: release
+
+jobs:
+  stage:
+    name: Stage ${{ inputs.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      # As in check.yml.
+      - name: Check out
+        run: |
+          git clone --quiet --no-checkout --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" .
+          git fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      # Nothing is installed here: what runs beside the identity is Node.js, its npm and this repository's own script.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.19.0"
+          package-manager-cache: false
+      - name: CI passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          if [ "$passed" -eq 0 ]; then echo "::error::CI has not passed on $GITHUB_SHA"; exit 1; fi
+      - name: Build
+        env:
+          VERSION: ${{ inputs.version }}
+        run: node scripts/packages.mjs dist --release "$VERSION"
+      # Each package is tried even when another fails, so that a second run can stage what the first could not.
+      - name: Stage
+        run: |
+          failed=""
+          for package in dist/*; do npm stage publish "./$package" || failed="$failed $package"; done
+          if [ -n "$failed" ]; then echo "::error::Not staged:$failed"; exit 1; fi
+          echo "Staged. Approve the packages under **Staged Packages** on [npmjs.com](https://www.npmjs.com)." >> "$GITHUB_STEP_SUMMARY"
