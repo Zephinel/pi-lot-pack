@@ -125,7 +125,7 @@ async function session(settings = {}, provider) {
       await pi.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
       pi.dispose();
       if (before === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = before;
-      rmSync(root, { recursive: true, force: true });
+      // The folder goes when the process ends (`temporarySync`): a session just closed may still be writing a line of its log.
     },
   };
 }

@@ -64,7 +64,8 @@ test("a package that misses an imported file, imports from outside itself, or us
 test("npm refuses a version that was not confirmed, and a prerelease never becomes the version people get", { skip: readsSource }, () => {
   // Its real path, as Node sees a script run there: the temporary folder is behind a link on macOS.
   const tree = join(realpathSync(temporarySync("packages-")), "tree");
-  for (const entry of ["extensions", "src", "public", "scripts", "THIRD_PARTY_NOTICES.md"]) cpSync(join(root, entry), join(tree, entry), { recursive: true });
+  // The README, licence and changelog are in `public/` in the development repository, at the root in the public one.
+  for (const entry of ["extensions", "src", "public", "scripts", "README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md"].filter((one) => existsSync(join(root, one)))) cpSync(join(root, entry), join(tree, entry), { recursive: true });
   const version = (value) => writeFileSync(join(tree, "package.json"), JSON.stringify({ ...manifest, version: value }));
   const read = (built) => built.map(({ folder }) => JSON.parse(readFileSync(join(folder, "package.json"), "utf8")));
   const out = join(tree, "dist");
