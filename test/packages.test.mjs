@@ -69,13 +69,31 @@ test("npm refuses a version that was not confirmed, and a prerelease never becom
   const version = (value) => writeFileSync(join(tree, "package.json"), JSON.stringify({ ...manifest, version: value }));
   const read = (built) => built.map(({ folder }) => JSON.parse(readFileSync(join(folder, "package.json"), "utf8")));
   const out = join(tree, "dist");
-  // Also from a run of the script: `--release` without a terminal confirms nothing, and what was there before is gone.
+  // From a run of the script: only the release workflow, on the main branch, for the version it was asked for. Any
+  // other run leaves packages npm refuses, also where an earlier one left some it would take.
   version("0.2.0");
-  for (const one of read(buildPackages(tree, out, { confirmed: true }))) assert.equal(one.private, undefined, one.name);
-  const run = spawnSync(process.execPath, [join(tree, "scripts/packages.mjs"), out, "--release"], { encoding: "utf8", input: "0.2.0\n" });
-  assert.equal(run.status, 1, run.stderr);
-  assert.match(run.stderr, /needs a terminal/);
-  for (const name of [manifest.name, ...SINGLES.map((one) => one.name)]) assert.equal(JSON.parse(readFileSync(join(out, name, "package.json"), "utf8")).private, true, name);
+  const names = [manifest.name, ...SINGLES.map((one) => one.name)];
+  const privates = () => names.map((name) => JSON.parse(readFileSync(join(out, name, "package.json"), "utf8")).private);
+  const run = (GITHUB_WORKFLOW_REF, ...args) => spawnSync(process.execPath, [join(tree, "scripts/packages.mjs"), out, ...args], { encoding: "utf8", env: { ...process.env, GITHUB_WORKFLOW_REF } });
+  const workflow = "Zephinel/pi-lot-pack/.github/workflows/release.yml@refs/heads/main";
+  const released = run(workflow, "--release", "0.2.0");
+  assert.equal(released.status, 0, released.stderr);
+  assert.deepEqual(privates(), names.map(() => undefined));
+  for (const [ref, args, status, said] of [
+    [workflow, [], 0, /^$/],
+    [workflow, ["--release", "0.2.1"], 1, /asked for is 0\.2\.1; package\.json has 0\.2\.0/],
+    ["", ["--release", "0.2.0"], 1, /only in the release workflow/],
+    [workflow.replace("main", "other"), ["--release", "0.2.0"], 1, /only in the release workflow/],
+    [workflow.replace("release.yml", "ci.yml"), ["--release", "0.2.0"], 1, /only in the release workflow/],
+    [workflow.replace("Zephinel", "someone"), ["--release", "0.2.0"], 1, /only in the release workflow/],
+  ]) {
+    buildPackages(tree, out, { confirmed: true });
+    const result = run(ref, ...args);
+    assert.equal(result.status, status, result.stderr);
+    assert.match(result.stderr, said);
+    assert.deepEqual(privates(), names.map(() => true), `${ref} ${args.join(" ")}`);
+  }
+  assert.match(run(workflow, "--release").stderr, /^Usage/);
   version("0.2.0-alpha.0");
   for (const one of read(buildPackages(tree, out))) assert.equal(one.private, true, one.name);
   for (const one of read(buildPackages(tree, out, { confirmed: true }))) { assert.equal(one.private, undefined, one.name); assert.deepEqual(one.publishConfig, { tag: "next" }, one.name); }

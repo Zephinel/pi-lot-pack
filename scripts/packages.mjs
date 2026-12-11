@@ -3,24 +3,26 @@
 // `pi-lot-pack` with every extension, and one package for each extension alone. All of them have the version of
 // `package.json` and are published together; each is cut from the same folders, so no import is rewritten.
 //
-//   node scripts/packages.mjs <out> [--release]          then `npm publish <out>/<name>` for each
+//   node scripts/packages.mjs <out> [--release <version>]
 //
-// No version is published by accident: the packages are `private`, which npm refuses to publish, unless `--release` is
-// given and the maintainer types the version in a terminal. A prerelease (`0.2.0-alpha.0`) goes out under the tag
-// `next`, so nobody gets it without asking for it.
+// No version is published by accident: the packages are `private`, which npm refuses to publish, unless the release
+// workflow builds them, for the version it was run with. There npm may only stage them, and the maintainer approves
+// each version at npm. A prerelease (`0.2.0-alpha.0`) goes out under the tag `next`, so nobody gets it without asking
+// for it.
 //
 // What a package holds follows the `files` list of `package.json`: its folders, without the tests and pictures there.
 // The README is the package's own (the public one, or the extension's), its relative links made absolute, as the npm
 // page cannot follow a link inside the repository.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, relative, resolve } from "node:path";
-import { createInterface } from "node:readline/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPOSITORY = "Zephinel/pi-lot-pack";
 const BRANCH = "main";
 const RAW = `https://raw.githubusercontent.com/${REPOSITORY}/${BRANCH}/`;
 const BLOB = `https://github.com/${REPOSITORY}/blob/${BRANCH}/`;
+/** The release workflow on the main branch, as GitHub Actions names a run of it. */
+const RELEASE_WORKFLOW = `${REPOSITORY}/.github/workflows/release.yml@refs/heads/${BRANCH}`;
 const PEERS = ["@earendil-works/pi-coding-agent", "@earendil-works/pi-tui"];
 
 /**
@@ -230,22 +232,16 @@ export function problemsOf({ folder, files }) {
 // As a URL, so that a path with a space or a letter outside ASCII is the same on both sides.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
-  const release = args.includes("--release");
-  const [out, ...more] = args.filter((arg) => arg !== "--release");
-  if (!out || more.length || out.startsWith("-")) { console.error("Usage: node scripts/packages.mjs <out> [--release]"); process.exit(1); }
+  const at = args.indexOf("--release");
+  const release = at >= 0;
+  const [, asked] = release ? args.splice(at, 2) : [];
+  const [out, ...more] = args;
+  if (!out || more.length || out.startsWith("-") || (release && !asked)) { console.error("Usage: node scripts/packages.mjs <out> [--release <version>]"); process.exit(1); }
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  let confirmed = false;
-  // What an earlier run left there goes first: it may be confirmed, and Ctrl+C at the question ends this one.
-  rmSync(resolve(out), { recursive: true, force: true });
-  if (release) {
-    if (!process.stdin.isTTY || !process.stdout.isTTY) console.error("--release needs a terminal: the maintainer types the version there.");
-    else {
-      const terminal = createInterface({ input: process.stdin, output: process.stdout });
-      confirmed = (await terminal.question(`${version} is ${isPrerelease(version) ? "a prerelease: only who asks for it gets it" : "a STABLE release: everyone who installs or updates gets it"}. Its number can never be used again.\nType ${version} to allow it: `)).trim() === version;
-      terminal.close();
-    }
-  }
+  const confirmed = release && process.env.GITHUB_WORKFLOW_REF === RELEASE_WORKFLOW && asked === version;
+  if (release && process.env.GITHUB_WORKFLOW_REF !== RELEASE_WORKFLOW) console.error("--release works only in the release workflow: CONTRIBUTING.md, Releases.");
+  else if (release && !confirmed) console.error(`The version asked for is ${asked}; package.json has ${version}.`);
   const built = buildPackages(root, resolve(out), { confirmed });
   const problems = built.flatMap(problemsOf);
   for (const one of built) console.log(`${one.name}  ${one.files.length} files  ${one.folder}`);

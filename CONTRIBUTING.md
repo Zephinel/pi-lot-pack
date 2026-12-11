@@ -31,14 +31,11 @@ Each extension's `README.md` is its guide: what it does, a picture, the common c
 
 ## Releases
 
-All packages have the version of `package.json` and are published together: `pi-lot-pack`, and each extension alone.
+All packages have the version of `package.json` and are published together: `pi-lot-pack`, and each extension alone. The maintainer publishes them with the [Release workflow](.github/workflows/release.yml), which npm trusts (OIDC): no npm token is kept anywhere.
 
-```bash
-node scripts/packages.mjs dist --release   # builds dist/<package>/; it asks you to type the version
-for package in dist/*; do npm publish "$package"; done
-```
-
-A new version also gets its section in `CHANGELOG.md` (`## x.y.z`): Pi shows it after an update.
+1. Set the version in `package.json` and `package-lock.json`, give it its section in `CHANGELOG.md` (`## x.y.z`: Pi shows it after an update), and wait until CI has passed on `main`.
+2. Run the workflow with that version: `gh workflow run release.yml -f version=x.y.z`. It stages the packages at npm; nothing is public yet.
+3. On npmjs.com, under Staged Packages, look at them and approve them with two-factor authentication.
 
 ## Pull requests
 
