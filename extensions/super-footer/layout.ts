@@ -280,8 +280,11 @@ export function layoutRow(row: RowItems, width: number, tools: Tools, hiddenIds?
       return paintPiece(a, { text: one.text, tone: "muted", fill: on.fill!, frame: true, ...(on.form ? { form: on.form } : {}), ...(on.role ? { role: on.role } : {}), ...(on.effect === "breath" ? { effect: on.effect, ...(on.chosen ? { chosen: true as const } : {}) } : {}) });
     }
     const [owner, end, onto, under] = side === "left" ? [a, aParts.at(-1)!, b, pillsOf(b)[0]!.first] : [b, bParts[0]!, a, pillsOf(a)[0]!.last];
-    const { cap: _cap, ...shape } = end;
-    return paintPiece(owner, { ...shape, text: one.text, under: colorOf(under, shadeOf(onto)) });
+    // The shape in its block's color: the block's own end, or, where the block ends flat, its last or first cell taken
+    // as one, in the block's color and not its letters'.
+    const { cap: _cap, track: _track, offTrack: _offTrack, frame: _frame, ...shape } = end;
+    const asEdge: Part = end.edge ? shape : { ...shape, tone: end.fill!, edge: true };
+    return paintPiece(owner, { ...asEdge, text: one.text, under: colorOf(under, shadeOf(onto)) });
   };
   const side = (items: readonly Item[]) => {
     const mark = tools.mark;

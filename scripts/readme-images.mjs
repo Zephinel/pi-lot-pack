@@ -86,10 +86,10 @@ async function drawPresets() {
   return clip(PRESET_NAMES.map((name) => ({ label: name, settings: settingsOf({ use: name }) })), 75);
 }
 
-/** The two looks and plain with pills and with arrows, on the balanced preset's rows, with every effect on. */
+/** The two looks and plain with pills and with arrows (arrow joins and arrow ends), on the balanced preset's rows, with every effect on. */
 async function drawLooks() {
   const { clip, settingsOf, ALL } = await footer();
-  const looks = [["plain", { skin: "plain" }], ["bracket", { skin: "bracket" }], ["plain, pills", { skin: "plain", join: { plain: "pill" } }], ["plain, arrows", { skin: "plain", join: { plain: "arrow" } }]];
+  const looks = [["plain", { skin: "plain" }], ["bracket", { skin: "bracket" }], ["plain, pills", { skin: "plain", join: { plain: "apart" } }], ["plain, arrows", { skin: "plain", join: { plain: "arrow" }, ends: "arrow" }]];
   return clip(looks.map(([label, look]) => ({ label, settings: settingsOf({ use: "balanced", ...look, effects: ALL }), last: 3 })), 75);
 }
 
@@ -215,13 +215,16 @@ async function servePage(folder) {
 
 /**
  * What the clip of the settings page shows, done with the mouse as a person would: the dashboard preset, which moves;
- * another way modules meet (the dashboard's own is pills) and another color set; a module dragged from Not shown into a row.
+ * another way modules meet (the dashboard's own is pills apart), then another way blocks end, and another color set; a
+ * module dragged from Not shown into a row.
  */
 async function playPage(page) {
   await page.rest(1500);
   await page.click("#presets .seg", "Dashboard");
   await page.rest(2500);
-  await page.click(".tile-name", "Arrow");
+  await page.click("#joins .tile-name", "Arrow");
+  await page.rest(2200);
+  await page.click("#ends .tile-name", "Arrow");
   await page.rest(2200);
   await page.click(".tile-name", "mist");
   await page.rest(2200);

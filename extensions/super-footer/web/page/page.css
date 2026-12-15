@@ -185,6 +185,8 @@ input { caret-color: var(--accent); }
 .glyph.wave::before { clip-path: polygon(0 0, 70% 0, 100% 20%, 60% 40%, 95% 60%, 55% 80%, 80% 100%, 0 100%); }
 .glyph.honeycomb::before { clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); }
 .glyph.mirror::before { transform: scaleX(-1); }
+/* Edge to edge, not over the next cell: two shades laid over each other would show a line between them. */
+.glyph.shade::before { inset: 0; opacity: var(--part); }
 .glyph.block.part::before { right: auto; width: calc(var(--part) * 100% + 0.6px); }
 .row.target { background: color-mix(in oklab, var(--pi-accent) 12%, transparent); }
 .row.empty .line::before { content: ""; display: block; height: 1.5em; border: 1px dashed var(--border); border-radius: 4px; }

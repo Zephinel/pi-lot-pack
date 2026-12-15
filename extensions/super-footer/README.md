@@ -119,7 +119,8 @@ These are a preset's: each preset, and Custom, has its own.
 |---|---|
 | `skin` | How each item is drawn: `plain` or `bracket` |
 | `fill` | What stands behind the text: `text`, `soft` or `solid` |
-| `join` | How modules next to each other meet, for each look: spaces or a sign between them (`│`, `·`, `›`, …); in plain also blocks: round pills apart, or blocks that join (merged, round, slanted, flame, pixel, wave, honeycomb or arrow edges), share one gray with a line between them, or form one strip that fades at both ends (shapes need a Nerd Font; `glyphs` says whether there is one) |
+| `join` | How modules next to each other meet, for each look: spaces or a sign between them (`│`, `·`, `›`, …); in plain also blocks: apart, or blocks that join (merged, round, slanted, flame, pixel, wave, honeycomb or arrow edges), or share one gray with a line between them (shapes need a Nerd Font; `glyphs` says whether there is one) |
+| `ends` | The shape at the left and right ends of each block, in every look: `flat`, `round` (default), `arrow` (points away from the screen's edge, flat at it), `slant-up`, `slant-down`, `flame`, `pixel`, `wave`, `honeycomb` or `fade` (`░▒▓`). Blocks that join have ends only at the outer sides of the strip. Shapes need a Nerd Font, else flat; `fade` draws in any font |
 | `palette` | 17 color sets: seven of Super Footer's own and ten published terminal schemes, each dark and light |
 | `effects` | `rainbow`, `flow`, `shimmer`, `breath` and `border`, each on or off; the moving ones move only while Pi works |
 | `rowGap`, `padding` | A blank line between rows; spaces around each item's text |
@@ -143,7 +144,7 @@ drawn from sample data with the status texts and items other extensions show now
 
 `/super-footer preset <name>` puts a preset in use, with its changes. Every preset shows the model's speed.
 
-![The browser settings page: a preset, a look and a color set picked with a click, a module dragged into a row](images/web.webp)
+![The browser settings page: a preset, how modules meet, how blocks end and a color set picked with a click, a module dragged into a row](images/web.webp)
 
 **In the browser**: Open settings in browser on the first page, or `/super-footer web`, opens a page that shows Pi
 with its footer, drawn by the same code as in the terminal, in the terminal's columns. Drag modules between rows, pick a
@@ -178,7 +179,7 @@ one-time token, only while it is open, and is not offered over SSH. Everything i
 {
   "use": "balanced",
   "presets": {
-    "balanced": { "join": { "plain": "pill" }, "hide": ["session"], "priority": { "cost": 55 } }
+    "balanced": { "join": { "plain": "apart" }, "ends": "flame", "hide": ["session"], "priority": { "cost": 55 } }
   },
   "glyphs": "nerd"
 }

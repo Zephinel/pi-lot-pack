@@ -13,7 +13,7 @@ import { THINKING_LEVELS } from "../modules/types.ts";
 import { isModuleColor, PALETTE_NAMES } from "../palettes.ts";
 import { changes, isPresetName, isProfileName, restore, startCustom, tidy, use } from "../presets.ts";
 import { CUSTOM, DEFAULTS, type Row, type Sameness, type Settings } from "../settings.ts";
-import { DEFAULT_JOINS, FILLS, type Fill, JOINS, JOIN_SKINS, type Skin } from "../skins.ts";
+import { DEFAULT_ENDS, DEFAULT_JOINS, type Ends, ENDS, FILLS, type Fill, JOINS, JOIN_SKINS, type Skin } from "../skins.ts";
 import { PAGE_THEME_CHOICES, type PageThemeChoice } from "./themes.ts";
 
 type Document = Record<string, unknown>;
@@ -45,6 +45,7 @@ export type Action =
   | { readonly type: "restore" }
   | { readonly type: "fill"; readonly fill: Fill | null }
   | { readonly type: "join"; readonly skin: Skin; readonly join: string }
+  | { readonly type: "ends"; readonly ends: Ends }
   | { readonly type: "block"; readonly id: string; readonly block: Fill | null }
   /** The page's own colors: outside every preset, so Restore defaults and another preset keep it. */
   | { readonly type: "pageTheme"; readonly theme: PageThemeChoice }
@@ -100,6 +101,7 @@ export function readAction(value: unknown): Action | undefined {
     case "restore": return { type: "restore" };
     case "fill": return fillOrNull(v.fill) ? { type: "fill", fill: v.fill } : undefined;
     case "join": return (JOIN_SKINS as readonly unknown[]).includes(v.skin) && (JOINS[v.skin as Skin] as readonly unknown[]).includes(v.join) ? { type: "join", skin: v.skin as Skin, join: v.join as string } : undefined;
+    case "ends": return (ENDS as readonly unknown[]).includes(v.ends) ? { type: "ends", ends: v.ends as Ends } : undefined;
     case "block": return text(v.id) && fillOrNull(v.block) ? { type: "block", id: v.id, block: v.block } : undefined;
     case "pageTheme": return (PAGE_THEME_CHOICES as readonly unknown[]).includes(v.theme) ? { type: "pageTheme", theme: v.theme as PageThemeChoice } : undefined;
     case "undo": return v.of === undefined ? { type: "undo" } : Number.isSafeInteger(v.of) && (v.of as number) > 0 ? { type: "undo", of: v.of as number } : undefined;
@@ -221,6 +223,8 @@ export function changeFor(action: Change, settings: Settings): { readonly change
       if (action.join === DEFAULT_JOINS[action.skin]) delete joins[action.skin];
       if (Object.keys(joins).length) one.join = joins; else delete one.join;
     });
+    // The default is not written.
+    case "ends": return entry((one) => { if (action.ends === DEFAULT_ENDS) delete one.ends; else one.ends = action.ends; });
     case "block": return styled(action.id, (style) => { if (action.block) style.block = action.block; else delete style.block; });
     case "pageTheme": return { change: (document) => { if (action.theme === DEFAULTS.pageTheme) delete document.pageTheme; else document.pageTheme = action.theme; }, same: "settings" };
   }

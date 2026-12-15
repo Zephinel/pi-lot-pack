@@ -18,7 +18,7 @@ import superFooter from "../index.ts";
 import { SAMPLE } from "../preview.ts";
 import { DEFAULTS, parseSettings } from "../settings.ts";
 import { COLOR_TONES, PALETTE_NAMES } from "../palettes.ts";
-import { BLOCK_JOINS, EDGES, FILLS, JOINS } from "../skins.ts";
+import { BLOCK_JOINS, EDGES, ENDS, FILLS, JOINS } from "../skins.ts";
 import { changeFor, readAction, rowKey, SKINS } from "../web/actions.ts";
 import { EMPTY, PRESETS } from "../presets.ts";
 import { markItem, runsOf, SAMPLE_IDS, surroundOf } from "../web/render.ts";
@@ -582,7 +582,7 @@ test("panels are built again only for what they show, and Restore on the button 
   restoreShown().onclick();
   assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1))), { type: "restoreModule", id: "cwd" });
   // From a file that holds the module's style, so that what is restored is seen to go.
-  const document_ = { use: "custom", customStarted: true, presets: { custom: { skin: "plain", join: { plain: "pill" }, styles: { cwd: { format: "{path} saved", color: "#abd418", text: "#bb1122" } } } } };
+  const document_ = { use: "custom", customStarted: true, presets: { custom: { skin: "plain", join: { plain: "apart" }, styles: { cwd: { format: "{path} saved", color: "#abd418", text: "#bb1122" } } } } };
   assert.equal(parseSettings(JSON.stringify(document_), words).settings.styles.cwd?.format, "{path} saved", "the file holds the style");
   changeFor(readAction(sent.at(-1)), parseSettings(JSON.stringify(document_), words).settings).change(document_);
   const restored = parseSettings(JSON.stringify(document_), words);
@@ -670,8 +670,15 @@ test("the page's footer is the terminal's at the terminal's width: what the term
 test("the page draws each end the footer can have, by its own side", () => {
   const page = pageWith({ ...stateOf(inputs()), frame: frameNow(inputs()) });
   const shape = (char) => page.run(`SHAPES[${JSON.stringify(char)}]`);
-  assert.deepEqual([...EDGES].map(shape), ["round-left", "round-right", "thin-left", "thin-right", "arrow-right", "arrow-left",
-    "slant-up", "slant-up mirror", "slant-down", "slant-down mirror", "flame", "flame mirror", "pixel", "pixel mirror", "wave", "wave mirror", "honeycomb"]);
+  assert.deepEqual([...EDGES].map(shape), ["thin-left", "thin-right", "round-right", "round-left", "slant-up", "slant-up mirror", "slant-down", "slant-down mirror",
+    "flame", "flame mirror", "pixel", "pixel mirror", "wave", "wave mirror", "honeycomb", "arrow-right", "arrow-left"]);
+  // A fading end's shades are cells of the block's color too, not the browser's font.
+  assert.deepEqual(["░", "▒", "▓"].map((char) => page.run(`SHADES[${JSON.stringify(char)}]`)), [0.25, 0.5, 0.75]);
+  // On a block (the context bar's empty cells) a shade stays a character; on the background it is a cell.
+  page.run("document.createElement = () => { const one = { style: { setProperty() {} }, children: [] }; one.append = (...more) => one.children.push(...more); return one; }; document.createTextNode = (text) => ({ text });");
+  const classes = (run) => page.run(`runSpan(${JSON.stringify(run)}).children.map((one) => one.className ?? "")`);
+  assert.ok(classes({ text: "░▒▓", fg: "#ffffff" }).includes("glyph shade"));
+  assert.ok(!classes({ text: "░", fg: "#ffffff", bg: "#000000" }).includes("glyph shade"));
 });
 
 test("the page's list of values shows the bar's empty cells, which are only track in the footer", () => {
@@ -792,7 +799,7 @@ test("Pi draws a page's footer with a color set the page asks to see, in that se
     await host.run("web");
     const url = host.opened[0];
     const id = "p".repeat(20);
-    assert.deepEqual((await post(url, "act", { page: id, action: { type: "join", skin: "plain", join: "pill" } })).body, { ok: true, changed: true, undo: 1 });
+    assert.deepEqual((await post(url, "act", { page: id, action: { type: "join", skin: "plain", join: "apart" } })).body, { ok: true, changed: true, undo: 1 });
     const saved = readFileSync(host.file, "utf8");
     const page = { data: "" };
     page.request = request(`${url}events?page=${id}`, (res) => { res.setEncoding("utf8"); res.on("data", (chunk) => { page.data += chunk; }); });
@@ -817,6 +824,74 @@ test("Pi draws a page's footer with a color set the page asks to see, in that se
   } finally { host.end(); }
 });
 
+test("Ends: a look at one draws the footer with it and saves nothing; a click saves it, Undo takes it back", async () => {
+  const host = pi();
+  try {
+    await host.run("web");
+    const url = host.opened[0];
+    const id = "e".repeat(20);
+    // Blocks first: ends are only on blocks.
+    assert.deepEqual((await post(url, "act", { page: id, action: { type: "join", skin: "plain", join: "merged" } })).body, { ok: true, changed: true, undo: 1 });
+    const saved = readFileSync(host.file, "utf8");
+    const page = { data: "" };
+    page.request = request(`${url}events?page=${id}`, (res) => { res.setEncoding("utf8"); res.on("data", (chunk) => { page.data += chunk; }); });
+    page.request.on("error", () => {});
+    page.request.end();
+    const frame = () => { const last = [...page.data.matchAll(/event: frame\ndata: (.*)/g)].at(-1)?.[1]; return last && JSON.parse(last); };
+    const fades = (one) => one.rows.flat().some((run) => run.text.includes("░▒▓"));
+    try {
+      await until(() => frame(), "a frame");
+      assert.equal(fades(frame()), false);
+      assert.deepEqual((await post(url, "preview", { page: id, action: { type: "ends", ends: "fade" }, seq: 1 })).body, { ok: true });
+      await until(() => fades(frame()), "drawn with fading ends");
+      assert.equal(readFileSync(host.file, "utf8"), saved, "nothing saved");
+      assert.deepEqual((await post(url, "act", { page: id, action: { type: "ends", ends: "fade" } })).body, { ok: true, changed: true, undo: 2 });
+      assert.equal(JSON.parse(readFileSync(host.file, "utf8")).presets.balanced.ends, "fade");
+      assert.deepEqual((await post(url, "act", { page: id, action: { type: "undo" } })).body.ok, true);
+      assert.equal(readFileSync(host.file, "utf8"), saved, "undone");
+    } finally { page.request.destroy(); }
+  } finally { host.end(); }
+});
+
+test("the page shows Ends only while the footer has blocks: a tile each, looked at under the pointer, saved with a click", () => {
+  const node = () => new Proxy(function () {}, {
+    get: (target, key) => (key in target ? target[key] : key === Symbol.toPrimitive ? () => 0 : (target[key] = node())),
+    set: (target, key, value) => { target[key] = value; return true; },
+    apply: () => node(),
+  });
+  const pageOf = (settings) => {
+    const input = inputs(settings);
+    const state = { ...stateOf(input), frame: frameNow(input) };
+    const sent = [];
+    const elements = new Map();
+    const made = [];
+    const context = vm.createContext({
+      document: { addEventListener() {}, querySelectorAll: () => [], body: { style: {} }, createElement: () => { const one = node(); made.push(one); return one; }, createTextNode: () => node(), activeElement: undefined, documentElement: { addEventListener() {} },
+        getElementById: (name) => { if (!elements.has(name)) elements.set(name, node()); return elements.get(name); } },
+      window: { addEventListener() {}, innerWidth: 1200, innerHeight: 900 }, EventSource: class { addEventListener() {} }, CSS: { escape: (text) => text }, crypto: globalThis.crypto, state, sent,
+    });
+    vm.runInContext(readFileSync(join(import.meta.dirname, "../web/page/page.js"), "utf8"), context);
+    vm.runInContext("S = state; W = S.words; act = async (body) => { sent.push(body); }; drawPanel();", context);
+    return { run: (code) => vm.runInContext(code, context), elements, made, sent };
+  };
+  const key = (ends) => JSON.stringify({ type: "ends", ends });
+  // No blocks anywhere: nothing to choose.
+  const bare = pageOf(DEFAULTS);
+  assert.equal(bare.elements.get("ends-field").hidden, true);
+  assert.equal(bare.run(`lookables.has(${JSON.stringify(key("fade"))})`), false);
+  // A module's own block is enough, and a join of blocks.
+  assert.equal(pageOf({ ...DEFAULTS, styles: { cwd: { block: "soft" } } }).elements.get("ends-field").hidden, false);
+  const page = pageOf({ ...DEFAULTS, ...LOOKS.pill, ends: "wave" });
+  assert.equal(page.elements.get("ends-field").hidden, false);
+  assert.equal(page.elements.get("ends-label").textContent, words.web.ends);
+  // Each choice but the one in use can be looked at; the one in use is checked.
+  for (const ends of ENDS) assert.equal(page.run(`lookables.has(${JSON.stringify(key(ends))})`), ends !== "wave", ends);
+  const tiles = page.made.filter((one) => one.className === "tile" && one.dataset.look !== undefined && String(one.dataset.look).includes('"ends"'));
+  assert.equal(tiles.length, ENDS.length - 1);
+  tiles.find((one) => one.dataset.look === key("flame")).onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(page.sent.at(-1))), { type: "ends", ends: "flame" });
+});
+
 test("the page is sent each color set and look drawn in one sample row as the footer draws it", () => {
   const settings = { ...DEFAULTS, ...LOOKS.pill };
   const state = stateOf(inputs(settings));
@@ -835,9 +910,19 @@ test("the page is sent each color set and look drawn in one sample row as the fo
   assert.notEqual(bg(state.samples.palettes.nord), bg(state.samples.palettes.studio));
   assert.ok(state.samples.joins.arrow.some((run) => run.text.includes("\ue0b0")), "arrows");
   assert.equal(bg(state.samples.joins["space-2"]), "", "no blocks between texts");
-  assert.notEqual(bg(state.samples.joins.fade), "", "blocks in a join of blocks");
+  assert.notEqual(bg(state.samples.joins.merged), "", "blocks in a join of blocks");
+  // Each end, drawn with the join in use: two blocks apart, each with its own ends.
+  assert.deepEqual(Object.keys(state.samples.ends), [...ENDS]);
+  for (const runs of Object.values(state.samples.ends)) assert.equal(marked(runs).length, 2, "an end's sample: two modules");
+  // What is not text, without the padding: the ends.
+  const edgeText = (runs) => runs.filter((run) => run.edge).map((run) => run.text).join("").replaceAll(" ", "");
+  assert.equal(edgeText(state.samples.ends.flat), "", "flat: no ends");
+  assert.equal(edgeText(state.samples.ends.fade), "░▒▓▓▒░░▒▓▓▒░", "fade: both ends of each block");
   // Drawn once while nothing they show changed.
   assert.equal(stateOf(inputs(settings)).samples, state.samples);
+  // Only a module's own block in the footer: the samples take it, so the ends differ.
+  const ownBlock = stateOf(inputs({ ...DEFAULTS, styles: { cwd: { block: "soft" } } })).samples.ends;
+  assert.equal(new Set(Object.values(ownBlock).map((runs) => runs.map((run) => run.text).join(""))).size, ENDS.length, "each end drawn apart");
 });
 
 test("the page is sent the group of every module it can place, and the moods and kind of every color set", () => {

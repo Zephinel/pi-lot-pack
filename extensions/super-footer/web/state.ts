@@ -16,7 +16,7 @@ import { COLOR_TONES, COLORS, MOODS, PALETTE_MOODS, PALETTE_NAMES, PI_COLORS, so
 import { PRESET_NAMES } from "../presets.ts";
 import type { Segment } from "../protocol.ts";
 import { CUSTOM, type Settings } from "../settings.ts";
-import { BLOCK_JOINS, FILLS, joinOf, JOINS } from "../skins.ts";
+import { BLOCK_JOINS, DEFAULT_ENDS, ENDS, FILLS, joinOf, JOINS } from "../skins.ts";
 import { PADDINGS, roomForRow, rowKey, SKINS } from "./actions.ts";
 import { AUTO_THEMES, PAGE_THEME_CHOICES, PAGE_THEMES } from "./themes.ts";
 import { chipsOf, type Drawing, frameOf, type Frame, paletteSwatches, samplesOf, surroundOf, variantsOf } from "./render.ts";
@@ -159,6 +159,7 @@ export function stateOf(inputs: Inputs) {
     skin: settings.skin,
     fill: settings.fill,
     join: joinOf(settings.skin, settings.join),
+    ends: settings.ends ?? DEFAULT_ENDS,
     palette: settings.palette,
     effects: settings.effects,
     rowGap: settings.rowGap,
@@ -178,7 +179,7 @@ export function stateOf(inputs: Inputs) {
     // Each set's sample stands on that set's own background, as the terminal's would.
     palettes: Object.fromEntries(PALETTE_NAMES.map((name) => [name, { moods: PALETTE_MOODS[name], source: sourceOf(name), ground: surroundOf(inputs.theme, { ...settings, palette: name }).ground }])),
     choices: {
-      presets: PRESET_NAMES, skins: SKINS, fills: FILLS, joins: JOINS, blockJoins: BLOCK_JOINS, palettes: PALETTE_NAMES, switches: EFFECT_NAMES, colors: COLORS, tones: COLOR_TONES, piColors: PI_COLORS, effects: EFFECT_CHOICES,
+      presets: PRESET_NAMES, skins: SKINS, fills: FILLS, joins: JOINS, blockJoins: BLOCK_JOINS, ends: ENDS, palettes: PALETTE_NAMES, switches: EFFECT_NAMES, colors: COLORS, tones: COLOR_TONES, piColors: PI_COLORS, effects: EFFECT_CHOICES,
       pageThemes: PAGE_THEME_CHOICES, paddings: PADDINGS, levels: THINKING_LEVELS, formatMost: FORMAT_MOST, groups: GROUPS, moods: MOODS,
     },
   };

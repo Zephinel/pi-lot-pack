@@ -382,7 +382,7 @@ test("an allowed-commands file that cannot be used: the choice is not saved, and
 
 test("pages are as tall as the footer leaves: it says its lines, whole under its own page; none under another extension's page", async () => {
   const pi = harness({ rows: 24 });
-  pi.write(settingsText({ skin: "plain", join: { plain: "pill" }, rowGap: true, rows: [{ left: ["cwd"], right: [] }, { left: ["context"], right: [] }, { left: ["model"], right: ["*"] }] }));
+  pi.write(settingsText({ skin: "plain", join: { plain: "apart" }, rowGap: true, rows: [{ left: ["cwd"], right: [] }, { left: ["context"], right: [] }, { left: ["model"], right: ["*"] }] }));
   const page = await pi.open();
   const lines = pi.record.footer.render(100);
   assert.equal(lines.length, 5, "three rows and two blank lines");
@@ -400,7 +400,7 @@ test("pages are as tall as the footer leaves: it says its lines, whole under its
 
 test("on a screen too short for the page and the whole footer, three rows under its own page go tight and without fills, so pills never touch", async () => {
   const pi = harness({ rows: 10 });
-  pi.write(settingsText({ skin: "plain", join: { plain: "pill" }, rowGap: true, rows: [{ left: ["cwd"], right: [] }, { left: ["context"], right: [] }, { left: ["model"], right: ["*"] }] }));
+  pi.write(settingsText({ skin: "plain", join: { plain: "apart" }, rowGap: true, rows: [{ left: ["cwd"], right: [] }, { left: ["context"], right: [] }, { left: ["model"], right: ["*"] }] }));
   const page = await pi.open();
   const lines = pi.record.footer.render(100);
   assert.equal(lines.length, 3, "no blank lines");

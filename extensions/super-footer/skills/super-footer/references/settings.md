@@ -42,7 +42,8 @@ In `presets.<name>`:
 | `effects` | `{ "<effect>": true or false }` for `rainbow`, `flow`, `shimmer`, `breath` and `border` (see below); one not named is as the preset has it. |
 | `rowGap` | `true`: a blank line between two rows (left out under `/super-footer`'s own page only on a screen too short for it). |
 | `padding` | 0, 1 or 2 spaces on each side of an item's text. |
-| `join` | How modules next to each other meet, one entry for each look, as `{ "plain": "round" }`; a look left out uses its default. `plain`: `space-1`, `space-2` (default), `space-3`, `line` (`│`), `dashed` (`┊`), `dot` (`·`), `bullet` (`•`), `slash` (`/`), `angle` (`›`, `‹` on the right side), `bar`, or blocks: `pill` (round pills apart), `merged`, `round`, `slant-up`, `slant-down`, `flame`, `pixel`, `wave`, `honeycomb`, `arrow` (shapes need a Nerd Font, else apart), `one-color` (one gray, a line between blocks), `fade` (one strip, `░▒▓` at both its ends). `bracket`: `space` (default), `touch`, `line`, `dot`, `slash`, `angle`. |
+| `join` | How modules next to each other meet, one entry for each look, as `{ "plain": "round" }`; a look left out uses its default. `plain`: `space-1`, `space-2` (default), `space-3`, `line` (`│`), `dashed` (`┊`), `dot` (`·`), `bullet` (`•`), `slash` (`/`), `angle` (`›`, `‹` on the right side), `bar`, or blocks: `apart` (one space between blocks), `merged`, `round`, `slant-up`, `slant-down`, `flame`, `pixel`, `wave`, `honeycomb`, `arrow` (shapes need a Nerd Font, else apart), `one-color` (one gray, a line between blocks). `bracket`: `space` (default), `touch`, `line`, `dot`, `slash`, `angle`. Only between two modules: how a block ends is `ends`. |
+| `ends` | The shape at the left and right end of each block, in both looks: `flat`, `round` (default), `arrow` (points away from the screen's edge and is flat at it, as powerline), `slant-up`, `slant-down`, `flame`, `pixel`, `wave`, `honeycomb`, `fade` (`░▒▓` and `▓▒░`). Blocks that join (`merged` to `one-color`) have ends only at the two outer sides of their strip; blocks apart have both. Shapes need a Nerd Font and are flat without one; `fade` draws in any font. A module with no block has no ends, except `round`, drawn as a thin outline where `join` is a join of blocks. Powerline is `"join": { "plain": "arrow" }, "ends": "arrow", "fill": "solid"`. |
 | `styles` | `{ "<module>": { ... } }`, each key optional: `effect` (`none`, `rainbow`, `flow`, `shimmer`, `breath`); `color` and `text` (the pill's and the letters' color: `red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `pink`, `gray`, a tone of one of these as `<color>-deep` or `<color>-light`, a color of Pi's theme `accent`, `success`, `warning`, `error`, `muted`, `dim`, `text`, or `#rrggbb`); `bold` (`true` makes the letters bold; a colored solid block is bold already); `format` (built-in modules only: `{value}` names, `[ ]` shown only when a value in it is not empty or 0, `\` before `{ } [ ] \`); `warn` and `error` (`context`, `context.bar`: percents, 70 and 90 by default); `levels` (`thinking`: `{ "<level>": "<effect>" }` for `off` to `max`). `effects` (`thinking`: `rainbow`, `flow`; `activity`: `shimmer`, `breath`; `context`, `context.bar`, `context.left`: `breath`): the footer's effects for this module alone, each `true` or `false`; one not set follows the top-level `effects`, one set `true` is drawn whatever it says. `block` (`text`, `soft`, `solid`) is this module's own, over `fill`. `color` is the block's, so it is drawn only where the module has one; the letters stay readable on it unless `text` is set, which is drawn as given. A `color` wins over the colors of states (the counts of `git.status`, a failed check); left out, the states keep theirs. The look (`skin`) is only for the whole footer. |
 
 Any other key is reported as unknown and has no effect. A wrong value in any preset's changes, in use or not, makes
@@ -60,8 +61,8 @@ preset has `speed`. Each preset's own values, before any change:
 |---|---|---|---|
 | `minimal` | 1: `cwd`, `git.branch` · `*`, `speed`, `context`, `model` | `plain` | none |
 | `balanced` | the default rows below | `plain` | `rainbow`, `border` |
-| `detailed` | 3, the first above the input box: `cwd`, `git.branch`, `git.status`, `git.lines`, `pr` · `activity`, `elapsed`; `model`, `thinking`, `session` · `speed`; `context.bar`, `context`, `context.left`, `tokens`, `cache`, `cost`, `cost.rate` · `*` | `plain`, `pill` | `rainbow`, `flow`, `border` |
-| `dashboard` | 3, the first above the input box: `cwd`, `git.branch`, `git.status`, `git.lines`, `pr` · `activity`, `elapsed`; `model`, `thinking`, `provider`, `session` · `speed`, `turn`; `context.bar`, `context`, `context.left`, `tokens`, `cache` · `cost`, `cost.rate`, `*` | `plain`, `pill` | all five |
+| `detailed` | 3, the first above the input box: `cwd`, `git.branch`, `git.status`, `git.lines`, `pr` · `activity`, `elapsed`; `model`, `thinking`, `session` · `speed`; `context.bar`, `context`, `context.left`, `tokens`, `cache`, `cost`, `cost.rate` · `*` | `plain`, `apart` | `rainbow`, `flow`, `border` |
+| `dashboard` | 3, the first above the input box: `cwd`, `git.branch`, `git.status`, `git.lines`, `pr` · `activity`, `elapsed`; `model`, `thinking`, `provider`, `session` · `speed`, `turn`; `context.bar`, `context`, `context.left`, `tokens`, `cache` · `cost`, `cost.rate`, `*` | `plain`, `apart` | all five |
 
 All have `palette` `studio`, `rowGap` `true`, `padding` 1, no `hide` and no `priority`.
 
@@ -137,10 +138,10 @@ Super Footer's settings file has no key for this, and the skill does not change 
 
 ## Looks, colors and effects
 
-- Plain's joins of blocks (`pill`, `arrow` and the others) fill each item with its role's color; an arrow sits on the next item's color. Their round ends and shapes are
-  Nerd Font characters. `glyphs` is `auto` by default and guesses: when the user sees boxes, set `"glyphs": "unicode"`;
-  when they see flat blocks though their font is a Nerd Font, set `"glyphs": "nerd"`. Without them those joins are
-  flat blocks.
+- Plain's joins of blocks (`apart`, `arrow` and the others) fill each item with its role's color; an arrow sits on the next item's color. Their shapes and the
+  shapes of `ends` are Nerd Font characters. `glyphs` is `auto` by default and guesses: when the user sees boxes, set `"glyphs": "unicode"`;
+  when they see flat blocks though their font is a Nerd Font, set `"glyphs": "nerd"`. Without them the shaped joins keep
+  the blocks apart and the shaped ends are flat; `merged`, `one-color`, `flat` and `fade` draw in any font.
 - Every palette has a dark and a light variant, chosen by Pi's theme. One module can have a pill color of its own in
   `styles` (`red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `pink`, `gray`, each also as `<color>-deep` and `<color>-light`, a color of Pi's theme
   `accent`, `success`, `warning`, `error`, `muted`, `dim`, `text`, or any color as `#rrggbb`), drawn where
@@ -158,11 +159,11 @@ Super Footer's settings file has no key for this, and the skill does not change 
   `breath`): it is drawn whatever `effects` says, and moves alongside the others. Things move only while Pi works, in a terminal with true color; elsewhere the rainbow stands still and
   nothing else moves. With `NO_COLOR` set there are no colors at all.
 - There are no other effects and no other colors. Say so when the user asks for one, and offer the closest: a color
-  in `styles`, another palette, another look or join, or `effects`. The look and the join are the whole footer's; one
+  in `styles`, another palette, another look, join or ends, or `effects`. The look, the join and the ends are the whole footer's; one
   module cannot have its own, only its own `block`.
 
 ```json
-{ "presets": { "balanced": { "join": { "plain": "pill" }, "palette": "catppuccin", "effects": { "shimmer": true, "breath": true } } }, "glyphs": "nerd" }
+{ "presets": { "balanced": { "join": { "plain": "merged" }, "ends": "fade", "palette": "catppuccin", "effects": { "shimmer": true, "breath": true } } }, "glyphs": "nerd" }
 ```
 
 ## How a narrow row gives way
