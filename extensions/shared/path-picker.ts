@@ -27,6 +27,8 @@ export interface Picking {
   start: string;
   /** No `..` above this folder. */
   root?: string;
+  /** The home folder, written as `~` and opened when nothing else can be: the user's own unless the caller has another. */
+  home?: string;
   /** Folders to go to at once, under Go to. */
   shortcuts?: readonly { label: string; path: string }[];
   /** An example of a path, shown in the box where a path is typed while it is empty. */
@@ -76,12 +78,12 @@ async function readFolder(folder: string, files: boolean): Promise<Read | undefi
 
 /** The path chosen, absolute; `undefined` when the user went back without one. */
 export async function pickPath(context: Context, picking: Picking): Promise<string | undefined> {
-  const home = homedir();
+  const home = picking.home ?? homedir();
   const files = picking.pick !== "folder";
   const root = picking.root === undefined ? undefined : resolve(picking.root);
   const typed = async (base: string): Promise<string | undefined> => {
     const text = (await context.ui.input?.(words.pick.typeTitle(picking.title, fromHome(base, home)), picking.placeholder))?.trim();
-    return text ? pathFromInput(text, process.platform, base) : undefined;
+    return text ? pathFromInput(text, process.platform, base, home) : undefined;
   };
   // Without a screen to go through folders on, a shortcut is chosen or the path is typed, as before.
   if (context.mode !== "tui" || typeof context.ui.custom !== "function") {

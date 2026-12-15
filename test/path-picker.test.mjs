@@ -393,10 +393,12 @@ test("Go to a folder inside the one shown, then `..`: back to the list it was op
   assert.equal(await view.result(), undefined, "one Esc leaves");
 });
 
-test("pathFromInput: a path in the root folder has one separator; nothing but quotes is nothing typed", async () => {
+test("pathFromInput: a path in the root folder has one separator; `~` is the home folder given; nothing but quotes is nothing typed", async () => {
   const { pathFromInput } = await import("../extensions/shared/paths.ts");
   assert.equal(pathFromInput("tmp", "darwin", "/"), "/tmp");
   assert.equal(pathFromInput("tmp", "darwin", "/a"), "/a/tmp");
+  assert.equal(pathFromInput("~/tmp", "darwin", "/a", "/h"), "/h/tmp");
+  assert.equal(pathFromInput("~", "darwin", "/a", "/h"), "/h");
   for (const typed of ['""', "''", '" "']) assert.equal(pathFromInput(typed, "darwin", "/a"), undefined, typed);
   // On Windows a drive's root keeps its separator, and the separator is Windows' own.
   assert.equal(pathFromInput("C:\\", "win32", "D:\\x"), "C:\\");

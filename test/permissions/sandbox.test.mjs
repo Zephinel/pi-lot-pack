@@ -1924,6 +1924,13 @@ test("sb-14: a cache folder typed on the page: a relative one is under the home 
   }
 });
 
+test("a cache folder is written from the home folder the page was given, not the computer's", async () => {
+  const { pi, saved, box } = await onPage();
+  pi.ui.typed.push(join(box.home, "Library", "Caches", "given"));
+  await pi.page("", "Sandbox", "Cache folders", "Add a folder");
+  assert.ok((await saved()).writable.includes("~/Library/Caches/given"), JSON.stringify((await saved()).writable));
+});
+
 // B6: coverage (scope table 8.3) and the boundaries on the real package.
 test("8.3: another extension's bash in its place: the status says the sandbox is not in use, and the model is not told of it", async () => {
   const { pi } = await trial();

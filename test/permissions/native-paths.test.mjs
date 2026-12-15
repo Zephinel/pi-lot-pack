@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
@@ -24,9 +24,11 @@ const MARKS = /SECRET_MARK|DENIED_MARK|OUTSIDE_MARK/;
  * Found before any test runs, as a test changes HOME.
  */
 const PI = new URL("../../node_modules/@earendil-works/pi-coding-agent/dist/core/tools/path-utils.js", import.meta.url).pathname;
-const INSTALL = join(homedir(), ".pi", "agent", "install");
 const resolvers = [{ version: "dependency", path: PI }];
 try {
+  // The Pi installed for the user, only read: HOME is a folder of the test process, so it is found by the user's
+  // account; inside the try, as an account the system has no entry for has no home folder to read.
+  const INSTALL = join(userInfo().homedir, ".pi", "agent", "install");
   const current = readFileSync(join(INSTALL, "current-version"), "utf8").trim();
   const path = join(INSTALL, "releases", current, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "core", "tools", "path-utils.js");
   if (existsSync(path)) resolvers.push({ version: current, path });

@@ -6,6 +6,11 @@ import { temporarySync } from "./temporary.mjs";
 
 process.env.PI_CODING_AGENT_DIR = temporarySync("agent-dir-");
 
+// Nor the user's home folder: `os.homedir()` reads HOME, so code that opens or lists the home folder without being given
+// one, here or in a package it uses, finds an empty folder of the process. A test that needs a home folder makes its own.
+// USERPROFILE is the one it reads on Windows.
+process.env.HOME = process.env.USERPROFILE = temporarySync("home-");
+
 // Nor in the user's terminal: the notifier asks Ghostty for focus reports on the real input and output of the process,
 // so a test run from Ghostty would read the test's own stdin and write to its output. A test sets a terminal itself.
 delete process.env.TERM_PROGRAM;
