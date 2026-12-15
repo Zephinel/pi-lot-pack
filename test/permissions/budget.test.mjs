@@ -8,6 +8,8 @@ import { completions } from "../../extensions/permissions/commands.ts";
 import { roomOf } from "../../extensions/shared/frame.ts";
 import { builtin, BUILTINS, logText, machine, startPi, trusting } from "./support/fake-pi.mjs";
 import { mkdir } from "node:fs/promises";
+import { mergeSettings } from "./support/settings.mjs";
+import { until } from "../support/time.mjs";
 import { SENDS } from "../../src/permissions/delegate/state.ts";
 import { pace, ruler, slower, timed } from "../support/pace.mjs";
 import { readsSource } from "../support/mutation.mjs";
@@ -82,7 +84,7 @@ test("extension load: the factory is quick, creates no folder, and reads no file
   const before = pace();
   try {
     // It may register a tool as it loads, as Pi allows: the ask-for-approval tool, shown to the model only later.
-    elapsed = timed(() => permissions({ on: () => () => undefined, registerCommand: () => undefined, registerTool: () => undefined, getAllTools: () => [], events: { emit: () => undefined } }, { runtimeDir, home: box.home }));
+    elapsed = timed(() => permissions({ on: () => () => undefined, registerCommand: () => undefined, registerTool: () => undefined, getAllTools: () => [], events: { emit: () => undefined, on: () => () => undefined } }, { runtimeDir, home: box.home }));
   } finally {
     for (const [name, call] of original) fs.default[name] = call;
     syncBuiltinESMExports();
@@ -94,13 +96,13 @@ test("extension load: the factory is quick, creates no folder, and reads no file
   assert.deepEqual(relative, AT_LOAD, JSON.stringify(relative));
 });
 
-test("runtime load failure: notifies once when a UI is present, sets status once, does not retry, and blocks every tool_call", async () => {
+test("Super Footer's hello in its own session start, before this extension's, draws the status apart", async () => {
   const box = await machine();
+  await trusting(box);
+  mergeSettings(box.runtimeDir, { delegate: { bar: "high", answering: { provider: "typesafe", model: "jev-latest", sends: SENDS } } });
   const { default: permissions } = await import("../../extensions/permissions/index.ts");
-  const { text } = await import("../../extensions/permissions/copy.ts");
-  const { STATUS_KEY } = await import("../../extensions/permissions/manifest.ts");
   const handlers = new Map();
-  let loads = 0;
+  const listeners = [];
   permissions({
     on: (name, fn) => handlers.set(name, [...(handlers.get(name) ?? []), fn]),
     registerCommand: () => undefined,
@@ -108,54 +110,16 @@ test("runtime load failure: notifies once when a UI is present, sets status once
     registerFlag: () => undefined,
     registerShortcut: () => undefined,
     getAllTools: () => [],
-    events: { emit: () => undefined },
-  }, {
-    runtimeDir: box.runtimeDir,
-    home: box.home,
-    loadRuntime: () => { loads += 1; return Promise.reject(new Error("missing export")); },
-  });
-  const fire = (name, event, context) => Promise.all((handlers.get(name) ?? []).map((fn) => fn(event, context)));
-  const notices = [];
-  const statuses = [];
-  const headlessUi = { notify: (msg, level) => notices.push([msg, level]), setStatus: (k, v) => statuses.push([k, v]) };
-  await fire("session_start", { reason: "startup" }, { hasUI: false, ui: headlessUi });
-  assert.deepEqual(notices, [], "a headless session does not consume the one-time warning");
-  assert.deepEqual(statuses, []);
-
-  const ui = { notify: (msg, level) => notices.push([msg, level]), setStatus: (k, v) => statuses.push([k, v]) };
-  await fire("session_start", { reason: "startup" }, { hasUI: true, ui });
-  const [first] = await fire("tool_call", { toolName: "bash", toolCallId: "1", input: { command: "ls" } }, { hasUI: true, ui });
-  const [second] = await fire("tool_call", { toolName: "read", toolCallId: "2", input: { path: "a.txt" } }, { hasUI: true, ui });
-  assert.equal(loads, 1, "does not retry after failure");
-  assert.deepEqual(first, { block: true, reason: text.entry.cannotJudge });
-  assert.deepEqual(second, { block: true, reason: text.entry.cannotJudge });
-  assert.equal(notices.length, 1, "notifies once");
-  assert.equal(notices[0][1], "warning");
-  assert.match(notices[0][0], /missing export/);
-  assert.deepEqual(statuses, [[STATUS_KEY, `${text.status.prefix}: ${text.status.loadFailed}`]], "sets status once per UI");
-});
-
-// The default loader, the one Pi uses: the real runtime loads on the first event and says nothing about a failure.
-test("runtime load: the default loader loads the runtime on the first event, with no warning; each command and flag once", async () => {
-  const box = await machine();
-  const { default: permissions } = await import("../../extensions/permissions/index.ts");
-  const handlers = new Map();
-  const registered = [];
-  permissions({
-    on: (name, fn) => handlers.set(name, [...(handlers.get(name) ?? []), fn]),
-    registerCommand: (name) => registered.push(`/${name}`),
-    registerTool: () => undefined,
-    registerFlag: (name) => registered.push(`--${name}`),
-    registerShortcut: () => undefined,
-    getAllTools: () => [],
-    events: { emit: () => undefined },
+    events: { emit: () => undefined, on: (channel, fn) => { if (channel === "super-footer:hello") listeners.push(fn); return () => undefined; } },
   }, { runtimeDir: box.runtimeDir, home: box.home });
-  const notices = [];
-  const ui = { notify: (msg, level) => notices.push([msg, level]), setStatus: () => undefined };
-  const results = await Promise.all((handlers.get("turn_start") ?? []).map((fn) => fn({}, { hasUI: true, ui })));
-  assert.deepEqual(results, [undefined]);
-  assert.deepEqual(notices, [], "the runtime loaded: no warning");
-  assert.deepEqual(registered.sort(), ["--approve-for-me", "/permissions"], "what the runtime registers again goes to the entry's own");
+  // Super Footer loads first and says hello in its own session start, before this extension's session start runs.
+  for (const fn of listeners) fn({ v: 1 });
+  const statuses = new Map();
+  const ui = { notify: () => undefined, setStatus: (key, value) => (value === undefined ? statuses.delete(key) : statuses.set(key, value)) };
+  await Promise.all((handlers.get("session_start") ?? []).map((fn) => fn({ reason: "startup" }, { hasUI: true, cwd: box.project, ui, sessionManager: { getSessionId: () => "s1", getSessionFile: () => undefined, getBranch: () => [] } })));
+  await until(() => statuses.has("permissions-delegate"), () => [...statuses.values()].join(" | "));
+  assert.equal(statuses.get("permissions-delegate"), "approve for me on");
+  assert.match(statuses.get("permissions"), /^permissions: [\w ]+ mode$/, "the mode alone, without the parts after it");
 });
 
 test("startup: the short guide the first time, nothing afterwards", async () => {
@@ -172,8 +136,8 @@ test("startup: the short guide the first time, nothing afterwards", async () => 
   assert.equal(second.ui.selects.length + second.ui.notices.length, 0);
 });
 
-test("the entry does not claim Pi's MCP connections", () => {
-  assert.doesNotMatch(readFileSync("extensions/permissions/index.ts", "utf8"), /on\("mcp_servers_change"/);
+test("the extension does not claim Pi's MCP connections", () => {
+  assert.doesNotMatch(readFileSync("extensions/permissions/runtime.ts", "utf8"), /on\("mcp_servers_change"/);
 });
 
 test("commands: twelve at most", () => {

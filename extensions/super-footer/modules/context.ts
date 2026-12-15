@@ -48,19 +48,26 @@ export const context: FooterModule = {
 };
 
 const CELLS = 10;
+/** Each cell fills in eighths, so the bar moves every 1.25%. */
+const STEPS = 8;
 
 /**
- * The context as a bar: each filled cell colored by where it ends, green, then yellow from the cell that reaches the
- * warning line, red from the one that reaches the error line (the user's lines).
+ * The context as a bar on a gray track: each cell colored by where it ends, green, then yellow from the cell that
+ * reaches the warning line, red from the one that reaches the error line (the user's lines). The last filled cell can be
+ * filled in part.
  */
 const cellsOf = (snapshot: Snapshot, words: Parameters<FooterModule["forms"]>[1], options: ModuleOptions | undefined): Part[] | undefined => {
   const usage = snapshot.context;
   if (!usage || usage.window <= 0 || usage.percent === null) return undefined;
   const { warn, error } = linesOf(options);
-  const filled = Math.max(0, Math.min(CELLS, Math.round((usage.percent / 100) * CELLS)));
+  const glyphs = words.modules.contextBar;
+  const filled = Math.max(0, Math.min(CELLS * STEPS, Math.round((usage.percent / 100) * CELLS * STEPS)));
   return Array.from({ length: CELLS }, (_, index) => {
     const end = ((index + 1) * 100) / CELLS;
-    return index < filled ? part(words.modules.contextBar.full, end >= error ? "error" : end >= warn ? "warning" : "success") : part(words.modules.contextBar.empty, "dim");
+    const tone: Tone = end >= error ? "error" : end >= warn ? "warning" : "success";
+    const eighths = filled - index * STEPS;
+    const text = eighths >= STEPS ? glyphs.full : eighths > 0 ? glyphs.eighths[eighths - 1]! : glyphs.empty;
+    return { ...part(text, eighths > 0 ? tone : "dim"), track: true, ...(eighths > 0 ? {} : { offTrack: glyphs.offTrack }) };
   });
 };
 

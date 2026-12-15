@@ -355,12 +355,13 @@ export async function removeFromManifest(backend: Backend, id: string, signal?: 
   return "PRECONDITION_FAILED";
 }
 
-/** Runs `work` alone among the syncs of this agent folder; `busy` when another runs. */
-export async function withRunLock<T>(agentDir: string, work: () => Promise<T>): Promise<T | "busy"> {
+/** Runs `work` alone among the syncs of this agent folder; `busy` when another runs, or still runs after about 10 s with `wait`. */
+export async function withRunLock<T>(agentDir: string, work: () => Promise<T>, wait = false): Promise<T | "busy"> {
   await mkdir(ownFolder(agentDir), { recursive: true });
   let release: () => Promise<void>;
   try {
-    release = await lockfile.lock(join(ownFolder(agentDir), "run"), { realpath: false, retries: 0, onCompromised: () => undefined });
+    const retries = wait ? { retries: 100, minTimeout: 100, maxTimeout: 100 } : 0;
+    release = await lockfile.lock(join(ownFolder(agentDir), "run"), { realpath: false, retries, onCompromised: () => undefined });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ELOCKED") return "busy";
     throw error;

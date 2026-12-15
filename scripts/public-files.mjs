@@ -12,6 +12,8 @@ export const PUBLIC_DOCS = [
   "docs/super-footer/looks.md",
   "docs/super-footer/settings-page.md",
   "docs/notifier/settings.md",
+  "docs/notifier/reference.md",
+  "docs/sync/reference.md",
 ];
 
 /** Folders and files published as they are. */
@@ -28,6 +30,9 @@ export const KEPT_BACK = [
   // The one-off move of the maintainer's own files to the folder named after the package.
   "scripts/migrate-folder.mjs",
   "test/permissions/migrate-folder.test.mjs",
+  // The one-off move of the maintainer's own machines from their earlier sync tool.
+  "scripts/migrate-from-old-sync.mjs",
+  "test/migrate-from-old-sync.test.mjs",
   // Starts a new extension in the maintainer's own layout of repositories.
   "scripts/add_new_extension.sh",
   "test/add-new-extension-script.test.mjs",

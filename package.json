@@ -63,11 +63,11 @@
   },
   "pi": {
     "extensions": [
+      "./extensions/super-footer/index.ts",
       "./extensions/toolsets/index.ts",
       "./extensions/permissions/index.ts",
       "./extensions/notifier/index.ts",
       "./extensions/copy-shortcut/index.ts",
-      "./extensions/super-footer/index.ts",
       "./extensions/sync/index.ts"
     ],
     "skills": [
@@ -87,5 +87,11 @@
     "@earendil-works/pi-tui": {
       "optional": true
     }
+  },
+  "overrides": {
+    "zod": "^4.6.7",
+    "minimatch": "^11.0.13",
+    "glob": "^15.0.5",
+    "qs": "^6.17.2"
   }
 }

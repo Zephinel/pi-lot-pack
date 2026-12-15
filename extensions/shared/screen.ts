@@ -7,8 +7,10 @@
  *
  * What asks something is a flow (`hold`): a visit to /permissions, a question from the wait for Approve for me to the
  * answer, the first-run guide. It shows one thing at a time; what answered stays drawn, taking no keys, until its flow
- * shows the next thing. The flow shown last is on top and has the keys: a question that comes while a page is open is
- * drawn over it, and the page is back once the question is answered. A flow that ends leaves its last view drawn while
+ * shows the next thing. It stops all it does once it answered (`dispose`), drawn or not: a wait's spinner that went on
+ * under the page drawn over it made Pi draw again and again, and kept a process from ending. The flow shown last is on
+ * top and has the keys: a question that comes while a page is open is drawn over it, and the page is back once the
+ * question is answered. A flow that ends leaves its last view drawn while
  * the others work, unless another waits for keys. The view stays while a flow shows something or has yet to show its
  * first thing, however long that takes (on a loaded machine the second of two questions needed more
  * than the time the view waited, and Pi's editor showed between them). A flow that only waits, as a question does for
@@ -36,7 +38,8 @@ interface Ui {
   custom?(factory: unknown, options?: unknown): Promise<unknown>;
   notify?(message: string, type?: Said["type"]): void;
   select?: Ask<[string, string[], { signal?: AbortSignal }?], string | undefined>;
-  input?: Ask<[string, string?, { signal?: AbortSignal; secret?: boolean }?], string | undefined>;
+  input?: Ask<[string, string?, { signal?: AbortSignal; secret?: boolean; text?: string }?], string | undefined>;
+  editor?(title: string, prefill?: string): Promise<string | undefined>;
   confirm?: Ask<[string, string, { signal?: AbortSignal }?], boolean>;
   getEditorText?(): string;
   setEditorText?(text: string): void;
@@ -55,8 +58,13 @@ const LINGER = 50;
 /** Pi's editor, the one that holds text, as `look-view.ts` tells it too. */
 const isEditor = (component: unknown) => typeof (component as { getText?: unknown } | undefined)?.getText === "function" && typeof (component as { setText?: unknown }).setText === "function";
 
-/** `finish`: answers for it; what is taken away unanswered answers nothing. */
-interface Shown { component?: Component; live: boolean; seq: number; finish(result: unknown): void }
+/** `finish`: answers for it; what is taken away unanswered answers nothing. `stopped`: its component was told to stop (`dispose`). */
+interface Shown { component?: Component; live: boolean; seq: number; finish(result: unknown): void; stopped?: boolean }
+/**
+ * Tells what `shown` drew to stop all it does, once; it may still be drawn. Answering (`finish`) does it; this is for
+ * what answered before it was drawn, and for what is taken away unanswered.
+ */
+const stop = (shown: Shown | undefined): void => { if (!shown?.component || shown.stopped) return; shown.stopped = true; shown.component.dispose?.(); };
 /**
  * `coming`: it has yet to show its first thing and will; the view stays for it. `told`: what its page said and has not
  * shown yet, shared by the flows held from the page's own (each list of a page is a flow of its own), so only that page's
@@ -115,7 +123,7 @@ class Host {
     if (shown) {
       // Another flow waits for keys: it is drawn now. Otherwise this one stays until what comes next, unless something
       // newer is drawn already, such as a page shown after this flow's text box.
-      if ([...this.flows].some((other) => other.shown?.live) || (this.left && this.left.seq > shown.seq)) { shown.finish(undefined); shown.component?.dispose?.(); }
+      if ([...this.flows].some((other) => other.shown?.live) || (this.left && this.left.seq > shown.seq)) { shown.finish(undefined); }
       else { this.disposeLeft(); this.left = shown; }
     }
     this.refocus();
@@ -158,15 +166,16 @@ class Host {
     return new Promise<T>((resolve, reject) => {
       const open = this.open;
       if (!open) { reject(new Error("the view did not open")); return; }
-      const shown: Shown = { live: true, seq: ++this.seq, finish: (result) => { if (!shown.live) return; shown.live = false; this.refocus(); this.request(); resolve(result as T); } };
+      const shown: Shown = { live: true, seq: ++this.seq, finish: (result) => { if (!shown.live) return; shown.live = false; stop(shown); this.refocus(); this.request(); resolve(result as T); } };
       const put = (component: unknown) => {
         shown.component = component as Component;
-        if (flow.ended) { shown.component?.dispose?.(); shown.finish(undefined); return; }
+        // Answered while it was being made: it stops now.
+        if (!shown.live) stop(shown);
+        if (flow.ended) { shown.finish(undefined); return; }
         const was = flow.shown;
         flow.shown = shown;
         flow.coming = false;
         was?.finish(undefined);
-        was?.component?.dispose?.();
         this.disposeLeft();
         this.refocus();
         this.request();
@@ -233,8 +242,8 @@ class Host {
   /** Pi's text box shows its cursor only while it has the keys. */
   private refocus(): void { const top = this.top(); for (const shown of this.all()) if (shown.component && "focused" in shown.component) shown.component.focused = this.focused && shown === top && shown.live; }
   private request(): void { this.open?.tui.requestRender?.(); }
-  private disposeLeft(): void { this.left?.component?.dispose?.(); this.left = undefined; }
-  private drop(): void { const all = this.all(); this.left = undefined; for (const flow of this.flows) flow.shown = undefined; for (const shown of all) { shown.finish(undefined); shown.component?.dispose?.(); } }
+  private disposeLeft(): void { stop(this.left); this.left = undefined; }
+  private drop(): void { const all = this.all(); this.left = undefined; for (const flow of this.flows) flow.shown = undefined; for (const shown of all) { shown.finish(undefined); } }
   private stay(): void { if (this.closing) { clearTimeout(this.closing); this.closing = undefined; } }
   /** The view is no longer the one things are shown in; a later start opens another. */
   private reset(): void { this.opening++; this.started = false; this.open = undefined; this.driver = undefined; }
@@ -331,9 +340,11 @@ export function hold<C extends { ui?: unknown; mode?: string }>(context: C, opti
     custom: { value: (factory: Draw, options?: { blocked?: Blocked }) => (drawn(), flow.ended ? own((again) => again.custom!(factory, options)) : screen.show(flow, factory, over, options?.blocked)) },
     notify: { value: (message: string, type?: Said["type"]) => (flow.ended || screen.headless ? ui.notify?.(message, type) : flow.told.said.push({ message, ...(type ? { type } : {}) })) },
     // `secret`: what is typed is drawn as dots. Pi's own box, where nothing is drawn in the view, cannot hide it.
+    // `text`: what the box starts with. Pi's own box cannot start with text, so there Pi's editor, which can, takes it:
+    // an empty box would turn the saved text into nothing on Enter.
     input: {
-      value: (title: string, placeholder?: string, opts?: { signal?: AbortSignal; secret?: boolean }) => (drawn(), flow.ended ? own((again) => again.input!(title, placeholder, opts))
-        : inView<string>(opts?.signal, (views, told) => views.input(title, placeholder, opts?.signal, told, opts?.secret === true), () => ui.input?.(title, placeholder, opts))),
+      value: (title: string, placeholder?: string, opts?: { signal?: AbortSignal; secret?: boolean; text?: string }) => (drawn(), flow.ended ? own((again) => again.input!(title, placeholder, opts))
+        : inView<string>(opts?.signal, (views, told) => views.input(title, placeholder, opts?.signal, told, opts?.secret === true, opts?.text), () => (opts?.text && ui.editor ? ui.editor(title, opts.text) : ui.input?.(title, placeholder, opts)))),
     },
     select: {
       value: (title: string, choices: string[], opts?: { signal?: AbortSignal }) => (drawn(), flow.ended ? own((again) => again.select!(title, choices, opts))
@@ -349,6 +360,17 @@ export function hold<C extends { ui?: unknown; mode?: string }>(context: C, opti
     },
   });
   return { context: Object.create(context as object, { ui: { value: held } }) as C, end: () => screen.end(flow), coming: () => screen.expect(flow) };
+}
+
+/**
+ * A box to change a saved text in: it starts with `text`, so that the text is changed rather than typed again, and an
+ * empty answer is one the user made. Held in the view, the view's box; elsewhere, as without a terminal, Pi's own box
+ * cannot start with text, so Pi's editor, which can, takes it.
+ */
+export function changeText(ui: unknown, title: string, text: string): Promise<string | undefined> {
+  const given = ui as (Ui & { [HELD]?: Ui }) | undefined;
+  if (given?.[HELD]) return Promise.resolve(given.input?.(title, undefined, { text }));
+  return Promise.resolve(text && given?.editor ? given.editor(title, text) : given?.input?.(title));
 }
 
 /**

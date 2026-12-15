@@ -23,6 +23,7 @@ import { createSettingsStore, type Notice } from "../../src/permissions/storage/
 import { registerApprovalTool } from "./approval-tool.ts";
 import { completions } from "./command-completions.ts";
 import { statusText, text } from "./copy.ts";
+import { noteRenderer } from "../shared/note-view.ts";
 import { DELEGATE_FLAG } from "./delegate-copy.ts";
 import { fromHome } from "../shared/paths.ts";
 import { environmentFor } from "./environment.ts";
@@ -33,11 +34,14 @@ import type { Guide } from "./guide.ts";
 import { createHabits } from "./habits.ts";
 import { hideValues } from "./hidden.ts";
 import type { Investigations } from "./investigate.ts";
-import { NOTE_MESSAGE, STATUS_KEY } from "./manifest.ts";
-import { APPROVAL_TOOL, toModel } from "./model-copy.ts";
+import { listenForFooter } from "./footer-hello.ts";
+import { NOTE_MESSAGE, STATUS_KEY, STATUS_KEYS } from "./manifest.ts";
+import { APPROVAL_TOOL, callNamed, toModel } from "./model-copy.ts";
+import type { SharedNote } from "../../src/permissions/sandbox/coordinator.ts";
 import type { PageContext } from "./pages/main.ts";
 import { createSandbox, isOwnBash, type SandboxOptions } from "./sandbox.ts";
-import { capability, lend, type ToolCallEvent } from "../shared/capabilities.ts";
+import type { Running } from "./sites.ts";
+import { capability, lend, LOADOUT_TOOL, type ToolCallEvent } from "../shared/capabilities.ts";
 import { packageFolder } from "../shared/folder.ts";
 import { registerCommand } from "../shared/command.ts";
 import { ownDialogs } from "../shared/own-dialogs.ts";
@@ -81,11 +85,14 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   const home = options.home ?? homedir();
   const runtimeDir = options.runtimeDir ?? packageFolder();
   const layout = layoutOf(runtimeDir);
+  // At load: Pi draws the messages of a resumed session before it starts.
+  pi.registerMessageRenderer?.(NOTE_MESSAGE, noteRenderer(text.entry.noteTitle));
   // The saved settings, one document for the rules and the sandbox. What happened to the copy is told once.
   const settings = createSettingsStore(layout, (notice: Notice) => current?.ui?.notify(notice.kind === "restored" ? text.settings.restored(fromHome(layout.copy, home), fromHome(notice.aside, home)) : text.settings.copyNotUpdated(fromHome(layout.copy, home)), "warning"));
   // /tmp is read and change, the system's temporary folder read only, both shared with other programs.
   const rules = createRulesStore({ runtimeDir, home, settings, shared: options.shared ?? { change: ["/tmp"], read: [options.temporary?.[0] ?? tmpdir()] } });
   const log = createAuditLog({ directory: layout.logs });
+  const footer = listenForFooter(pi);
   /**
    * The commit this process loaded, read when the first session starts, not in the factory. Read once: `pi update`
    * changes the files, not what is running.
@@ -105,7 +112,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   // A site not on the sandbox's list is asked about while the command waits, in line with the other questions.
   let sitesLoaded: Promise<ReturnType<typeof import("./sites.ts").createSiteQuestions>> | undefined;
   const sites = {
-    ask: async (host: string, signal?: AbortSignal, commands?: readonly string[]) => {
+    ask: async (host: string, signal?: AbortSignal, commands?: () => readonly Running[]) => {
       const loadedSites = await (sitesLoaded ??= import("./sites.ts").then(({ createSiteQuestions }) => createSiteQuestions({
         context: () => current, inTurn: (ask) => gate.inTurn(ask),
         mayAsk: () => rules.current().rules.level !== "strict" && !sandbox.state().paused,
@@ -114,6 +121,15 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
         asking: (host) => pi.events.emit(EVENTS.question, { v: 1, kind: "site", host }),
         own: (context) => ownDialogs(pi, context, SOURCE),
         home,
+        // One note for all the commands the answer was for: sent once, when the first of them has run, in its session.
+        // With none running any more, or none that can take it, at once.
+        onNote: (site, allowed, note, running) => {
+          const commands = running.map((item) => item.command);
+          const shared: SharedNote = { text: toModel.siteNote(site, allowed, commands, note), details: { about: [site, ...commands.map(callNamed)], note } };
+          const keepers = running.flatMap((item) => (item.keep ? [item.keep] : []));
+          if (!keepers.length) send(shared);
+          for (const keep of keepers) keep(shared);
+        },
       })));
       return loadedSites.ask(host, signal, commands);
     },
@@ -129,7 +145,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   /** What lasts until the user's next message compares with this count. */
   const messages = createMessages();
   const sandbox = createSandbox({
-    runtimeDir, settings, home, rules: () => rules.current().rules, message: messages.spoken, register: (tool) => pi.registerTool(tool as never), askSite: (host, signal, commands) => sites.ask(host, signal, commands),
+    runtimeDir, settings, home, rules: () => rules.current().rules, message: messages.spoken, register: (tool) => pi.registerTool(tool as never), askSite: (host, signal, commands) => sites.ask(host, signal, commands), keepNote: (call, note) => keep(call, note),
     onSaveFailed: () => current?.ui.notify(text.entry.saveFailed, "warning"),
     onSecretsNotClosed: () => current?.ui.notify(text.sandbox.secretsNotClosed, "warning"),
     projectRoot: () => loaded?.project,
@@ -178,7 +194,6 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     guide?: Guide;
   }
   let loaded: Loaded | undefined;
-  let loads = 0;
   let firstStart!: () => void;
   /** Settles when the latest start has loaded; before the first start, when that one has. */
   let loading: Promise<unknown> = new Promise<void>((done) => { firstStart = done; });
@@ -255,8 +270,16 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
    * The user's notes on calls they allowed, by call: each goes to the model as a message once its call has run, not in
    * the call's result, where it would read as the tool's words. Pi writes it into the session after the turn's results
    * (`triggerTurn: false`): its queue of messages gives one a request, and can be emptied by the user. A call that never ran takes its note with it.
+   * A call can have more than one: an answer to its own question, and answers about sites it reached. Calls that one
+   * answer about a site was for share its note, sent once. The chat shows the note from its details, never from the text.
    */
-  const notes = new Map<string, string>();
+  const notes = new Map<string, SharedNote[]>();
+  const keep = (call: string, note: SharedNote) => notes.set(call, [...(notes.get(call) ?? []), note]);
+  const send = (note: SharedNote) => {
+    if (note.sent) return;
+    note.sent = true;
+    pi.sendMessage({ customType: NOTE_MESSAGE, content: note.text, details: note.details, display: true }, { triggerTurn: false });
+  };
   const gate = createGate({
     rules, catalog, log, message: messages.spoken, delivered: messages.delivered,
     environment: environmentAt,
@@ -309,7 +332,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     inside: (event) => event.toolName === "bash" && sandbox.holds(runsOwnBash(event)),
     closesSecrets: () => sandbox.closesSecrets(),
     outside: (event, decision) => event.toolName === "bash" && sandbox.goesOutside(runsOwnBash(event), commandOf(event), askedOutside(event), decision.facts.paths),
-    onNote: (event, call, note) => { notes.set(event.toolCallId, toModel.note(call, note)); },
+    onNote: (event, call, note) => keep(event.toolCallId, { text: toModel.note(call, note), details: { about: [callNamed(call)], note } }),
     onAllowed: (event, decision, shownOutside) => { if (event.toolName === "bash") sandbox.approve(event.toolCallId, runsOwnBash(event), commandOf(event), askedOutside(event), decision.facts.paths, shownOutside); },
   });
 
@@ -324,26 +347,33 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     if (!ownBash()) return text.sandbox.notOurs;
     return state.untranslatable.length ? text.status.sandboxHeld(state.untranslatable) : state.paused ? text.status.sandboxPaused : state.forSession ? text.status.sandboxForSession : text.status.sandbox;
   };
-  /** One quiet line: the permission mode, then what needs the user's attention. */
+  /**
+   * One quiet line: the permission mode, then what needs the user's attention. Where Super Footer draws the footer, each
+   * part is a status of its own, so that it is a module of its own there; the mode keeps the line's key and its prefix.
+   */
   function showStatus(): void {
     if (!current?.hasUI) return;
     // Another extension's line may say whether commands run in the sandbox.
     capability(current.sessionManager, "refreshStatus")?.();
     const snapshot = rules.current();
-    const parts = [
-      snapshot.paused ? text.status.paused : "",
-      // The mode is always shown, except while tool calls are blocked and no mode applies. You Shall
-      // Pass says what it does, so that it is not forgotten on a computer that matters.
-      snapshot.paused ? "" : snapshot.rules.level === "pass" ? text.status.pass : snapshot.sessionLevel ? text.status.sessionLevel(snapshot.sessionLevel) : text.status.level(snapshot.rules.level),
-      snapshot.delegate.answering ? text.status.delegate.answering(delegateAnswered) : snapshot.delegate.changed ? text.status.delegate.changed : "",
-      snapshot.saveError ? text.status.saveError : "",
-      snapshot.readError ? text.status.readError : "",
-      log.summary().lost ? text.status.logLost : "",
-      lookingAt().length ? text.status.looking(lookingAt()) : "",
-      sandboxLine(),
-    ].filter(Boolean);
-    try { current.ui.setStatus(STATUS_KEY, parts.length ? `${text.status.prefix}: ${parts.join(" · ")}` : undefined); } catch { /* no status line in this mode */ }
+    // The mode is always shown, except while tool calls are blocked and no mode applies. You Shall Pass says what it
+    // does, so that it is not forgotten on a computer that matters.
+    const mode = snapshot.paused ? text.status.paused : snapshot.rules.level === "pass" ? text.status.pass : snapshot.sessionLevel ? text.status.sessionLevel(snapshot.sessionLevel) : text.status.level(snapshot.rules.level);
+    const problems = [snapshot.saveError ? text.status.saveError : "", snapshot.readError ? text.status.readError : "", log.summary().lost ? text.status.logLost : ""].filter(Boolean);
+    const parts = {
+      delegate: snapshot.delegate.answering ? text.status.delegate.answering(delegateAnswered) : snapshot.delegate.changed ? text.status.delegate.changed : "",
+      problems: problems.length ? text.status.problems(problems) : "",
+      reading: lookingAt().length ? text.status.looking(lookingAt()) : "",
+      sandbox: sandboxLine(),
+    };
+    const apart = footer.heard();
+    const line = apart ? mode : [mode, ...Object.values(parts)].filter(Boolean).join(" · ");
+    try {
+      current.ui.setStatus(STATUS_KEY, `${text.status.prefix}: ${line}`);
+      for (const [part, key] of Object.entries(STATUS_KEYS)) current.ui.setStatus(key, apart ? parts[part as keyof typeof parts] || undefined : undefined);
+    } catch { /* no status line in this mode */ }
   }
+  footer.onHeard(() => showStatus());
   /** Saved settings that cannot be used pause the extension: said once when found, and on the status line while so. */
   let pausedSaid: string | undefined;
   rules.onChange((snapshot) => {
@@ -431,7 +461,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   const lookDependencies = {
     investigations, identify: (name: string) => catalog.identify(name),
     tool: (name: string) => pi.getAllTools().find((tool) => tool.name === name),
-    toolNames: () => pi.getAllTools().map((tool) => tool.name),
+    toolNames: () => pi.getAllTools().filter((tool) => tool.name !== LOADOUT_TOOL).map((tool) => tool.name),
     thinking: () => { try { return pi.getThinkingLevel?.(); } catch { return undefined; } },
     home, view: lookView,
   };
@@ -441,8 +471,8 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     // The status line follows what the sandbox's page changes.
     sandbox: { ...sandbox, save: async (on: boolean, since?: Parameters<typeof sandbox.save>[1]) => { const saved = await sandbox.save(on, since); showStatus(); return saved; } },
     rules, log, home, resolve, projectRoot: () => session.project, temporary, delegateSpent: () => delegate.spent(),
-    // This extension's own ask-for-approval tool is not one to decide about.
-    toolNames: () => pi.getAllTools().filter((tool) => !catalog.identify(tool.name)?.builtin && !(tool.name === APPROVAL_TOOL && approval.own())).map((tool) => tool.name),
+    // This extension's own ask-for-approval tool, and the tool sets' own tool, are not ones to decide about.
+    toolNames: () => pi.getAllTools().filter((tool) => !catalog.identify(tool.name)?.builtin && tool.name !== LOADOUT_TOOL && !(tool.name === APPROVAL_TOOL && approval.own())).map((tool) => tool.name),
     identify: (name: string) => catalog.identify(name),
     look: lookDependencies,
   });
@@ -481,6 +511,9 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   let releaseTyping = () => undefined as void;
   const hidden = hideValues(pi);
   pi.on("session_start", (event, context) => {
+    // Pi's context of a session that ended can no longer be read, and what this start goes on doing may end after it:
+    // that work takes the context's values now. The rest reaches the session through `current`, which its end clears.
+    const { cwd, hasUI } = context;
     // Keys typed from now on count: a question waits until the user has stopped typing.
     releaseTyping();
     releaseTyping = context.hasUI ? watchTyping(context.ui) : () => undefined;
@@ -497,26 +530,25 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     delegateAnswered = 0;
     // Another session's is no longer this one's: what Pi asks for from now on waits for this one (`ready`).
     loaded = undefined;
-    const mine = ++loads;
     // A session without a file is not kept by Pi either: its grants stay in memory.
     const session = context.sessionManager.getSessionFile() ? context.sessionManager.getSessionId() : undefined;
-    const projectFound = findProjectRoot(context.cwd).catch(() => context.cwd);
+    const projectFound = findProjectRoot(cwd).catch(() => cwd);
     const rulesLoaded = (async () => {
       const project = await projectFound;
-      return { project, read: await rules.load({ cwd: context.cwd, projectRoot: project, sessionId: session }) };
+      return { project, read: await rules.load({ cwd, projectRoot: project, sessionId: session }) };
     })();
     // The sandbox's start is taken now, so that a session closed before the rules are loaded stops it too.
-    const sandboxStarted = sandbox.start({ cwd: context.cwd, sessionId: context.sessionManager.getSessionId() }, rulesLoaded);
+    const sandboxStarted = sandbox.start({ cwd, sessionId: context.sessionManager.getSessionId() }, rulesLoaded);
     // Once per session start. Nothing waits for it; its time is the start's, whenever it is written.
     const time = new Date().toISOString();
     void commit().then((known) => { if (known) log.record({ kind: "session", time, ...(session ? { session } : {}), commit: known }); }, () => undefined);
     const started = (async (): Promise<Loaded> => {
       const [{ project, read }] = await Promise.all([rulesLoaded, sandboxStarted.catch(() => undefined), preloadEvaluate()]);
       if (rules.current().delegate.answering) { void loadDelegate().catch(() => undefined); void ensureThinking().catch(() => undefined); }
-      const guide = read.guideDue && context.hasUI ? await import("./guide.ts").then(({ prepareGuide }) => prepareGuide(context, event.reason === "startup", project, { rules, home, resolve, temporary })).catch(() => undefined) : undefined;
+      const guide = read.guideDue && hasUI ? await import("./guide.ts").then(({ prepareGuide }) => prepareGuide(context, event.reason === "startup", project, { rules, home, resolve, temporary })).catch(() => undefined) : undefined;
       return { project, ...(session ? { session } : {}), ...(guide ? { guide } : {}) };
-    })().catch((): Loaded => ({ project: context.cwd, ...(session ? { session } : {}) }));
-    loading = started.then((now) => { if (mine === loads) loaded = now; });
+    })().catch((): Loaded => ({ project: cwd, ...(session ? { session } : {}) }));
+    loading = started.then((now) => { loaded = now; });
     // Whoever waited for the first start waits for this one now.
     firstStart();
     void loading.then(() => {
@@ -597,11 +629,13 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   // How the call ran, for the log: only queued, never its output, and Pi's result stays as it is.
   pi.on("tool_result", (event) => {
     try { gate.finished(event.toolCallId, event.isError === true, event.toolName === "bash" ? sandbox.ran(event.toolCallId) : undefined); } catch { /* a log that fails affects nothing but the log */ }
-    const note = notes.get(event.toolCallId);
-    if (note !== undefined && notes.delete(event.toolCallId)) pi.sendMessage({ customType: NOTE_MESSAGE, content: note, display: true }, { triggerTurn: false });
+    const kept = notes.get(event.toolCallId);
+    if (kept !== undefined && notes.delete(event.toolCallId)) kept.forEach(send);
     return undefined;
   });
   pi.on("session_shutdown", async () => {
+    // The session is over: nothing shows on its screen any more, and Pi's context of it can no longer be read once this ends.
+    current = undefined;
     releaseSubagents();
     releaseTyping();
     // Let the log write its last lines; two seconds at most. Answers are saved when given.
@@ -651,6 +685,6 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   };
 }
 
-export default function permissions(pi: ExtensionAPI): void {
-  createPermissions(pi);
+export default function permissions(pi: ExtensionAPI, options?: PermissionsOptions): void {
+  createPermissions(pi, options);
 }

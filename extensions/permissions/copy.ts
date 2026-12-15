@@ -348,7 +348,7 @@ export const HELP = [
   "/permissions: what is set now",
   "/permissions help: this text",
   "/permissions level <pass|relaxed|balanced|strict> [--session] [--yes]: set the permission mode. Pass is You Shall Pass, which runs everything without asking, after you confirm once",
-  "/permissions pass-sandbox [on|off] [--session]: run commands in the sandbox in You Shall Pass, or not. Without on or off, it changes to the other one",
+  "/permissions pass-sandbox [on|off] [--session]: run commands in the sandbox in You Shall Pass, or not. Without on or off, it switches between on and off",
   "/permissions trust [path] [--read-only]: let Pi work in a folder without asking you",
   "/permissions untrust [path]: remove a folder that you added with trust",
   "/permissions forget: remove what you allowed for this session only",
@@ -431,8 +431,6 @@ export const text = {
      * files say now, and the page shows it.
      */
     cannotJudge: "This call was blocked because an error occurred while checking permissions.",
-    /** Said once when the permission runtime fails to load after extension startup. */
-    loadFailed: (reason?: Told) => `Permissions could not start${reason ? ` (${trimDot(reason)})` : ""}. Tool calls are blocked until Pi reloads or restarts.`,
     /** A call refused while the saved settings cannot be used: for the model and the user alike. */
     paused: (why: Paused) => `This call was blocked because ${PAUSED_WHY[why]} ${why === "newer" ? "Ask the user to start Pi with the version that saved them." : "Ask the user to open /permissions."}`,
   },
@@ -456,19 +454,20 @@ export const text = {
   status: {
     prefix: "permissions",
     paused: "tool calls blocked (settings cannot be read)",
-    loadFailed: "tool calls blocked (could not start)",
     pass: "you shall pass (nothing is asked)",
     level: (level: Level) => `${levelShort(level).toLowerCase()} mode`,
     sessionLevel: (level: Level) => `this session: ${levelShort(level).toLowerCase()} mode`,
     saveError: "a choice was not saved",
     readError: "some settings could not be read",
     logLost: "the log could not be written",
-    delegate: { answering: (answered: number) => `approve for me on${answered ? ` · ${answered} answered` : ""}`, changed: "approve for me off (what it sends changed)" },
-    looking: (tools: readonly string[]) => (tools.length === 1 ? `reading ${tools[0]}'s code` : `reading the code of ${tools.join(", ")}`),
+    delegate: { answering: (answered: number) => `approve for me on${answered ? ` (${answered} answered)` : ""}`, changed: "approve for me off (what it sends changed)" },
+    /** More than one problem at once, in one part of the status. */
+    problems: (problems: readonly string[]) => problems.join(", "),
+    looking: (tools: readonly string[]) => (!tools.length ? "" : tools.length === 1 ? `reading ${tools[0]}'s code` : `reading the code of ${list(tools)}`),
     sandbox: "sandbox on", sandboxForSession: "sandbox on for this session",
     folders: "commands that name only the folders that you let Pi use run without asking (this session)",
     sandboxOff: (why?: Told) => `sandbox not running${why ? ` (${trimDot(why)})` : ""}`,
-    sandboxPaused: "sandbox paused until your next message", sandboxHeld: (rules: readonly string[]) => `sandbox paused (cannot enforce rule for ${rules.join(", ")})`,
+    sandboxPaused: "sandbox paused until your next message", sandboxHeld: (rules: readonly string[]) => `sandbox paused (cannot enforce ${rules.length === 1 ? "rule" : "rules"} for ${list(rules)})`,
   },
   site: sandboxText.site,
   sandbox: sandboxText.sandbox,
@@ -611,13 +610,14 @@ export const text = {
     logLost: (count: number) => `${count} log ${count === 1 ? "entry" : "entries"} could not be written. This does not change what is allowed or blocked.`,
     rows: {
       level: "Permission mode",
-      levelHelp: "How strictly Pi treats a command that no rule allows.",
+      levelHelp: "How strictly Pi treats commands and tools that no rule allows.",
       directories: "Folders Pi can work in",
       directoriesHelp: "Pi can read or change files here without asking, unless other rules say no.",
       commands: "Rules for commands",
       commandsHelp: "Rules that allow, ask about or deny commands.",
       tools: "Tools from extensions",
-      toolsValue: (saved: number, session: number, suggested = 0) => `${saved} set${session ? ` · ${session} for this session` : ""}${suggested ? ` · ${suggested} suggested by a model` : ""}`,
+      /** All the tools the page lists, then how many are set, set for this session only, and not set (Pi asks). */
+      toolsValue: (all: number, saved: number, session: number, notSet: number, suggested = 0) => (all === 0 ? "0 tools" : `${all} ${all === 1 ? "tool" : "tools"} · ${saved} set${session ? ` · ${session} for this session` : ""}${notSet ? ` · ${notSet} not set` : ""}${suggested ? ` · ${suggested} suggested by a model` : ""}`),
       toolsHelp: "Tools that other extensions add. For each one, choose allow, ask or deny.",
       protected: "Passwords and keys",
       // The same rules the page lists, each once: those the user added, and those built in.
@@ -627,7 +627,7 @@ export const text = {
       sessionHelp: "What you allowed for this session only. A new session starts without these.",
       log: "Recent decisions",
       logValue: (count: number) => `${count} in the last 7 days`,
-      logHelp: "What was allowed or blocked, and why. Choose one to always allow it.",
+      logHelp: "What was allowed or blocked, and why. Choose one to inspect or allow it.",
       delegate: "Approve for me",
       delegateValues: { off: "off", on: "on" },
       /** Off because what it sends changed since the user agreed: as the page and the status line say it. */

@@ -1,6 +1,7 @@
 // A scripted Pi host for journey tests: real temporary directories, a fake ExtensionAPI and UI.
 import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { createPermissions } from "../../../extensions/permissions/runtime.ts";
@@ -8,6 +9,13 @@ import { createToolsets } from "../../../extensions/toolsets/index.ts";
 import { layoutOf, mergeSettings, readSettings } from "./settings.mjs";
 import { settled, tick, until } from "../../support/time.mjs";
 import { temporary as ownFolder } from "../../support/temporary.mjs";
+
+/** The sessions this file started and that were not closed. */
+const open = new Set();
+// Once the file's tests are done, each session still open closes, as Pi closes it when it quits, and stops what it
+// started, such as a sandbox: a test that failed before its own last line left one, and the file would never end.
+// One that fails to close does not keep the others open.
+after(async () => { for (const host of [...open]) { try { await host.fire("session_shutdown", { reason: "quit" }); } catch { /* the next still closes */ } } });
 
 /** The file Pi records for a tool this extension registers. */
 export const OWN_ENTRY = fileURLToPath(new URL("../../../extensions/permissions/index.ts", import.meta.url));
@@ -49,6 +57,7 @@ export async function startPi(box, { cwd = box.project, hasUI = true, mode = "rp
   const handlers = new Map();
   const commands = new Map();
   const events = [];
+  const listening = new Map();
   const ui = {
     selects: [], notices: [], confirms: [], status: new Map(), showing: 0, maxShowing: 0, answer,
     async select(title, options, opts) {
@@ -100,8 +109,9 @@ export async function startPi(box, { cwd = box.project, hasUI = true, mode = "rp
   });
   // Made before the extension loads: as in Pi, it may register a tool while it loads.
   // `registered`: the tools that take a place the model sees at once (this extension's bash); a tool registered inactive,
-  // as the ask-for-approval tool is, is in `inactive` and shown once activated, as in Pi.
-  const host = { sent: [], tools, registered: [], inactive: [], active: new Set(tools.map((tool) => tool.name)), flags: new Map(), flagValues: new Map() };
+  // as the ask-for-approval tool is, is in `inactive` and shown once activated, as in Pi. A tool that only says which tools
+  // to hide from the model, and hides itself, is in `loadouts`: active, never seen.
+  const host = { sent: [], tools, registered: [], inactive: [], loadouts: [], active: new Set(tools.map((tool) => tool.name)), flags: new Map(), flagValues: new Map() };
   // The session's messages and the extensions' entries, newest last, as Pi's session manager gives them.
   const branch = [];
   const pi = {
@@ -121,13 +131,18 @@ export async function startPi(box, { cwd = box.project, hasUI = true, mode = "rp
     // As Pi does: an extension's tool takes the place of Pi's own of that name, with the extension's file as its source.
     registerTool: (tool) => {
       const defined = { ...tool, sourceInfo: { source: "local", path: OWN_ENTRY } };
-      if (tool.defaultActive === false) host.inactive.push(defined); else { host.registered.push(defined); host.active.add(tool.name); }
+      if (tool.defaultActive === false) host.inactive.push(defined);
+      else { (tool.prepareLoadout ? host.loadouts : host.registered).push(defined); host.active.add(tool.name); }
       host.tools = [defined, ...host.tools.filter((item) => item.name !== tool.name)];
     },
     getActiveTools: () => [...host.active],
     setActiveTools: (names) => { host.active = new Set(names.filter((name) => host.tools.some((tool) => tool.name === name))); },
     sendMessage: (message, options) => { host.sent.push({ ...message, options }); },
-    events: { emit: (channel, payload) => events.push({ channel, payload }), on: () => () => undefined },
+    // Pi's event bus: what was said is kept for the tests, and each listener of its channel hears it.
+    events: {
+      emit: (channel, payload) => { events.push({ channel, payload }); for (const listener of [...(listening.get(channel) ?? [])]) listener(payload); },
+      on: (channel, listener) => { listening.set(channel, [...(listening.get(channel) ?? []), listener]); return () => listening.set(channel, (listening.get(channel) ?? []).filter((one) => one !== listener)); },
+    },
     appendEntry: (type, data) => { (host.saved ??= []).push(data); const entry = { type: "custom", customType: type, data }; host.entries = [...(host.entries ?? []), entry]; branch.push(entry); },
   };
   const context = { cwd, hasUI, mode, ui, signal: undefined, model, thinkingLevel, modelRegistry, isProjectTrusted: () => true, sessionManager: sessionManager ?? { getSessionId: () => sessionId, getSessionFile: () => (sessionFile ? `/sessions/${sessionId}.jsonl` : undefined), getBranch: () => branch } };
@@ -156,6 +171,7 @@ export async function startPi(box, { cwd = box.project, hasUI = true, mode = "rp
   };
   /** An event as Pi's runner sends it: a call stops at the first block, the request's messages go from one to the next, others run all. */
   const emit = (event, payload = {}) => {
+    if (event === "session_shutdown") open.delete(host);
     const list = handlers.get(event) ?? [];
     if (event === "tool_call") {
       let last;
@@ -171,6 +187,8 @@ export async function startPi(box, { cwd = box.project, hasUI = true, mode = "rp
     return inTurn(list, (fn) => fn(fired, context), (result) => { if (result !== undefined) last = result; return false; }, () => last);
   };
   Object.assign(host, {
+    /** Another extension says something on Pi's event bus. */
+    emitBus: (channel, payload) => pi.events.emit(channel, payload),
     ui, events, permissions, toolsets: toolsetsLoaded, context, commands, shortcuts: pi.shortcuts,
     /** Lets the session start, the rules load and the first-run question, if any, be answered. */
     // Until the files are read, however slow the machine, then until nothing is left to do.
@@ -220,6 +238,7 @@ export async function startPi(box, { cwd = box.project, hasUI = true, mode = "rp
     /** Where the bash Pi had when the session started came from: `builtin`, or `local` for this extension's. */
     bashAtStart: host.tools.find((tool) => tool.name === "bash")?.sourceInfo?.source,
   });
+  open.add(host);
   emit("session_start", { reason });
   /** The same, once the handler returned and before anything it started went on: what Pi's first request would copy. */
   host.bashAfterStart = host.tools.find((tool) => tool.name === "bash")?.sourceInfo?.source;

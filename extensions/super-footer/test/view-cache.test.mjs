@@ -11,6 +11,7 @@ import { words } from "../copy.ts";
 import { DEFAULTS } from "../settings.ts";
 import { createFooterView } from "../view.ts";
 import { effectsOf } from "./settings-text.mjs";
+import { LOOKS } from "./looks.mjs";
 
 const THEME = loadThemeFromPath(new URL("../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/dark.json", import.meta.url).pathname, "truecolor");
 // Items of another extension that do not fit are counted (`+n`); each keeps its own block, so that a change of the
@@ -37,7 +38,7 @@ const TWO_ROWS = { ...COUNTED, rows: [{ left: ["*"], right: [] }, { left: ["thin
 // One change of each setting the drawing reads, on the footer that shows it.
 const LOOK = [
   ...["text", "soft", "solid"].map((fill) => ({ fill })),
-  ...["bracket", "capsule", "powerline"].map((skin) => ({ skin })),
+  LOOKS.bracket, LOOKS.pill, LOOKS.arrow, { ...LOOKS.plain, join: { plain: "fade" } },
   { padding: 0 }, { padding: 2 }, { glyphs: "unicode" },
   ...["nord", "gruvbox", "graphite"].map((palette) => ({ palette })),
   { styles: { ...COUNTED.styles, "ext.one": { block: "soft" } } },
@@ -54,7 +55,7 @@ const viewOf = (current) => createFooterView(THEME, {
   look: () => ({ palette: current().palette, effects: current().effects, busy: false, plain: false, rowGap: current().rowGap }),
   fallback: () => "ERROR",
 });
-const FROM = [{}, { fill: "soft" }, { skin: "capsule" }];
+const FROM = [{}, { fill: "soft" }, LOOKS.pill];
 const WIDTHS = [8, 20, 60];
 
 test("a view drawn before any one setting changes draws what a new view draws after it", () => {

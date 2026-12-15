@@ -20,7 +20,9 @@ import { words as notifierWords } from "../../extensions/notifier/copy.ts";
 import { renderTemplate } from "../../extensions/notifier/template-config.ts";
 import { words as sharedWords } from "../../extensions/shared/copy.ts";
 import { words as footerWords } from "../../extensions/super-footer/copy.ts";
+import { JOINS } from "../../extensions/super-footer/skins.ts";
 import { words as syncWords } from "../../extensions/sync/copy.ts";
+import { TEMPLATES } from "../../extensions/sync/templates.ts";
 import { words as toolsetWords } from "../../extensions/toolsets/copy.ts";
 import { ours } from "../../src/permissions/system-error.ts";
 import { readsSource } from "../support/mutation.mjs";
@@ -48,6 +50,9 @@ const BANNED = [
   { name: "bare 'your settings' (use 'permission settings')", pattern: /\byour settings\b/i },
   { name: "technical jargon (consent / configured / hostname / exempt / provider)", pattern: /\b(consent|configured|hostname|exempt)\b|(?<!cloud )\bproviders?\b/i },
   { name: "inconsistent no-UI wording (Pi cannot ask / cannot ask the user / The user cannot be asked)", pattern: /\b(Pi cannot ask|cannot ask the user|The user cannot be asked)\b/i },
+  { name: "non-native preposition 'on /<command>' (use 'in /<command>')", pattern: /\bon \/(?:permissions|toolset|notifier|super-footer|sync|copy-shortcut)\b/i },
+  { name: "countable 'the texts of' (use 'items from')", pattern: /\bthe texts of\b/i },
+  { name: "internal 'sync' acting as questioner", pattern: /\bsync asks\b/i },
   { name: "comma before because", pattern: /, because\b/i },
   { name: "semicolon chain", pattern: /;/ },
   { name: "double punctuation", pattern: /\.\.(?!\.)|\.\)\.|!\.|\?\./ },
@@ -217,6 +222,21 @@ test("wording: parameterized copy functions render whole sentences across edge v
     checkText(text.status.sandboxOff(reason), `status.sandboxOff(${reason})`);
     checkText(text.page.rows.sandboxChanged(true, true, reason), `rows.sandboxChanged(${reason})`);
   }
+  // The tools' row: no tools, one, many; how many are set always, the other parts only when they are not 0.
+  assert.equal(text.page.rows.toolsValue(0, 0, 0, 0), "0 tools");
+  assert.equal(text.page.rows.toolsValue(1, 0, 0, 1), "1 tool · 0 set · 1 not set");
+  assert.equal(text.page.rows.toolsValue(29, 25, 0, 4), "29 tools · 25 set · 4 not set");
+  assert.equal(text.page.rows.toolsValue(3, 1, 1, 1, 1), "3 tools · 1 set · 1 for this session · 1 not set · 1 suggested by a model");
+  // A note about a site: no command running any more, one, several; a yes and a no.
+  for (const allowed of [true, false]) {
+    for (const commands of [[], ["curl -sI https://a.b"], ["curl -sI https://a.b", "npm test\nnpm run lint"]]) {
+      const rendered = toModel.siteNote("a.b", allowed, commands, "use the mirror");
+      checkText(rendered, `toModel.siteNote(${allowed}, ${commands.length})`);
+      assert.doesNotMatch(rendered, /:\n\n|\. \./, "no mark is left without what it introduces");
+      assert.match(rendered, commands.length === 1 ? /this command/ : commands.length ? /these commands/ : /in the sandbox and/);
+      assert.match(rendered, allowed ? /allowed a\.b .*added a note/s : /did not allow a\.b .*gave a reason/s);
+    }
+  }
   // A look that failed: each stored reason, none, and a service's words that end in a period of their own.
   for (const stored of [...Object.keys(LOOK_ENDED), undefined, "Rate limit exceeded.", "Unauthorized!", "失败。"]) {
     const ended = delegateText.investigation.why(stored);
@@ -251,11 +271,6 @@ test("wording: parameterized copy functions render whole sentences across edge v
   // log.headline: invalid timestamp must not leave a leading space.
   const badHeadline = text.page.log.headline({ time: "not-a-date", outcome: "allow", by: "rule", summary: "ls" }, 0);
   assert.equal(badHeadline.startsWith(" "), false, badHeadline);
-
-  // entry.loadFailed: Told fragment with trailing period never produces double punctuation.
-  checkText(text.entry.loadFailed(), "entry.loadFailed(undefined)");
-  assert.equal(text.entry.loadFailed(ours("Module missing.")), "Permissions could not start (Module missing). Tool calls are blocked until Pi reloads or restarts.");
-  checkText(text.entry.loadFailed(ours("Module missing.")), "entry.loadFailed(Told)");
 
   // log.remembered: plain subject capitalized, backticked command intact, singular/plural verb agreement.
   assert.equal(text.page.log.remembered({ kind: "tool", tool: "search" }, false), "Saved. The tool search is allowed without asking.");
@@ -310,11 +325,23 @@ test("wording: parameterized copy functions render whole sentences across edge v
 
   assert.equal(delegateText.delegate.thinking("", "ls"), "Approve for me is deciding about ls");
   assert.equal(delegateText.delegate.thinking("m", "ls"), "Approve for me is asking m about ls");
+  assert.match(delegateText.delegate.consent("openai", "gpt-5", false), /^Switch Approve for me to openai\/gpt-5\?/);
+  checkText(delegateText.delegate.consent("openai", "gpt-5", false), "delegate.consent(turningOn=false)");
+  assert.equal(text.status.looking([]), "");
+  assert.equal(text.status.looking(["a"]), "reading a's code");
+  assert.equal(text.status.looking(["a", "b"]), "reading the code of a and b");
+  assert.equal(text.status.looking(["a", "b", "c"]), "reading the code of a, b and c");
+  assert.equal(text.status.sandboxHeld(["a"]), "sandbox paused (cannot enforce rule for a)");
+  assert.equal(text.status.sandboxHeld(["a", "b"]), "sandbox paused (cannot enforce rules for a and b)");
+  assert.equal(sandboxText.sandbox.heldReason(["a"]), "it cannot enforce the rule for a");
+  assert.equal(sandboxText.sandbox.heldReason(["a", "b"]), "it cannot enforce the rules for a and b");
   const threeFound = delegateText.delegate.found(["relevant", "no_egress", "no_loss"]);
   assert.equal((threeFound.match(/, and /g) ?? []).length, 1, threeFound);
   const threeRefused = refusedByDelegate({ kind: "deny", reason: "no-command-rule", facts: { tool: "bash", paths: [], commands: [], network: false } }, ["relevant", "no_egress", "no_loss"], "c1", true);
   assert.equal((threeRefused.match(/, and /g) ?? []).length, 1, threeRefused);
   assert.match(delegateText.investigation.consent(["t"], ["/a", "/b", "/c"], "m", "low"), /from \/a, \/b and \/c\./);
+  assert.match(delegateText.investigation.consent(["t1", "t2"], ["~/ext"], "m", "low"), /folders inside it,/);
+  assert.match(delegateText.investigation.consent(["t1", "t2"], ["~/ext", "~/other"], "m", "low"), /folders inside them,/);
   assert.equal(delegateText.investigation.cannotLook(["a"]), "Not read because a has no code of its own.");
   assert.equal(delegateText.investigation.cannotLook(["a", "b"]), "Not read because these tools have no code of their own: a, b.");
   assert.match(delegateText.investigation.startedSeveral(1), /^Reading the code of 1 tool in the background\./);
@@ -345,6 +372,8 @@ test("wording: parameterized copy functions render whole sentences across edge v
   assert.match(footerWords.notices.unknownSettings("f", ["a"]), /does not know this setting in f: a\./);
   assert.match(footerWords.notices.unknownSettings("f", ["a", "b"]), /does not know these settings in f: a, b\./);
   assert.equal(footerWords.settings.stateEffects("activity", ["a", "b", "c"]), "effects of activity must give a, b or c as true or false");
+  assert.equal(footerWords.settings.effects(["a", "b", "c"]), "effects must give a, b or c as true or false");
+  checkText(footerWords.settings.join(JOINS), "footer.settings.join(JOINS)");
   assert.equal(footerWords.settings.inPresetStart("custom", "bad"), "in presets.custom.start, bad");
   assert.match(footerWords.settings.format("git.branch", { kind: "unknown", name: "x" }, ["branch"]), /Its value is \{branch\}$/);
   assert.match(footerWords.settings.format("git.lines", { kind: "unknown", name: "x" }, ["added", "removed"]), /Its values are \{added\}, \{removed\}$/);
@@ -391,6 +420,9 @@ test("wording: parameterized copy functions render whole sentences across edge v
   assert.match(notifierWords.check.rexWait(3), /3 seconds\./);
   checkText(notifierWords.sentByAbsent(["foo"]), "notifier.sentByAbsent(1)");
   checkText(notifierWords.sentByAbsent(["foo", "bar"]), "notifier.sentByAbsent(2)");
+  checkText(notifierWords.yourSounds.soundHelp, "notifier.yourSounds.soundHelp");
+  checkText(notifierWords.yourSounds.pickHelp, "notifier.yourSounds.pickHelp");
+  assert.doesNotMatch(notifierWords.yourSounds.pickHelp, /Enter/i, "sound picker help must not say Enter only plays");
 
   // sync copy edge values: singular/plural, GitHub vs non-GitHub token errors, preview lines.
   assert.match(syncWords.sync.done(1), /1 file changed on this computer\. Run \/reload to use it\.$/);
@@ -423,6 +455,22 @@ test("wording: parameterized copy functions render whole sentences across edge v
   checkText(syncWords.signIn.notAccepted("Repo", false), "sync.signIn.notAccepted(github=false)");
   checkText(syncWords.sync.heldPlanned("a.txt"), "sync.heldPlanned");
   checkText(syncWords.sync.planned.conflict("a.txt", "Repo"), "sync.planned.conflict");
+  // Every extension covered by the pi-lot-pack sync template is named in its description, and retired copy stays deleted.
+  const packTemplate = TEMPLATES.find((template) => template.id === "pi-lot-pack");
+  assert.ok(packTemplate);
+  const packHelp = syncWords.templates.help["pi-lot-pack"];
+  const packLabels = { "super-footer": "Super Footer", notifier: "Notifier", "notifier-adapters": "adapters", "copy-shortcut": "Copy Shortcut", toolsets: "Tool sets" };
+  assert.deepEqual(
+    packTemplate.items.map((item) => item.id).sort(),
+    Object.keys(packLabels).sort(),
+    "packLabels and pi-lot-pack template items must stay in 1:1 parity",
+  );
+  for (const item of packTemplate.items) {
+    assert.ok(packHelp.includes(packLabels[item.id]), `pi-lot-pack template help misses "${packLabels[item.id]}": ${packHelp}`);
+  }
+  assert.equal("unreachable" in syncWords.location, false, "dead sync.location.unreachable stays deleted");
+  assert.equal("notSaved" in syncWords.location, false, "dead sync.location.notSaved stays deleted");
+  assert.equal("same" in syncWords.sync.planned, false, "dead sync.sync.planned.same stays deleted");
 
   // notifier default titles: no dangling separator when the prompt is empty; an event an extension sends has its title.
   for (const [event, template] of Object.entries(notifierWords.defaultTitles)) {
@@ -483,6 +531,18 @@ test("wording: parameterized copy functions render whole sentences across edge v
     ["signIn.key.help", syncWords.signIn.key.help],
   ]) {
     assert.ok(help.length <= 76, `sync.${key}: ${help.length} chars (${help})`);
+  }
+  for (const [key, help] of [
+    ["normalHelp", toolsetWords.page.normalHelp],
+    ["readOnlyHelp(on)", toolsetWords.page.readOnlyHelp("on")],
+    ["readOnlyHelp(off)", toolsetWords.page.readOnlyHelp("off")],
+    ["readOnlyHelp(none)", toolsetWords.page.readOnlyHelp("none")],
+    ["chatOnlyHelp", toolsetWords.page.chatOnlyHelp],
+    ["purePiHelp", toolsetWords.page.purePiHelp],
+    ["editHelp", toolsetWords.page.editHelp],
+    ["newHelp", toolsetWords.page.newHelp],
+  ]) {
+    assert.ok(help.length <= 76, `toolsets.${key}: ${help.length} chars (${help})`);
   }
   for (const choice of LEVEL_CHOICES) {
     assert.ok(choice.help.length <= 76, `LEVEL_CHOICES[${choice.level}]: ${choice.help.length} chars (${choice.help})`);
@@ -588,7 +648,7 @@ test("wording fence: no user-facing copy file introduces banned phrasing", { ski
     let scoped = (entry.slice ? entry.slice(raw) : raw).replace(/^\s*import\b[^;\n]*;?\s*$/gm, "");
     if (entry.exclude) scoped = entry.exclude(scoped);
     for (const literal of extractLiterals(scoped)) {
-      if (!/[A-Za-z]/.test(literal)) continue;
+      if (!/[A-Za-z;]/.test(literal)) continue;
       let candidate = literal;
       for (const ok of entry.allow ?? []) candidate = candidate.replaceAll(ok, "");
       checkText(candidate, `${entry.path}`);

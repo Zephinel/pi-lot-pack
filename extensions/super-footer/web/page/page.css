@@ -1,24 +1,27 @@
 /* Super Footer's browser page. Its own components only: no control of the browser's is drawn. Soft neubrutalism: thick
-   outlines, hard shadows, round corners and candy colors, light or dark as Pi's theme is. Only the screen has Pi's own
-   colors. page.js sets every color that text stands on or is in, measured to read. */
+   outlines, hard shadows, round corners and candy colors, in the page theme's colors. Only the screen has Pi's own
+   colors. page.js sets every color that text stands on or is in, measured to read. Until Pi's state comes, the page is
+   drawn in Peach, the default theme, so that it does not change from dark to light as it opens. */
 :root {
   --ground: #1a1b26;
   --pi-text: #c0caf5;
   --pi-muted: #8b93b5;
+  --pi-accent: #a78bfa;
   --border: #3b4261;
-  --chrome: #1d2236;
-  --chrome-top: #262c48;
-  --card: #2f3754;
-  --hover: #3c4668;
-  --line: #0c101c;
-  --shade: #171b2d;
-  --text: #f4f6fc;
-  --muted: #b9c2dc;
-  --accent: #a78bfa;
-  --accent-ink: #c4b5fd;
-  --on-accent: #1e2433;
+  --chrome: #ffeee5;
+  --chrome-top: #fffaf5;
+  --card: #ffffff;
+  --field: #fff7f2;
+  --hover: #ffe2d3;
+  --line: #3a2218;
+  --shade: #ffd0ba;
+  --text: #3a2218;
+  --muted: #7a5a4c;
+  --accent: #c2410c;
+  --accent-ink: #b83e0b;
+  --on-accent: #ffffff;
   --danger: #fb7185;
-  --danger-ink: #fda4af;
+  --danger-ink: #a34956;
   --on-danger: #1e2433;
   --mint: #2dd4bf;
   --coral: #fb7185;
@@ -57,13 +60,15 @@ h3 { font: 800 14px/1.35 var(--mono); margin: 0; }
 .meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
 
 .app { min-height: 100%; display: flex; flex-direction: column; }
-/* Every scroll area in the page's colors: a thin bar on a clear track (no browser look). */
+/*
+ * Every scroll area in the page's colors: a thin bar on a clear track (no browser look), in one color. A bar that
+ * changed color with the pointer anywhere over its area was drawn again on each first hover, and the browser made the
+ * page wait to get ready for it.
+ */
 * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 60%, transparent) transparent; }
-*:hover { scrollbar-color: var(--muted) transparent; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 60%, transparent); border-radius: 4px; }
-::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 ::selection { background: color-mix(in oklab, var(--accent) 35%, transparent); }
 input { caret-color: var(--accent); }
 /* Pi gone or the page closed: a line at the top, the page still there to read. */
@@ -91,11 +96,13 @@ input { caret-color: var(--accent); }
  * and the panel scrolls in it, staying in view while the page scrolls.
  */
 @media (min-width: 1100px) {
-  .columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); align-items: stretch; }
+  /* The side grows with the window, so that a wide window shows more of its choices at once. */
+  .columns { display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 46%, 1200px); align-items: stretch; }
   .stage { grid-column: 1 / -1; }
   .side-cell { position: relative; }
   .side-track { position: absolute; inset: 0; }
-  .side { position: sticky; top: 92px; max-height: min(100%, calc(100vh - 116px)); overflow: auto; }
+  .side { position: sticky; top: 92px; max-height: min(100%, calc(100vh - 116px)); display: flex; flex-direction: column; }
+  .side-scroll { min-height: 0; overflow: auto; }
 }
 @media (max-width: 900px) { .columns { padding: 16px; } .bar { flex-wrap: wrap; padding: 12px 16px; } }
 
@@ -113,6 +120,8 @@ input { caret-color: var(--accent); }
 .segmented { display: inline-flex; padding: 3px; gap: 2px; background: var(--card); border: 2px solid var(--line); border-radius: 15px; box-shadow: 0 3px 0 var(--line); }
 .segmented.wide { display: flex; }
 .segmented.wide .seg { flex: 1; padding: 5px 2px; }
+.segmented.wrap { flex-wrap: wrap; }
+.segmented.wrap .seg { flex: 1 0 auto; padding: 5px 8px; }
 .seg { appearance: none; border: 0; background: transparent; color: var(--muted); font: 700 12.5px/1.45 var(--mono); padding: 5px 12px; border-radius: 10px; cursor: pointer; white-space: nowrap; transition: transform 0.25s var(--spring), background 0.15s, color 0.15s; }
 .seg:hover { color: var(--text); }
 .seg[aria-checked="true"], .seg[aria-checked="true"]:hover { background: var(--accent); color: var(--on-accent); }
@@ -141,11 +150,14 @@ input { caret-color: var(--accent); }
 .screen { position: relative; width: 100%; background: var(--ground); border: 4px solid var(--line); border-radius: 22px; padding-top: 36px; font: calc(var(--font) * var(--scale, 1))/1.5 var(--mono); color: var(--pi-text); overflow: hidden; box-shadow: 9px 10px 0 var(--shade); }
 .screen::before { content: ""; position: absolute; top: 13px; left: 17px; width: 52px; height: 12px; background: radial-gradient(circle at 6px 6px, var(--coral) 5.5px, transparent 6px), radial-gradient(circle at 25px 6px, var(--yellow) 5.5px, transparent 6px), radial-gradient(circle at 44px 6px, var(--mint) 5.5px, transparent 6px); }
 /* Only the footer scrolls sideways when the window is too narrow for its smallest letters: the frame and its dots stay. */
-.screen-scroll { padding: 0 16px 16px 38px; overflow-x: auto; overflow-y: hidden; }
+/* Inside the screen, on Pi's ground: its scroll bar in the color measured there. */
+.screen-scroll { padding: 0 16px 16px 38px; overflow-x: auto; overflow-y: hidden; scrollbar-color: color-mix(in srgb, var(--pi-muted) 60%, transparent) transparent; }
+.screen-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--pi-muted) 60%, transparent); }
 .input { margin: 12px 0; }
 .input-text { padding: 4px 8px; color: var(--pi-muted); }
 .input-line { height: 1.5em; line-height: 1.5em; overflow: hidden; white-space: nowrap; display: flex; }
 .input-line span { display: inline-block; flex: none; text-align: center; }
+.input-line:not(.plain) { color: transparent; -webkit-background-clip: text; background-clip: text; background-repeat: no-repeat; }
 .input-line.plain { height: 0; border-top: 1px solid var(--border); }
 #input-top.plain + .input-text { padding-top: 6px; }
 #above:not(:empty) { margin-top: 4px; }
@@ -166,7 +178,15 @@ input { caret-color: var(--accent); }
 .glyph.thin-right::before { border-left: 0; border-radius: 0 100% 100% 0 / 0 50% 50% 0; }
 .glyph.arrow-right::before { clip-path: polygon(0 0, 100% 50%, 0 100%); }
 .glyph.arrow-left::before { clip-path: polygon(100% 0, 0 50%, 100% 100%); }
-.row.target { background: color-mix(in oklab, var(--accent) 12%, transparent); }
+.glyph.slant-up::before { clip-path: polygon(0 0, 100% 0, 0 100%); }
+.glyph.slant-down::before { clip-path: polygon(0 0, 100% 100%, 0 100%); }
+.glyph.flame::before { clip-path: polygon(0 0, 55% 0, 85% 14%, 50% 34%, 100% 56%, 64% 76%, 90% 100%, 0 100%); }
+.glyph.pixel::before { clip-path: polygon(0 0, 50% 0, 50% 25%, 100% 25%, 100% 50%, 75% 50%, 75% 75%, 50% 75%, 50% 100%, 0 100%); }
+.glyph.wave::before { clip-path: polygon(0 0, 70% 0, 100% 20%, 60% 40%, 95% 60%, 55% 80%, 80% 100%, 0 100%); }
+.glyph.honeycomb::before { clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); }
+.glyph.mirror::before { transform: scaleX(-1); }
+.glyph.block.part::before { right: auto; width: calc(var(--part) * 100% + 0.6px); }
+.row.target { background: color-mix(in oklab, var(--pi-accent) 12%, transparent); }
 .row.empty .line::before { content: ""; display: block; height: 1.5em; border: 1px dashed var(--border); border-radius: 4px; }
 /* In the screen's left margin, level with its row: clear of the rows above and below. */
 .row-remove { position: absolute; left: -28px; top: 50%; width: 20px; height: 20px; transform: translateY(-50%); display: grid; place-items: center; appearance: none; border: 2px solid var(--line); background: var(--card); color: var(--muted); font: 14px/1 var(--sans); padding: 0; border-radius: 7px; cursor: pointer; opacity: 0; transition: opacity 0.15s, color 0.15s, border-color 0.15s; }
@@ -174,16 +194,18 @@ input { caret-color: var(--accent); }
 .row.pointed .row-remove, .row-remove:focus-visible { opacity: 1; }
 .row-remove:hover { color: var(--danger-ink); border-color: var(--danger-ink); }
 /* A module's frame: inside the line, which clips what stands above or below it, and clear of the text at the sides. */
-.mod { position: relative; display: inline-block; vertical-align: top; cursor: grab; outline: none; }
+/* A module is dragged, by a finger too, once it has held still (page.js): a swipe from it still scrolls the page. Its
+   text is not selected and no menu opens on a long press. */
+.mod { position: relative; display: inline-block; vertical-align: top; cursor: grab; outline: none; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .mod::after { content: ""; position: absolute; inset: 1px -2px; border: 1px solid transparent; border-radius: 3px; pointer-events: none; transition: border-color 0.15s; }
 /* Drawn from the sample, not what the terminal shows: dashed, as a ghost chip is. Pointing and opening color it after. */
-.mod.sample::after { border-style: dashed; border-color: var(--muted); }
+.mod.sample::after { border-style: dashed; border-color: var(--pi-muted); }
 .chip:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
-.mod:focus-visible::after { border: 2px solid var(--accent); }
-.mod.pointed::after { border-color: color-mix(in oklab, var(--accent) 70%, transparent); }
+.mod:focus-visible::after { border: 2px solid var(--pi-accent); }
+.mod.pointed::after { border-color: color-mix(in oklab, var(--pi-accent) 70%, transparent); }
 .mod.picked { opacity: 0.25; }
-.mod.open::after { border-color: var(--accent); }
-.caret { position: absolute; width: 2px; height: 1.5em; background: var(--accent); border-radius: 1px; box-shadow: 0 0 8px var(--accent); pointer-events: none; }
+.mod.open::after { border-color: var(--pi-accent); }
+.caret { position: absolute; width: 2px; height: 1.5em; background: var(--pi-accent); border-radius: 1px; box-shadow: 0 0 8px var(--pi-accent); pointer-events: none; }
 
 .row-tools { display: flex; gap: 8px; flex-wrap: wrap; }
 .tray { padding: 18px 20px 22px; transition: background 0.15s, border-color 0.15s; }
@@ -201,10 +223,10 @@ input { caret-color: var(--accent); }
 .group[data-group="context"] .group-name { background: var(--coral); }
 .chips { display: flex; flex-wrap: wrap; gap: 10px; font: var(--font)/1.5 var(--mono); }
 .drag { --cell: 0.6em; }
-.chip { display: inline-flex; align-items: center; white-space: pre; cursor: grab; border-radius: 9px; padding: 2px 9px; min-height: calc(1.5em + 4px); box-sizing: border-box; background: var(--ground); outline: 2px solid var(--line); transition: outline-color 0.15s, box-shadow 0.2s var(--spring); }
+.chip { display: inline-flex; align-items: center; white-space: pre; cursor: grab; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; border-radius: 9px; padding: 2px 9px; min-height: calc(1.5em + 4px); box-sizing: border-box; background: var(--ground); outline: 2px solid var(--line); transition: outline-color 0.15s, box-shadow 0.2s var(--spring); }
 .chip:hover { outline-color: var(--accent); box-shadow: 0 5px 0 var(--accent); }
 /* The chip gives the same room on both sides; the name keeps its own only from what is drawn before it. */
-.chip .name { font: 11px/1 var(--sans); color: var(--muted); padding-left: 6px; }
+.chip .name { font: 11px/1 var(--sans); color: var(--pi-muted); padding-left: 6px; }
 .chip .name:first-child { padding-left: 0; }
 .chip .star { font-family: var(--mono); }
 /* Not drawn now: a dashed line as bright as the sample's; only what is inside is dimmed, so the line stays clear. */
@@ -215,10 +237,19 @@ input { caret-color: var(--accent); }
 .drag { position: fixed; z-index: 50; pointer-events: none; white-space: pre; font: var(--font)/1.5 var(--mono); transform: translate(-50%, -60%) rotate(-4deg); filter: drop-shadow(4px 6px 0 color-mix(in srgb, var(--line) 45%, transparent)); }
 
 /* The side panel: Style. */
-.panel { padding: 18px; display: flex; flex-direction: column; gap: 24px; }
+/*
+ * The panel's frame is rounded; what scrolls in it is square and clear of the corners (6px in, then 12px of padding:
+ * 18px in all). A scroll area with rounded corners cuts what it holds to their curve, and the browser made the page
+ * wait the first time it cut something new there.
+ */
+.side-scroll { margin: 6px; }
+.panel { padding: 12px; display: flex; flex-direction: column; gap: 24px; }
 .field .label { font: 800 14px/1.35 var(--mono); margin-bottom: 9px; }
 /* A look or a color set, drawn by Pi in a sample row. */
-.tiles, .palettes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+/* Two a row at the least, more as the panel widens. */
+.tiles, .palettes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(180px, calc(50% - 6px)), 1fr)); gap: 11px; }
+/* The joins of a look: those between texts, then those of blocks. */
+.join-groups { display: grid; gap: 18px; }
 .tile { appearance: none; display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 6px 6px 8px; min-width: 0; border: 2px solid var(--line); background: var(--card); color: var(--text); font: 12.5px/1.45 var(--sans); border-radius: 14px; box-shadow: 0 3px 0 var(--line); cursor: pointer; text-align: left; transition: transform 0.25s var(--spring), box-shadow 0.25s var(--spring), background 0.15s; }
 .tile:hover { background: var(--hover); }
 .tile[aria-checked="true"] { border-color: var(--accent); background: var(--hover); box-shadow: 0 3px 0 var(--accent), 0 0 0 1px var(--accent) inset; }
@@ -231,7 +262,7 @@ input { caret-color: var(--accent); }
 .moods .seg[aria-checked="false"] { background: var(--card); }
 
 /* The module's own choices, in the side panel in place of Style. */
-.inspector { padding: 18px; display: flex; flex-direction: column; gap: 16px; animation: rise 0.16s ease-out; }
+.inspector { padding: 12px; display: flex; flex-direction: column; gap: 16px; animation: rise 0.16s ease-out; }
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
 .note { margin: 0; font-size: 12.5px; color: var(--accent-ink); }
 .inspector-head h3 { font-size: 16px; }
@@ -244,10 +275,10 @@ input { caret-color: var(--accent); }
 .cells.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .cell.wide { grid-column: 1 / -1; }
 .contrast { font: 600 14px var(--mono); color: var(--text); }
-.cell { appearance: none; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 6px 8px; border: 2px solid var(--line); background: var(--ground); color: var(--muted); border-radius: 10px; cursor: pointer; font: 11px var(--sans); text-align: left; overflow: hidden; transition: transform 0.25s var(--spring); }
+.cell { appearance: none; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 6px 8px; border: 2px solid var(--line); background: var(--ground); color: var(--pi-muted); border-radius: 10px; cursor: pointer; font: 11px var(--sans); text-align: left; overflow: hidden; transition: transform 0.25s var(--spring); }
 .cell .drawn { font: 11px/1.5 var(--mono); white-space: pre; max-width: 100%; overflow: hidden; --cell: 0.6em; }
 .cell:hover { border-color: var(--accent); }
-.cell[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; color: var(--text); }
+.cell[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--pi-accent) inset; color: var(--pi-text); }
 .picker { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding: 10px; border: 2px solid var(--line); border-radius: 14px; }
 .sv { position: relative; height: 110px; border: 2px solid var(--line); border-radius: 10px; cursor: crosshair; touch-action: none; }
 .sv .knob, .hue .knob { position: absolute; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.4); transform: translate(-50%, -50%); pointer-events: none; }
@@ -255,10 +286,10 @@ input { caret-color: var(--accent); }
 .hue .knob { top: 50%; }
 .hex-row { display: flex; align-items: center; gap: 8px; }
 .swatch { width: 28px; height: 28px; border-radius: 10px; border: 2px solid var(--line); flex: none; }
-.hex { flex: 1; min-width: 0; border: 2px solid var(--line); background: var(--ground); color: var(--text); font: 13px var(--mono); padding: 6px 8px; border-radius: 10px; }
+.hex { flex: 1; min-width: 0; border: 2px solid var(--line); background: var(--field); color: var(--text); font: 13px var(--mono); padding: 6px 8px; border-radius: 10px; }
 .hex:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .sublabel { margin: 10px 0 6px; font-size: 11px; color: var(--muted); }
-.text-input { width: 100%; box-sizing: border-box; border: 2px solid var(--line); background: var(--ground); color: var(--text); font: 13px var(--mono); padding: 7px 9px; border-radius: 12px; }
+.text-input { width: 100%; box-sizing: border-box; border: 2px solid var(--line); background: var(--field); color: var(--text); font: 13px var(--mono); padding: 7px 9px; border-radius: 12px; }
 .text-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .text-input::placeholder { color: var(--muted); }
 .value-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
@@ -281,9 +312,35 @@ input { caret-color: var(--accent); }
 .tip-name { font: 800 12px var(--mono); color: var(--text); }
 .tip-help { font-size: 12.5px; color: var(--muted); }
 .tip-note { font-size: 12px; color: var(--accent-ink); }
-.toast { position: fixed; z-index: 70; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: calc(100vw - 32px); display: flex; align-items: center; gap: 14px; background: var(--text); color: var(--ground); padding: 6px 6px 6px 14px; min-height: 40px; border: 2px solid var(--line); border-radius: 15px; font-size: 13px; font-weight: 600; box-shadow: 0 5px 0 var(--accent); animation: rise 0.25s var(--spring); }
+.toast { position: fixed; z-index: 70; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: calc(100vw - 32px); display: flex; align-items: center; gap: 14px; background: var(--text); color: var(--card); padding: 6px 6px 6px 14px; min-height: 40px; border: 2px solid var(--line); border-radius: 15px; font-size: 13px; font-weight: 600; box-shadow: 0 5px 0 var(--accent); animation: rise 0.25s var(--spring); }
 .toast:has(> .toast-undo[hidden]) { padding-right: 14px; }
 .toast-undo { appearance: none; min-height: 30px; padding: 0 13px; border: 2px solid var(--ink); border-radius: 10px; background: var(--mint); color: var(--ink); font: 700 12.5px var(--mono); cursor: pointer; }
 .toast-undo:hover { background: color-mix(in srgb, var(--mint) 80%, #fff); }
 .toast-undo:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* The page's theme, from the bar: a card below its button. Only the page's colors change, never the footer's. */
+.theme-pick { position: relative; }
+.theme-button { display: inline-flex; align-items: center; gap: 8px; }
+.theme-dots { display: inline-flex; }
+.theme-dots span { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); }
+.theme-dots span + span { margin-left: -4px; }
+.themes { position: absolute; z-index: 30; top: calc(100% + 14px); right: 0; width: 492px; padding: 16px 16px 18px; background: var(--card); border: 3px solid var(--line); border-radius: 20px; box-shadow: 0 5px 0 var(--line); animation: rise 0.18s var(--spring); }
+.themes .help { margin-bottom: 12px; }
+.theme-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 9px; }
+.theme-tile { appearance: none; display: flex; flex-direction: column; gap: 6px; padding: 5px 5px 7px; min-width: 0; border: 2px solid var(--line); background: var(--card); color: var(--text); border-radius: 14px; box-shadow: 0 3px 0 var(--line); cursor: pointer; text-align: left; font: 12.5px/1.45 var(--sans); transition: transform 0.25s var(--spring), box-shadow 0.25s var(--spring), background 0.15s; }
+.theme-tile:hover { background: var(--hover); }
+.theme-tile[aria-checked="true"] { border-color: var(--accent); background: var(--hover); box-shadow: 0 3px 0 var(--accent), 0 0 0 1px var(--accent) inset; }
+.theme-tile:active { transform: translateY(3px) scale(1.01, 0.97); box-shadow: 0 0 0 var(--line); transition-duration: 0.06s; }
+.theme-tile:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.theme-tile.auto { flex-direction: row; align-items: center; gap: 10px; }
+.theme-tile.auto .theme-pair { flex: 0 0 150px; }
+.theme-label { display: flex; flex-direction: column; min-width: 0; gap: 4px; }
+.theme-tile .tile-name { padding: 0 3px; }
+.theme-tile .tile-sub { margin-top: 0; padding: 0 3px; }
+.theme-pair { display: flex; gap: 4px; }
+.theme-pair .theme-mini { flex: 1; }
+.theme-mini { display: flex; align-items: flex-end; height: 46px; padding: 8px 7px 7px; border-radius: 9px; }
+.theme-card { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; height: 22px; padding: 0 6px; border: 2px solid; border-radius: 7px; }
+.theme-text { height: 4px; width: 52%; border-radius: 2px; opacity: 0.8; }
+.theme-accent { width: 9px; height: 9px; border-radius: 50%; }

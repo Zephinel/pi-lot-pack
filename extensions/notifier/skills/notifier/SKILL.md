@@ -51,7 +51,7 @@ user names no extension, ask which one.
 - `not recognized since …`: the extension's events come without the fields the entries read. Go back to step 4.
 - `extension not found`: no extension with a command or a tool has the adapter's name, and none of its events was heard.
 - Nothing heard where something should be: the extension possibly renamed its event.
-- A new custom event is on its extension's page, which the extension's row under `Events of other extensions` opens,
+- A new custom event is on its extension's page, which the extension's row under `Events from other extensions` opens,
   with the first sound no other event plays. There the user turns its sound, desktop notification and terminal bell on
   or off, and chooses another sound.
 

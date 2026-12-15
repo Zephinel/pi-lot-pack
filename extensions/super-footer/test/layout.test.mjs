@@ -143,13 +143,13 @@ test("the 24 columns kept are of text: a pill's ends and padding come on top", (
 
 // In real Pi the arrow of `permissions` stood on the terminal's background after `$0.043/h`, whose end
 // was square: the caveman text between them had no room and was not drawn, and the arrow still joined it.
-test("a powerline arrow joins the pill drawn beside it, never one that had no room", async () => {
-  const { dressForms } = await import("../skins.ts");
-  const pill = (id, priority, text, keep) => ({ id, priority, keep, forms: dressForms({ full: [{ text, tone: "muted", role: id }] }, "powerline", "nerd", "right", 1) });
+test("an arrow joins the block drawn beside it, never one that had no room", async () => {
+  const { dressForms, linkOf } = await import("../skins.ts");
+  const pill = (id, priority, text, keep) => ({ id, priority, keep, forms: dressForms({ full: [{ text, tone: "muted", role: id }] }, "plain", "nerd", "right", 1, false, "powerline", "arrow") });
   const row = {
     left: [],
     right: [pill("cost", 40, "$0.043/h"), pill("caveman", 0, "caveman level: FULL", true), pill("permissions", 1, "permissions: approve for me on · 1 answered · sandbox on", true)],
-    separator: "",
+    link: linkOf("nerd", "arrow"),
   };
   // Each arrow says whose it is and which pill it stands on.
   const marked = { ...tools, paint: (piece) => (piece.edge ? `{${piece.role}<${piece.under?.role ?? ""}}` : piece.text) };

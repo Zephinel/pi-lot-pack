@@ -36,13 +36,13 @@ The defaults:
 ```json
 {
   "shortcut": "ctrl+alt+y",
-  "successMessage": "Copied the last agent message to the clipboard.",
-  "emptyMessage": "No agent messages to copy yet."
+  "successMessage": "Copied Pi's last message to the clipboard.",
+  "emptyMessage": "No messages from Pi to copy yet."
 }
 ```
 
-- When the file has a shortcut that is not supported, the start says `"The saved copy shortcut is not supported. Using ctrl+alt+y instead."` and `ctrl+alt+y` is used.
-- When neither a clipboard program nor the terminal's own clipboard (OSC 52) can copy, the notice is always `"The last agent message was not copied to the clipboard."`: no cause is guessed, and no command or system error is shown.
+- When the file has a shortcut that is not supported, the start says `"The saved copy shortcut is not supported, so ctrl+alt+y is used instead."` and `ctrl+alt+y` is used.
+- When neither a clipboard program nor the terminal's own clipboard (OSC 52) can copy, the notice is always `"Pi's last message was not copied to the clipboard."`: no cause is guessed, and no command or system error is shown.
 
 ## Supported shortcuts
 

@@ -25,6 +25,8 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 | `/toolset pure-pi` | Restarts as plain Pi in a new session: no extensions, skills or project files, and **no permission checks**. `/quit`, then `pi -c`, to return. Only in the terminal view; `ctrl+alt+t` never reaches it |
 | `pi --toolset <name>` | Start with a set. It applies to every session this Pi opens, also one that had another set, until you switch there |
 
+On a set's page, `Instructions for Pi` adds text that Pi reads while the set is in use, such as "Only describe changes. Do not make them."
+
 The set in use is shown on the status line and comes back when the session is resumed. After a set that uses `grep`, `find` or `ls`, those tools stay on in that session, also in `normal`. A new shortcut applies after `/reload`.
 
 ## Read-only commands

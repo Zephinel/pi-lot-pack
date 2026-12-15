@@ -39,12 +39,13 @@ function withTold(inner: Component, told: readonly Said[], theme: Painter): Comp
 /**
  * Pi's text box. Pi takes a placeholder but does not draw it; its box is pi-tui's `Input`, which does, dimmed, while
  * nothing is typed. So the placeholder (an example of what to type) is given to that box here. With `secret`, such as
- * a password, the box draws a dot for each character typed; what is typed is unchanged.
+ * a password, the box draws a dot for each character typed; what is typed is unchanged. `text`: what the box starts
+ * with, the cursor after it, so that a saved text is changed rather than typed again.
  */
-export function input(title: string, placeholder: string | undefined, signal?: AbortSignal, told: () => readonly Said[] = () => [], secret = false): Draw {
+export function input(title: string, placeholder: string | undefined, signal?: AbortSignal, told: () => readonly Said[] = () => [], secret = false, text?: string): Draw {
   return ((tui: never, theme: never, _keys: never, done: Done) => {
     stopped(signal, done);
-    const component = new ExtensionInputComponent(title, placeholder, (value) => done(value), () => done(undefined), { tui });
+    const component = new ExtensionInputComponent(title, placeholder, (value) => done(value), () => done(undefined), { tui, ...(text ? { initialValue: text } : {}) });
     const box = (component as unknown as { input?: { placeholder?: string; placeholderStyle?: (text: string) => string; value: string; render(width: number): string[] } }).input;
     if (placeholder && box) {
       box.placeholder = placeholder;

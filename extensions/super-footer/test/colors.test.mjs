@@ -7,13 +7,19 @@ import test from "node:test";
 
 import { colorToRgb, indexedColor } from "@earendil-works/pi-tui";
 
-import { fromOklch } from "../contrast.ts";
+import { fromOklch, toOklch } from "../contrast.ts";
 import { compose } from "../compose.ts";
 import { words } from "../copy.ts";
 import { COLORS, isRule, PALETTE_NAMES, SCHEMES } from "../palettes.ts";
 import { DEFAULTS } from "../settings.ts";
 import { createFooterView, RULE_GROUND } from "../view.ts";
 import { effectsOf } from "./settings-text.mjs";
+import { LOOKS } from "./looks.mjs";
+
+/** Blocks joined at arrows, solid: how the arrows were first drawn. */
+const ARROW = { ...LOOKS.arrow, fill: "solid" };
+/** The settings of a way to draw, by its name in these tests. */
+const AS = (name) => ({ plain: LOOKS.plain, bracket: LOOKS.bracket, pill: LOOKS.pill, arrow: ARROW })[name];
 
 const { loadThemeFromPath } = await import(join(import.meta.dirname, "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js"));
 const THEMES = join(import.meta.dirname, "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme");
@@ -90,6 +96,10 @@ const snapshot = (over = {}) => ({
 });
 // Warnings and errors: red and yellow next to the other colors.
 const alarm = snapshot({ context: { percent: 92, tokens: 184_000, window: 200_000 }, git: { ahead: 0, behind: 0, staged: 1, modified: 2, untracked: 0, conflicts: 2 }, repo: { operation: "rebase 2/5", worktree: undefined } });
+/** The mark of an empty cell of the context bar where its track is not drawn. */
+const TRACK_MARK = words.modules.contextBar.offTrack;
+/** The context bar's filled cells: a shape, not text, held to 3:1 as a shape is, below. */
+const BAR_BLOCKS = new Set([words.modules.contextBar.full, ...words.modules.contextBar.eighths]);
 const SEGMENTS = Array.from({ length: 5 }, (_, at) => ({ id: `ext${at}.item`, text: `extension item number ${at}`, tone: "muted", priority: 5 }));
 const ROWS = [
   { left: ["cwd", "git.branch", "git.status", "git.state", "session"], right: ["model", "thinking"] },
@@ -103,33 +113,33 @@ function draws() {
   const out = [];
   for (const [themeName, file] of [["dark", "dark.json"], ["light", "light.json"]]) {
     const theme = loadThemeFromPath(join(THEMES, file), "truecolor");
-    for (const palette of PALETTE_NAMES) for (const skin of ["capsule", "powerline"]) for (const glyphs of ["unicode", "nerd"]) for (const [sample, data] of [["usual", snapshot()], ["alarm", alarm]]) {
-      const settings = { ...DEFAULTS, rows: ROWS, skin, glyphs, palette };
+    for (const palette of PALETTE_NAMES) for (const skin of ["pill", "arrow"]) for (const glyphs of ["unicode", "nerd"]) for (const [sample, data] of [["usual", snapshot()], ["alarm", alarm]]) {
+      const settings = { ...DEFAULTS, rows: ROWS, ...AS(skin), glyphs, palette };
       const view = createFooterView(theme, { rows: () => compose(data, settings, words, []), fallback: () => "FALLBACK", look: () => ({ palette, effects: effectsOf("calm"), busy: false, plain: false, rowGap: true }) });
       out.push({ name: `${themeName} ${palette} ${skin} ${glyphs} ${sample}`, lines: view.render(140), theme: themeName, palette });
     }
     // A color of the user's own on each module: every color, and one color on a whole row, whose pills touch.
     const ids = ROWS.flatMap((row) => [...row.left, ...row.right]).filter((id) => id !== "*");
     for (const [kind, styles] of [["each", Object.fromEntries(ids.map((id, at) => [id, { color: COLORS[at % COLORS.length] }]))], ...[...COLORS, ...PICKED].map((color) => [`all ${color}`, Object.fromEntries(ids.map((id) => [id, { color }]))])]) {
-      for (const palette of PALETTE_NAMES) for (const skin of ["capsule", "powerline", "plain"]) {
-        const settings = { ...DEFAULTS, rows: ROWS, skin, glyphs: "nerd", palette, styles };
+      for (const palette of PALETTE_NAMES) for (const skin of ["pill", "arrow", "plain"]) {
+        const settings = { ...DEFAULTS, rows: ROWS, ...AS(skin), glyphs: "nerd", palette, styles };
         const view = createFooterView(theme, { rows: () => compose(alarm, settings, words, []), fallback: () => "FALLBACK", look: () => ({ palette, effects: effectsOf("calm"), busy: false, plain: false, rowGap: true }) });
         out.push({ name: `${themeName} ${palette} ${skin} colors ${kind}`, lines: view.render(140), theme: themeName, palette });
       }
     }
     // Fill and the module's own block: every look, one fill and fills side by side.
-    const LOOKS = ["plain", "bracket", "capsule", "powerline"];
+    const LOOKS = ["plain", "bracket", "pill", "arrow"];
     const blocks = ["text", "soft", "solid"];
     for (const palette of PALETTE_NAMES) for (const skin of LOOKS) for (const [kind, over] of [["soft", { fill: "soft" }], ["solid", { fill: "solid" }], ["text", { fill: "text" }],
       ["mixed", { fill: "soft", styles: Object.fromEntries(ids.map((id, at) => [id, { block: blocks[at % 3] }])) }],
       ["mixed colors", { fill: "solid", styles: Object.fromEntries(ids.map((id, at) => [id, { block: blocks[(at + 1) % 3], color: [...COLORS, ...PICKED][at % 14] }])) }]]) for (const data of [snapshot(), alarm]) {
-      const settings = { ...DEFAULTS, rows: ROWS, skin, glyphs: "nerd", palette, ...over };
+      const settings = { ...DEFAULTS, rows: ROWS, ...AS(skin), glyphs: "nerd", palette, ...over };
       const view = createFooterView(theme, { rows: () => compose(data, settings, words, []), fallback: () => "FALLBACK", look: () => ({ palette, effects: effectsOf("calm"), busy: false, plain: false, rowGap: true }) });
-      out.push({ name: `${themeName} ${palette} ${skin}${skin === "powerline" ? " nerd" : ""} fill ${kind}`, lines: view.render(160), theme: themeName, palette });
+      out.push({ name: `${themeName} ${palette} ${skin}${skin === "arrow" ? " nerd" : ""} fill ${kind}`, lines: view.render(160), theme: themeName, palette });
     }
     // Other extensions' items that do not fit: `+n` stands next to their pills (it ran into them).
-    for (const palette of PALETTE_NAMES) for (const skin of ["capsule", "powerline"]) for (const glyphs of ["unicode", "nerd"]) for (const width of [60, 80]) {
-      const settings = { ...DEFAULTS, rows: [{ left: ["cwd", "model"], right: ["*"] }], skin, glyphs, palette };
+    for (const palette of PALETTE_NAMES) for (const skin of ["pill", "arrow"]) for (const glyphs of ["unicode", "nerd"]) for (const width of [60, 80]) {
+      const settings = { ...DEFAULTS, rows: [{ left: ["cwd", "model"], right: ["*"] }], ...AS(skin), glyphs, palette };
       const view = createFooterView(theme, { rows: () => compose(snapshot({ statuses: [{ key: "toolsets", text: "tool set: read-only" }] }), settings, words, SEGMENTS), fallback: () => "FALLBACK", look: () => ({ palette, effects: effectsOf("calm"), busy: false, plain: false, rowGap: true }) });
       out.push({ name: `${themeName} ${palette} ${skin} ${glyphs} crowded at ${width}`, lines: view.render(width), theme: themeName, palette });
     }
@@ -140,20 +150,48 @@ const DRAWN = draws();
 /** In 256 colors: the terminal draws the nearest of them, and each check is of what it draws. */
 const DRAWN_256 = [["dark", "dark.json"], ["light", "light.json"]].flatMap(([themeName, file]) => {
   const theme = loadThemeFromPath(join(THEMES, file), "256color");
-  return PALETTE_NAMES.flatMap((palette) => [["capsule"], ["powerline"], ["plain", "soft"], ["bracket", "soft"], ["capsule", "soft"], ["powerline", "soft"], ["plain", "solid"], ["capsule", "solid"]].flatMap(([skin, fill]) => ["unicode", "nerd"].flatMap((glyphs) => [["usual", snapshot()], ["alarm", alarm]].map(([sample, data]) => {
-    const settings = { ...DEFAULTS, rows: ROWS, skin, glyphs, palette, ...(fill ? { fill } : {}) };
+  return PALETTE_NAMES.flatMap((palette) => [["pill"], ["arrow"], ["plain"], ["plain", "soft"], ["bracket", "soft"], ["pill", "soft"], ["arrow", "soft"], ["plain", "solid"], ["pill", "solid"]].flatMap(([skin, fill]) => ["unicode", "nerd"].flatMap((glyphs) => [["usual", snapshot()], ["alarm", alarm]].map(([sample, data]) => {
+    const settings = { ...DEFAULTS, rows: ROWS, ...AS(skin), glyphs, palette, ...(fill ? { fill } : {}) };
     const view = createFooterView(theme, { rows: () => compose(data, settings, words, []), fallback: () => "FALLBACK", look: () => ({ palette, effects: effectsOf("calm"), busy: false, plain: false, rowGap: true }) });
     return { name: `${themeName} 256 colors ${palette} ${skin}${fill ? ` ${fill}` : ""} ${glyphs} ${sample}`, lines: view.render(140), theme: themeName, palette };
   }))));
 });
 
-test("every text reads on what it is drawn on, 4.5:1 at least, in every palette, capsule and powerline, dark and light, 256 colors too", () => {
+test("every text reads on what it is drawn on, 4.5:1 at least, in every palette, pill and arrow, dark and light, 256 colors too", () => {
   for (const { name, lines } of [...DRAWN, ...DRAWN_256]) {
     for (const cell of lines.flatMap(cells)) {
-      if (!cell.ch.trim() || ARROWS.has(cell.ch) || !cell.fg || !cell.bg) continue;
+      // The context bar's mark of an empty cell in a block is its track, not text: it has a test of its own, below.
+      if (!cell.ch.trim() || ARROWS.has(cell.ch) || cell.ch === TRACK_MARK || BAR_BLOCKS.has(cell.ch) || !cell.fg || !cell.bg) continue;
       assert.ok(contrast(cell.fg, cell.bg) >= 4.5, `${name}: "${cell.ch}" at ${contrast(cell.fg, cell.bg).toFixed(2)}`);
     }
   }
+});
+
+test("a filled cell of the context bar stands out from what it is drawn on, 2:1 at least, and from the background, 256 colors too", () => {
+  const rgb = (hex) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
+  let filled = 0;
+  for (const { name, lines, theme, palette } of [...DRAWN, ...DRAWN_256]) {
+    const ground = rgb(isRule(palette) ? RULE_GROUND[theme] : SCHEMES[palette][theme].background);
+    for (const cell of lines.flatMap(cells)) {
+      if (!BAR_BLOCKS.has(cell.ch) || !cell.fg || !cell.bg) continue;
+      filled += 1;
+      assert.ok(contrast(cell.fg, cell.bg) >= 2, `${name}: "${cell.ch}" at ${contrast(cell.fg, cell.bg).toFixed(2)} on its block or track`);
+      assert.ok(distance(cell.fg, ground) >= 0.12, `${name}: "${cell.ch}" sinks into the background at ${distance(cell.fg, ground).toFixed(3)}`);
+    }
+  }
+  assert.ok(filled > 0, "the draws have bars");
+});
+
+test("an empty cell of the context bar in a block is a mark that is seen and fainter than the letters, 256 colors too", () => {
+  let marks = 0;
+  for (const { name, lines } of [...DRAWN, ...DRAWN_256]) {
+    for (const cell of lines.flatMap(cells)) {
+      if (cell.ch !== TRACK_MARK || !cell.fg || !cell.bg) continue;
+      marks += 1;
+      assert.ok(contrast(cell.fg, cell.bg) >= 1.5 && contrast(cell.fg, cell.bg) < 4.5, `${name}: at ${contrast(cell.fg, cell.bg).toFixed(2)}`);
+    }
+  }
+  assert.ok(marks > 0, "the draws have bars in blocks");
 });
 
 test("two pills that touch are told apart, by 0.09 in OKLab at least: no two run into one, 256 colors too", () => {
@@ -178,8 +216,8 @@ test("no pill sinks into the background: 0.12 in OKLab from it at least, 256 col
   }
 });
 
-test("a powerline arrow is drawn on the color of the pill it points into, so the two touch", () => {
-  for (const { name, lines } of DRAWN.filter((one) => one.name.includes("powerline nerd"))) {
+test("an arrow is drawn on the color of the pill it points into, so the two touch", () => {
+  for (const { name, lines } of DRAWN.filter((one) => one.name.includes("arrow nerd"))) {
     for (const line of lines) {
       const row = cells(line);
       row.forEach((cell, at) => {
@@ -195,8 +233,8 @@ test("a powerline arrow is drawn on the color of the pill it points into, so the
   }
 });
 
-test("powerline arrows point away from their side's edge: on the left side on, on the right side back, +n too", () => {
-  for (const { name, lines } of DRAWN.filter((one) => one.name.includes("powerline nerd"))) {
+test("arrow arrows point away from their side's edge: on the left side on, on the right side back, +n too", () => {
+  for (const { name, lines } of DRAWN.filter((one) => one.name.includes("arrow nerd"))) {
     for (const line of lines) {
       const text = cells(line).map((cell) => (!cell.bg && cell.ch === " " ? "_" : cell.ch)).join("");
       // The sides are apart by two columns at least on the terminal's own background; inside a side, arrows join.
@@ -213,11 +251,11 @@ test("the effects: a light passes over the letters, a breath fades the whole pil
   const hueOf = ([r, g, b]) => { const [, a, bb] = oklab([r, g, b]); return Math.round(((Math.atan2(bb, a) * 180) / Math.PI + 360) % 360); };
   for (const [themeName, file] of [["dark", "dark.json"], ["light", "light.json"]]) {
     const theme = loadThemeFromPath(join(THEMES, file), "truecolor");
-    for (const palette of PALETTE_NAMES) for (const skin of ["capsule", "powerline"]) {
+    for (const palette of PALETTE_NAMES) for (const skin of ["pill", "arrow"]) {
       const name = `${themeName} ${palette} ${skin}`;
       const draw = (data) => {
         let clock = 0;
-        const settings = { ...DEFAULTS, rows: [{ left: ["activity"], right: ["thinking"] }], skin, glyphs: "nerd", palette, effects: effectsOf("full") };
+        const settings = { ...DEFAULTS, rows: [{ left: ["activity"], right: ["thinking"] }], ...AS(skin), glyphs: "nerd", palette, effects: effectsOf("full") };
         const view = createFooterView(theme, { rows: () => compose(data, settings, words, []), fallback: () => "FALLBACK", look: () => ({ palette, effects: effectsOf("full"), busy: true, plain: false, rowGap: true }) }, undefined, () => clock);
         return Array.from({ length: 40 }, (_, step) => { clock = step * 80; return cells(view.render(120)[0]); });
       };
@@ -236,33 +274,36 @@ test("the effects: a light passes over the letters, a breath fades the whole pil
       for (const cell of rainbow) { const [, a, bb] = oklab(cell.fg); assert.ok(Math.hypot(a, bb) >= 0.08, `${name}: "${cell.ch}" chroma ${Math.hypot(a, bb).toFixed(3)}`); }
       // The breath: the whole pill fades, its first cell (a round end or its padding) too.
       const waiting = draw(snapshot({ busy: true, activity: { tools: [], phase: "waiting" } }));
-      const first = (frame) => JSON.stringify(frame[0].bg ?? frame[0].fg);
+      // The first cell drawn: a block at the screen's edge has a clear column before it.
+      const first = (frame) => { const cell = frame.find((one) => one.bg || one.fg); return JSON.stringify(cell.bg ?? cell.fg); };
       assert.ok(new Set(waiting.map(first)).size > 1, `${name}: the breath reaches the end of the pill`);
     }
   }
   // At rest every text reads at 4.5:1: the drawings above (DRAWN, effects calm, Pi idle) check it.
 });
 
-test("a state keeps its color in a dark capsule's letters; a full fill stays one color", () => {
+test("a state keeps its color in a dark pill's letters; a full fill stays one color", () => {
   for (const [themeName, file] of [["dark", "dark.json"], ["light", "light.json"]]) {
     const theme = loadThemeFromPath(join(THEMES, file), "truecolor");
-    for (const palette of PALETTE_NAMES) for (const skin of ["capsule", "powerline"]) {
-      const settings = { ...DEFAULTS, rows: [{ left: ["context.bar"], right: [] }], skin, glyphs: "nerd", palette };
+    for (const palette of PALETTE_NAMES) for (const skin of ["pill", "arrow"]) {
+      const settings = { ...DEFAULTS, rows: [{ left: ["context.bar"], right: [] }], ...AS(skin), glyphs: "nerd", palette };
       const view = createFooterView(theme, { rows: () => compose(snapshot({ context: { percent: 95, tokens: 190_000, window: 200_000 } }), settings, words, []), fallback: () => "FALLBACK", look: () => ({ palette, effects: effectsOf("calm"), busy: false, plain: false, rowGap: true }) });
       const row = cells(view.render(80)[0]);
       const name = `${themeName} ${palette} ${skin}`;
-      for (const cell of row) if (cell.ch.trim() && !ARROWS.has(cell.ch) && cell.fg && cell.bg) assert.ok(contrast(cell.fg, cell.bg) >= 4.5, `${name}: "${cell.ch}" at ${contrast(cell.fg, cell.bg).toFixed(2)}`);
-      const filled = row.filter((cell) => cell.ch === "▰");
-      if (themeName === "dark" && skin === "capsule") {
+      for (const cell of row) if (cell.ch.trim() && !ARROWS.has(cell.ch) && !BAR_BLOCKS.has(cell.ch) && cell.ch !== TRACK_MARK && cell.fg && cell.bg) assert.ok(contrast(cell.fg, cell.bg) >= 4.5, `${name}: "${cell.ch}" at ${contrast(cell.fg, cell.bg).toFixed(2)}`);
+      const filled = row.filter((cell) => cell.ch === "█");
+      if (themeName === "dark" && skin === "pill") {
         const colors = new Set(filled.map((cell) => cell.fg.join()));
         assert.ok(colors.size >= 3, `${name}: ${colors.size} colors in the filled cells`);
       } else {
-        // No block of another color inside the pill: every cell of it has one fill and one letter color.
-        const start = row.findIndex((cell) => cell.ch === "▰");
+        // No block of another color inside the pill, and no state colors in it: one fill, one letter color, and the bar's
+        // filled cells one color too (its letters', moved off the background).
+        const start = row.findIndex((cell) => cell.ch === "█");
         const end = row.findIndex((cell, at) => at > start && !cell.bg);
         const inside = row.slice(start, end).filter((cell) => !ARROWS.has(cell.ch) && cell.ch.trim());
         assert.equal(new Set(inside.map((cell) => cell.bg.join())).size, 1, `${name}: fills in the pill`);
-        assert.equal(new Set(inside.map((cell) => cell.fg.join())).size, 1, `${name}: letter colors in the pill`);
+        assert.equal(new Set(inside.filter((cell) => !BAR_BLOCKS.has(cell.ch) && cell.ch !== TRACK_MARK).map((cell) => cell.fg.join())).size, 1, `${name}: letter colors in the pill`);
+        assert.equal(new Set(inside.filter((cell) => BAR_BLOCKS.has(cell.ch)).map((cell) => cell.fg.join())).size, 1, `${name}: colors of the bar's filled cells`);
       }
     }
   }
@@ -275,12 +316,12 @@ test("studio is the user's color bench, color for color", () => {
   assert.deepEqual([[0.82, 0.195, 150], [0.88, 0.19, 340], [0.68, 0.195, 25], [0.54, 0.042, 150], [0.63, 0.19, 25]].map(([l, c, h]) => hex(fromOklch(l, c, h))), ["#4be67c", "#ffc2e9", "#f95b57", "#5e7662", "#e54c4a"]);
 });
 
-/** The color a module is drawn in alone: its letters in a dark capsule (its fill is a deep tint there), else its fill. */
+/** The color a module is drawn in alone: its letters in a dark pill (its fill is a deep tint there), else its fill. */
 function drawnColor(theme, themeName, palette, skin, color) {
-  const settings = { ...DEFAULTS, rows: [{ left: ["cwd"], right: [] }], skin, glyphs: "unicode", palette, styles: color ? { cwd: { color } } : {} };
+  const settings = { ...DEFAULTS, rows: [{ left: ["cwd"], right: [] }], ...AS(skin), glyphs: "unicode", palette, styles: color ? { cwd: { color } } : {} };
   const line = createFooterView(theme, { rows: () => compose(snapshot({ statuses: [] }), settings, words, []), fallback: () => "", look: () => ({ palette, effects: effectsOf("calm"), busy: false, plain: false, rowGap: false }) }).render(80)[0];
   const cell = cells(line).find((one) => one.ch === "p" && one.bg);
-  return themeName === "dark" && skin === "capsule" ? cell.fg : cell.bg;
+  return themeName === "dark" && skin === "pill" ? cell.fg : cell.bg;
 }
 const hueOf = (rgb) => { const [, a, b] = oklab(rgb); return ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360; };
 
@@ -288,7 +329,7 @@ test("a module's own color is drawn in its hue, and orange and pink stand betwee
   const HUES = { red: 25, orange: 55, yellow: 90, green: 145, cyan: 200, blue: 255, purple: 300, pink: 350 };
   for (const [themeName, file] of [["dark", "dark.json"], ["light", "light.json"]]) {
     const theme = loadThemeFromPath(join(THEMES, file), "truecolor");
-    for (const palette of PALETTE_NAMES) for (const skin of ["capsule", "powerline"]) {
+    for (const palette of PALETTE_NAMES) for (const skin of ["pill", "arrow"]) {
       const at = Object.fromEntries(COLORS.map((color) => [color, drawnColor(theme, themeName, palette, skin, color)]));
       const name = `${themeName} ${palette} ${skin}`;
       if (isRule(palette)) for (const [color, hue] of Object.entries(HUES)) {
@@ -304,12 +345,12 @@ test("a module's own color is drawn in its hue, and orange and pink stand betwee
   }
 });
 
-test("a picked color is the pill itself where pills are filled, and the letters in a dark capsule", () => {
+test("a picked color is the pill itself where pills are filled, and the letters in a dark pill", () => {
   for (const [themeName, file] of [["dark", "dark.json"], ["light", "light.json"]]) {
     const theme = loadThemeFromPath(join(THEMES, file), "truecolor");
-    for (const palette of PALETTE_NAMES) for (const skin of ["capsule", "powerline"]) {
+    for (const palette of PALETTE_NAMES) for (const skin of ["pill", "arrow"]) {
       const drawn = drawnColor(theme, themeName, palette, skin, "#ff8800");
-      if (themeName === "dark" && skin === "capsule") assert.ok(distance(drawn, [255, 136, 0]) < 0.12, `${themeName} ${palette} ${skin}: letters not the picked color`);
+      if (themeName === "dark" && skin === "pill") assert.ok(distance(drawn, [255, 136, 0]) < 0.12, `${themeName} ${palette} ${skin}: letters not the picked color`);
       else assert.deepEqual(drawn, [255, 136, 0], `${themeName} ${palette} ${skin}`);
     }
   }
@@ -331,12 +372,12 @@ test("the user's letter color is drawn as chosen, bold too, a color of Pi's them
   const { colorToRgb } = await import("@earendil-works/pi-tui");
   const theme = loadThemeFromPath(join(THEMES, "dark.json"), "truecolor");
   const draw = (style, skin) => {
-    const settings = { ...DEFAULTS, skin, rows: [{ left: ["cwd"], right: [] }], styles: { cwd: style } };
+    const settings = { ...DEFAULTS, ...AS(skin), rows: [{ left: ["cwd"], right: [] }], styles: { cwd: style } };
     const view = createFooterView(theme, { rows: () => compose({ ...snapshot(), cwd: "/tmp/footer-test", home: undefined, statuses: [] }, settings, words, []), fallback: () => "FALLBACK", look: () => ({ palette: "studio", effects: effectsOf("calm"), busy: false, plain: false, rowGap: false }) });
     return view.render(80)[0];
   };
   const letters = (line) => { const found = cells(line).filter((cell) => /[a-z]/.test(cell.ch)).map((cell) => cell.fg?.join(",")); assert.ok(found.length > 10, line); return found; };
-  for (const skin of ["capsule", "powerline", "plain"]) {
+  for (const skin of ["pill", "arrow", "plain"]) {
     // A dark red on a dark pill reads badly: drawn anyway, as the user chose it.
     assert.ok(letters(draw({ text: "#400000" }, skin)).every((fg) => fg === "64,0,0"), skin);
     assert.match(draw({ bold: true }, skin), /\x1b\[(?:[0-9;]*;)?1(?:;[0-9;]*)?m[^\x1b]*footer-test|\x1b\[1m/, `${skin}: bold`);
@@ -347,9 +388,9 @@ test("the user's letter color is drawn as chosen, bold too, a color of Pi's them
 
 test("a color of Pi's theme as a pill's own color: drawn in every look and palette, two side by side told apart", () => {
   const theme = loadThemeFromPath(join(THEMES, "dark.json"), "truecolor");
-  for (const skin of ["capsule", "powerline"]) {
+  for (const skin of ["pill", "arrow"]) {
     for (const palette of ["studio", "catppuccin"]) {
-      const settings = { ...DEFAULTS, skin, palette, glyphs: "nerd", rows: [{ left: ["cwd", "model"], right: [] }], styles: { cwd: { color: "accent" }, model: { color: "accent" } } };
+      const settings = { ...DEFAULTS, ...AS(skin), palette, glyphs: "nerd", rows: [{ left: ["cwd", "model"], right: [] }], styles: { cwd: { color: "accent" }, model: { color: "accent" } } };
       const view = createFooterView(theme, { rows: () => compose({ ...snapshot(), statuses: [] }, settings, words, []), fallback: () => "FALLBACK", onError: (error) => { throw error; }, look: () => ({ palette, effects: effectsOf("calm"), busy: false, plain: false, rowGap: false }) });
       const line = view.render(100)[0];
       assert.doesNotMatch(line, /NaN|FALLBACK/, `${skin} ${palette}`);
@@ -417,15 +458,112 @@ const lightness = (color) => oklab(color)[0];
 const THINKING = { rows: [{ left: ["thinking"], right: [] }] };
 const CONTEXT = { rows: [{ left: ["context"], right: [] }], styles: { context: { effect: "rainbow" } } };
 
+test("the context bar takes the user's letter color as chosen, in a block too, as the rest of the module does", () => {
+  const data = { ...snapshot({ context: { percent: 45, tokens: 90_000, window: 200_000 } }), statuses: [] };
+  for (const file of ["dark.json", "light.json"]) for (const mode of ["truecolor", "256color"]) for (const over of [{ ...LOOKS.pill }, { ...ARROW }, { skin: "plain", fill: "soft" }, { skin: "plain", fill: "solid" }]) {
+    const drawn = drawnOf(file, "studio", { rows: [{ left: ["context.bar"], right: [] }], styles: { "context.bar": { text: "#ff8800" } }, ...over }, { data, mode });
+    const name = `${file} ${mode} ${JSON.stringify(over)}`;
+    const digits = drawn.filter((cell) => /\d/.test(cell.ch));
+    const filled = drawn.filter((cell) => BAR_BLOCKS.has(cell.ch));
+    assert.equal(filled.length, 5, `${name}: the filled cells`);
+    for (const cell of filled) assert.equal(String(cell.fg), String(digits[0].fg), `${name}: the bar as the letters`);
+  }
+});
+
+test("a breath fades the bar in a block toward the background: its fill never jumps to the block's other side", () => {
+  const rgb = (hex) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
+  const lum = luminance;
+  const data = { ...snapshot({ context: { percent: 97, tokens: 194_000, window: 200_000 }, activity: { tools: [], phase: "compacting" }, busy: true }), statuses: [] };
+  for (const [file, palette, skin] of [["light.json", "studio", "pill"], ["light.json", "studio", "arrow"], ["dark.json", "github", "arrow"], ["dark.json", "studio", "arrow"]]) {
+    const ground = lum(rgb(isRule(palette) ? RULE_GROUND[file.replace(".json", "")] : SCHEMES[palette][file.replace(".json", "")].background));
+    const fillAt = (at) => drawnOf(file, palette, { rows: [{ left: ["context.bar"], right: [] }], ...AS(skin), effects: { ...DEFAULTS.effects, breath: true } }, { data, busy: true, at, effects: "full" }).find((cell) => cell.ch === "█").fg;
+    const rest = lum(fillAt(0));
+    for (let frame = 1; frame <= 30; frame += 1) {
+      const now = lum(fillAt(frame * 80));
+      assert.ok(now >= Math.min(rest, ground) - 1e-3 && now <= Math.max(rest, ground) + 1e-3, `${file} ${palette} ${skin} frame ${frame}: ${now.toFixed(3)} outside ${rest.toFixed(3)}..${ground.toFixed(3)}`);
+    }
+  }
+});
+
+test("in a full block the bar's filled cells are the block's own color a step away from its letters, so they stay one color with it", () => {
+  const data = snapshot({ context: { percent: 47, tokens: 94_000, window: 200_000 } });
+  let checked = 0;
+  for (const file of ["dark.json", "light.json"]) for (const palette of PALETTE_NAMES) {
+    const drawn = drawnOf(file, palette, { rows: [{ left: ["context.bar"], right: [] }], skin: "plain", fill: "solid" }, { data });
+    const block = drawn.find((cell) => BAR_BLOCKS.has(cell.ch))?.bg;
+    const filled = drawn.filter((cell) => BAR_BLOCKS.has(cell.ch));
+    const letter = drawn.find((cell) => /[0-9%]/.test(cell.ch));
+    if (!block || !letter) continue;
+    const [b, f, l] = [block, filled[0].fg, letter.fg].map(([r, g, bl]) => toOklch({ r, g, b: bl }));
+    // Where the block is too near black or white for a step, the cells keep the letters' color off the background.
+    if (contrast(filled[0].fg, block) > 4 || (b.c > 0.03 && Math.abs(((f.h - b.h + 540) % 360) - 180) > 12)) continue;
+    checked += 1;
+    const name = `${file} ${palette}`;
+    assert.equal(new Set(filled.map((cell) => cell.fg.join())).size, 1, `${name}: one color`);
+    assert.ok((f.l - b.l) * (l.l - b.l) < 0, `${name}: on the other side of the block from its letters`);
+  }
+  assert.ok(checked >= 20, `${checked} color sets drawn with the step`);
+});
+
+test("a light over the bar makes its cells stand out more, never less: in a block, at every frame of the sweep", () => {
+  const data = { ...snapshot({ context: { percent: 23, tokens: 46_000, window: 200_000 } }), busy: true, statuses: [] };
+  for (const file of ["dark.json", "light.json"]) for (const palette of ["studio", "github"]) for (const over of [{ ...LOOKS.pill }, { ...ARROW }, { skin: "plain", fill: "solid" }, { skin: "plain", fill: "soft" }, { skin: "plain" }]) {
+    const name = `${file} ${palette} ${JSON.stringify(over)}`;
+    for (let frame = 0; frame < 30; frame += 1) {
+      const drawn = drawnOf(file, palette, { rows: [{ left: ["context.bar"], right: [] }], styles: { "context.bar": { effect: "shimmer" } }, ...over }, { data, busy: true, at: frame * 80, effects: "full" });
+      for (const cell of drawn) {
+        if (BAR_BLOCKS.has(cell.ch)) assert.ok(contrast(cell.fg, cell.bg) >= 2, `${name} frame ${frame}: "${cell.ch}" at ${contrast(cell.fg, cell.bg).toFixed(2)}`);
+        if (cell.ch === TRACK_MARK) assert.ok(contrast(cell.fg, cell.bg) >= 1.5, `${name} frame ${frame}: the mark at ${contrast(cell.fg, cell.bg).toFixed(2)}`);
+      }
+    }
+  }
+});
+
+test("the context bar with no pill takes the user's letter color, as the rest of the module does, on its track", () => {
+  const data = { ...snapshot({ context: { percent: 45, tokens: 90_000, window: 200_000 } }), statuses: [] };
+  const BLOCK = /[█▉▊▋▌▍▎▏]/;
+  for (const file of ["dark.json", "light.json"]) for (const mode of ["truecolor", "256color"]) for (const over of [{ skin: "plain" }, { skin: "bracket" }, { ...LOOKS.pill, fill: "text" }]) {
+    const name = `${file} ${mode} ${JSON.stringify(over)}`;
+    const bar = (styles) => drawnOf(file, "studio", { rows: [{ left: ["context.bar"], right: [] }], styles, ...over }, { data, mode }).filter((cell) => BLOCK.test(cell.ch));
+    const own = bar({ "context.bar": { text: "#ff8800" } });
+    assert.equal(own.length, 5, `${name}: the filled cells, on the track`);
+    assert.equal(new Set(own.map((cell) => String(cell.fg))).size, 1, `${name}: one letter color`);
+    assert.notEqual(String(own[0].fg), String(bar({})[0].fg), `${name}: the user's color, not the state's`);
+  }
+});
+
+test("in 256 colors the bar's track is one of the terminal's grays, not a tinted color of the cube", () => {
+  for (const file of ["dark.json", "light.json"]) for (const palette of PALETTE_NAMES) {
+    const theme = loadThemeFromPath(join(THEMES, file), "256color");
+    const settings = { ...DEFAULTS, rows: [{ left: ["context.bar"], right: [] }], skin: "plain", palette };
+    const data = { ...snapshot({ context: { percent: 23, tokens: 1, window: 200_000 } }), statuses: [] };
+    const line = createFooterView(theme, { rows: () => compose(data, settings, words, []), fallback: () => "F", look: () => ({ palette, effects: effectsOf("off"), busy: false, plain: false, rowGap: false }) }).render(80)[0];
+    const grounds = new Set([...line.matchAll(/48;5;(\d+)/g)].map((found) => Number(found[1])));
+    assert.ok(grounds.size === 1 && [...grounds].every((index) => index >= 232 || [16, 59, 102, 145, 188, 231].includes(index)), `${file} ${palette}: ${[...grounds]}`);
+  }
+});
+
+test("with no color at all (NO_COLOR) the bar's empty cells still show, as the track is not drawn", () => {
+  const theme = loadThemeFromPath(join(THEMES, "dark.json"), "truecolor");
+  const line = (percent) => {
+    const settings = { ...DEFAULTS, rows: [{ left: ["context.bar"], right: [] }], skin: "plain" };
+    const data = { ...snapshot({ context: { percent, tokens: 1, window: 200_000 } }), statuses: [] };
+    return createFooterView(theme, { rows: () => compose(data, settings, words, []), fallback: () => "F", look: () => ({ palette: "studio", effects: effectsOf("off"), busy: false, plain: true, rowGap: false }) }).render(80)[0].trimEnd();
+  };
+  // The column kept clear at the screen's edge stays, as the layout counts it whatever the colors.
+  assert.match(line(23), /^ ██▎░{7} 23%$/);
+  assert.match(line(0), /^ ░{10} /);
+});
+
 test("a rainbow's block: deep where it is full; on a soft one the tint stays, with letters that read and have their hues", () => {
-  for (const file of ["dark.json", "light.json"]) for (const mode of ["truecolor", "256color"]) for (const palette of PALETTE_NAMES) for (const skin of ["plain", "bracket", "capsule", "powerline"]) for (const fill of [undefined, "soft", "solid"]) {
+  for (const file of ["dark.json", "light.json"]) for (const mode of ["truecolor", "256color"]) for (const palette of PALETTE_NAMES) for (const skin of ["plain", "bracket", "pill", "arrow"]) for (const fill of [undefined, "soft", "solid"]) {
     for (const [what, over, data] of [["thinking", THINKING, snapshot()], ["state", CONTEXT, alarm], ["no state", CONTEXT, snapshot()]]) {
-      const drawn = drawnOf(file, palette, { ...over, skin, ...(fill ? { fill } : {}) }, { effects: "calm", mode, data: { ...data, statuses: [] } });
+      const drawn = drawnOf(file, palette, { ...over, ...AS(skin), ...(fill ? { fill } : {}) }, { effects: "calm", mode, data: { ...data, statuses: [] } });
       const name = `${file} ${mode} ${palette} ${skin} ${fill} ${what}`;
       const letters = drawn.filter((cell) => /[a-z0-9]/i.test(cell.ch));
       if (!letters.length) { assert.ok(fill === undefined && (skin === "plain" || skin === "bracket"), name); continue; }
       for (const cell of letters) assert.ok(contrast(cell.fg, cell.bg) >= 4.5, `${name}: "${cell.ch}" at ${contrast(cell.fg, cell.bg).toFixed(2)}`);
-      const full = fill === "solid" || (fill === undefined && skin !== "plain" && skin !== "bracket" && (skin === "powerline" || file === "light.json"));
+      const full = fill === "solid" || (fill === undefined && skin !== "plain" && skin !== "bracket" && (skin === "arrow" || file === "light.json"));
       // Full: deep, the same whatever the state, so the letters keep their colors. A light soft block: as pale as the others.
       if (full) for (const cell of letters) assert.ok(lightness(cell.bg) <= (mode === "256color" ? 0.5 : 0.45) && (mode === "256color" || chroma(cell.bg) <= 0.06), `${name}: block ${cell.bg}`);
       if (fill === "soft" && file === "light.json") for (const cell of letters) assert.ok(lightness(cell.bg) >= 0.75, `${name}: block ${cell.bg}`);
@@ -448,7 +586,7 @@ test("a state's color is the block's with a rainbow only where the block is soft
 
 test("a rainbow on a tint keeps its hues beside any neighbour, a state and another rainbow too, dark and light", () => {
   const neighbours = [undefined, "model", "cwd", "session", "git.branch", "git.status", "cost", "context", "context.bar", "activity", "cache", "speed"];
-  for (const [file, look] of [["light.json", { fill: "soft" }], ["dark.json", { fill: "soft" }], ["dark.json", { skin: "capsule", glyphs: "unicode" }]]) for (const mode of ["truecolor", "256color"]) for (const palette of PALETTE_NAMES) for (const self of ["thinking", "context"]) for (const id of neighbours) for (const both of [false, true]) {
+  for (const [file, look] of [["light.json", { fill: "soft" }], ["dark.json", { fill: "soft" }], ["dark.json", { ...LOOKS.pill, glyphs: "unicode" }]]) for (const mode of ["truecolor", "256color"]) for (const palette of PALETTE_NAMES) for (const self of ["thinking", "context"]) for (const id of neighbours) for (const both of [false, true]) {
     if (id === self || (both && !id)) continue;
     const styles = { ...(self === "context" ? { context: { effect: "rainbow" } } : {}), ...(both ? { [id]: { effect: "rainbow" } } : {}) };
     const data = { ...(self === "context" ? alarm : snapshot()), statuses: [] };
@@ -473,7 +611,7 @@ test("a color chosen for a module takes no state from a soft block under a rainb
 
 test("a row of tints stays a row of tints: few blocks step to a middle lightness or lose the hue of their letters", () => {
   const rows = [["cwd", "git.branch", "git.status", "model", "thinking", "cost", "cache", "context", "speed"], ["model", "thinking"], ["git.branch", "git.status", "git.lines"], ["context", "context.bar", "cost"], ["session", "cwd", "model"]];
-  for (const [file, look] of [["dark.json", { fill: "soft" }], ["dark.json", { skin: "capsule", glyphs: "unicode" }], ["light.json", { fill: "soft" }]]) {
+  for (const [file, look] of [["dark.json", { fill: "soft" }], ["dark.json", { ...LOOKS.pill, glyphs: "unicode" }], ["light.json", { fill: "soft" }]]) {
     const theme = loadThemeFromPath(join(THEMES, file), "truecolor");
     const blocksOf = (palette, ids, data) => {
       const settings = { ...DEFAULTS, rows: [{ left: ids, right: [] }], skin: "plain", palette, effects: effectsOf("off"), ...look };

@@ -21,6 +21,9 @@ export const sandboxText = {
     heading: (host: string) => `Pi wants to reach ${host} from the sandbox`,
     why: "This site is not on the sandbox's list. If you allow it, commands can download from it, for example with git. They can also send data to it.",
     unknownCommand: "a command in the sandbox",
+    /** Under the box for a note: what becomes of the commands, and when Pi reads it. */
+    noteHelp: "The command continues as it is. Pi reads your note afterward.",
+    whyHelp: "The command cannot reach the site. Pi reads your reason afterward.",
     /** Esc in the question: the same as Deny. */
     escape: "deny, and pause the sandbox",
     once: "Allow while this command runs", session: "Allow for this session", always: (host: string) => `Always allow ${host}`, no: "Deny, and pause the sandbox until your next message", refused: (host: string) => `The user did not allow ${host}. Do not try to reach it another way, and ask the user if it is needed.`,
@@ -32,7 +35,7 @@ export const sandboxText = {
     gone: ours("it stopped"),
     pausedReason: ours("it is paused until the user's next message"),
     cannotHold: ours("it cannot hold this command"),
-    heldReason: (rules: readonly string[]) => ours(`it cannot enforce the rule for ${rules.join(", ")}`),
+    heldReason: (rules: readonly string[]) => ours(`it cannot enforce the ${rules.length === 1 ? "rule" : "rules"} for ${list(rules)}`),
     notStarted: ours("it could not start"),
     /** Standalone notice for pages on non-macOS; plain `string` so it cannot slip into a `Told` fragment slot. */
     onlyMac: "For now, the sandbox works only on macOS.",

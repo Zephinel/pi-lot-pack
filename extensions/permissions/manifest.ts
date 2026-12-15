@@ -1,15 +1,19 @@
-/**
- * Shared registration metadata for the permission extension, kept free of heavy runtime modules so the lightweight
- * entry (`index.ts`) and `approval-tool.ts` share one source of truth.
- */
+/** Names and the ask-for-approval tool's definition, shared by the permission extension's modules. */
 import { text } from "./copy.ts";
 import { APPROVAL_TOOL, toModel } from "./model-copy.ts";
 
 /** The type of the message that takes the user's note to the model. */
 export const NOTE_MESSAGE = "permissions-note";
 export const STATUS_KEY = "permissions";
+/**
+ * The status of each part, where Super Footer draws them apart: the mode keeps `STATUS_KEY`. Pi and Super Footer sort
+ * statuses by key, so these come in the order of the one line.
+ */
+export const STATUS_KEYS = { delegate: "permissions-delegate", problems: "permissions-problems", reading: "permissions-reading", sandbox: "permissions-sandbox" } as const;
+/** While Approve for me takes long and no box can show it: a status of its own, which no other part writes. */
+export const DECIDING_KEY = "permissions-deciding";
 
-/** Static definition of the ask-for-approval tool shared between `index.ts` and `approval-tool.ts`. */
+/** The ask-for-approval tool's definition. */
 export const approvalToolSpec = () => ({
   name: APPROVAL_TOOL,
   label: text.delegate.approvalLabel,
@@ -24,11 +28,3 @@ export const approvalToolSpec = () => ({
     required: ["call", "reason"],
   },
 });
-
-/** Events subscribed by the permission extension and its hidden-value tracker. */
-export const PERMISSIONS_EVENTS = [
-  "session_start", "turn_start", "context_with_system",
-  "agent_end", "before_agent_start", "input", "message_start", "message_end",
-  "session_before_compact", "session_before_tree", "context",
-  "tool_call", "tool_result", "session_shutdown",
-] as const;

@@ -16,6 +16,8 @@ export interface ToolSet {
   key?: string;
   /** The preset it was based on when it was made, which "Back to" restores. Its choices were copied. */
   from?: string;
+  /** What the user tells the model while this set is in use, added to what the model is told of the set. */
+  instructions?: string;
 }
 
 export const NORMAL_NAME = "normal";
@@ -46,13 +48,15 @@ export const validName = (name: string): boolean => /^[\p{L}\p{N}][\p{L}\p{N}_-]
 /** A set as a file holds it; undefined when it cannot be used as it is. */
 export function readSet(name: string, value: unknown): ToolSet | undefined {
   if (!validName(name) || value === null || typeof value !== "object") return undefined;
-  const { tools, bash, network, key, from } = value as Record<string, unknown>;
+  const { tools, bash, network, key, from, instructions } = value as Record<string, unknown>;
   if (tools !== "all" && !(Array.isArray(tools) && tools.every((tool) => typeof tool === "string"))) return undefined;
   if (bash !== "all" && bash !== "read-only" && bash !== "off") return undefined;
   if (network !== undefined && typeof network !== "boolean") return undefined;
   if (key !== undefined && typeof key !== "string") return undefined;
   if (from !== undefined && typeof from !== "string") return undefined;
-  return { name, tools, bash, ...(network === undefined ? {} : { network }), ...(key === undefined ? {} : { key }), ...(from === undefined ? {} : { from }) };
+  if (instructions !== undefined && typeof instructions !== "string") return undefined;
+  const told = instructions?.trim();
+  return { name, tools, bash, ...(network === undefined ? {} : { network }), ...(key === undefined ? {} : { key }), ...(from === undefined ? {} : { from }), ...(told ? { instructions: told } : {}) };
 }
 
 /** Whether the set lets the model use this tool. `internal`: tools the set does not speak about. */

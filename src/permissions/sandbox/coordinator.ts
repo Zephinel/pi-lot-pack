@@ -41,6 +41,13 @@ export interface Hold {
   leave(): Promise<void>;
 }
 
+/**
+ * A note of the user's for the model: what the chat shows of it, and the text the model reads. Calls that one answer
+ * was for share it, and the first of them to end sends it, in its own session. Plain data: another copy of this module
+ * may make it.
+ */
+export interface SharedNote { readonly text: string; readonly details: { readonly about: readonly string[]; readonly note: string }; sent?: true }
+
 export class SandboxCoordinator<Noted> {
   private phase: Phase = { name: "down" };
   private readonly takeDown: () => Promise<void>;
@@ -151,6 +158,17 @@ export class SandboxCoordinator<Noted> {
 }
 
 const KEY = Symbol.for("pi-permissions.sandbox-coordinators.v1");
+const KEEPERS = Symbol.for("pi-permissions.sandbox-note-keepers.v1");
+
+/**
+ * By a running command's id, how a note reaches the session whose call runs it, which may be another session of this
+ * process. Apart from the coordinator, whose shape copies of this module share: a coordinator an older copy made still
+ * works, and its commands have no keeper.
+ */
+export function noteKeepers(): Map<string, (note: SharedNote) => void> {
+  const root = globalThis as unknown as Record<symbol, Map<string, (note: SharedNote) => void> | undefined>;
+  return (root[KEEPERS] ??= new Map());
+}
 
 /** The coordinator of a package's sandbox. Kept on `globalThis`: a child session may load its own copy of this module. */
 export function coordinatorOf<Noted, Backend extends { reset(): Promise<void> }>(backend: Backend): SandboxCoordinator<Noted> {

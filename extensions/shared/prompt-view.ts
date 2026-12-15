@@ -36,6 +36,8 @@ export interface PromptRequest<T extends string = string> {
   said?: string;
   /** When the note with a yes is read, if not once the call has run. */
   noteHelp?: string;
+  /** What a no does, if not that the call does not run. */
+  whyHelp?: string;
   habit?: string;
   remember?: string[];
   rememberTitle?: string;
@@ -52,8 +54,8 @@ export interface PromptRequest<T extends string = string> {
   tool?: string;
   options: { choice: T; label: string }[];
 }
-/** The keys besides the options: Tab to type a note with the answer, and what Esc means. */
-export interface PromptKeys { notes?: boolean; escape?: string }
+/** What Esc means, besides the options. */
+export interface PromptKeys { escape?: string }
 /** An answer with what the user typed for the model. */
 export interface Noted<T extends string = string> { choice: T; note: string }
 export type Picked<T extends string> = T | Noted<T> | "deny-stop" | "cancel" | undefined;
@@ -95,7 +97,9 @@ function opened<T extends string>(ui: unknown, request: PromptRequest<T>, signal
     list.onCancel = () => done("deny-stop");
     listening = onStop(signal, () => done("cancel"));
     // A note goes with an answer for this call alone, the chosen option's; the options that last longer take none.
-    const noteFor = () => { const choice = list.getSelectedItem()?.value; return promptKeys.notes !== false && (choice === "once" || choice === "deny") ? choice : undefined; };
+    // A site's no is its Deny.
+    const noteFor = () => { const choice = list.getSelectedItem()?.value; return choice === "once" || choice === "deny" || choice === "no" ? choice : undefined; };
+    const refusing = (choice: string | undefined) => choice === "deny" || choice === "no";
     let noting = false;
     // One box for both answers: what was typed stays when Esc goes back to the options.
     const input = new Input();
@@ -154,12 +158,12 @@ function opened<T extends string>(ui: unknown, request: PromptRequest<T>, signal
       const said = (more: boolean) => {
         const choice = noteFor();
         const hints = noting
-          ? [keyHint("tui.input.submit", choice === "deny" ? words.prompt.deny : words.prompt.allow), ...(more ? [keyHint("tui.select.pageDown", words.prompt.scroll)] : []), keyHint("tui.select.cancel", words.prompt.back)]
-          : [numbered ? rawKeyHint(`${keyText("tui.select.confirm")}/1/2`, words.prompt.choose) : keyHint("tui.select.confirm", words.prompt.choose), ...(more ? [keyHint("tui.select.pageDown", words.prompt.scroll)] : []), ...(choice ? [rawKeyHint("tab", choice === "deny" ? words.prompt.sayWhy : words.prompt.addNote)] : []), keyHint("tui.select.cancel", promptKeys.escape ?? words.prompt.stop)];
+          ? [keyHint("tui.input.submit", refusing(choice) ? words.prompt.deny : words.prompt.allow), ...(more ? [keyHint("tui.select.pageDown", words.prompt.scroll)] : []), keyHint("tui.select.cancel", words.prompt.back)]
+          : [numbered ? rawKeyHint(`${keyText("tui.select.confirm")}/1/2`, words.prompt.choose) : keyHint("tui.select.confirm", words.prompt.choose), ...(more ? [keyHint("tui.select.pageDown", words.prompt.scroll)] : []), ...(choice ? [rawKeyHint("tab", refusing(choice) ? words.prompt.sayWhy : words.prompt.addNote)] : []), keyHint("tui.select.cancel", promptKeys.escape ?? words.prompt.stop)];
         keys.setText(hints.join("  "));
         input.focused = view.focused;
         // The text box, and under it what becomes of the call and when Pi reads the note.
-        const help = ` ${theme.fg("muted", choice === "deny" ? words.prompt.whyHelp : request.noteHelp ?? words.prompt.noteHelp)}`;
+        const help = ` ${theme.fg("muted", refusing(choice) ? request.whyHelp ?? words.prompt.whyHelp : request.noteHelp ?? words.prompt.noteHelp)}`;
         const field = noting ? ["", ...input.render(width - 1).map((line) => ` ${line}`), ...(tight ? [truncateToWidth(help, width)] : new Text(help.trimStart(), 1, 0).render(width))] : [];
         return ["", ...(listed ? list.render(width - 1).map((line) => ` ${line}`) : []), ...field, "", ...keys.render(width).slice(0, tight ? 1 : undefined).map((line) => (tight ? truncateToWidth(line, width) : line)), "", ...new DynamicBorder(border).render(width)];
       };

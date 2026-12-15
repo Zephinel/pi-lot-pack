@@ -11,6 +11,7 @@ import { layoutRow } from "../layout.ts";
 import { PALETTE_NAMES } from "../palettes.ts";
 import { DEFAULTS, parseSettings } from "../settings.ts";
 import { paletteSwatches } from "../web/render.ts";
+import { LOOKS } from "./looks.mjs";
 import { effectsOf, inBalanced, settingsText } from "./settings-text.mjs";
 
 const snapshot = {
@@ -29,56 +30,57 @@ test("each look in each fill: what stands around the text, and whether it has a 
   const cases = [
     ["plain", undefined, "main", false], ["plain", "text", "main", false], ["plain", "soft", " main ", true], ["plain", "solid", " main ", true],
     ["bracket", undefined, "[main]", false], ["bracket", "text", "[main]", false], ["bracket", "soft", " [main] ", true], ["bracket", "solid", " [main] ", true],
-    ["capsule", undefined, "\ue0b6 main \ue0b4", true], ["capsule", "text", "\ue0b7main\ue0b5", false], ["capsule", "soft", "\ue0b6 main \ue0b4", true], ["capsule", "solid", "\ue0b6 main \ue0b4", true],
-    ["powerline", undefined, " main \ue0b0", true], ["powerline", "text", " main \ue0b0", true], ["powerline", "soft", " main \ue0b0", true], ["powerline", "solid", " main \ue0b0", true],
+    ["pill", undefined, "\ue0b6 main \ue0b4", true], ["pill", "text", "\ue0b7main\ue0b5", false], ["pill", "soft", "\ue0b6 main \ue0b4", true], ["pill", "solid", "\ue0b6 main \ue0b4", true],
+    ["arrow", undefined, " main \ue0b0", true], ["arrow", "text", "main", false], ["arrow", "soft", " main \ue0b0", true], ["arrow", "solid", " main \ue0b0", true],
   ];
-  for (const [skin, fill, wanted, block] of cases) {
-    const parts = draw({ skin, ...(fill ? { fill } : {}) });
-    assert.equal(text(parts), wanted, `${skin} ${fill}`);
-    assert.equal(filled(parts), block, `${skin} ${fill}: a block`);
+  for (const [look, fill, wanted, block] of cases) {
+    const parts = draw({ ...LOOKS[look], ...(fill ? { fill } : {}) });
+    assert.equal(text(parts), wanted, `${look} ${fill}`);
+    assert.equal(filled(parts), block, `${look} ${fill}: a block`);
   }
-  assert.equal(text(draw({ skin: "capsule", fill: "text", glyphs: "unicode" })), "main", "no Nerd Font: no ends");
+  assert.equal(text(draw({ ...LOOKS.pill, fill: "text", glyphs: "unicode" })), "main", "no Nerd Font: no ends");
   assert.equal(text(draw({ skin: "plain", fill: "soft", padding: 0 })), "main");
   assert.equal(text(draw({ skin: "plain", fill: "soft", padding: 2 })), "  main  ");
 });
 
-test("soft and solid are drawn the same way in every look; powerline without a block is drawn as without Fill", () => {
+test("soft and solid are drawn the same way in every look and join; a join of blocks gives a block where no fill is set", () => {
   const form = (over) => draw(over).find((piece) => piece.fill)?.form;
-  for (const skin of ["plain", "bracket", "capsule", "powerline"]) {
-    assert.equal(form({ skin, fill: "soft" }), "soft", skin);
-    assert.equal(form({ skin, fill: "solid" }), "powerline", skin);
+  for (const [name, look] of Object.entries(LOOKS)) {
+    assert.equal(form({ ...look, fill: "soft" }), "soft", name);
+    assert.equal(form({ ...look, fill: "solid" }), "powerline", name);
   }
-  assert.deepEqual(draw({ skin: "powerline", fill: "text" }), draw({ skin: "powerline" }));
-  assert.deepEqual(draw({ skin: "powerline", styles: { "git.branch": { block: "text" } } }), draw({ skin: "powerline" }));
-  for (const fill of ["soft", "solid"]) assert.deepEqual(draw({ skin: "powerline", fill, styles: { "git.branch": { block: "text" } } }), draw({ skin: "powerline", fill }), `${fill}: text is as not set, the footer's fill stays`);
+  for (const name of ["pill", "arrow"]) {
+    assert.equal(form(LOOKS[name]), "capsule", `${name}: its own block`);
+    assert.equal(form({ ...LOOKS[name], styles: { "git.branch": { block: "text" } } }), undefined, `${name}: a module's text takes its block away`);
+  }
 });
 
 test("a module's own block wins over the footer's, and only for it", () => {
   const styles = { "git.branch": { block: "solid" }, model: { block: "text" } };
-  for (const skin of ["plain", "bracket", "capsule"]) {
-    assert.equal(draw({ skin, fill: "soft", styles }).find((piece) => piece.fill).form, "powerline", skin);
-    assert.equal(filled(draw({ skin, fill: "soft", styles }, "model")), false, skin);
-    assert.equal(draw({ skin, fill: "soft", styles }, "cwd").find((piece) => piece.fill).form, "soft", skin);
+  for (const [name, look] of Object.entries(LOOKS)) {
+    assert.equal(draw({ ...look, fill: "soft", styles }).find((piece) => piece.fill).form, "powerline", name);
+    assert.equal(filled(draw({ ...look, fill: "soft", styles }, "model")), false, name);
+    assert.equal(draw({ ...look, fill: "soft", styles }, "cwd").find((piece) => piece.fill).form, "soft", name);
   }
   assert.equal(filled(draw({ skin: "plain", styles })), true, "a block in a footer without them");
 });
 
 test("a module's color is its block's: drawn wherever it has one, never without", () => {
   const styles = { "git.branch": { color: "red" } };
-  for (const skin of ["plain", "bracket", "capsule", "powerline"]) assert.equal(draw({ skin, fill: "soft", styles })[0].role, "red", skin);
-  for (const skin of ["plain", "bracket", "capsule"]) assert.notEqual(draw({ skin, fill: "text", styles })[0].role, "red", skin);
+  for (const [name, look] of Object.entries(LOOKS)) assert.equal(draw({ ...look, fill: "soft", styles })[0].role, "red", name);
+  for (const [name, look] of Object.entries(LOOKS)) assert.notEqual(draw({ ...look, fill: "text", styles })[0].role, "red", name);
   assert.equal(draw({ skin: "plain", styles: { "git.branch": { color: "red", block: "soft" } } })[0].role, "red");
 });
 
 test("a rainbow stands on a deep block where there is one, and has none where there is none", () => {
-  for (const skin of ["plain", "bracket", "capsule", "powerline"]) assert.equal(draw({ skin, fill: "solid" }, "thinking")[0].role, "spectrum", skin);
-  for (const skin of ["plain", "bracket", "capsule"]) assert.notEqual(draw({ skin, fill: "text" }, "thinking")[0].role, "spectrum", skin);
+  for (const [name, look] of Object.entries(LOOKS)) assert.equal(draw({ ...look, fill: "solid" }, "thinking")[0].role, "spectrum", name);
+  for (const [name, look] of Object.entries(LOOKS)) assert.notEqual(draw({ ...look, fill: "text" }, "thinking")[0].role, "spectrum", name);
 });
 
 test("with the rainbow not drawn, its block is the module's own: the footer's switch, the module's own switches and effect", () => {
   const off = { effects: effectsOf("off") };
-  for (const skin of ["plain", "bracket", "capsule", "powerline"]) {
-    const role = (over) => draw({ skin, fill: "solid", ...over }, "thinking")[0].role;
+  for (const [skin, look] of Object.entries(LOOKS)) {
+    const role = (over) => draw({ ...look, fill: "solid", ...over }, "thinking")[0].role;
     const own = role({ ...off, styles: { thinking: { effect: "none" } } });
     assert.notEqual(own, "spectrum");
     assert.equal(role(off), own, `${skin}: the switch is off`);
@@ -93,34 +95,36 @@ test("with the rainbow not drawn, its block is the module's own: the footer's sw
   }
 });
 
-test("between two items: two columns between bare texts, one beside a block, brackets or ends, none between arrows", () => {
+test("between two items: two columns between bare texts, one beside a block, brackets or ends, an arrow between two blocks", () => {
   const plain = (over, width = 200) => layoutRow(rowsOf(over)[0], width, { width: visibleWidth, cut: (one) => one, paint: (piece) => piece.text }).trimEnd();
   // The left side: `~/app`'s text, main and m1, with what each has around it.
   const drawn = (over) => plain({ ...over, rows: [{ left: ["git.branch", "model", "cwd"], right: [] }] });
   const cwd = text(draw({ skin: "plain" }, "cwd")); const model = text(draw({ skin: "plain" }, "model"));
   assert.equal(drawn({ skin: "plain" }), `main  ${model}  ${cwd}`);
   assert.equal(drawn({ skin: "plain", fill: "text" }), `main  ${model}  ${cwd}`);
-  assert.equal(drawn({ skin: "capsule", fill: "text", glyphs: "unicode" }), `main  ${model}  ${cwd}`, "with no Nerd Font a capsule without a block is as plain");
-  assert.equal(drawn({ skin: "capsule", fill: "text" }), `\ue0b7main\ue0b5 \ue0b7${model}\ue0b5 \ue0b7${cwd}\ue0b5`);
+  assert.equal(drawn({ ...LOOKS.pill, fill: "text", glyphs: "unicode" }), `main  ${model}  ${cwd}`, "with no Nerd Font a pill without a block is as plain");
+  assert.equal(drawn({ ...LOOKS.pill, fill: "text" }), `\ue0b7main\ue0b5 \ue0b7${model}\ue0b5 \ue0b7${cwd}\ue0b5`);
   assert.equal(drawn({ skin: "bracket" }), `[main] [${model}] [${cwd}]`);
-  for (const fill of ["soft", "solid"]) assert.equal(drawn({ skin: "plain", fill }), ` main   ${model}   ${cwd}`, fill);
-  assert.equal(drawn({ skin: "powerline", fill: "text" }), ` main \ue0b0 ${model} \ue0b0 ${cwd} \ue0b0`);
+  // A block at the screen's edge keeps one column clear there.
+  for (const fill of ["soft", "solid"]) assert.equal(drawn({ skin: "plain", fill }), `  main   ${model}   ${cwd}`, fill);
+  assert.equal(drawn(LOOKS.arrow), `  main \ue0b0 ${model} \ue0b0 ${cwd} \ue0b0`);
+  assert.equal(drawn({ ...LOOKS.arrow, fill: "text" }), `main  ${model}  ${cwd}`);
   // One footer, items of both kinds: each two that meet.
   const none = { block: "text" };
   assert.equal(drawn({ skin: "plain", fill: "soft", padding: 0, styles: { "git.branch": none, model: none } }), `main  ${model} ${cwd}`);
-  assert.equal(drawn({ skin: "plain", padding: 0, styles: { "git.branch": { block: "soft" }, model: { block: "soft" } } }), `main ${model} ${cwd}`);
+  assert.equal(drawn({ skin: "plain", padding: 0, styles: { "git.branch": { block: "soft" }, model: { block: "soft" } } }), ` main ${model} ${cwd}`);
 });
 
 test("a row with items of both kinds is never wider than its width", () => {
-  for (const skin of ["plain", "bracket", "capsule"]) for (const glyphs of ["unicode", "nerd"]) for (let width = 1; width <= 60; width += 1) {
+  for (const [name, look] of Object.entries(LOOKS)) for (const glyphs of ["unicode", "nerd"]) for (let width = 1; width <= 60; width += 1) {
     const styles = { "git.branch": { block: "text" }, model: { block: "text" }, thinking: { block: "solid" } };
-    const line = layoutRow(rowsOf({ skin, glyphs, fill: "soft", styles })[0], width, { width: visibleWidth, cut: (one, columns) => one.slice(0, columns), paint: (piece) => piece.text });
-    assert.ok(visibleWidth(line) <= width, `${skin} ${glyphs} ${width}: ${line}`);
+    const line = layoutRow(rowsOf({ ...look, glyphs, fill: "soft", styles })[0], width, { width: visibleWidth, cut: (one, columns) => one.slice(0, columns), paint: (piece) => piece.text });
+    assert.ok(visibleWidth(line) <= width, `${name} ${glyphs} ${width}: ${line}`);
   }
 });
 
 test("a light or a breath covers the thin ends too (the round ends stood still)", () => {
-  const parts = draw({ skin: "capsule", fill: "text", styles: { "git.branch": { effect: "breath" } } });
+  const parts = draw({ ...LOOKS.pill, fill: "text", styles: { "git.branch": { effect: "breath" } } });
   assert.deepEqual(parts.map((piece) => piece.effect), ["breath", "breath", "breath"]);
   assert.deepEqual(parts.map((piece) => piece.sweep), [{ at: 0, of: 6 }, { at: 1, of: 6 }, { at: 5, of: 6 }]);
 });
@@ -149,12 +153,12 @@ test("the page shows each color set in its colors whatever the fill is, the firs
 
 test("+n has the footer's block", () => {
   const more = (over) => compose(snapshot, { ...DEFAULTS, rows: [{ left: ["*"], right: [] }], glyphs: "nerd", ...over }, words, [1, 2, 3].map((n) => ({ id: `ext.${n}`, text: "x", tone: "muted", priority: 1 })))[0].more.left[2];
-  for (const skin of ["plain", "bracket", "capsule"]) {
-    assert.equal(filled(more({ skin, fill: "soft" })), true, skin);
-    assert.equal(filled(more({ skin, fill: "text" })), false, skin);
+  for (const [name, look] of Object.entries(LOOKS)) {
+    assert.equal(filled(more({ ...look, fill: "soft" })), true, name);
+    assert.equal(filled(more({ ...look, fill: "text" })), false, name);
   }
 });
 
 test("the thin ends have their text's color, the user's own too", () => {
-  for (const color of ["red", "#ff8800", "accent"]) assert.deepEqual(draw({ skin: "capsule", fill: "text", styles: { "git.branch": { text: color } } }).map((piece) => piece.letters), [color, color, color]);
+  for (const color of ["red", "#ff8800", "accent"]) assert.deepEqual(draw({ ...LOOKS.pill, fill: "text", styles: { "git.branch": { text: color } } }).map((piece) => piece.letters), [color, color, color]);
 });

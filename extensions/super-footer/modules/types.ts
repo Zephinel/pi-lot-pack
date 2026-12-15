@@ -26,7 +26,7 @@ export type Tone = "text" | "muted" | "dim" | "accent" | "success" | "warning" |
 export type Effect = "rainbow" | "flow" | "shimmer" | "breath";
 
 /**
- * How a block is drawn: `capsule` is the capsule look's own (a tint on a dark terminal, full on a light one), `powerline`
+ * How a block is drawn: `capsule` is a block join's own (a tint on a dark terminal, full on a light one), `powerline`
  * is full, which Fill calls solid, and `soft` is a tint on both.
  */
 export type BlockForm = "capsule" | "powerline" | "soft";
@@ -58,8 +58,10 @@ export interface Part {
   readonly pace?: number;
   /** The color role of the item it belongs to (`palettes.ts`), set when the row is made. */
   readonly role?: import("../palettes.ts").Role;
-  /** A powerline arrow: its back takes the color of the pill shown next to it on that side. */
-  readonly join?: "next" | "previous";
+  /** A block's end, at its start or its end: where two blocks join, the ends that face each other go. */
+  readonly cap?: "start" | "end";
+  /** A pill in one gray with others (`one-color`): the role its letters take their color from, as on its own pill. */
+  readonly letterRole?: import("../palettes.ts").Role;
   /** That pill's color, filled in when the row is laid out; none: the terminal's background. */
   /** The pill an end or arrow stands on, with that pill's effect: a breathing pill's color breathes under the arrow too. */
   readonly under?: { readonly tone: Tone; readonly form?: BlockForm; readonly role?: import("../palettes.ts").Role; readonly shade?: Shade; readonly effect?: Effect; readonly chosen?: boolean };
@@ -72,6 +74,13 @@ export interface Part {
   readonly letters?: import("../palettes.ts").ModuleColor;
   /** Bold, by the user's choice. */
   readonly bold?: true;
+  /** On the bar's track: a gray background of its own where no pill is under it (`context.bar`). */
+  readonly track?: true;
+  /**
+   * What it shows where its track is not drawn: in a block, with `NO_COLOR` and in the page's list of values. An empty
+   * cell of the bar is only track, so there it is a faint mark instead.
+   */
+  readonly offTrack?: string;
 }
 
 /** What a module shows, from the longest to the shortest. A form left out falls back to the longer one. */

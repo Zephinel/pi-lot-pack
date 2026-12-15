@@ -1,12 +1,12 @@
 // The settings page in the browser: the footer drawn by the terminal's view and read back into runs, the changes
 // the page asks for, the server's guards, and the whole way from /super-footer web to a saved change.
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { request, Server } from "node:http";
 import { join } from "node:path";
 import test from "node:test";
-import { stays, tick, until } from "../../../test/support/time.mjs";
+import { settled, stays, tick, until } from "../../../test/support/time.mjs";
 import vm from "node:vm";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
@@ -18,12 +18,18 @@ import superFooter from "../index.ts";
 import { SAMPLE } from "../preview.ts";
 import { DEFAULTS, parseSettings } from "../settings.ts";
 import { COLOR_TONES, PALETTE_NAMES } from "../palettes.ts";
-import { EDGES, FILLS } from "../skins.ts";
-import { changeFor, readAction, SKINS } from "../web/actions.ts";
+import { BLOCK_JOINS, EDGES, FILLS, JOINS } from "../skins.ts";
+import { changeFor, readAction, rowKey, SKINS } from "../web/actions.ts";
+import { EMPTY, PRESETS } from "../presets.ts";
 import { markItem, runsOf, SAMPLE_IDS, surroundOf } from "../web/render.ts";
 import { startWebServer } from "../web/server.ts";
+import { AUTO_THEMES, PAGE_THEME_CHOICES, PAGE_THEMES } from "../web/themes.ts";
 import { frameNow, stateOf, variantsNow } from "../web/state.ts";
 import { temporarySync } from "../../../test/support/temporary.mjs";
+import { LOOKS } from "./looks.mjs";
+
+/** Blocks joined at arrows, solid: how the arrows were first drawn. */
+const ARROW = { ...LOOKS.arrow, fill: "solid" };
 
 const THEMES = join(import.meta.dirname, "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme");
 const { loadThemeFromPath } = await import(join(THEMES, "theme.js"));
@@ -77,7 +83,7 @@ test("every built-in module has something to show in the sample, so none is a ba
 });
 
 test("the page's footer moves with time, as the terminal's does while Pi works, the line under the input box too", () => {
-  const settings = { ...DEFAULTS, skin: "capsule", effects: { rainbow: true, flow: true, shimmer: true, breath: true, border: true } };
+  const settings = { ...DEFAULTS, ...LOOKS.pill, effects: { rainbow: true, flow: true, shimmer: true, breath: true, border: true } };
   const at = (ms) => frameNow({ ...inputs(settings), at: ms });
   assert.notDeepEqual(at(0).rows, at(4000).rows, "the moving effects are drawn at the moment asked");
   assert.equal(at(0).border.length, 120);
@@ -100,7 +106,7 @@ test("while Pi is idle the page shows a turn step by step, so each effect is see
 test("in the page's turn the context fills up to the compaction, breathes while it compacts, and starts low again", async () => {
   const { DEMO_STEP } = await import("../web/state.ts");
   const idle = { ...SAMPLE, busy: false, activity: { tools: [] }, statuses: [] };
-  const settings = { ...DEFAULTS, skin: "powerline", effects: { ...DEFAULTS.effects, breath: true }, rows: [{ left: ["context.bar"], right: [] }] };
+  const settings = { ...DEFAULTS, ...ARROW, effects: { ...DEFAULTS.effects, breath: true }, rows: [{ left: ["context.bar"], right: [] }] };
   const bar = (at) => frameNow({ ...inputs(settings, idle), at }).rows.flat().filter((run) => run.id === "context.bar");
   const percent = (at) => Number(bar(at).map((run) => run.text).join("").match(/([\d.]+)%/)[1]);
   const fills = [0, 1, 2, 3, 4, 5].map((step) => percent(step * DEMO_STEP));
@@ -112,16 +118,16 @@ test("in the page's turn the context fills up to the compaction, breathes while 
   assert.equal(grounds(3 * DEMO_STEP), grounds(3 * DEMO_STEP + 15 * 80), "and is still before");
 });
 
-test("a breathing pill breathes under the arrow that stands on it, in a powerline, on both sides (a block stayed bright)", async () => {
+test("a breathing block breathes under the arrow that stands on it, on both sides (a block stayed bright)", async () => {
   const { DEMO_STEP } = await import("../web/state.ts");
   const idle = { ...SAMPLE, busy: false, activity: { tools: [] }, statuses: [] };
   for (const side of ["left", "right"]) {
-    const settings = { ...DEFAULTS, skin: "powerline", glyphs: "nerd", effects: { ...DEFAULTS.effects, breath: true }, rows: [side === "left" ? { left: ["elapsed", "activity"], right: [] } : { left: [], right: ["activity", "elapsed"] }] };
+    const settings = { ...DEFAULTS, ...ARROW, glyphs: "nerd", effects: { ...DEFAULTS.effects, breath: true }, rows: [side === "left" ? { left: ["elapsed", "activity"], right: [] } : { left: [], right: ["activity", "elapsed"] }] };
     // The wait for the model breathes; half a breath in, its color is between its two levels.
     const runs = frameNow({ ...inputs(settings, idle), at: DEMO_STEP + 15 * 80 }).rows[0];
     const pill = runs.find((run) => run.id === "activity" && run.bg && run.text.trim());
-    // elapsed's arrow points into the breathing pill and stands on it.
-    const arrow = runs.find((run) => run.id === "elapsed" && /[\ue0b0\ue0b2]/.test(run.text) && run.bg);
+    // elapsed's arrow points into the breathing block and stands on it: the joint between the two.
+    const arrow = runs.find((run) => /[\ue0b0\ue0b2]/.test(run.text) && run.bg);
     assert.ok(pill && arrow, JSON.stringify(runs));
     assert.equal(arrow.bg, pill.bg, `${side}: the arrow's ground is the breathing pill as it is now`);
   }
@@ -169,9 +175,9 @@ test("a module's choices are drawn as they would be: each color, each letter col
   assert.deepEqual(Object.keys(variants.colors), colors);
   assert.deepEqual(Object.keys(variants.texts), colors);
   assert.deepEqual(Object.keys(variants.effects), ["default", "none", "rainbow", "flow", "shimmer", "breath"]);
-  // The color is the pill's: in the plain look, with no pill, it is not drawn; in a capsule it is.
+  // The color is the pill's: in the plain look, with no pill, it is not drawn; with pills it is.
   assert.deepEqual(variants.colors.red, variants.colors.default);
-  const capsule = variantsNow(inputs({ ...DEFAULTS, skin: "capsule" }), "cwd");
+  const capsule = variantsNow(inputs({ ...DEFAULTS, ...LOOKS.pill }), "cwd");
   const fill = (runs) => runs.find((run) => run.bg)?.bg;
   assert.ok(fill(capsule.colors.red) && fill(capsule.colors.red) !== fill(capsule.colors.blue));
   // A letter color keeps the pill as it is and changes only the letters.
@@ -191,18 +197,29 @@ test("the page's changes are those of the terminal pages, into the one in use; w
     change.change(document);
     return document;
   };
-  assert.deepEqual(apply({ type: "move", id: "model", row: 0, side: "right", index: 0 }).presets.balanced, { rows: [{ left: ["cwd"], right: ["model", "*"] }, { left: [], right: [] }], hide: [] });
-  assert.deepEqual(apply({ type: "move", id: "speed", row: 1, side: "left", index: 9 }).presets.balanced.rows[1], { left: ["speed"], right: [] });
+  const rows = settings.rows;
+  // A row is named by its key (Pi's, in the state): a few letters, however long the row.
+  const aim = (row) => rowKey(row);
+  assert.match(aim({ left: Array.from({ length: 400 }, (_, at) => `status.${"x".repeat(170)}${at}`), right: [] }), /^[0-9a-f]{16}$/);
+  assert.deepEqual(apply({ type: "move", id: "model", row: 0, side: "right", index: 0, aimed: aim(rows[0]) }).presets.balanced, { rows: [{ left: ["cwd"], right: ["model", "*"] }, { left: [], right: [] }], hide: [] });
+  assert.deepEqual(apply({ type: "move", id: "speed", row: 1, side: "left", index: 9, aimed: aim(rows[1]) }).presets.balanced.rows[1], { left: ["speed"], right: [] });
+  // A row number means the row the page drew: changed there since (another window, the terminal), nothing is taken.
+  const before = [{ left: ["cwd"], right: ["*"] }, { left: [], right: [] }];
+  assert.equal(apply({ type: "move", id: "speed", row: 0, side: "left", index: 0, aimed: aim(before[0]) }), "rowsChanged");
+  assert.equal(apply({ type: "removeRow", row: 0, aimed: aim(before[0]) }), "rowsChanged");
+  assert.equal(apply({ type: "move", id: "speed", row: 2, side: "left", index: 0, aimed: aim({ left: [], right: [] }) }), "rowsChanged", "a row gone since");
+  assert.equal(aim({ ...rows[1], above: false }), aim(rows[1]), "`above: false` is a row below, as one that does not say");
   assert.deepEqual(apply({ type: "color", id: "cwd", color: "#3a0ca3" }).presets.balanced.styles, { cwd: { color: "#3a0ca3" } });
-  assert.deepEqual(apply({ type: "removeRow", row: 1 }).presets.balanced.rows, [{ left: ["cwd", "model"], right: ["*"] }]);
+  assert.deepEqual(apply({ type: "removeRow", row: 1, aimed: aim(rows[1]) }).presets.balanced.rows, [{ left: ["cwd", "model"], right: ["*"] }]);
   assert.equal(apply({ type: "takeOut", id: "*" }), "othersStay");
   assert.deepEqual(apply({ type: "show", id: "status.permissions", shown: false }).presets.balanced.hide, ["model", "status.permissions"]);
   // A row with modules goes too: they go out of the rows, and `*` to where the footer puts it.
-  assert.deepEqual(apply({ type: "removeRow", row: 0 }).presets.balanced.rows, [{ left: [], right: ["*"] }]);
-  assert.equal(changeFor(readAction({ type: "removeRow", row: 0 }), { ...settings, rows: [settings.rows[0]] }).refused, "lastRow");
+  assert.deepEqual(apply({ type: "removeRow", row: 0, aimed: aim(rows[0]) }).presets.balanced.rows, [{ left: [], right: ["*"] }]);
+  assert.equal(changeFor(readAction({ type: "removeRow", row: 0, aimed: aim(rows[0]) }), { ...settings, rows: [settings.rows[0]] }).refused, "lastRow");
   assert.equal(apply({ type: "use", name: "custom" }).use, "custom");
   // Nothing else is taken: an unknown step, a color that is not one, a value of the wrong kind.
-  for (const wrong of [{ type: "eval" }, { type: "color", id: "cwd", color: "url(x)" }, { type: "skin", skin: "neon" }, { type: "move", id: "cwd", row: "0", side: "left", index: 0 }, null, "move",
+  for (const wrong of [{ type: "eval" }, { type: "color", id: "cwd", color: "url(x)" }, { type: "skin", skin: "neon" }, { type: "move", id: "cwd", row: "0", side: "left", index: 0, aimed: "0123456789abcdef" }, { type: "move", id: "cwd", row: 0, side: "left", index: 0 },
+    { type: "move", id: "cwd", row: 0, side: "left", index: 0, aimed: "x".repeat(16) }, { type: "removeRow", row: 0, aimed: "0".repeat(17) }, null, "move",
     { type: "text", id: "cwd", color: "beige" }, { type: "bold", id: "cwd", on: "yes" }, { type: "format", id: "cwd", format: 3 }, { type: "lines", id: "context", warn: 120, error: null },
     { type: "level", id: "thinking", level: "huge", effect: "rainbow" }, { type: "level", id: "thinking", level: "high", effect: "glow" }]) assert.equal(readAction(wrong), undefined, JSON.stringify(wrong));
 });
@@ -238,7 +255,7 @@ test("the page sets a module's letter color, bold, format, warning lines and an 
   apply({ type: "text", id: "cwd", color: null });
   apply({ type: "lines", id: "context", warn: null, error: null });
   apply({ type: "level", id: "thinking", level: "low", effect: null });
-  assert.deepEqual(styles(), {});
+  assert.equal(document.presets, undefined, "every look cleared: no empty styles or preset entry is left");
 });
 
 /** One HTTP request to the server, as a browser or another page would send it. */
@@ -327,6 +344,8 @@ function pi(statuses = new Map([["caveman", "caveman level: FULL"]])) {
     run: (args) => commands.get("super-footer").handler(args, ctx),
     write: (text) => { mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true }); writeFileSync(file, text); },
     saved: () => JSON.parse(readFileSync(file, "utf8")),
+    /** The file's text as it is, or undefined when there is none. */
+    text: () => (existsSync(file) ? readFileSync(file, "utf8") : undefined),
     end: () => { for (const handler of handlers.get("session_shutdown") ?? []) handler({}, ctx); rmSync(agentDir, { recursive: true, force: true }); },
   };
 }
@@ -372,8 +391,8 @@ test("over SSH the page is not offered: /super-footer web says why", async () =>
 test("a color the user chose wins over the colors of states in a pill, and is not drawn with no pill; Restore this module brings the states back", () => {
   const snapshot = { ...SAMPLE, statuses: [], git: { staged: 1, modified: 2, untracked: 0, conflicts: 0, ahead: 1, behind: 0 } };
   const text = (runs) => runs.filter((run) => run.id === "git.status" && /[0-9]/.test(run.text));
-  for (const skin of ["plain", "bracket", "capsule", "powerline"]) {
-    const variants = variantsNow(inputs({ ...DEFAULTS, skin }, snapshot), "git.status");
+  for (const [skin, way] of Object.entries({ ...LOOKS, arrow: ARROW })) {
+    const variants = variantsNow(inputs({ ...DEFAULTS, ...way }, snapshot), "git.status");
     const look = (runs) => JSON.stringify(text(runs).map((run) => [run.fg, run.bg]));
     assert.ok(text(variants.colors.red).length, skin);
     if (skin === "plain" || skin === "bracket") { assert.equal(look(variants.colors.red), look(variants.colors.default), `${skin}: no pill, no color`); continue; }
@@ -381,17 +400,26 @@ test("a color the user chose wins over the colors of states in a pill, and is no
     assert.notEqual(look(variants.colors.red), look(variants.colors.default), `${skin}: red is not the states' colors`);
   }
   // Back to default: the states' colors again, as before any choice.
-  const settings = { ...DEFAULTS, skin: "powerline", styles: { "git.status": { color: "red" } } };
+  const settings = { ...DEFAULTS, ...ARROW, styles: { "git.status": { color: "red" } } };
   const change = changeFor(readAction({ type: "restoreModule", id: "git.status" }), settings);
   const document = {};
   change.change(document);
-  assert.deepEqual(document.presets.balanced.styles, {});
+  assert.deepEqual(document, {}, "no module looks left: none written, nor an empty preset entry");
+  // Each preset comes with no module looks, which is what writing none of them means.
+  for (const [name, profile] of Object.entries({ ...PRESETS, EMPTY })) assert.deepEqual(profile.styles, {}, name);
+  // Another module's look stays; Custom's entry stays even empty, as it says Custom started.
+  const kept = { presets: { balanced: { styles: { cwd: { bold: true }, "git.status": { color: "red" } } } } };
+  changeFor(readAction({ type: "restoreModule", id: "git.status" }), { ...settings, styles: kept.presets.balanced.styles }).change(kept);
+  assert.deepEqual(kept, { presets: { balanced: { styles: { cwd: { bold: true } } } } });
+  const custom = { use: "custom", presets: { custom: { styles: { "git.status": { color: "red" } } } } };
+  changeFor(readAction({ type: "restoreModule", id: "git.status" }), { ...settings, use: "custom", customStarted: true }).change(custom);
+  assert.deepEqual(custom, { use: "custom", presets: { custom: {} } });
 });
 
 test("the page turns a footer effect on or off for one module, and back to the footer's", () => {
-  const apply = (settings, action) => { const read = readAction(action); assert.ok(read, JSON.stringify(action)); const document = {}; changeFor(read, settings).change(document); return document.presets.balanced.styles; };
+  const apply = (settings, action) => { const read = readAction(action); assert.ok(read, JSON.stringify(action)); const document = {}; changeFor(read, settings).change(document); return document.presets?.balanced?.styles; };
   assert.deepEqual(apply(DEFAULTS, { type: "stateEffect", id: "activity", name: "shimmer", on: false }), { activity: { effects: { shimmer: false } } });
-  assert.deepEqual(apply({ ...DEFAULTS, styles: { activity: { effects: { shimmer: false } } } }, { type: "stateEffect", id: "activity", name: "shimmer", on: null }), {});
+  assert.deepEqual(apply({ ...DEFAULTS, styles: { activity: { effects: { shimmer: false } } } }, { type: "stateEffect", id: "activity", name: "shimmer", on: null }), undefined);
   // Only an effect the module's states show.
   assert.equal(readAction({ type: "stateEffect", id: "cwd", name: "shimmer", on: true }), undefined);
   assert.equal(readAction({ type: "stateEffect", id: "activity", name: "rainbow", on: true }), undefined);
@@ -400,12 +428,12 @@ test("the page turns a footer effect on or off for one module, and back to the f
 
 test("a status text or another extension's item taken out of the rows goes to Not shown, not back to `*`", () => {
   const settings = { ...DEFAULTS, rows: [{ left: ["cwd", "status.todo", "other.item"], right: ["*"] }, { left: ["status.permissions", "status.lint"], right: [] }], hide: [] };
-  const apply = (action) => { const change = changeFor(readAction(action), settings); const document = {}; change.change(document); return document.presets.balanced; };
+  const apply = (action) => { const change = changeFor(readAction(action), settings); const document = {}; change.change(document); return document.presets?.balanced; };
   assert.deepEqual(apply({ type: "takeOut", id: "status.todo" }).hide, ["status.todo"]);
   assert.deepEqual(apply({ type: "takeOut", id: "other.item" }).hide, ["other.item"]);
   assert.equal(apply({ type: "takeOut", id: "cwd" }).hide, undefined, "a module out of the rows is not drawn: nothing to hide");
   // The permission extension's status too, as any status text.
-  assert.deepEqual(apply({ type: "removeRow", row: 1 }).hide, ["status.permissions", "status.lint"]);
+  assert.deepEqual(apply({ type: "removeRow", row: 1, aimed: rowKey(settings.rows[1]) }).hide, ["status.permissions", "status.lint"]);
   // Drawn after the change: the status is not at `*`.
   const document = { presets: { balanced: { rows: settings.rows } } };
   changeFor(readAction({ type: "takeOut", id: "status.todo" }), settings).change(document);
@@ -422,7 +450,7 @@ function pageWith(state) {
     window: { addEventListener() {} }, EventSource: class { addEventListener() {} }, crypto: globalThis.crypto, state, sent,
   });
   vm.runInContext(readFileSync(join(import.meta.dirname, "../web/page/page.js"), "utf8"), context);
-  vm.runInContext("S = state; W = S.words; clearTarget = () => {}; act = (body) => sent.push(body);", context);
+  vm.runInContext("S = state; W = S.words; clearTarget = () => {}; drawFrame = () => {}; drawChips = () => {}; act = (body) => sent.push(body);", context);
   return { run: (code) => vm.runInContext(code, context), sent };
 }
 
@@ -449,6 +477,9 @@ test("the page: a status with no room at `*` is in Not shown; dropped there from
   assert.equal(wide.run("notDrawnWhy('status.todo')"), undefined, "drawn at `*`");
   wide.run("dragging = { id: 'status.todo', ghost: { remove() {} }, target: { tray: true } }; endDrag(true);");
   assert.deepEqual(JSON.parse(JSON.stringify(wide.sent)), [{ type: "show", id: "status.todo", shown: false }]);
+  // A drop into a row says which row it was aimed at: the one the drag started over.
+  wide.run("dragging = { id: 'cwd', ghost: { remove() {} }, target: { row: 0, side: 'left', index: 0 }, drawn: drawnNow() }; endDrag(true);");
+  assert.deepEqual(JSON.parse(JSON.stringify(wide.sent.at(-1))), { type: "move", id: "cwd", row: 0, side: "left", index: 0, aimed: rowKey(DEFAULTS.rows[0]) });
 });
 
 test("the open module's choices are not built again while nothing in them changed: a press on a rebuilt button was lost", () => {
@@ -458,7 +489,7 @@ test("the open module's choices are not built again while nothing in them change
     set: (target, key, value) => { target[key] = value; return true; },
     apply: () => node(),
   });
-  const input = inputs({ ...DEFAULTS, skin: "capsule" });
+  const input = inputs({ ...DEFAULTS, ...LOOKS.pill });
   const state = { ...stateOf(input), frame: frameNow(input) };
   const sent = [];
   const elements = new Map();
@@ -500,7 +531,7 @@ test("panels are built again only for what they show, and Restore on the button 
     set: (target, key, value) => { target[key] = value; return true; },
     apply: () => node(),
   });
-  const settings = { ...DEFAULTS, skin: "capsule", styles: { cwd: { format: "{path} saved", color: "#abd418", text: "#bb1122" } } };
+  const settings = { ...DEFAULTS, ...LOOKS.pill, styles: { cwd: { format: "{path} saved", color: "#abd418", text: "#bb1122" } } };
   const input = inputs(settings);
   const state = { ...stateOf(input), frame: frameNow(input) };
   const sent = [];
@@ -551,12 +582,12 @@ test("panels are built again only for what they show, and Restore on the button 
   restoreShown().onclick();
   assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1))), { type: "restoreModule", id: "cwd" });
   // From a file that holds the module's style, so that what is restored is seen to go.
-  const document_ = { use: "custom", customStarted: true, presets: { custom: { skin: "capsule", styles: { cwd: { format: "{path} saved", color: "#abd418", text: "#bb1122" } } } } };
+  const document_ = { use: "custom", customStarted: true, presets: { custom: { skin: "plain", join: { plain: "pill" }, styles: { cwd: { format: "{path} saved", color: "#abd418", text: "#bb1122" } } } } };
   assert.equal(parseSettings(JSON.stringify(document_), words).settings.styles.cwd?.format, "{path} saved", "the file holds the style");
   changeFor(readAction(sent.at(-1)), parseSettings(JSON.stringify(document_), words).settings).change(document_);
   const restored = parseSettings(JSON.stringify(document_), words);
   assert.ok(restored.ok);
-  send(stateOf(inputs({ ...restored.settings, skin: "capsule" })));
+  send(stateOf(inputs({ ...restored.settings, ...LOOKS.pill })));
   assert.equal(field().value, "", "the module's own text");
   assert.deepEqual(made.filter((one) => one.className === "hex").slice(-2).map((one) => one.value), ["#7aa2f7", "#7aa2f7"], "both pickers at their start");
 });
@@ -639,7 +670,20 @@ test("the page's footer is the terminal's at the terminal's width: what the term
 test("the page draws each end the footer can have, by its own side", () => {
   const page = pageWith({ ...stateOf(inputs()), frame: frameNow(inputs()) });
   const shape = (char) => page.run(`SHAPES[${JSON.stringify(char)}]`);
-  assert.deepEqual([...EDGES].map(shape), ["round-left", "round-right", "thin-left", "thin-right", "arrow-right", "arrow-left"]);
+  assert.deepEqual([...EDGES].map(shape), ["round-left", "round-right", "thin-left", "thin-right", "arrow-right", "arrow-left",
+    "slant-up", "slant-up mirror", "slant-down", "slant-down mirror", "flame", "flame mirror", "pixel", "pixel mirror", "wave", "wave mirror", "honeycomb"]);
+});
+
+test("the page's list of values shows the bar's empty cells, which are only track in the footer", () => {
+  const at = (percent) => stateOf(inputs(DEFAULTS, { ...SAMPLE, statuses: [], context: { percent, tokens: 1, window: 200_000 } })).modules.find((one) => one.id === "context.bar").values.find((value) => value.name === "bar").now;
+  assert.equal(at(0), "░".repeat(10));
+  assert.equal(at(23), "██▎" + "░".repeat(7));
+});
+
+test("the page draws each block of the context bar as a shape, filled as far as the block is", () => {
+  const page = pageWith({ ...stateOf(inputs()), frame: frameNow(inputs()) });
+  const { full, eighths } = words.modules.contextBar;
+  assert.deepEqual([...eighths, full].map((char) => page.run(`BLOCKS[${JSON.stringify(char)}]`)), [1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
 test("the page may choose a tone of a color and a new color set; a tone with another name is not taken", () => {
@@ -671,7 +715,7 @@ test("the page takes back its last change: the file is as it was before it, once
     const act = async (action) => (await post(url, "act", { page, action })).body;
     assert.equal((await firstState(url, page)).canUndo, false);
     assert.deepEqual(await act({ type: "undo" }), { ok: false, why: words.web.refused.nothingToUndo });
-    assert.deepEqual(await act({ type: "skin", skin: "capsule" }), { ok: true, changed: true, undo: 1 });
+    assert.deepEqual(await act({ type: "skin", skin: "bracket" }), { ok: true, changed: true, undo: 1 });
     assert.equal((await firstState(url, page)).canUndo, true);
     assert.equal((await firstState(url, "v".repeat(20))).canUndo, false, "another page has nothing of its own to take back");
     assert.deepEqual(await act({ type: "undo" }), { ok: true, changed: true });
@@ -748,7 +792,7 @@ test("Pi draws a page's footer with a color set the page asks to see, in that se
     await host.run("web");
     const url = host.opened[0];
     const id = "p".repeat(20);
-    assert.deepEqual((await post(url, "act", { page: id, action: { type: "skin", skin: "capsule" } })).body, { ok: true, changed: true, undo: 1 });
+    assert.deepEqual((await post(url, "act", { page: id, action: { type: "join", skin: "plain", join: "pill" } })).body, { ok: true, changed: true, undo: 1 });
     const saved = readFileSync(host.file, "utf8");
     const page = { data: "" };
     page.request = request(`${url}events?page=${id}`, (res) => { res.setEncoding("utf8"); res.on("data", (chunk) => { page.data += chunk; }); });
@@ -765,7 +809,7 @@ test("Pi draws a page's footer with a color set the page asks to see, in that se
       assert.notEqual(frame().surround.ground, before.surround.ground, "on gruvbox's background");
       assert.equal(readFileSync(host.file, "utf8"), saved, "nothing saved");
       // Changed meanwhile, the footer looked at is drawn from the settings as they are now.
-      assert.deepEqual((await post(url, "act", { page: id, action: { type: "skin", skin: "plain" } })).body, { ok: true, changed: true, undo: 2 });
+      assert.deepEqual((await post(url, "act", { page: id, action: { type: "join", skin: "plain", join: "space-2" } })).body, { ok: true, changed: true, undo: 2 });
       await until(() => fills(frame()) === "" && frame().surround.ground !== before.surround.ground, "plain, still on gruvbox's background");
       const refused = await post(url, "preview", { page: id, action: { type: "takeOut", id: "*" }, seq: 2 });
       assert.deepEqual(refused.body, { ok: false, why: words.web.refused.othersStay });
@@ -774,21 +818,24 @@ test("Pi draws a page's footer with a color set the page asks to see, in that se
 });
 
 test("the page is sent each color set and look drawn in one sample row as the footer draws it", () => {
-  const settings = { ...DEFAULTS, skin: "capsule" };
+  const settings = { ...DEFAULTS, ...LOOKS.pill };
   const state = stateOf(inputs(settings));
   assert.deepEqual(Object.keys(state.samples.palettes), [...PALETTE_NAMES]);
   assert.deepEqual(Object.keys(state.samples.skins), [...SKINS]);
+  assert.deepEqual(Object.keys(state.samples.joins), [...JOINS.plain], "the joins of the look in use");
   const marked = (runs) => [...new Set(runs.filter((run) => run.id).map((run) => run.id))];
   const bg = (runs) => runs.filter((run) => run.bg).map((run) => run.bg).join();
-  for (const group of Object.values(state.samples)) for (const runs of Object.values(group)) assert.deepEqual(marked(runs), [...SAMPLE_IDS]);
+  for (const group of [state.samples.palettes, state.samples.skins]) for (const runs of Object.values(group)) assert.deepEqual(marked(runs), [...SAMPLE_IDS]);
+  for (const runs of Object.values(state.samples.joins)) assert.equal(marked(runs).length, 2, "a join's sample: two modules");
   // The one in use is the footer's own row of those modules.
   // Other extensions' texts go where the footer puts them with no place for them: not part of the sample.
   const own = frameNow({ ...inputs({ ...settings, rows: [{ left: [...SAMPLE_IDS], right: [] }] }), width: 200 }).rows[0].filter((run) => SAMPLE_IDS.includes(run.id));
   assert.deepEqual(state.samples.palettes.studio.filter((run) => run.id), own);
-  assert.deepEqual(state.samples.skins.capsule.filter((run) => run.id), own);
+  assert.deepEqual(state.samples.skins.plain.filter((run) => run.id), own);
   assert.notEqual(bg(state.samples.palettes.nord), bg(state.samples.palettes.studio));
-  assert.ok(state.samples.skins.powerline.some((run) => run.text.includes("")), "arrows");
-  assert.equal(bg(state.samples.skins.plain), "", "no blocks in plain");
+  assert.ok(state.samples.joins.arrow.some((run) => run.text.includes("\ue0b0")), "arrows");
+  assert.equal(bg(state.samples.joins["space-2"]), "", "no blocks between texts");
+  assert.notEqual(bg(state.samples.joins.fade), "", "blocks in a join of blocks");
   // Drawn once while nothing they show changed.
   assert.equal(stateOf(inputs(settings)).samples, state.samples);
 });
@@ -819,20 +866,20 @@ test("the page sets the footer's fill and one module's block, each drawn as a ch
     assert.ok(read, JSON.stringify(action));
     const document = {};
     changeFor(read, settings).change(document);
-    return document.presets.balanced;
+    return document.presets?.balanced;
   };
   assert.equal(apply({ type: "fill", fill: "soft" }).fill, "soft");
-  assert.equal(Object.hasOwn(apply({ type: "fill", fill: null }, { ...DEFAULTS, fill: "soft" }), "fill"), false);
+  assert.equal(apply({ type: "fill", fill: null }, { ...DEFAULTS, fill: "soft" }), undefined, "the fill taken out, and the entry left empty with it");
   assert.deepEqual(apply({ type: "block", id: "cwd", block: "solid" }).styles, { cwd: { block: "solid" } });
-  assert.deepEqual(apply({ type: "block", id: "cwd", block: null }, { ...DEFAULTS, styles: { cwd: { block: "solid" } } }).styles, {});
+  assert.deepEqual(apply({ type: "block", id: "cwd", block: null }, { ...DEFAULTS, styles: { cwd: { block: "solid" } } }), undefined, "the last look taken back leaves nothing");
   for (const wrong of [{ type: "fill", fill: "neon" }, { type: "fill" }, { type: "block", id: "cwd", block: "outline" }, { type: "block", block: "soft" }]) assert.equal(readAction(wrong), undefined, JSON.stringify(wrong));
-  const variants = variantsNow(inputs({ ...DEFAULTS, skin: "capsule" }), "cwd");
+  const variants = variantsNow(inputs({ ...DEFAULTS, ...LOOKS.pill }), "cwd");
   assert.deepEqual(Object.keys(variants.blocks), ["default", ...FILLS]);
   const bg = (runs) => runs.filter((run) => run.id === "cwd" && run.bg).map((run) => run.bg).join();
   assert.equal(bg(variants.blocks.text), "");
   assert.notEqual(bg(variants.blocks.soft), bg(variants.blocks.solid));
   // Each choice is drawn as it is, whatever block the module has now.
-  const own = variantsNow(inputs({ ...DEFAULTS, skin: "capsule", styles: { cwd: { block: "solid" } } }), "cwd");
+  const own = variantsNow(inputs({ ...DEFAULTS, ...LOOKS.pill, styles: { cwd: { block: "solid" } } }), "cwd");
   assert.equal(bg(own.blocks.text), "");
   assert.equal(bg(own.blocks.soft), bg(variants.blocks.soft));
   assert.equal(bg(own.blocks.default), bg(variants.blocks.default), "default: the footer's, not the module's own");
@@ -850,9 +897,19 @@ function pageDom(state, answer = () => ({ ok: true, status: 200, json: async () 
   const make = (tag) => ({
     tag, children: [], listeners: {}, dataset: {}, attributes: {}, className: "", textContent: "", hidden: false,
     style: { setProperty() {} }, classList: { add() {}, remove() {}, toggle() {} },
-    append(...more) { this.children.push(...more); }, replaceChildren(...more) { this.children = [...more]; }, replaceChild() {}, remove() {},
-    querySelector: () => undefined, querySelectorAll: () => [], addEventListener(type, handler) { (this.listeners[type] ??= []).push(handler); },
-    setAttribute(key, value) { this.attributes[key] = value; }, toggleAttribute() {}, focus() {}, getBoundingClientRect: () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }),
+    append(...more) { this.children.push(...more); }, replaceChildren(...more) { this.children = [...more]; }, remove() {},
+    get childNodes() { return this.children; },
+    replaceChild(next, old) { const at = this.children.indexOf(old); if (at >= 0) this.children[at] = next; },
+    // A node inside by its class or one attribute, as a row's line or the chosen theme is found.
+    querySelector(selector) {
+      const attribute = selector.match(/^\[([\w-]+)="(.*)"\]$/);
+      const fits = (node) => (attribute ? node.attributes && node.attributes[attribute[1]] === attribute[2] : selector.startsWith(".") && (node.className || "").split(" ").includes(selector.slice(1)));
+      const inside = (node) => { for (const child of node.children ?? []) { if (fits(child)) return child; const found = inside(child); if (found) return found; } return undefined; };
+      return inside(this);
+    },
+    querySelectorAll: () => [], addEventListener(type, handler) { (this.listeners[type] ??= []).push(handler); },
+    setAttribute(key, value) { this.attributes[key] = value; }, toggleAttribute() {}, focus() {}, scrollIntoView() {}, getBoundingClientRect: () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }),
+    offsetWidth: 0, offsetHeight: 0, offsetTop: 0, parentElement: { getBoundingClientRect: () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }) },
   });
   const elements = new Map();
   const fetched = [];
@@ -862,7 +919,7 @@ function pageDom(state, answer = () => ({ ok: true, status: 200, json: async () 
   const context = vm.createContext({
     document: { addEventListener: on("document"), querySelectorAll: () => [], body: { style: {}, append() {} }, createElement: make, createTextNode: (text) => ({ text }), activeElement: undefined, documentElement: { ...make("html"), addEventListener: on("html") },
       getElementById: (id) => { if (!elements.has(id)) elements.set(id, make(id)); return elements.get(id); } },
-    window: { addEventListener: on("window"), innerWidth: 1200, innerHeight: 900 }, EventSource: class { addEventListener(name, handler) { on("events")(name, handler); } close() {} }, CSS: { escape: (text) => text }, crypto: globalThis.crypto, state,
+    window: { addEventListener: on("window"), removeEventListener() {}, innerWidth: 1200, innerHeight: 900 }, EventSource: class { addEventListener(name, handler) { on("events")(name, handler); } close() {} }, CSS: { escape: (text) => text }, crypto: globalThis.crypto, state,
     fetch: async (url, options) => { const body = options?.body && JSON.parse(options.body); fetched.push({ url, body }); return answer(url, body); }, setTimeout: () => 0, clearTimeout: () => {},
   });
   vm.runInContext(readFileSync(join(import.meta.dirname, "../web/page/page.js"), "utf8"), context);
@@ -870,6 +927,8 @@ function pageDom(state, answer = () => ({ ok: true, status: 200, json: async () 
   const all = (node) => [node, ...(node.children ?? []).flatMap(all)];
   return {
     run: (code) => vm.runInContext(code, context),
+    /** A name the page's script can read, as a browser's own (`getComputedStyle`) or a node to hand it. */
+    set: (name, value) => { context[name] = value; },
     element: (id) => elements.get(id),
     /** The node under `id` whose own text is `text`, and the one built around it (a button around its label). */
     find: (id, text, kind) => { for (const node of all(elements.get(id))) for (const child of node.children ?? []) if (child.textContent === text && (!kind || node.className.split(" ").includes(kind))) return node; return undefined; },
@@ -907,13 +966,31 @@ test("the page restores and undoes at once, without asking first; a notice after
   page.element("toast-undo").hidden = true;
   const remove = [...page.element("above").children, ...page.element("below").children].map((row) => row.children[1]).find(Boolean);
   await remove.onclick();
-  assert.deepEqual(page.sent().at(-1), { type: "removeRow", row: 0 });
+  assert.deepEqual(page.sent().at(-1), { type: "removeRow", row: 0, aimed: page.run("S.rowKeys[0]") }, "with the row it was aimed at");
   assert.equal(page.element("toast-text").textContent, words.web.rowRemoved);
   assert.equal(page.element("toast-undo").hidden, false);
 });
 
+test("the page offers the joins of the look in use as tiles drawn in each, those of blocks apart, and shows one while the pointer is on it", async () => {
+  const wave = { ...DEFAULTS, join: { plain: "wave" } };
+  const page = pageDom({ ...stateOf(inputs(wave)), frame: frameNow(inputs(wave)) });
+  const groups = page.element("joins").children;
+  const nameOf = (tile) => tile.children[1].textContent;
+  const named = (joins) => joins.map((join) => words.web.joinNames[join]);
+  assert.deepEqual(groups.map((group) => group.children.map(nameOf)), [named(JOINS.plain.filter((join) => !BLOCK_JOINS.includes(join))), named(BLOCK_JOINS)]);
+  const tiles = groups.flatMap((group) => group.children);
+  assert.ok(tiles.every((tile) => tile.children[0].children.length), "each drawn by Pi");
+  assert.deepEqual(tiles.filter((one) => one.attributes["aria-checked"] === "true").map(nameOf), [words.web.joinNames.wave]);
+  page.over(tiles.find((one) => nameOf(one) === words.web.joinNames.round));
+  assert.deepEqual(page.looked().at(-1), { type: "join", skin: "plain", join: "round" });
+  const plain = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) });
+  assert.deepEqual(plain.element("joins").children.flatMap((group) => group.children).filter((one) => one.attributes["aria-checked"] === "true").map(nameOf), [words.web.joinNames["space-2"]], "a look with no join set: its default");
+  const bracket = { ...DEFAULTS, skin: "bracket" };
+  assert.deepEqual(pageDom({ ...stateOf(inputs(bracket)), frame: frameNow(inputs(bracket)) }).element("joins").children.map((group) => group.children.map(nameOf)), [named(JOINS.bracket)]);
+});
+
 test("the page shows a look, a fill, a color set or a preset while the pointer is on it, and saves it with a click", async () => {
-  const page = pageDom({ ...stateOf(inputs({ ...DEFAULTS, skin: "capsule" })), frame: frameNow(inputs({ ...DEFAULTS, skin: "capsule" })) });
+  const page = pageDom({ ...stateOf(inputs({ ...DEFAULTS, ...LOOKS.pill })), frame: frameNow(inputs({ ...DEFAULTS, ...LOOKS.pill })) });
   const nord = page.find("palettes", "nord", "tile");
   assert.ok(nord, "a card for nord");
   assert.ok(nord.children[0].children.length, "drawn by Pi");
@@ -935,8 +1012,8 @@ test("the page shows a look, a fill, a color set or a preset while the pointer i
   assert.deepEqual(page.looked().at(-1), null, "saved, then the footer as saved");
   // The one in use is not looked at again.
   assert.equal(page.find("palettes", "studio", "tile").dataset.look, undefined);
-  page.over(page.find("skins", "powerline", "tile"));
-  assert.deepEqual(page.looked().at(-1), { type: "skin", skin: "powerline" });
+  page.over(page.find("skins", "bracket", "tile"));
+  assert.deepEqual(page.looked().at(-1), { type: "skin", skin: "bracket" });
   const soft = page.element("fills").children.find((one) => one.textContent === words.web.fillNames.soft);
   page.over(soft);
   assert.deepEqual(page.looked().at(-1), { type: "fill", fill: "soft" });
@@ -974,32 +1051,83 @@ test("Not shown holds each module by its group, and its search finds them by nam
 });
 
 // The page's own colors around the footer's: chips and samples stand on the ground of any color set.
-test("the page's text reads on everything it stands on, with every color set, light and dark", () => {
-  const page = pageWith({ words: words.web });
+test("the page's text reads on everything it stands on, in every page theme, with every color set, light and dark", () => {
+  const page = pageWith({ words: words.web, pageThemes: PAGE_THEMES, autoThemes: AUTO_THEMES });
   const css = readFileSync(join(import.meta.dirname, "../web/page/page.css"), "utf8");
   const candy = (name) => new RegExp(`--${name}: (#[0-9a-f]{6});`).exec(css)[1];
   const reads = (text, ground, what, least = 4.5) => assert.ok(page.run(`contrast("${text}", "${ground}")`) >= least, `${what}: ${text} on ${ground}`);
   for (const name of ["mint", "coral", "violet", "yellow", "sky"]) reads(candy("ink"), candy(name), name);
   for (const kind of ["dark", "light"]) {
     const theme = loadThemeFromPath(join(THEMES, `${kind}.json`), "truecolor");
-    for (const palette of PALETTE_NAMES) {
+    for (const [pageTheme, palette] of [...PAGE_THEME_CHOICES.map((one) => [one, "studio"]), ...PALETTE_NAMES.map((one) => ["auto", one])]) {
       const surround = surroundOf(theme, { ...DEFAULTS, palette });
-      const colors = page.run(`paletteOf(${JSON.stringify(surround)})`);
-      const what = `${kind} ${palette}`;
-      for (const on of ["ground", "chrome", "chrome-top", "card", "hover"]) {
+      const colors = page.run(`paletteOf(${JSON.stringify(surround)}, themeOf(${JSON.stringify(pageTheme)}, ${JSON.stringify(surround)}))`);
+      const what = `${kind} ${palette} in page theme ${pageTheme}`;
+      for (const on of ["chrome", "chrome-top", "card", "hover", "field"]) {
         for (const text of ["text", "muted", "accent-ink", "danger-ink"]) reads(colors[text], colors[on], `${what}: ${text} on ${on}`);
         reads(colors.accent, colors[on], `${what}: a frame on ${on}`, 3);
       }
       for (const text of ["pi-text", "pi-muted"]) reads(colors[text], colors.ground, `${what}: ${text}`);
+      reads(colors["pi-accent"], colors.ground, `${what}: a mark on the screen`, 3);
       for (const fill of ["accent", "danger"]) reads(colors[`on-${fill}`], colors[fill], `${what}: on ${fill}`);
     }
   }
 });
 
-// The reading took a pill's end and a powerline arrow for letters (1.4:1 and 1.2:1
+// A scroll bar that changes with the pointer is drawn again on the first hover, and the browser made the page wait for it.
+test("the page's scroll bars keep their color: no rule changes it on hover; the screen's own is in Pi's colors", () => {
+  const css = readFileSync(join(import.meta.dirname, "../web/page/page.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , body]) => /scrollbar-color/.test(body)).map(([, selector, body]) => ({ selector: selector.trim(), body }));
+  assert.deepEqual(rules.map((rule) => rule.selector), ["*", ".screen-scroll"]);
+  // The footer scrolls sideways on Pi's ground: a page color there can be light on dark Pi.
+  assert.match(rules[1].body, /scrollbar-color: color-mix\(in srgb, var\(--pi-muted\)/);
+  // Nor the older way some browsers color a scroll bar.
+  const hovered = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].map(([, selector]) => selector.trim()).filter((selector) => /scrollbar/.test(selector) && /:hover/.test(selector));
+  assert.deepEqual(hovered, []);
+});
+
+// A scroll area with rounded corners cuts what it holds to their curve: the browser made the page wait the first time it
+// cut something new there.
+test("the side panel scrolls in a square area inside its rounded frame", () => {
+  const css = readFileSync(join(import.meta.dirname, "../web/page/page.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const html = readFileSync(join(import.meta.dirname, "../web/page/index.html"), "utf8");
+  assert.match(html, /<aside class="side card"><div id="side" class="side-scroll">/);
+  const bodies = (selector) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, one]) => one.split(",").map((part) => part.trim()).includes(selector)).map(([, , body]) => body).join(";");
+  assert.doesNotMatch(bodies(".side"), /overflow/, "the frame does not scroll");
+  assert.match(bodies(".side-scroll"), /overflow: auto/);
+  assert.doesNotMatch(bodies(".side-scroll"), /radius/);
+  assert.match(bodies(".side-scroll"), /margin: 6px/, "inside the frame's rounded corners");
+});
+
+test("the theme card is a dialog named by its title, with its themes a group of the same name", () => {
+  const html = readFileSync(join(import.meta.dirname, "../web/page/index.html"), "utf8");
+  assert.match(html, /id="theme"[^>]*aria-haspopup="dialog"[^>]*aria-controls="themes"/);
+  assert.match(html, /id="themes"[^>]*role="dialog"[^>]*aria-labelledby="themes-title"/);
+  assert.match(html, /id="theme-list"[^>]*role="radiogroup"[^>]*aria-labelledby="themes-title"/);
+});
+
+// A page theme can be light on a dark Pi: what stands on the screen's ground is drawn in the `pi-` colors, measured there.
+test("on the screen's ground, the page draws only in the colors measured on it", () => {
+  const css = readFileSync(join(import.meta.dirname, "../web/page/page.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ selectors: selector.split(",").map((one) => one.trim()), body }));
+  const onGround = rules.filter((rule) => /background: var\(--ground\)/.test(rule.body)).flatMap((rule) => rule.selectors);
+  assert.ok(onGround.includes(".screen") && onGround.includes(".chip") && onGround.includes(".cell"), onGround.join());
+  for (const rule of rules) for (const selector of rule.selectors) {
+    if (!onGround.some((base) => selector === base || selector.startsWith(`${base} `) || selector.startsWith(`${base}.`) || selector.startsWith(`${base}:`) || selector.startsWith(`${base}[`))) continue;
+    const page = rule.body.match(/(?:^|;)\s*color: var\(--(text|muted|accent|accent-ink)\)/);
+    assert.equal(page, null, `${selector} draws in the page's --${page?.[1]} on the screen's ground`);
+    // An outline and an outer shadow are drawn outside the box, on the page; an inset shadow inside it, on the ground.
+    // Each shadow of a list on its own, the word `inset` before or after its color.
+    const shadows = (rule.body.match(/box-shadow:([^;]*)/)?.[1] ?? "").split(/,(?![^(]*\))/);
+    const inset = shadows.find((one) => /\binset\b/.test(one) && /var\(--(text|muted|accent|accent-ink)\)/.test(one));
+    assert.equal(inset, undefined, `${selector} draws an inset shadow in the page's colors on the screen's ground: ${inset}`);
+  }
+});
+
+// The reading took a pill's end and an arrow for letters (1.4:1 and 1.2:1
 // for text that reads at 9:1); a bracket and a thin end (`frame`) are not letters either.
 test("the side panel's contrast is the module's letters', not its ends, arrows or brackets", async () => {
-  for (const look of [{ skin: "plain" }, { skin: "capsule" }, { skin: "powerline" }, { skin: "bracket" }, { skin: "capsule", fill: "text" }]) {
+  for (const look of [{ skin: "plain" }, LOOKS.pill, ARROW, { skin: "bracket" }, { ...LOOKS.pill, fill: "text" }]) {
     const input = inputs({ ...DEFAULTS, ...look });
     const variants = variantsNow(input, "cwd");
     const page = pageDom({ ...stateOf(input), frame: frameNow(input) }, (url) => ({ ok: true, status: 200, json: async () => (String(url).startsWith("variants") ? variants : { ok: true }) }));
@@ -1013,6 +1141,24 @@ test("the side panel's contrast is the module's letters', not its ends, arrows o
     const expected = page.run(`contrast(${JSON.stringify(letters[0].fg)}, ${JSON.stringify(letters[0].bg ?? ground)})`);
     assert.equal(shown, `${expected.toFixed(1)}:1`, JSON.stringify(look));
     assert.ok(expected >= 4.5, `${JSON.stringify(look)}: ${shown}`);
+  }
+});
+
+test("the side panel's contrast of the context bar is its percent's, not its cells', which are a shape", async () => {
+  for (const look of [{ skin: "plain" }, LOOKS.pill, ARROW, { skin: "plain", fill: "solid" }]) for (const theme of ["dark", "light"]) {
+    const input = { ...inputs({ ...DEFAULTS, ...look, rows: [{ left: ["context.bar"], right: [] }] }, { ...SAMPLE, statuses: [], context: { percent: 23, tokens: 1, window: 200_000 } }), theme: loadThemeFromPath(join(THEMES, `${theme}.json`), "truecolor") };
+    const variants = variantsNow(input, "context.bar");
+    const page = pageDom({ ...stateOf(input), frame: frameNow(input) }, (url) => ({ ok: true, status: 200, json: async () => (String(url).startsWith("variants") ? variants : { ok: true }) }));
+    await page.run("openInspector('context.bar')");
+    const shown = page.all(page.element("inspector")).find((one) => one.className === "contrast").textContent;
+    const runs = frameNow(input).rows.flat().filter((run) => run.id === "context.bar");
+    const name = `${theme} ${JSON.stringify(look)}`;
+    assert.ok(runs.filter((run) => /[█▉▊▋▌▍▎▏░]/.test(run.text)).every((run) => run.edge), `${name}: the cells are marked`);
+    const percent = runs.find((run) => !run.edge && run.text.includes("23%"));
+    const ground = page.run("(S.frame.surround || S.surround).ground");
+    const expected = page.run(`contrast(${JSON.stringify(percent.fg)}, ${JSON.stringify(percent.bg ?? ground)})`);
+    assert.equal(shown, `${expected.toFixed(1)}:1`, name);
+    assert.ok(expected >= 4.5, `${name}: ${shown}`);
   }
 });
 
@@ -1116,7 +1262,7 @@ test("an Undo takes back only its own page's change: another page's change made 
   const a = session.tab();
   const b = session.tab();
   assert.notEqual(a.run("PAGE"), b.run("PAGE"));
-  await a.run("act({ type: 'skin', skin: 'capsule' })");
+  await a.run("act({ type: 'skin', skin: 'bracket' })");
   await b.run("act({ type: 'palette', palette: 'nord' })");
   const before = session.host.saved();
   assert.equal(before.presets.balanced.palette, "nord");
@@ -1164,7 +1310,7 @@ test("Restore over settings that do not read offers no Undo: what was there cann
   assert.equal(a.run("S.canUndo"), false);
 });
 
-test("a save that changes nothing keeps the change before it to undo: Restore twice, a chosen cell again", async (t) => {
+test("a save that changes nothing keeps the change before it to undo: Restore twice, a chosen cell again (sent, unchanged)", async (t) => {
   const session = await reviewSession(t);
   const a = session.tab();
   await a.run("act({ type: 'padding', padding: 2 })");
@@ -1172,12 +1318,18 @@ test("a save that changes nothing keeps the change before it to undo: Restore tw
   await a.element("restore").onclick();
   await a.element("undo").onclick();
   assert.deepEqual(session.host.saved(), { presets: { balanced: { padding: 2 } } });
-  // A cell already chosen sends nothing.
+  // A cell already chosen is sent as any click: Pi answers that nothing changed, and the Undo before it stays.
+  await a.run("act({ type: 'padding', padding: 1 })");
   await a.run("openInspector('cwd')");
   await tick();
   const sent = a.sent().length;
+  const file = session.host.text();
   await a.find("inspector", words.menu.asFooter, "cell").onclick();
-  assert.equal(a.sent().length, sent);
+  await until(() => a.sent().length === sent + 1, "the click sent");
+  await settled();
+  assert.equal(session.host.text(), file, "the file as it was");
+  await a.element("undo").onclick();
+  assert.deepEqual(session.host.saved(), { presets: { balanced: { padding: 2 } } }, "the Undo of the change before it");
 });
 
 test("a preset looked at is drawn in its own rows, only to see; Not shown stays as saved", async (t) => {
@@ -1314,4 +1466,548 @@ test("a page's Undo stays its own when another page changes the settings away an
   await b.element("restore").onclick();
   await notice();
   assert.deepEqual(session.host.saved(), {}, "page b's Restore stays");
+});
+
+test("the page theme is the page's own: outside every preset, kept by Restore defaults, and the default (Peach) writes nothing", () => {
+  const apply = (document, action, settings = DEFAULTS) => { const read = readAction(action); assert.ok(read, JSON.stringify(action)); changeFor(read, settings).change(document); return document; };
+  const document = apply({ presets: { balanced: { skin: "plain" } } }, { type: "pageTheme", theme: "grape" });
+  assert.equal(document.pageTheme, "grape", "at the top of the file, not in the preset in use");
+  assert.deepEqual(document.presets, { balanced: { skin: "plain" } });
+  const read = parseSettings(JSON.stringify(document), words);
+  assert.ok(read.ok && read.settings.pageTheme === "grape" && read.unknown.length === 0);
+  apply(document, { type: "restore" }, read.settings);
+  assert.equal(document.pageTheme, "grape", "Restore defaults is the footer's");
+  apply(document, { type: "use", name: "minimal" }, read.settings);
+  assert.equal(parseSettings(JSON.stringify(document), words).settings.pageTheme, "grape", "and so is another preset");
+  assert.equal(DEFAULTS.pageTheme, "peach");
+  assert.equal(parseSettings("{}", words).settings.pageTheme, "peach", "a file without it: Peach");
+  apply(document, { type: "pageTheme", theme: "auto" });
+  assert.equal(document.pageTheme, "auto", "Auto is not the default, so it is written");
+  apply(document, { type: "pageTheme", theme: "peach" });
+  assert.ok(!("pageTheme" in document), "Peach is the default: the file says nothing");
+  assert.equal(readAction({ type: "pageTheme", theme: "neon" }), undefined);
+  assert.equal(parseSettings(JSON.stringify({ pageTheme: "neon" }), words).ok, false);
+  // The footer is drawn the same in every page theme.
+  assert.deepEqual(frameNow(inputs({ ...DEFAULTS, pageTheme: "ember" })), frameNow(inputs()));
+  // Every theme has a name, and Auto is the light and the dark one as Pi's theme is.
+  for (const name of PAGE_THEME_CHOICES) assert.equal(typeof words.web.pageThemeNames[name], "string", name);
+  assert.equal(PAGE_THEMES[AUTO_THEMES.light].dark, false);
+  assert.equal(PAGE_THEMES[AUTO_THEMES.dark].dark, true);
+  const state = stateOf(inputs({ ...DEFAULTS, pageTheme: "mint" }));
+  assert.equal(state.pageTheme, "mint");
+  assert.deepEqual(state.choices.pageThemes, PAGE_THEME_CHOICES);
+});
+
+// Pi sends a frame many times a second while Pi works: the page changes only what the frame changes.
+test("a frame of the footer keeps the border's cells and colors them, and leaves Not shown and the page's colors as they are", () => {
+  const settings = { ...DEFAULTS, effects: { ...DEFAULTS.effects, border: true } };
+  const at = (ms) => frameNow({ ...inputs(settings), at: ms });
+  const page = pageDom({ ...stateOf(inputs(settings)), frame: at(0) });
+  page.dispatch("frame", at(0));
+  const top = page.element("input-top");
+  const cells = top.children;
+  assert.equal(cells.length, 120, "a cell per column");
+  const colored = top.style.backgroundImage;
+  const chips = page.element("tray-chips");
+  let chipsDrawn = 0;
+  // Each time Not shown is gone through: it reads its key before deciding to build anything.
+  let chipsRead = 0;
+  const kept = chips.dataset;
+  Object.defineProperty(chips, "dataset", { get: () => { chipsRead += 1; return kept; } });
+  const replace = chips.replaceChildren;
+  chips.replaceChildren = (...more) => { chipsDrawn += 1; replace.apply(chips, more); };
+  const title = page.element("tray-title");
+  let titled = 0;
+  let titleText = title.textContent;
+  Object.defineProperty(title, "textContent", { get: () => titleText, set: (text) => { titled += 1; titleText = text; } });
+  // The page's colors only: the size of a column is set there too, by the window's width.
+  page.run("var paints = 0; document.documentElement.style.setProperty = (name) => { if (name !== '--cell') paints += 1; };");
+  page.dispatch("frame", at(4000));
+  assert.equal(top.children, cells, "the same cells");
+  assert.notEqual(top.style.backgroundImage, colored, "in the frame's colors");
+  assert.equal(chipsDrawn + titled + chipsRead, 0, "the same modules drawn: Not shown as it was, not even gone through");
+  assert.equal(page.run("paints"), 0);
+  // A frame that draws one module fewer puts it in Not shown.
+  const frame = at(4000);
+  const gone = frame.rows.flat().find((run) => run.id).id;
+  page.dispatch("frame", { ...frame, rows: frame.rows.map((row) => row.filter((run) => run.id !== gone)) });
+  assert.equal(chipsDrawn, 1);
+  assert.ok(page.all(chips).some((node) => node.dataset.id === gone), gone);
+  // The page's colors are written when what they are made from changes, and only then.
+  page.run("lookAtTheme(S.pageTheme); lookAtTheme(undefined); render();");
+  assert.equal(page.run("paints"), 0, "the theme in use looked at, and a state that changes nothing");
+  page.run("lookAtTheme('night')");
+  assert.ok(page.run("paints") > 0, "another theme");
+  page.run("paints = 0; lookAtTheme(undefined)");
+  assert.ok(page.run("paints") > 0, "and back");
+  // A state that changes nothing writes no text: a text written anew is laid out and drawn again.
+  const labels = ["title", "restore", "undo", "layout-title", "tray-title", "tray-count", "look-label", "effects-label"].map((id) => page.element(id));
+  let written = 0;
+  for (const node of labels) { let text = node.textContent; Object.defineProperty(node, "textContent", { get: () => text, set: (next) => { written += 1; text = next; } }); }
+  page.run("render()");
+  assert.equal(written, 0);
+  // The theme card draws in solid colors, as the rest of the page does.
+  page.run("openThemes()");
+  const minis = page.all(page.element("theme-list")).filter((node) => node.className === "theme-mini");
+  assert.equal(minis.length, PAGE_THEME_CHOICES.length + 1, "one per theme, two for Auto");
+  for (const mini of minis) assert.doesNotMatch(mini.style.background, /gradient/);
+});
+
+// The card closes on the click; the page stays in the theme clicked, not the one saved before it, until Pi says it is saved.
+// A drag holds the rows as they were: Not shown waits with them, or a module could be in both.
+test("frames that come during a drag change neither the rows nor Not shown; when it ends, both follow the last one", () => {
+  const settings = { ...DEFAULTS, effects: { ...DEFAULTS.effects, border: true } };
+  const frame = frameNow(inputs(settings));
+  const state = stateOf(inputs(settings));
+  const page = pageDom({ ...state, frame });
+  page.run("document.querySelectorAll = (selector) => (selector === '.row' ? [...$('above').children, ...$('below').children] : [])");
+  page.dispatch("frame", frame);
+  const chips = page.element("tray-chips");
+  const gone = frame.rows.flat().find((run) => run.id).id;
+  const without = { ...frame, rows: frame.rows.map((row) => row.filter((run) => run.id !== gone)) };
+  const inTray = () => page.all(chips).some((node) => node.dataset && node.dataset.id === gone);
+  const inRows = () => [...page.all(page.element("above")), ...page.all(page.element("below"))].some((node) => node.dataset && node.dataset.id === gone && (node.className || "").includes("mod"));
+  page.run("dragging = { id: 'x', ghost: { remove() {} } }");
+  page.dispatch("frame", without);
+  // A state while it lasts (from the terminal, another window) holds them too.
+  page.dispatch("state", { ...state, canUndo: !state.canUndo });
+  assert.ok(!inTray() && inRows(), "not yet");
+  page.run("endDrag(false)");
+  assert.ok(inTray() && !inRows(), "the drag ended without a drop: it is in Not shown, not in a row");
+  // Gone and back during a drag: at its end, in a row again, and not in Not shown.
+  page.run("dragging = { id: 'x', ghost: { remove() {} } }");
+  page.dispatch("frame", frame);
+  page.dispatch("state", { ...state });
+  page.dispatch("frame", without);
+  page.dispatch("frame", frame);
+  page.run("endDrag(false)");
+  assert.ok(!inTray() && inRows(), "back where it was");
+  // A state that changes what Not shown holds, the footer drawn the same: followed at the end too.
+  const other = page.all(chips).find((node) => node.dataset && node.dataset.id && node.dataset.id !== gone).dataset.id;
+  page.run("dragging = { id: 'x', ghost: { remove() {} } }");
+  page.dispatch("state", { ...state, modules: state.modules.filter((one) => one.id !== other) });
+  assert.ok(page.all(chips).some((node) => node.dataset && node.dataset.id === other), "not yet");
+  page.run("endDrag(false)");
+  assert.ok(!page.all(chips).some((node) => node.dataset && node.dataset.id === other), other);
+});
+
+// A module the session has nothing for is drawn from the sample, outlined: the outline follows when that changes, even
+// when its text stays the same.
+test("a row is drawn again when which of its modules are sample changes, its text the same", () => {
+  const frame = frameNow(inputs(DEFAULTS));
+  const state = stateOf(inputs(DEFAULTS));
+  const id = frame.rows.flat().find((run) => run.id).id;
+  const page = pageDom({ ...state, sampled: [id], frame });
+  page.run("document.querySelectorAll = (selector) => (selector === '.row' ? [...$('above').children, ...$('below').children] : [])");
+  page.dispatch("frame", frame);
+  const marked = () => page.all(page.element("below")).concat(page.all(page.element("above"))).filter((node) => node.dataset && node.dataset.id === id).map((node) => node.className);
+  assert.ok(marked().some((name) => name.includes("sample")), marked().join());
+  page.dispatch("state", { ...state, sampled: [] });
+  page.dispatch("frame", frame);
+  assert.ok(marked().length && !marked().some((name) => name.includes("sample")), marked().join());
+});
+
+test("a tip for a button in a group stands over that button, clear of the group's outline; it goes when anything scrolls", () => {
+  const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) });
+  const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
+  const group = { getBoundingClientRect: () => box(0, 300, 1000, 40) };
+  const button = { dataset: { tip: "Minimal" }, getBoundingClientRect: () => box(500, 304, 100, 32), closest: (selector) => (selector === ".segmented" ? group : button) };
+  page.run("$('tip')");
+  const tip = page.element("tip");
+  tip.offsetWidth = 200;
+  tip.offsetHeight = 40;
+  page.set("getComputedStyle", () => ({ boxShadow: "none" }));
+  page.set("target", button);
+  page.run("document.elementFromPoint = () => target; tipKey = 'tip:Minimal'; showTip()");
+  assert.equal(tip.hidden, false);
+  assert.equal(tip.style.left, "450px", "centered on the button, not on the group");
+  assert.equal(tip.style.top, "250px", "above the group's outline");
+  page.handlers.get("document scroll")();
+  assert.equal(tip.hidden, true);
+});
+
+// Measured in Chrome before: at 700 px the card stood 46 px past the window's left edge, and in a short window past its
+// bottom, with nothing to scroll.
+test("the theme card stays inside the window: moved right and narrowed when narrow, scrolling when short", () => {
+  const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) });
+  page.run("$('themes')");
+  const card = page.element("themes");
+  // The same style through every round: what one window size set is taken back at the next opening.
+  card.style = { setProperty() {} };
+  const place = (width, height, pick) => {
+    page.run(`window.innerWidth = ${width}; window.innerHeight = ${height}`);
+    card.parentElement = { getBoundingClientRect: () => ({ left: pick.right - 140, right: pick.right, top: pick.top, bottom: pick.top + 40, width: 140, height: 40 }) };
+    card.offsetWidth = 492;
+    card.offsetHeight = 391;
+    card.offsetTop = 54;
+    page.run("closeThemes(); openThemes()");
+    // What it sets: a value of its own, not one taken back.
+    return Object.fromEntries(Object.entries(card.style).filter(([, value]) => typeof value === "string" && value));
+  };
+  assert.deepEqual(Object.keys(place(1440, 900, { right: 1174, top: 9 })), [], "room enough: as drawn");
+  const narrow = place(700, 900, { right: 446, top: 66 });
+  assert.equal(narrow.right, "-58px", "its left edge 12 px inside the window");
+  assert.equal(narrow.width, undefined);
+  const narrower = place(400, 900, { right: 250, top: 66 });
+  assert.equal(narrower.width, "376px");
+  assert.equal(narrower.right, "-138px");
+  const short = place(1440, 420, { right: 1174, top: 9 });
+  assert.equal(short.maxHeight, `${420 - 9 - 54 - 12}px`);
+  assert.equal(short.overflowY, "auto");
+  assert.deepEqual(Object.keys(place(1440, 900, { right: 1174, top: 9 })), [], "wide and tall again: as drawn");
+});
+
+test("in a card that scrolls, the theme in use is scrolled into view when it gets the focus", () => {
+  const page = pageDom({ ...stateOf(inputs({ ...DEFAULTS, pageTheme: "ember" })), frame: frameNow(inputs(DEFAULTS)) });
+  page.run("$('themes')");
+  const card = page.element("themes");
+  card.offsetWidth = 492;
+  card.offsetHeight = 391;
+  card.offsetTop = 54;
+  page.run("window.innerHeight = 300");
+  const ember = page.all(page.element("theme-list")).find((node) => node.dataset.theme === "ember");
+  let seen = 0;
+  ember.scrollIntoView = () => { seen += 1; };
+  page.run("openThemes()");
+  assert.equal(seen, 1);
+  page.run("closeThemes(); window.innerHeight = 900; openThemes()");
+  assert.equal(seen, 1, "a card that does not scroll is not scrolled");
+});
+
+test("a drag whose release the page was not told of (outside the window) ends at the next move, dropping nothing", () => {
+  const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) });
+  page.run("var ended = []; beginDrag = () => { dragging = {}; }; dragTo = () => {}; endDrag = (dropped) => { dragging = undefined; ended.push(dropped); }; openInspector = () => { ended.push('opened'); };");
+  const node = page.run("var node = document.createElement('span'); wireDrag(node, 'cwd'); node");
+  node.listeners.pointerdown[0]({ button: 0, pointerId: 1, clientX: 0, clientY: 0, preventDefault() {} });
+  page.handlers.get("window pointermove")({ pointerId: 1, clientX: 40, clientY: 0, buttons: 1 });
+  // Another pointer (a mouse beside the finger) does nothing to it.
+  page.handlers.get("window pointermove")({ pointerId: 2, clientX: 50, clientY: 0, buttons: 0 });
+  page.handlers.get("window pointerup")({ pointerId: 2, type: "pointerup" });
+  assert.equal(page.run("ended.join()"), "");
+  page.handlers.get("window pointermove")({ pointerId: 1, clientX: 60, clientY: 0, buttons: 0 });
+  assert.equal(page.run("ended.join()"), "false");
+  page.run("ended = []");
+  node.listeners.pointerdown[0]({ button: 0, clientX: 0, clientY: 0, preventDefault() {} });
+  page.handlers.get("window pointermove")({ clientX: 1, clientY: 0, buttons: 0 });
+  assert.equal(page.run("ended.join()"), "", "not moved yet: no drag, and no click either");
+  // A press the browser takes back before it moved is no click either.
+  node.listeners.pointerdown[0]({ button: 0, clientX: 0, clientY: 0, preventDefault() {} });
+  page.handlers.get("window pointercancel")({ type: "pointercancel" });
+  assert.equal(page.run("ended.join()"), "");
+});
+
+test("a state that changes the rows ends a drag, dropping nothing: it was aimed at the rows drawn when it began", () => {
+  const settings = { ...DEFAULTS, rows: [...DEFAULTS.rows, { left: ["cwd"], right: [] }] };
+  const state = stateOf(inputs(settings));
+  const page = pageDom({ ...state, frame: frameNow(inputs(settings)) });
+  page.run("var stopped = 0; dragging = { id: 'cwd', ghost: { remove() {} }, stop: () => { stopped += 1; } }");
+  page.dispatch("state", { ...state, canUndo: !state.canUndo });
+  assert.equal(page.run("dragging === undefined"), false, "a state with the same rows: the drag goes on");
+  page.dispatch("state", stateOf(inputs(DEFAULTS)));
+  assert.equal(page.run("dragging"), undefined);
+  assert.equal(page.run("stopped"), 1, "the pointer's moves are no longer the drag's");
+  assert.deepEqual(page.sent(), [], "nothing dropped");
+});
+
+// The first paint comes before Pi's state: in the default theme's colors, or the page goes from dark to light as it opens.
+test("before Pi's state comes, the page is drawn in Peach, the default theme", () => {
+  const css = readFileSync(join(import.meta.dirname, "../web/page/page.css"), "utf8");
+  const html = readFileSync(join(import.meta.dirname, "../web/page/index.html"), "utf8");
+  assert.match(html, /<html lang="en" data-light>/);
+  const first = Object.fromEntries([...css.slice(css.indexOf(":root {"), css.indexOf("}", css.indexOf(":root {"))).matchAll(/--([\w-]+): ([^;]+);/g)].map(([, key, value]) => [key, value]));
+  const page = pageWith(stateOf(inputs(DEFAULTS)));
+  page.run(`theme = ${JSON.stringify(PAGE_THEMES.peach)}`);
+  const peach = JSON.parse(page.run("JSON.stringify(paletteOf(S.surround, theme))"));
+  // Pi's colors (the screen's ground and what stands on it) are Pi's until its state comes.
+  for (const key of ["ground", "pi-accent", "pi-text", "pi-muted", "border"]) delete peach[key];
+  for (const [key, value] of Object.entries(peach)) assert.equal(first[key], value, `--${key}`);
+});
+
+// The card stays open after a click, as every choice on the page: the pointer is still on the theme, so the page stays in
+// its colors until Pi's state says it is in use, and nothing on the page has to remember a theme of its own.
+test("a theme clicked is saved and the card stays open, in its colors; Pi's state marks it, the tiles kept", async () => {
+  const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) });
+  page.run("openThemes()");
+  const tile = (name) => page.all(page.element("theme-list")).find((node) => node.dataset.theme === name);
+  const night = tile("night");
+  page.over(night);
+  night.onclick();
+  await until(() => page.sent().length === 1, "the save sent");
+  assert.deepEqual(page.sent(), [{ type: "pageTheme", theme: "night" }]);
+  assert.equal(page.element("themes").hidden, false, "the card stays open");
+  assert.equal(page.run("themeLook"), "night", "in the theme under the pointer");
+  assert.equal(night.attributes["aria-checked"], "false", "in use only when Pi says so");
+  page.dispatch("state", stateOf(inputs({ ...DEFAULTS, pageTheme: "night" })));
+  assert.equal(tile("night"), night, "the same tiles: the one with the focus keeps it");
+  assert.equal(night.attributes["aria-checked"], "true");
+  assert.equal(tile("peach").attributes["aria-checked"], "false");
+  // A click on the theme in use is sent too: what the page shows as in use may be on its way out. So is one on the
+  // preset or the padding in use.
+  night.onclick();
+  await until(() => page.sent().length === 2, "sent again");
+  preset(page, "balanced").onclick();
+  await until(() => page.sent().length === 3, "the preset in use");
+  page.element("paddings").children.find((one) => one.attributes["aria-checked"] === "true").onclick();
+  await until(() => page.sent().length === 4, "the padding in use");
+  assert.deepEqual(page.sent().slice(2).map((one) => one.type), ["use", "padding"]);
+});
+
+// The tiles stand apart, so a pointer moved from one theme to the next goes over the card between them: there the page
+// kept flashing back to the saved theme, light between two dark ones.
+test("between two themes in the card the page keeps the one looked at; off the card the saved one comes back", () => {
+  const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) });
+  page.run("openThemes()");
+  const card = page.element("themes");
+  const tile = (name) => page.all(page.element("theme-list")).find((node) => node.dataset.theme === name);
+  const pointerOn = (inCard) => page.handlers.get("document pointerover")({ target: { closest: (selector) => (inCard && selector === "#themes" ? card : null) } });
+  page.over(tile("night"));
+  pointerOn(true);
+  assert.equal(page.run("themeLook"), "night", "between the tiles");
+  page.over(tile("ocean"));
+  assert.equal(page.run("themeLook"), "ocean");
+  pointerOn(false);
+  assert.equal(page.run("themeLook"), undefined, "off the card");
+});
+
+// Two changes sent at once could be saved in another order than they were made: one after another, for every change.
+test("the page's changes go to Pi one after another: each waits for the one before it to be answered, even a failed one", async () => {
+  const answers = [];
+  const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) }, (url) => (url === "act" ? new Promise((done) => answers.push(done)) : { ok: true, status: 200, json: async () => ({ ok: true }) }));
+  const first = page.run("act({ type: 'use', name: 'minimal' })");
+  const second = page.run("act({ type: 'padding', padding: 2 })");
+  await until(() => answers.length === 1, "the first sent");
+  assert.deepEqual(page.sent().map((one) => one.type), ["use"], "the second waits");
+  answers[0]({ ok: true, status: 200, json: async () => ({ ok: false, why: "no" }) });
+  assert.equal(await first, false, "the first's caller gets its own answer");
+  await until(() => answers.length === 2, "the second sent after the first failed");
+  assert.deepEqual(page.sent().map((one) => one.type), ["use", "padding"]);
+  answers[1]({ ok: true, status: 200, json: async () => ({ ok: true, changed: true }) });
+  assert.equal(await second, true);
+});
+
+test("Saved shows for a change, not for a choice already in use, whose answer says nothing changed", async () => {
+  let changed = false;
+  const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) }, () => ({ ok: true, status: 200, json: async () => ({ ok: true, changed }) }));
+  page.run("$('saved')");
+  const saved = page.element("saved");
+  const flashed = [];
+  saved.classList.add = (name) => flashed.push(name);
+  await page.run("act({ type: 'padding', padding: 1 })");
+  assert.deepEqual(flashed, []);
+  changed = true;
+  await page.run("act({ type: 'padding', padding: 2 })");
+  assert.deepEqual(flashed, ["on"]);
+});
+
+// A choice already in use, or inherited from the preset, leaves the file as it is: no key written for it, and the Undo
+// of the change before it stays. A file that does not read is still written, so a choice can put it right.
+test("a choice already in use writes nothing, in a file or none, and keeps the Undo before it", async (t) => {
+  const session = await reviewSession(t);
+  const a = session.tab();
+  const same = [{ type: "use", name: "balanced" }, { type: "skin", skin: DEFAULTS.skin }, { type: "palette", palette: DEFAULTS.palette }, { type: "padding", padding: DEFAULTS.padding }, { type: "fill", fill: DEFAULTS.fill ?? null }, { type: "pageTheme", theme: "peach" },
+    ...Object.entries(DEFAULTS.effects).map(([name, on]) => ({ type: "switch", name, on })), { type: "color", id: "cwd", color: null }, { type: "effect", id: "cwd", effect: null }, { type: "restoreModule", id: "cwd" }];
+  for (const action of same) {
+    assert.equal(session.host.text(), undefined, "no file yet");
+    assert.equal(JSON.stringify(await a.run(`sendChange(${JSON.stringify(action)})`)), "true", JSON.stringify(action));
+    assert.equal(session.host.text(), undefined, `${JSON.stringify(action)}: still no file`);
+  }
+  await a.run("act({ type: 'padding', padding: 2 })");
+  const file = session.host.text();
+  for (const action of [...same.filter((one) => one.type !== "padding"), { type: "padding", padding: 2 }]) {
+    const answer = session.send("act", { page: a.run("PAGE"), action });
+    assert.deepEqual(await answer.json(), { ok: true, changed: false }, JSON.stringify(action));
+    assert.equal(session.host.text(), file, `${JSON.stringify(action)}: the file as it was`);
+  }
+  await a.element("undo").onclick();
+  assert.deepEqual(session.host.saved(), {}, "the Undo of the padding change");
+  // A file that says a preset no one has: a click on Balanced puts it right.
+  session.host.write('{"use":"foo"}');
+  const fixed = session.send("act", { page: a.run("PAGE"), action: { type: "use", name: "balanced" } });
+  assert.equal((await fixed.json()).ok, true);
+  assert.deepEqual(session.host.saved(), { use: "balanced" });
+});
+
+test("one press at a time: a new press, from any pointer, ends the one before it without dropping it", () => {
+  const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) });
+  page.run("var opened = []; var ended = []; beginDrag = () => { dragging = {}; }; dragTo = () => {}; endDrag = (dropped) => { if (dragging && dragging.stop) dragging.stop(); dragging = undefined; ended.push(dropped); }; openInspector = (id) => { opened.push(id); };");
+  const first = page.run("var first = document.createElement('span'); wireDrag(first, 'cwd'); first");
+  const second = page.run("var second = document.createElement('span'); wireDrag(second, 'model'); second");
+  const press = (node, pointerId) => node.listeners.pointerdown[0]({ button: 0, pointerId, clientX: 0, clientY: 0, preventDefault() {} });
+  press(first, 1);
+  page.handlers.get("window pointerup")({ pointerId: 2, type: "pointerup" });
+  assert.equal(page.run("opened.join()"), "", "another pointer's release is not this press's");
+  page.handlers.get("window pointerup")({ pointerId: 1, type: "pointerup" });
+  assert.equal(page.run("opened.join()"), "cwd", "the press is a click");
+  assert.equal(page.run("pressing"), undefined, "and lets go of the pointer");
+  // A press whose release the page never heard of (let go in another app), then a finger: the finger's press is its own.
+  press(first, 1);
+  press(second, 2);
+  assert.equal(page.run("pressing.pointerId"), 2);
+  page.handlers.get("window pointerup")({ pointerId: 1, type: "pointerup" });
+  assert.equal(page.run("opened.join()"), "cwd", "the old press is over: its release opens nothing");
+  page.handlers.get("window pointerup")({ pointerId: 2, type: "pointerup" });
+  assert.equal(page.run("opened.join()"), "cwd,model");
+  // A release the page was never told of: the same pointer pressing again takes over, a drag in progress ends.
+  press(first, 1);
+  page.handlers.get("window pointermove")({ pointerId: 1, clientX: 40, clientY: 0, buttons: 1 });
+  assert.equal(page.run("dragging !== undefined"), true);
+  press(second, 3);
+  assert.equal(page.run("ended.join()"), "false", "the old drag ends, dropping nothing");
+  page.handlers.get("window pointerup")({ pointerId: 3, type: "pointerup" });
+  assert.equal(page.run("opened.join()"), "cwd,model,model", "the new press is its own click");
+});
+
+// The class, not each group: a radio group with its own "already chosen" test would drop the last click of two made
+// before the first is answered.
+test("every choice on the page is sent when clicked, the one in use too, in the side panel and in each module's page", async () => {
+  const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) }, (url) => ({ ok: true, status: 200, json: async () => (String(url).startsWith("variants") ? null : { ok: true, changed: false }) }));
+  const inUse = (root) => page.all(root).filter((one) => one.attributes.role === "radio" && one.attributes["aria-checked"] === "true" && typeof one.onclick === "function");
+  const clickAll = async (root, where) => {
+    const radios = inUse(root);
+    for (const radio of radios) {
+      const sent = page.sent().length;
+      await radio.onclick();
+      await until(() => page.sent().length === sent + 1, `${where}: ${radio.textContent} sent`);
+    }
+    return radios.length;
+  };
+  page.run("openThemes()");
+  // Moods only filter the list: nothing to send.
+  page.element("moods").children.forEach((one) => { one.onclick = undefined; });
+  let clicked = await clickAll(page.element("panel"), "panel") + await clickAll(page.element("themes"), "themes");
+  for (const id of page.run("S.modules.map((one) => one.id)")) {
+    await page.run(`openInspector(${JSON.stringify(id)})`);
+    clicked += await clickAll(page.element("inspector"), id);
+  }
+  const levels = page.run("S.modules.filter((one) => one.options && one.options.includes('levels')).length");
+  const states = page.run("S.modules.filter((one) => one.stateEffects && one.stateEffects.length).length");
+  assert.ok(levels > 0 && states > 0, "the thinking levels and the state effects are among them");
+  assert.ok(clicked > 20, `${clicked} choices in use clicked`);
+});
+
+test("Restore takes out a value pinned by an earlier change, the same as the preset's: the file changes, with Undo", async (t) => {
+  const session = await reviewSession(t);
+  const a = session.tab();
+  const preset = DEFAULTS.padding;
+  await a.run(`act({ type: 'padding', padding: ${preset === 2 ? 1 : 2} })`);
+  await a.run(`act({ type: 'padding', padding: ${preset} })`);
+  assert.equal(session.host.saved().presets.balanced.padding, preset, "pinned");
+  await a.element("restore").onclick();
+  assert.deepEqual(session.host.saved(), {}, "taken out");
+  assert.equal(a.element("toast-undo").hidden, false);
+  // Restore again: nothing changes, and the notice of the first, with its Undo, stays.
+  await a.element("restore").onclick();
+  assert.equal(a.element("toast-undo").hidden, false, "the first Restore's Undo is still offered");
+  await a.element("toast-undo").onclick();
+  await until(() => session.host.saved().presets !== undefined, "undone");
+  assert.equal(session.host.saved().presets.balanced.padding, preset, "the pinned value back");
+});
+
+test("a row is aimed at as drawn: a state that changed the rows, before its footer comes, does not move the aim", async () => {
+  const three = { ...DEFAULTS, rows: [{ left: ["cwd"], right: [] }, { left: ["model"], right: [] }, { left: ["context"], right: ["*"] }] };
+  const page = pageDom({ ...stateOf(inputs(three)), frame: frameNow(inputs(three)) });
+  page.dispatch("frame", frameNow(inputs(three)));
+  const two = { ...three, rows: [three.rows[1], three.rows[2]] };
+  page.dispatch("state", stateOf(inputs(two)));
+  // Still the three rows drawn: the second one's × is about `model`.
+  const remove = page.all(page.element("below")).concat(page.all(page.element("above"))).filter((one) => one.className === "row-remove")[1];
+  remove.onclick();
+  await until(() => page.sent().length === 1, "sent");
+  assert.equal(page.sent().at(-1).aimed, rowKey(three.rows[1]));
+  // A drag that starts now keeps the rows drawn when it started, for what the pointer is over and what is sent,
+  // whatever footer comes while it lasts.
+  page.run("beginDrag(document.createElement('span'), 'speed')");
+  page.dispatch("frame", frameNow(inputs(two)));
+  assert.equal(page.run("dragging.drawn.keys[1]"), rowKey(three.rows[1]), "the drag's rows: those it started over");
+  assert.equal(page.run("drawnNow().keys[0]"), rowKey(two.rows[0]), "the page's: the footer drawn from the new state");
+  // Over the third row drawn, which the saved rows no longer have: aimed as drawn.
+  const third = page.all(page.element("below")).concat(page.all(page.element("above"))).find((one) => one.dataset && one.dataset.row === "2");
+  page.run("(row) => aimAtRow(row, 0)")(third);
+  assert.deepEqual(JSON.parse(JSON.stringify(page.run("dragging.target"))), { row: 2, side: "right", index: 1 }, "after `*`, the drawn row's one item on the right (no sizes here: the pointer is past the middle)");
+  page.run("clearTarget()");
+  page.run("dragging.target = { row: 1, side: 'left', index: 0 }; endDrag(true);");
+  await until(() => page.sent().length === 2, "the drop sent");
+  assert.equal(page.sent().at(-1).aimed, rowKey(three.rows[1]), "aimed at model's row, as drawn: Pi refuses it, as that row is gone");
+});
+
+// What a change that writes nothing is depends on what it is for: a choice, the settings in use as they are; a change
+// that takes back earlier ones, the file as it is, as a value it takes out or puts back can be the preset's own.
+test("a choice is the same when the settings are; Restore only when the file is: a pinned value or Custom's start", async (t) => {
+  const session = await reviewSession(t);
+  const a = session.tab();
+  // Peach written by hand, a change, then Peach clicked: the settings are as they were, so the change's Undo stays.
+  session.host.write('{"pageTheme":"peach"}');
+  await a.run(`act({ type: 'padding', padding: ${DEFAULTS.padding === 2 ? 1 : 2} })`);
+  const file = session.host.text();
+  const answer = session.send("act", { page: a.run("PAGE"), action: { type: "pageTheme", theme: "peach" } });
+  assert.deepEqual(await answer.json(), { ok: true, changed: false });
+  assert.equal(session.host.text(), file);
+  await a.element("undo").onclick();
+  assert.deepEqual(session.host.saved(), { pageTheme: "peach" }, "the padding change taken back");
+  // Custom started from Balanced with its padding pinned, changed since: Restore puts the pin back, a change of its own.
+  const start = { padding: DEFAULTS.padding };
+  session.host.write(JSON.stringify({ use: "custom", presets: { custom: { from: "balanced", start } } }));
+  await a.element("restore").onclick();
+  assert.deepEqual(session.host.saved().presets.custom, { from: "balanced", ...start, start });
+  assert.equal(a.element("toast-undo").hidden, false, "with Undo");
+});
+
+test("a module and a chip are dragged by a finger too, and a swipe that starts on one still scrolls the page", () => {
+  // The browser may pan from them (a swipe scrolls); no text is selected and no menu opens on a long press.
+  const css = readFileSync(join(import.meta.dirname, "../web/page/page.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const selector of [".mod", ".chip"]) {
+    const bodies = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, one]) => one.split(",").map((part) => part.trim()).includes(selector)).map(([, , body]) => body).join(";");
+    assert.match(bodies, /touch-action:\s*manipulation/, selector);
+    assert.doesNotMatch(bodies, /touch-action:\s*none/, selector);
+    assert.match(bodies, /(^|;)\s*user-select:\s*none/, selector);
+    assert.match(bodies, /-webkit-touch-callout:\s*none/, selector);
+  }
+  const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) });
+  page.run("var opened = []; var ended = []; var begun = []; beginDrag = (node, id) => { dragging = {}; begun.push(id); }; dragTo = () => {}; endDrag = (dropped) => { if (dragging && dragging.stop) dragging.stop(); dragging = undefined; ended.push(dropped); }; openInspector = (id) => { opened.push(id); };");
+  // The hold, as the page's own timer: run when the test says the finger held long enough.
+  let held = [];
+  page.set("setTimeout", (run, ms) => { held.push({ run, ms }); return held.length; });
+  page.set("clearTimeout", (handle) => { if (held[handle - 1]) held[handle - 1].run = undefined; });
+  const hold = () => { const last = held.at(-1); assert.equal(last.ms, page.run("HOLD_MS")); last.run?.(); };
+  const node = page.run("var mod = document.createElement('span'); wireDrag(mod, 'cwd'); mod");
+  const press = (pointerType, x = 0) => node.listeners.pointerdown[0]({ button: 0, pointerId: 1, pointerType, clientX: x, clientY: 0, preventDefault() {} });
+  const moveTo = (x) => page.handlers.get("window pointermove")({ pointerId: 1, clientX: x, clientY: 0, buttons: 1 });
+  const release = (type = "pointerup") => page.handlers.get("window pointerup")({ pointerId: 1, type });
+  const touchMove = () => { let prevented = false; node.listeners.touchmove[0]({ cancelable: true, preventDefault() { prevented = true; } }); return prevented; };
+  // A swipe: the finger moves before it has held. No drag, no click, and the page's scroll is not stopped.
+  press("touch");
+  moveTo(30);
+  assert.equal(touchMove(), false, "the page scrolls");
+  hold();
+  release("pointercancel");
+  assert.deepEqual([page.run("begun.length"), page.run("opened.length"), page.run("pressing")], [0, 0, undefined], "no drag, no click, the press let go");
+  // A tap: let go before the hold, where it pressed.
+  held = [];
+  press("touch");
+  release();
+  hold();
+  assert.equal(page.run("opened.join()"), "cwd");
+  assert.equal(page.run("begun.length"), 0, "the hold ended with the press");
+  // Held: the drag begins where the finger is, and the page no longer scrolls with it. Moved and let go, it drops.
+  press("touch");
+  assert.equal(page.run("begun.length"), 0, "not before the hold");
+  hold();
+  assert.equal(page.run("begun.join()"), "cwd");
+  assert.equal(touchMove(), true, "the drag, not the page, takes the finger's moves");
+  moveTo(40);
+  release();
+  assert.equal(page.run("ended.join()"), "true");
+  // Held and let go where it pressed: nothing dropped, and no click.
+  press("touch");
+  hold();
+  moveTo(2);
+  release();
+  assert.deepEqual([page.run("ended.join()"), page.run("opened.join()")], ["true,false", "cwd"]);
+  // A mouse drags at once, with no hold.
+  held = [];
+  press("mouse");
+  moveTo(10);
+  assert.deepEqual([held.length, page.run("begun.length")], [0, 3]);
+  release();
+  assert.equal(page.run("ended.join()"), "true,false,true");
 });

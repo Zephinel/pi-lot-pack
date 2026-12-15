@@ -139,6 +139,37 @@ for (const [order, entries] of Object.entries(ORDERS)) {
     } finally { await end(); }
   });
 
+  test(`${order}: the prompt's list of tools and its rules name only the tools the set allows, as the declarations do`, async () => {
+    const { pi, faux, end } = await session(entries);
+    try {
+      const prompts = [];
+      const listed = (context) => {
+        const sections = getCurrentSystemMessage(context.messages)?.sections ?? {};
+        prompts.push({ tools: sections.tools ?? "", rules: sections.rules ?? "", declared: declared(context) });
+        return fauxAssistantMessage("done");
+      };
+      await pi.prompt("/toolset chat-only");
+      faux.setResponses([listed]);
+      await pi.prompt("hello");
+      await pi.prompt("/toolset read-only");
+      faux.setResponses([listed]);
+      await pi.prompt("look");
+      await pi.prompt("/toolset normal");
+      faux.setResponses([listed]);
+      await pi.prompt("go");
+      const [chat, read, normal] = prompts;
+      for (const tool of ["read", "bash", "edit", "write"]) assert.doesNotMatch(chat.tools, new RegExp(`^- ${tool}:`, "m"), `chat-only lists ${tool}`);
+      assert.doesNotMatch(chat.rules, /Use edit|Use write|Use read/);
+      assert.match(read.tools, /^- read:/m);
+      assert.doesNotMatch(read.tools, /^- (edit|write):/m);
+      assert.doesNotMatch(read.rules, /Use edit|Use write/);
+      assert.match(normal.tools, /^- edit:/m);
+      assert.match(normal.rules, /Use edit/);
+      // Nothing of the set's own machinery reaches the model.
+      for (const seen of prompts) assert.equal([...seen.declared, seen.tools].join(" ").includes("toolset_"), false);
+    } finally { await end(); }
+  });
+
   test(`${order}: page: repeated switches inside a run and a retry: the next request has the last set's tools and words, and one note only`, async () => {
     const { pi, faux, tools, all, end } = await session(entries);
     try {

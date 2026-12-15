@@ -8,9 +8,10 @@ import { EFFECT_CHOICES, EFFECT_NAMES, type Effects } from "./effects.ts";
 import { COLORS, isModuleColor, PALETTE_NAMES, type PaletteName, PI_COLORS, COLOR_TONES } from "./palettes.ts";
 import { parseFormat } from "./format.ts";
 import { ERROR, WARN } from "./modules/context.ts";
-import { type Fill, FILLS, type Glyphs, type Skin } from "./skins.ts";
+import { DEFAULT_JOINS, type Fill, FILLS, type Glyphs, JOINS, JOIN_SKINS, type Joins, type Skin } from "./skins.ts";
 import { customStarted, isPresetName, type ModuleStyle, PRESET_NAMES, PRESETS, PROFILE_KEYS, PROFILE_NAMES, startOf, type PresetName, type Profile, type ProfileName } from "./presets.ts";
 import { THINKING_LEVELS, type Tone } from "./modules/types.ts";
+import { PAGE_THEME_CHOICES, type PageThemeChoice } from "./web/themes.ts";
 import { isSegmentId, isStatusId, MODULES, OTHERS } from "./modules/index.ts";
 
 /** One row of the footer: module ids from the left edge, and from the right edge. */
@@ -38,20 +39,27 @@ export interface Settings extends Profile {
    * `nerd` or `unicode` say so. The footer draws `auto` as the guess has it; read alone, as `unicode`.
    */
   readonly glyphs: GlyphChoice;
+  /** The browser page's own colors (`web/themes.ts`): `auto` as Pi's theme is, light or dark. Not the footer's. */
+  readonly pageTheme: PageThemeChoice;
 }
 
-const SKINS: readonly Skin[] = ["plain", "bracket", "capsule", "powerline"];
+const SKINS: readonly Skin[] = ["plain", "bracket"];
 export type GlyphChoice = "auto" | Glyphs;
 const GLYPHS: readonly GlyphChoice[] = ["auto", "nerd", "unicode"];
 
+/** A value as text with every object's keys in order: two settings read from texts in another order compare equal. */
+/** What a change from the browser page that writes nothing is: the settings in use as they were, or the file as it was. */
+export type Sameness = "settings" | "file";
+const inOrder = (value: unknown) => JSON.stringify(value, (_key, one: unknown) => (one && typeof one === "object" && !Array.isArray(one) ? Object.fromEntries(Object.entries(one).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : one));
+
 /** No file: Balanced, as it came, the Nerd Font guessed. */
-export const DEFAULTS: Settings = { use: "balanced", customStarted: false, ...PRESETS.balanced, custom: {}, glyphs: "auto" };
+export const DEFAULTS: Settings = { use: "balanced", customStarted: false, ...PRESETS.balanced, custom: {}, glyphs: "auto", pageTheme: "peach" };
 
 /** The settings as the footer draws them: `auto` made `nerd` or `unicode` by the guess. */
 export const withGlyphs = (settings: Settings, nerdFound: boolean): Settings =>
   settings.glyphs === "auto" ? { ...settings, glyphs: nerdFound ? "nerd" : "unicode" } : settings;
 
-const KEYS = new Set(["use", "presets", "custom", "glyphs"]);
+const KEYS = new Set(["use", "presets", "custom", "glyphs", "pageTheme"]);
 /** As many rows as Pi's own footer has. */
 const MAX_ROWS = 3;
 
@@ -91,6 +99,8 @@ export function parseSettings(text: string, words: Words): Parsed {
 
   const glyphs = given(document.glyphs, DEFAULTS.glyphs);
   if (typeof glyphs !== "string" || !(GLYPHS as readonly string[]).includes(glyphs)) return { ok: false, why: words.settings.choice("glyphs", GLYPHS) };
+  const pageTheme = given(document.pageTheme, DEFAULTS.pageTheme);
+  if (typeof pageTheme !== "string" || !(PAGE_THEME_CHOICES as readonly string[]).includes(pageTheme)) return { ok: false, why: words.settings.choice("pageTheme", PAGE_THEME_CHOICES) };
   const use = given(document.use, DEFAULTS.use);
   if (typeof use !== "string" || !(PROFILE_NAMES as readonly string[]).includes(use)) return { ok: false, why: words.settings.choice("use", PROFILE_NAMES) };
 
@@ -124,7 +134,7 @@ export function parseSettings(text: string, words: Words): Parsed {
     if (name === use) { profile = read; from = start; }
   }
 
-  return { ok: true, settings: { use: use as ProfileName, ...(from ? { from } : {}), customStarted: customStarted(document), ...profile!, custom, glyphs: glyphs as GlyphChoice }, unknown };
+  return { ok: true, settings: { use: use as ProfileName, ...(from ? { from } : {}), customStarted: customStarted(document), ...profile!, custom, glyphs: glyphs as GlyphChoice, pageTheme: pageTheme as PageThemeChoice }, unknown };
 }
 
 /** A key's value, or what it is when the file does not give it: `null` is a value, a wrong one. */
@@ -197,6 +207,16 @@ function readProfile(document: Record<string, unknown>, start: Profile, known: (
   }
   const padding = given(document.padding, start.padding);
   if (padding !== 0 && padding !== 1 && padding !== 2) return words.settings.padding;
+  // Each look's join on its own: one look's choice is kept while another look is in use.
+  let join = start.join;
+  if (document.join !== undefined) {
+    const value = document.join;
+    const right = isObject(value) && Object.entries(value).every(([skin, one]) => (JOIN_SKINS as readonly string[]).includes(skin) && (JOINS[skin as keyof typeof JOINS] as readonly unknown[]).includes(one));
+    if (!right) return words.settings.join(JOINS);
+    // A look's default written by hand is as not set, as the page writes it: a click on it then changes nothing.
+    const chosen = Object.entries(value as Record<string, string>).filter(([skin, one]) => DEFAULT_JOINS[skin as keyof typeof DEFAULT_JOINS] !== one);
+    join = Object.fromEntries(chosen) as Joins;
+  }
 
   // A module's own settings: each entry whole, its keys and values known, a format read now so a wrong
   // one is told here and never breaks a frame.
@@ -216,7 +236,7 @@ function readProfile(document: Record<string, unknown>, start: Profile, known: (
     styles = read;
   }
 
-  return { rows, hide, priority, skin: skin as Skin, ...(fill ? { fill: fill as Fill } : {}), palette: palette as PaletteName, effects, rowGap, padding, styles };
+  return { rows, hide, priority, skin: skin as Skin, ...(fill ? { fill: fill as Fill } : {}), palette: palette as PaletteName, effects, rowGap, padding, ...(join && Object.keys(join).length ? { join } : {}), styles };
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -374,6 +394,34 @@ export function createSettingsStore(file: string, words: Words, read: (file: str
     memory.good = true;
     memory.told.clear();
   };
+  /** `same`: what a change that writes nothing is, if any: the settings in use as they were, or the file. */
+  function saveAs(change: (document: Record<string, unknown>) => void, same: false): Saved;
+  function saveAs(change: (document: Record<string, unknown>) => void, same: Sameness): Saved | { readonly ok: true; readonly same: true };
+  function saveAs(change: (document: Record<string, unknown>) => void, sameness: Sameness | false): Saved | { readonly ok: true; readonly same: true } {
+    let before: string | undefined;
+    let same = false;
+    const keep = (path: string, text: string) => {
+      if (sameness && (sameness === "settings" ? sameSettings : sameFile)(before, text)) { same = true; return; }
+      write(path, text);
+    };
+    const edited = editJson(file, change, accept, (one) => { before = read(one); observe(before); return before; }, keep);
+    if (!edited.ok) return { ok: false, why: edited.why === "refused" ? edited.detail : words.settings[edited.why] };
+    if (same) return { ok: true, same: true };
+    const parsed = parseSettings(edited.text, words);
+    if (!parsed.ok) return { ok: false, why: parsed.why };
+    took(edited.text, parsed);
+    return { ok: true, before, after: edited.text, at: observe(edited.text) };
+  }
+  /** Whether two texts of the file give the same settings: no file is `{}`, the defaults; one that does not read never does. */
+  const sameSettings = (before: string | undefined, after: string) => {
+    const was = parseSettings(before ?? "{}", words);
+    const now = parseSettings(after, words);
+    return was.ok && now.ok && inOrder(was.settings) === inOrder(now.settings);
+  };
+  /** Whether two texts of the file hold the same, however written: no file is `{}`. */
+  const sameFile = (before: string | undefined, after: string) => {
+    try { return inOrder(JSON.parse(before ?? "{}")) === inOrder(JSON.parse(after)); } catch { return false; }
+  };
   return {
     file,
     get current(): Settings { return memory.current; },
@@ -393,13 +441,17 @@ export function createSettingsStore(file: string, words: Words, read: (file: str
      * in use at once and is the text last read, so the next read does not take it for a change from outside.
      */
     save(change: (document: Record<string, unknown>) => void): Saved {
-      let before: string | undefined;
-      const edited = editJson(file, change, accept, (one) => { before = read(one); observe(before); return before; }, write);
-      if (!edited.ok) return { ok: false, why: edited.why === "refused" ? edited.detail : words.settings[edited.why] };
-      const parsed = parseSettings(edited.text, words);
-      if (!parsed.ok) return { ok: false, why: parsed.why };
-      took(edited.text, parsed);
-      return { ok: true, before, after: edited.text, at: observe(edited.text) };
+      return saveAs(change, false);
+    },
+    /**
+     * A change from the browser page, saved as `save` does, except when it comes out the same (`same`): then the file
+     * is left as it is, or left absent, and the page's last change stays the one to undo. A choice is the same when the
+     * settings in use are (the choice already in use, or inherited from the preset); a change that takes back earlier
+     * ones, such as Restore defaults, only when the file is, as a value it takes out can be the preset's own. Read from
+     * the file as the save reads it; a file that does not read is written, so a change can still put it right.
+     */
+    choose(change: (document: Record<string, unknown>) => void, same: Sameness): Saved | { readonly ok: true; readonly same: true } {
+      return saveAs(change, same);
     },
     /**
      * Puts the file back as it was before `saved`, only while it is still as that save left it: what

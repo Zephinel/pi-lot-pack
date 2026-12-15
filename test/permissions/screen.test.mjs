@@ -9,7 +9,7 @@ import test, { afterEach, beforeEach, mock } from "node:test";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
 
-import { hold, said } from "../../extensions/shared/screen.ts";
+import { changeText, hold, said } from "../../extensions/shared/screen.ts";
 import { machine, startPi, trusting } from "./support/fake-pi.mjs";
 import { piScreen } from "./support/pi-screen.mjs";
 import { settled, tick, until as waitUntil } from "../support/time.mjs";
@@ -146,6 +146,75 @@ test("one view: what a flow showed and did not answer, when it shows something e
   flow.end();
 });
 
+test("one view: what answered stops all it does at once, under what is drawn over it too, and stays drawn; it is told so once", async () => {
+  const terminal = piScreen();
+  const stopped = { wait: 0, page: 0, quick: 0, late: 0, left: 0, next: 0 };
+  /** Like a wait's spinner: it goes on until it is told to stop. */
+  const counted = (name) => (_tui, _theme, _keys, done) => ({ name, render: () => [name], handleInput: (key) => done(key), dispose: () => { stopped[name]++; } });
+  const page = hold({ mode: "tui", ui: terminal.ui });
+  const wait = page.context.ui.custom(counted("wait"));
+  await tick();
+  terminal.press("x");
+  await wait;
+  assert.equal(stopped.wait, 1, "stopped as it answered");
+  assert.deepEqual(terminal.shown(), ["wait"], "still drawn");
+  // Another flow's page over it, as /sync shows its lines after the wait: the wait, under it, does nothing more.
+  const lines = hold({ mode: "tui", ui: terminal.ui });
+  const over = lines.context.ui.custom(counted("page"));
+  await tick();
+  assert.deepEqual(terminal.shown(), ["page"]);
+  terminal.press("y");
+  await over;
+  lines.end();
+  // Answered while it is made.
+  const quick = page.context.ui.custom((_tui, _theme, _keys, done) => { done("now"); return { render: () => ["quick"], dispose: () => { stopped.quick++; } }; });
+  assert.equal(await quick, "now");
+  await tick();
+  assert.equal(stopped.quick, 1, "stopped once it is drawn");
+  // A flow that ended before what it shows was made: it is stopped when it comes.
+  const coming = hold({ mode: "tui", ui: terminal.ui });
+  let make;
+  void coming.context.ui.custom(() => new Promise((made) => { make = made; }));
+  await waitUntil(() => make, "the view asked for");
+  coming.end();
+  make({ render: () => ["late"], dispose: () => { stopped.late++; } });
+  await tick();
+  assert.equal(stopped.late, 1, "stopped as it comes");
+  // A flow that ended without an answer leaves its view drawn; something newer takes it away and stops it.
+  const unanswered = hold({ mode: "tui", ui: terminal.ui });
+  void unanswered.context.ui.custom(counted("left"));
+  await tick();
+  page.end();
+  unanswered.end();
+  assert.equal(stopped.left, 0, "drawn, not answered");
+  const next = hold({ mode: "tui", ui: terminal.ui });
+  void next.context.ui.custom(counted("next"));
+  await tick();
+  assert.equal(stopped.left, 1, "stopped when taken away");
+  next.end();
+  await pause();
+  assert.ok(terminal.editorShown);
+  assert.deepEqual(stopped, { wait: 1, page: 1, quick: 1, late: 1, left: 1, next: 1 }, "each told once, also when the view closes");
+});
+
+test("the modelled screen: a frame asked for and not drawn yet is in the frames once they are looked at, and drawn once", async () => {
+  const terminal = piScreen();
+  const flow = hold({ mode: "tui", ui: terminal.ui });
+  let said = "a";
+  void flow.context.ui.custom(() => ({ render: () => [said], handleInput: (key) => { said = key; } }));
+  await settled();
+  said = "b";
+  terminal.screen.requestRender();
+  assert.ok(terminal.saw("b"), "asked for with requestRender");
+  terminal.press("c");
+  const drawn = terminal.frames.length;
+  assert.ok(terminal.saw("c"), "after a key");
+  await settled();
+  assert.equal(terminal.frames.length, drawn, "not drawn again later");
+  flow.end();
+  await pause();
+});
+
 test("one view: another view that took the screen meanwhile is not closed by it", async () => {
   const terminal = piScreen();
   const flow = hold({ mode: "tui", ui: terminal.ui });
@@ -188,6 +257,28 @@ test("one view: where no view can be drawn, the context is as it was", () => {
   const context = { mode: "rpc", ui };
   assert.equal(hold(context).context, context);
   assert.equal(hold({ mode: "tui", ui }).context.ui, ui, "no ui.custom");
+});
+
+test("a saved text to change: where no view is drawn, Pi's editor starts with it, as Pi's own box cannot; with none, Pi's box", async () => {
+  const asked = [];
+  const ui = { editor: async (title, text) => { asked.push(["editor", title, text]); return `${text}!`; }, input: async (title, ...rest) => { asked.push(["input", title, ...rest]); return "typed"; } };
+  const { context } = hold({ mode: "rpc", ui });
+  assert.equal(await changeText(context.ui, "Instructions", "Only answer."), "Only answer.!");
+  assert.equal(await changeText(context.ui, "Instructions", ""), "typed");
+  assert.deepEqual(asked, [["editor", "Instructions", "Only answer."], ["input", "Instructions"]]);
+  assert.equal(await changeText({ input: async () => "typed" }, "Instructions", "Only answer."), "typed", "no editor: the box, as before");
+  assert.equal(await changeText(undefined, "Instructions", "x"), undefined);
+});
+
+test("a saved text to change, held in the view: the view's box starts with it and goes on after it", async () => {
+  const terminal = piScreen();
+  const flow = hold({ mode: "tui", ui: terminal.ui });
+  const typed = changeText(flow.context.ui, "Instructions", "Only");
+  await until(terminal, /Instructions/);
+  assert.match(text(terminal), /Only/);
+  terminal.press(..." answer.", "\r");
+  assert.equal(await typed, "Only answer.");
+  flow.end();
 });
 
 /** The model Approve for me asks, answering when the test says, with no harm found. */

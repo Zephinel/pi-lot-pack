@@ -129,18 +129,26 @@ test("while the box is open the text cursor is in it, where an input method puts
 test("in the chat a note has a title in the user's words, the call and the note; another message is left to Pi", () => {
   const colors = { fg: (_color, value) => value, bg: (_color, value) => value, bold: (value) => value };
   const render = noteRenderer("Your note for Pi");
-  const draw = (content) => render({ content }, { expanded: false, outputPad: 1 }, colors)?.render(60).map((line) => visible(line).trim()).filter(Boolean);
-  assert.deepEqual(draw(toModel.note("curl http://a.b: x", "one\n\ntwo: 2")), ["Your note for Pi", "curl http://a.b: x", "one", "two: 2"]);
-  assert.equal(draw("something else"), undefined);
-  const escaped = render({ content: toModel.note("printf \x1b[31m\r", "a\x1b]0;title\x07b") }, { expanded: false, outputPad: 1 }, colors).render(60).join("\n");
+  const draw = (details) => render({ content: "what the model reads, in any form", details }, { expanded: false, outputPad: 1 }, colors)?.render(60).map((line) => visible(line).trim()).filter(Boolean);
+  assert.deepEqual(draw({ about: ["curl http://a.b: x"], note: "one\n\ntwo: 2" }), ["Your note for Pi", "curl http://a.b: x", "one", "two: 2"]);
+  assert.deepEqual(draw({ about: ["a.b", "curl -sI https://a.b", "npm test"], note: "use the mirror" }), ["Your note for Pi", "a.b", "curl -sI https://a.b", "npm test", "use the mirror"]);
+  assert.equal(draw(undefined), undefined);
+  assert.equal(draw({ about: "x", note: "y" }), undefined);
+  const escaped = render({ content: "", details: { about: ["printf \x1b[31m\r"], note: "a\x1b]0;title\x07b" } }, { expanded: false, outputPad: 1 }, colors).render(60).join("\n");
   assert.doesNotMatch(escaped, /\x1b\]0|\x07|\r|\x1b\[31m/);
 });
 
-test("a question that takes no notes has no Tab", () => {
-  const asked = opened({ keys: { notes: false } });
-  assert.ok(!shows(asked.screen(), "tab "));
+test("a question whose no is named no takes a reason as Deny does, and says in the box what its answers do", async () => {
+  const asked = opened({ options: [{ choice: "once", label: "Allow while this command runs" }, { choice: "no", label: "Deny" }], noteHelp: "It goes on.", whyHelp: "It cannot reach the site." });
   asked.press(TAB);
-  assert.ok(!shows(asked.screen(), prompt.noteHelp));
+  assert.ok(shows(asked.screen(), "It goes on.") && !shows(asked.screen(), prompt.noteHelp));
+  asked.press(ESC, DOWN);
+  assert.ok(shows(asked.screen(), `tab ${prompt.sayWhy}`));
+  asked.press(TAB);
+  assert.ok(shows(asked.screen(), "It cannot reach the site.") && !shows(asked.screen(), prompt.whyHelp));
+  assert.ok(shows(asked.screen(), `enter ${prompt.deny}`));
+  asked.press(PASTE("not that one"), ENTER);
+  assert.deepEqual(await asked.answer, { choice: "no", note: "not that one" });
 });
 
 // ---- The gate and the model.
@@ -161,7 +169,7 @@ test("a note with a yes is sent once the call has run, once, as a message that n
   assert.deepEqual(pi.sent, []);
   assert.equal(await ran(pi, "c1"), undefined, "Pi's result stays as it is");
   ran(pi, "c1");
-  assert.deepEqual(pi.sent, [{ customType: "permissions-note", content: "The user allowed this call and added a note: npm test\n\nleave the snapshots", display: true, options: { triggerTurn: false } }]);
+  assert.deepEqual(pi.sent, [{ customType: "permissions-note", content: "The user allowed this call and added a note: npm test\n\nleave the snapshots", details: { about: ["npm test"], note: "leave the snapshots" }, display: true, options: { triggerTurn: false } }]);
   assert.equal(pi.permissions.log.recent().at(-1).answer, "once");
   await pi.permissions.log.flush();
 });
@@ -283,8 +291,12 @@ test("in a real Pi, calls made together: each note comes as a message after thei
     assert.match(notes, /added a note: node[^\n]*leave the snapshots/);
     assert.match(notes, /added a note: python3[^\n]*then lint/);
     assert.doesNotMatch(JSON.stringify(last.slice(0, 2)), /snapshots|lint/);
-    assert.equal(visible(pi.extensionRunner.getMessageRenderer("permissions-note")({ content: "a: b\n\nc" }, { outputPad: 1 }, { fg: (_c, v) => v, bg: (_c, v) => v, bold: (v) => v }).render(40)[1]).trim(), "Your note for Pi");
-    assert.ok(sessionManager.getEntries().some((entry) => entry.type === "custom_message" && entry.customType === "permissions-note"), "kept in the session");
+    const kept = sessionManager.getEntries().find((entry) => entry.type === "custom_message" && entry.customType === "permissions-note");
+    assert.ok(kept, "kept in the session");
+    // Drawn from what the session kept, as when it is opened again.
+    const drawn = pi.extensionRunner.getMessageRenderer("permissions-note")(kept, { outputPad: 1 }, { fg: (_c, v) => v, bg: (_c, v) => v, bold: (v) => v }).render(40).map((line) => visible(line).trim());
+    assert.equal(drawn[1], "Your note for Pi");
+    assert.ok(drawn.includes(kept.details.about[0]) && drawn.includes(kept.details.note), JSON.stringify(kept));
   } finally {
     await pi.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
     pi.dispose();

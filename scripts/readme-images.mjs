@@ -27,7 +27,7 @@ const PICTURES = {
   "permissions-page": { file: "extensions/permissions/images/main-page.png", title: "/permissions", draw: drawPermissionsPage },
   "super-footer-presets": { file: "extensions/super-footer/images/presets.webp", title: "Super Footer: the four presets, while Pi works", draw: drawPresets },
   // Its first frame is also the picture of the super-footer package in Pi's package gallery, which shows a still.
-  "super-footer-looks": { file: "extensions/super-footer/images/looks.webp", title: "Super Footer: plain, bracket, capsule, powerline", draw: drawLooks, still: "extensions/super-footer/images/gallery.png" },
+  "super-footer-looks": { file: "extensions/super-footer/images/looks.webp", title: "Super Footer: plain, bracket, pills, arrows", draw: drawLooks, still: "extensions/super-footer/images/gallery.png" },
   "super-footer-effects": { file: "extensions/super-footer/images/effects.webp", title: "Super Footer: flow, shimmer, breath", draw: drawEffects },
   "super-footer-web": { file: "extensions/super-footer/images/web.webp", page: servePage, play: playPage },
   "notifier-page": { file: "extensions/notifier/images/settings.png", title: "/notifier", draw: drawNotifierPage },
@@ -86,16 +86,17 @@ async function drawPresets() {
   return clip(PRESET_NAMES.map((name) => ({ label: name, settings: settingsOf({ use: name }) })), 75);
 }
 
-/** The four looks, on the balanced preset's rows, with every effect on: a rainbow that flows, a light over a tool. */
+/** The two looks and plain with pills and with arrows, on the balanced preset's rows, with every effect on. */
 async function drawLooks() {
   const { clip, settingsOf, ALL } = await footer();
-  return clip(["plain", "bracket", "capsule", "powerline"].map((skin) => ({ label: skin, settings: settingsOf({ use: "balanced", skin, effects: ALL }), last: 3 })), 75);
+  const looks = [["plain", { skin: "plain" }], ["bracket", { skin: "bracket" }], ["plain, pills", { skin: "plain", join: { plain: "pill" } }], ["plain, arrows", { skin: "plain", join: { plain: "arrow" } }]];
+  return clip(looks.map(([label, look]) => ({ label, settings: settingsOf({ use: "balanced", ...look, effects: ALL }), last: 3 })), 75);
 }
 
 /** Each moving effect by what Pi does, on the dashboard preset: twelve seconds, so the breath's 2.4 s come round too. */
 async function drawEffects() {
   const { clip, settingsOf } = await footer();
-  const settings = settingsOf({ use: "dashboard", skin: "capsule" });
+  const settings = settingsOf({ use: "dashboard" });
   return clip([
     { label: "a tool running, or Pi writing: a light passes over it; the thinking level flows", settings, snapshot: { activity: { tools: [["bash", 2]] } } },
     { label: "waiting for the model: it breathes", settings, snapshot: { activity: { phase: "waiting", tools: [] } } },
@@ -214,13 +215,13 @@ async function servePage(folder) {
 
 /**
  * What the clip of the settings page shows, done with the mouse as a person would: the dashboard preset, which moves;
- * another look (the dashboard's own is capsule) and another color set; a module dragged from Not shown into a row.
+ * another way modules meet (the dashboard's own is pills) and another color set; a module dragged from Not shown into a row.
  */
 async function playPage(page) {
   await page.rest(1500);
   await page.click("#presets .seg", "Dashboard");
   await page.rest(2500);
-  await page.click(".tile-name", "powerline");
+  await page.click(".tile-name", "Arrow");
   await page.rest(2200);
   await page.click(".tile-name", "mist");
   await page.rest(2200);
@@ -249,6 +250,13 @@ const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").repla
  * where a terminal fits it to the cell.
  */
 const SHAPES = { "\ue0b6": "round-left", "\ue0b4": "round-right", "\ue0b0": "arrow-right", "\ue0b2": "arrow-left", "\ue0b7": "thin-left", "\ue0b5": "thin-right" };
+/** The context bar's blocks, a full cell and one filled 1/8 to 7/8 from the left, as the page draws them. */
+const BLOCKS = { "\u2588": 8, "\u2589": 7, "\u258a": 6, "\u258b": 5, "\u258c": 4, "\u258d": 3, "\u258e": 2, "\u258f": 1 };
+const shapeHtml = (char, color) => {
+  if (SHAPES[char]) return `<span class="glyph ${SHAPES[char]}" style="--shape:${color}"></span>`;
+  const eighths = BLOCKS[char];
+  return eighths === 8 ? `<span class="glyph block" style="--shape:${color}"></span>` : `<span class="glyph block part" style="--shape:${color};--part:${eighths / 8}"></span>`;
+};
 
 /**
  * A run of text in one style: a whole line high, as a terminal cell is, with its pill ends and arrows as shapes.
@@ -259,7 +267,7 @@ function runHtml(text, style, nextFilled) {
   // Two fills side by side meet at a fraction of a pixel: each reaches one pixel into the next, which is drawn over it.
   // Only into a fill: before an end or an arrow on the ground, the pixel would stand above and below its point.
   if (style.bg && nextFilled) css.push(`box-shadow:1px 0 0 0 ${style.bg}`);
-  const inner = [...text].map((char) => (SHAPES[char] ? `<span class="glyph ${SHAPES[char]}" style="--shape:${style.fg ?? FOREGROUND}"></span>` : escape(char))).join("");
+  const inner = [...text].map((char) => (SHAPES[char] || BLOCKS[char] ? shapeHtml(char, style.fg ?? FOREGROUND) : escape(char))).join("");
   return css.length || inner.includes("glyph") ? `<span class="run" style="${css.join(";")}">${inner}</span>` : inner;
 }
 
@@ -326,6 +334,7 @@ function page({ title, groups, width }) {
   .glyph.thin-right::before { border-left: 0; border-radius: 0 100% 100% 0 / 0 50% 50% 0; }
   .glyph.arrow-right::before { clip-path: polygon(0 0, 100% 50%, 0 100%); }
   .glyph.arrow-left::before { clip-path: polygon(100% 0, 0 50%, 100% 100%); }
+  .glyph.block.part::before { right: auto; width: calc(var(--part) * 100% + 0.6px); }
   .label { font: 600 11px -apple-system, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: #6f7682; margin: 12px 0 6px; }
   .label:first-child { margin-top: 2px; }
   </style><div id="shot"><div class="window"><div class="bar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><span class="t">${escape(title)}</span></div><div class="body">${blocks}</div></div></div>`;

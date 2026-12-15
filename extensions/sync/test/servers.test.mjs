@@ -64,10 +64,20 @@ if [ -n "$FAKE_SESSION" ]; then printf '%s\n' "$FAKE_LIST"; exit 0; fi
 # As readpassphrase does: echo off first, then the question, so that nothing typed after it is lost.
 stty -echo < /dev/tty
 printf 'Password for %s: ' "\${3#*@}" > /dev/tty
-IFS= read -r typed < /dev/tty; stty echo < /dev/tty; echo > /dev/tty
+IFS= read -r typed < /dev/tty; stty echo < /dev/tty; [ -n "$FAKE_PAUSE" ] || echo > /dev/tty
 echo "typed $typed" >> "$FAKE_LOG"
 if [ -n "$FAKE_FAIL" ]; then printf '%s' "$FAKE_FAIL" >&2; exit 1; fi
-if [ "$typed" = "right horse" ]; then printf '%s\\n' "$FAKE_LIST"; exit 0; fi
+if [ -n "$FAKE_AGAIN" ]; then
+  stty -echo < /dev/tty; printf 'Password for %s: ' "\${3#*@}" > /dev/tty
+  IFS= read -r again < /dev/tty; stty echo < /dev/tty; echo "typed again $again" >> "$FAKE_LOG"; exit 77
+fi
+if [ "$typed" = "right horse" ]; then
+  # A slow server: the end of the question's line and the list's first lines come at once, the rest a moment later.
+  # Whatever reaches the terminal meanwhile is echoed between the lines.
+  if [ -n "$FAKE_PAUSE" ]; then printf '\\n%s\\n' "$(printf '%s\\n' "$FAKE_LIST" | head -n 3)" > /dev/tty; sleep 1
+  else printf '%s\\n' "$FAKE_LIST" | head -n 3; fi
+  printf '%s\\n' "$FAKE_LIST" | tail -n +4; exit 0
+fi
 echo "smbutil: server rejected the authentication: Authentication error" >&2; exit 77
 `);
   write("osascript", `#!/usr/bin/env node
@@ -97,6 +107,8 @@ test.beforeEach(() => {
   mkdirSync(agentDir, { recursive: true });
   delete process.env.FAKE_SESSION;
   delete process.env.FAKE_FAIL;
+  delete process.env.FAKE_PAUSE;
+  delete process.env.FAKE_AGAIN;
   delete process.env.FAKE_CODE;
   process.env.FAKE_LIST = LIST;
   fakes();
@@ -165,6 +177,17 @@ test("the password is typed where smbutil asks for it and given to NetFS on stdi
   assert.ok(said.includes('stdin {"url":"smb://Nas._smb._tcp.local/Pi%20files","user":"sam","password":"right horse"}'), said.join("\n"));
 });
 
+test("with a password, a list printed slowly comes whole: nothing typed into the terminal lands in the middle of it", { skip: !mac }, async () => {
+  process.env.FAKE_PAUSE = "1";
+  assert.deepEqual(await listShares("Nas._smb._tcp.local", "sam", "right horse"), { shares: ["Pi files", "工作"] });
+});
+
+test("smbutil asking for the password a second time is a sign-in that failed, and nothing more is typed", { skip: !mac }, async () => {
+  process.env.FAKE_AGAIN = "1";
+  assert.deepEqual(await listShares("Nas._smb._tcp.local", "sam", "right horse"), { failed: "sign-in" });
+  assert.deepEqual(readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("typed")), ["typed right horse"]);
+});
+
 test("a computer already signed in to the server lists and connects its shares with no password", { skip: !mac }, async () => {
   process.env.FAKE_SESSION = "1";
   assert.deepEqual(await listShares("Nas._smb._tcp.local", "sam", undefined), { shares: ["Pi files", "工作"] });
@@ -208,7 +231,7 @@ test("with a password, why the server was not opened is read from what smbutil s
   assert.deepEqual(await listShares("Nas._smb._tcp.local", "sam", "right horse"), { failed: "network" });
   process.env.FAKE_FAIL = "smbutil: server rejected the authentication: Authentication error\n";
   assert.deepEqual(await listShares("Nas._smb._tcp.local", "sam", "right horse"), { failed: "sign-in" });
-  // The end of input that the terminal echoes may come first on the line.
+  // Something a terminal printed may come first on the line.
   process.env.FAKE_FAIL = "^D\b\bsmbutil: server connection failed: Host is down\n";
   assert.deepEqual(await listShares("Nas._smb._tcp.local", "sam", "right horse"), { failed: "network" });
 });

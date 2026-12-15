@@ -1,6 +1,6 @@
 # Super Footer
 
-**Replaces Pi's footer with configurable rows of built-in modules, custom text or command modules, four looks, seventeen palettes, moving effects, an inter-extension status protocol, and a live browser settings page.**
+**Replaces Pi's footer with configurable rows of built-in modules, custom text or command modules, two looks with many ways for modules to meet (pills, arrows and more), seventeen palettes, moving effects, an inter-extension status protocol, and a live browser settings page.**
 
 [What it shows](#what-it-shows) · [Custom modules](#modules-of-your-own) · [Looks & effects](#looks-and-effects) · [Pages & presets](#the-page-and-presets) · [Commands](#commands) · [Settings](#settings) · [Protocol](#for-other-extensions) · [Limits](#limits)
 
@@ -16,7 +16,7 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 
 ## What it shows
 
-`balanced`, the default, has two rows with a blank line between them. The status texts of other extensions (such as `permissions: balanced mode · sandbox on`) and the items they send come at the right of the second row.
+`balanced`, the default, has two rows with a blank line between them. The status texts of other extensions (such as `permissions: balanced mode`) and the items they send come at the right of the second row.
 
 | Module | Shows |
 |---|---|
@@ -28,7 +28,7 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 | `model` | The model |
 | `thinking` | The thinking level, for a model that can think |
 | `context` | How full the context is: yellow above 70%, red above 90% |
-| `context.bar` | The same as a bar of 10 cells, green to yellow to red |
+| `context.bar` | The same as a bar of 10 cells, each filled in eighths, green to yellow to red |
 | `tokens` | Tokens sent and received in the session |
 | `cache` | Prompt cache reads and writes, and how much of the latest prompt it served |
 | `cost` | The cost of the session; `sub` when the provider signs in with OAuth |
@@ -111,14 +111,15 @@ only when a row shows them. A provider's prompt cache lifetime is not given to e
 
 ## Looks and effects
 
-![The four looks, plain, bracket, capsule and powerline, with every effect on](images/looks.webp)
+![Plain, bracket, and plain with pills and with arrows, every effect on](images/looks.webp)
 
 These are a preset's: each preset, and Custom, has its own.
 
 | Setting | What it changes |
 |---|---|
-| `skin` | How each item is drawn: `plain`, `bracket`, `capsule` or `powerline` (round ends and arrows need a Nerd Font; `glyphs` says whether there is one) |
+| `skin` | How each item is drawn: `plain` or `bracket` |
 | `fill` | What stands behind the text: `text`, `soft` or `solid` |
+| `join` | How modules next to each other meet, for each look: spaces or a sign between them (`│`, `·`, `›`, …); in plain also blocks: round pills apart, or blocks that join (merged, round, slanted, flame, pixel, wave, honeycomb or arrow edges), share one gray with a line between them, or form one strip that fades at both ends (shapes need a Nerd Font; `glyphs` says whether there is one) |
 | `palette` | 17 color sets: seven of Super Footer's own and ten published terminal schemes, each dark and light |
 | `effects` | `rainbow`, `flow`, `shimmer`, `breath` and `border`, each on or off; the moving ones move only while Pi works |
 | `rowGap`, `padding` | A blank line between rows; spaces around each item's text |
@@ -147,15 +148,17 @@ drawn from sample data with the status texts and items other extensions show now
 **In the browser**: Open settings in browser on the first page, or `/super-footer web`, opens a page that shows Pi
 with its footer, drawn by the same code as in the terminal, in the terminal's columns. Drag modules between rows, pick a
 look, a color set or a preset with a click, and open a module for its own choices; each change is saved at once, and Undo
-takes back the last one. The page is served on `127.0.0.1` under a one-time token, only while it is open, and is not
-offered over SSH. Everything it does: [the settings page](../../docs/super-footer/settings-page.md).
+takes back the last one. Page theme, at the top, colors the page itself with one of ten themes (Peach by default), or
+with Auto, light or dark as Pi's theme is; the footer keeps Pi's colors. The page is served on `127.0.0.1` under a
+one-time token, only while it is open, and is not offered over SSH. Everything it does:
+[the settings page](../../docs/super-footer/settings-page.md).
 
 | Preset | As it comes |
 |---|---|
 | `minimal` | One row: the directory, branch, speed, context and model. Plain, no effects. |
 | `balanced` | The defaults: two rows with the main modules. Plain; the rainbow and the moving border. |
-| `detailed` | Three rows, one above the input box: the defaults with lines changed, the PR, the context bar and cost per hour. Capsules; the rainbow, flowing, and the moving border. |
-| `dashboard` | Three rows, one above the input box, with everything. Capsules, every effect. |
+| `detailed` | Three rows, one above the input box: the defaults with lines changed, the PR, the context bar and cost per hour. Pills; the rainbow, flowing, and the moving border. |
+| `dashboard` | Three rows, one above the input box, with everything. Pills, every effect. |
 
 ## Commands
 
@@ -175,7 +178,7 @@ offered over SSH. Everything it does: [the settings page](../../docs/super-foote
 {
   "use": "balanced",
   "presets": {
-    "balanced": { "skin": "capsule", "hide": ["session"], "priority": { "cost": 55 } }
+    "balanced": { "join": { "plain": "pill" }, "hide": ["session"], "priority": { "cost": 55 } }
   },
   "glyphs": "nerd"
 }
@@ -207,6 +210,9 @@ limits and an example to copy are in
   session, with its own footer or Pi's, Super Footer tells you once, and `/super-footer check` says so. It cannot say
   which extension: Pi does not tell.
 - During `/reload` Pi shows its own footer for a moment.
+- When Pi starts, it shows its own footer until each extension loaded before Super Footer has started. In
+  `pi-lot-pack`, Super Footer is the first extension. If an extension in a package before it starts slowly, put the
+  package with Super Footer before that package in `packages` in Pi's settings.
 - Pi does not give extensions the routed model, the `(auto)` compaction mark or its own subscription check, so these
   differ from Pi's own footer.
 - The footer exists in the terminal view only.

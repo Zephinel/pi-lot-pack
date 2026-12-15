@@ -151,7 +151,7 @@ export async function openNotifications(context: DialogContext, registry: Regist
       const value = words.playedBy(toneOf(config, event) === tone, players(config, tone, event));
       return {
         id: tone, label: soundLabel(tone),
-        description: isSoundName(tone) ? words.sounds[tone].help : words.yourSounds.soundHelp,
+        description: isSoundName(tone) ? words.sounds[tone].help : words.yourSounds.pickHelp,
         ...(value ? { value } : {}),
         act: () => choose(event, tone),
         ...(channelAvailable(config, "sound") ? { play: () => { void playSound(loadConfigOrDefault(), event, tone); } } : {}),

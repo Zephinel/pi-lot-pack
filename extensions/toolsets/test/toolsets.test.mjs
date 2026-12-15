@@ -27,7 +27,7 @@ function started({ runtimeDir = temporarySync("toolsets-alone-"), flags = {}, mo
   const shortcuts = new Map();
   const declared = new Map();
   const events = [];
-  const state = { tools: TOOLS, active: new Set(TOOLS.map((one) => one.name).filter((name) => name !== "tool_search")), entries: [...entries], saved: [] };
+  const state = { tools: TOOLS, active: new Set(TOOLS.map((one) => one.name).filter((name) => name !== "tool_search")), entries: [...entries], saved: [], loadouts: [] };
   const ui = {
     selects: [], notices: [], status: new Map(), inputs: [], typed: [], answer: () => undefined,
     async select(title, options) { ui.selects.push({ title, options }); return ui.answer(title, options); },
@@ -42,6 +42,8 @@ function started({ runtimeDir = temporarySync("toolsets-alone-"), flags = {}, mo
     on: (event, handler) => handlers.set(event, [...(handlers.get(event) ?? []), handler]),
     registerCommand: (name, options) => commands.set(name, options),
     registerShortcut: (key, options) => shortcuts.set(key, options),
+    // Kept apart from Pi's tools: what it hides is what `shown` asks of it, as Pi does before each request.
+    registerTool: (tool) => { state.loadouts.push(tool); },
     getAllTools: () => state.tools,
     getActiveTools: () => [...state.active],
     setActiveTools: (names) => { state.active = new Set(names); },
@@ -74,8 +76,12 @@ function started({ runtimeDir = temporarySync("toolsets-alone-"), flags = {}, mo
   };
 }
 
-/** The tools a request declares, of those active in Pi. */
-const shown = async (pi) => { const messages = [{ role: "system", content: "", toolsAdded: pi.active().map((name) => ({ name })) }]; return ((await pi.fire("context_with_system", { messages }))?.messages ?? messages)[0].toolsAdded?.map((tool) => tool.name) ?? []; };
+/** The tools a request declares, of those active in Pi: Pi leaves out what the tools' `prepareLoadout` hide. */
+const shown = async (pi) => {
+  const declared = pi.active().map((name) => ({ name }));
+  const hidden = new Set(pi.state.loadouts.flatMap((tool) => tool.prepareLoadout?.({ declared })?.hiddenDeclarations ?? []));
+  return declared.map((tool) => tool.name).filter((name) => !hidden.has(name));
+};
 /** What a request tells the model about tool sets, at its start. */
 const told = async (pi, messages = [{ role: "system", content: "prompt" }]) => (await pi.fire("context_with_system", { messages }))?.messages[0].sections?.tool_set;
 const run = (pi) => pi.fire("before_agent_start", { systemPromptOptions: { sections: {} } });
@@ -109,7 +115,7 @@ test("read-only, chat-only and a set of the user's: each request declares only t
   assert.deepEqual(pi.active(), [...before, "grep", "tool_search"].sort(), "grep, which read-only names, stays on");
 });
 
-test("a request's system messages, also those that take tools away, keep their words and lose only the tools outside the set; the session's are not changed", async () => {
+test("a request's system messages keep their words and their tools, and gain only what the model is told; the session's are not changed", async () => {
   const pi = started();
   const messages = [
     { role: "system", content: "prompt", sections: { preamble: "Pi" }, toolsAdded: [{ name: "read" }, { name: "write" }] },
@@ -120,7 +126,8 @@ test("a request's system messages, also those that take tools away, keep their w
   await pi.toolset("read-only");
   const { messages: sent } = await pi.fire("context_with_system", { messages });
   assert.match(sent[0].sections.tool_set, /^<tool_set>\n.*You can use only these tools: read, ls, grep, find, bash\..*\n<\/tool_set>$/);
-  assert.deepEqual(sent, [{ role: "system", content: "prompt", sections: { preamble: "Pi", tool_set: sent[0].sections.tool_set }, toolsAdded: [{ name: "read" }] }, before[1], { role: "system", content: "more", toolsRemoved: [{ name: "read" }] }]);
+  // Pi leaves out the declarations, as the tool that hides them asks; a request's own are not changed here.
+  assert.deepEqual(sent, [{ ...before[0], sections: { preamble: "Pi", tool_set: sent[0].sections.tool_set } }, before[1], before[2]]);
   assert.deepEqual(messages, before);
   await pi.toolset("chat-only");
   assert.match(await told(pi, messages), /You cannot use any tools\./);
@@ -325,7 +332,7 @@ test("pure-pi without the terminal view says why and stays; in it, the folders t
   removeAtEnd(folder);
   const runtimeDir = temporarySync("toolsets-pure-pi-");
   const handlers = new Map();
-  const host = { registerFlag() {}, getFlag() {}, on: (event, handler) => handlers.set(event, handler), registerCommand: (name, options) => handlers.set(`/${name}`, options), registerShortcut() {}, getAllTools: () => [], getActiveTools: () => [], setActiveTools() {}, getThinkingLevel: () => "high", events: { emit() {} }, appendEntry() {} };
+  const host = { registerFlag() {}, getFlag() {}, on: (event, handler) => handlers.set(event, handler), registerCommand: (name, options) => handlers.set(`/${name}`, options), registerShortcut() {}, registerTool() {}, getAllTools: () => [], getActiveTools: () => [], setActiveTools() {}, getThinkingLevel: () => "high", events: { emit() {} }, appendEntry() {} };
   createToolsets(host, { runtimeDir, home: "/h", sessions: "/s", replace: (args) => order.push(existsSync(folder) ? "left" : "cleared", args.join(" ")) });
   const once = process.once;
   let atExit;
@@ -418,7 +425,7 @@ test("loading reads only the tool sets file, for the keys Pi takes only then, an
   for (const name of names) fs.default[name] = function (...args) { calls.push([name, String(args[0])]); return original.get(name).apply(this, args); };
   syncBuiltinESMExports();
   try {
-    createToolsets({ registerFlag() {}, on() {}, registerCommand() {}, registerShortcut() {}, getAllTools: () => [], events: { emit() {} } }, { runtimeDir, home: "/h" });
+    createToolsets({ registerFlag() {}, on() {}, registerCommand() {}, registerShortcut() {}, registerTool() {}, getAllTools: () => [], events: { emit() {} } }, { runtimeDir, home: "/h" });
   } finally {
     for (const [name, call] of original) fs.default[name] = call;
     syncBuiltinESMExports();
@@ -450,7 +457,7 @@ test("a command checked before the programs it is judged by are loaded waits for
   // A module of its own: nothing in it has loaded them yet, and no session started to begin loading them.
   const { createToolsets: fresh } = await import("../index.ts?before-loading");
   const handlers = new Map();
-  const host = { registerFlag() {}, getFlag() {}, on: (event, handler) => handlers.set(event, handler), registerCommand() {}, registerShortcut() {}, getAllTools: () => TOOLS, getActiveTools: () => TOOLS.map((one) => one.name), setActiveTools() {}, getThinkingLevel: () => "off", events: { emit() {} }, appendEntry() {} };
+  const host = { registerFlag() {}, getFlag() {}, on: (event, handler) => handlers.set(event, handler), registerCommand() {}, registerShortcut() {}, registerTool() {}, getAllTools: () => TOOLS, getActiveTools: () => TOOLS.map((one) => one.name), setActiveTools() {}, getThinkingLevel: () => "off", events: { emit() {} }, appendEntry() {} };
   const extension = fresh(host, { runtimeDir: temporarySync("toolsets-loading-"), home: "/h", sessions: "/s", replace: () => undefined });
   extension.switchTo("read-only", { ui: { notify() {} } });
   const reading = extension.check({ toolName: "bash", input: { command: "cat a" } }, { cwd: "/w/p" });
@@ -490,6 +497,29 @@ test("a branch that had a limit and is back to normal tells the model so; other 
   assert.equal(await note([{ type: "message", message: { role: "user" }, customType: "toolset", data: { set: limited } }]), undefined);
 });
 
+test("a set's instructions reach the model after what it is told of the set, also in a set with no limit, and go with the set", async () => {
+  const pi = started();
+  writeSet(pi.file, "quiet", { name: "quiet", tools: ["read"], bash: "off", instructions: "Answer in one sentence." });
+  writeSet(pi.file, "open", { name: "open", tools: "all", bash: "all", instructions: "Write tests first." });
+  writeSet(pi.file, "plain", { name: "plain", tools: ["read"], bash: "off" });
+  await pi.toolset("quiet");
+  assert.deepEqual((await told(pi)).split("\n").slice(1, -1), [words.toModel.section({ name: "quiet", tools: ["read"], bash: "off" }, false, ["read"]), words.toModel.instructions("quiet", "Answer in one sentence.")]);
+  await pi.toolset("plain");
+  assert.equal((await told(pi)).includes("Answer in one sentence."), false, "another set has none");
+  await pi.toolset("open");
+  assert.deepEqual((await told(pi)).split("\n").slice(1, -1), [words.toModel.noLimit("open"), words.toModel.instructions("open", "Write tests first.")]);
+  // Changed on the page or in another window: the next request has the new words.
+  writeSet(pi.file, "open", { name: "open", tools: "all", bash: "all", instructions: "Write docs first." });
+  await run(pi);
+  assert.match(await told(pi), /Write docs first\.$/m);
+  const fresh = started();
+  writeSet(fresh.file, "open", { name: "open", tools: "all", bash: "all", instructions: "Write tests first." });
+  await fresh.toolset("open");
+  assert.equal((await told(fresh)).split("\n")[1], words.toModel.instructions("open", "Write tests first."), "with no limit before, only the instructions");
+  await fresh.toolset("normal");
+  assert.equal(await told(fresh), undefined, "normal has none, and no set before it limited");
+});
+
 test("a file that cannot be read is said when the session starts with a screen, and not without one", () => {
   const runtimeDir = temporarySync("toolsets-told-");
   writeFileSync(toolsetsFile(runtimeDir), "{ not json");
@@ -500,7 +530,7 @@ test("a file that cannot be read is said when the session starts with a screen, 
 test("Pure Pi keeps its sessions beside the package's folder unless told otherwise", async () => {
   const runtimeDir = temporarySync("toolsets-sessions-");
   const handlers = new Map();
-  const host = { registerFlag() {}, getFlag() {}, on() {}, registerCommand: (name, options) => handlers.set(name, options), registerShortcut() {}, getAllTools: () => [], getActiveTools: () => [], setActiveTools() {}, getThinkingLevel: () => "off", events: { emit() {} }, appendEntry() {} };
+  const host = { registerFlag() {}, getFlag() {}, on() {}, registerCommand: (name, options) => handlers.set(name, options), registerShortcut() {}, registerTool() {}, getAllTools: () => [], getActiveTools: () => [], setActiveTools() {}, getThinkingLevel: () => "off", events: { emit() {} }, appendEntry() {} };
   const given = [];
   createToolsets(host, { runtimeDir, home: "/h", replace: (args) => given.push(args) });
   const once = process.once;
@@ -613,7 +643,7 @@ test("the model is told at the start of the request and nowhere else, the same w
 test("messages that cannot be read go as they are, and calls are still refused", async () => {
   const pi = started();
   await pi.toolset("read-only");
-  assert.equal(await pi.fire("context_with_system", { messages: [{ role: "system", toolsAdded: "broken" }] }), undefined);
+  assert.equal(await pi.fire("context_with_system", { messages: null }), undefined);
   assert.equal((await pi.call("write", { path: "a" }))?.block, true);
 });
 

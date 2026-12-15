@@ -14,6 +14,7 @@ import { KeybindingsManager } from "../../../node_modules/@earendil-works/pi-cod
 import { piScreen } from "../../../test/permissions/support/pi-screen.mjs";
 import { roomOf } from "../../shared/frame.ts";
 import { words } from "../copy.ts";
+import { SAMPLE } from "../preview.ts";
 import superFooter from "../index.ts";
 import { OTHERS } from "../modules/index.ts";
 import { changes, EMPTY, PRESET_NAMES, PRESETS, restore, startCustom, use } from "../presets.ts";
@@ -119,12 +120,12 @@ test("each preset parses, has a place for other extensions' texts and the speed,
   }
   // A change is the preset's in use, and stays with it while another is used.
   const document = {};
-  changes(document).skin = "powerline";
+  changes(document).skin = "bracket";
   use(document, "dashboard");
-  assert.equal(read(document).skin, "capsule");
+  assert.equal(read(document).skin, "plain");
   changes(document).effects = { shimmer: false };
   use(document, "balanced");
-  assert.equal(read(document).skin, "powerline");
+  assert.equal(read(document).skin, "bracket");
   // Restore defaults takes back that preset's changes only.
   restore(document, "balanced");
   assert.equal(read(document).skin, "plain");
@@ -227,12 +228,12 @@ test("every page shows a preview of the footer for the settings in use, from sam
   const page = await pi.open();
   const first = page.shown();
   const at = (lines, text) => lines.findIndex((line) => line.includes(text));
-  assert.ok(at(first, "claude-opus-5-5") > at(first, words.menu.title), `the sample's model under the title:\n${first.join("\n")}`);
-  assert.ok(at(first, "claude-opus-5-5") < at(first, words.menu.layout.input), "a row above the input box stands above it");
+  assert.ok(at(first, SAMPLE.model.id) > at(first, words.menu.title), `the sample's model under the title:\n${first.join("\n")}`);
+  assert.ok(at(first, SAMPLE.model.id) < at(first, words.menu.layout.input), "a row above the input box stands above it");
   assert.ok(at(first, words.menu.layout.input) < at(first, "72%"), "the footer's rows below it");
-  const plainPreview = first.find((line) => line.includes("claude-opus-5-5"));
+  const plainPreview = first.find((line) => line.includes(SAMPLE.model.id));
   const after = await page.go(ENTER, DOWN, DOWN, ENTER, ENTER);
-  assert.notEqual(after.find((line) => line.includes("claude-opus-5-5")), plainPreview, "drawn again in the new look");
+  assert.notEqual(after.find((line) => line.includes(SAMPLE.model.id)), plainPreview, "drawn again in the new look");
   await page.close();
   pi.done();
 });
@@ -381,7 +382,7 @@ test("an allowed-commands file that cannot be used: the choice is not saved, and
 
 test("pages are as tall as the footer leaves: it says its lines, whole under its own page; none under another extension's page", async () => {
   const pi = harness({ rows: 24 });
-  pi.write(settingsText({ skin: "capsule", rowGap: true, rows: [{ left: ["cwd"], right: [] }, { left: ["context"], right: [] }, { left: ["model"], right: ["*"] }] }));
+  pi.write(settingsText({ skin: "plain", join: { plain: "pill" }, rowGap: true, rows: [{ left: ["cwd"], right: [] }, { left: ["context"], right: [] }, { left: ["model"], right: ["*"] }] }));
   const page = await pi.open();
   const lines = pi.record.footer.render(100);
   assert.equal(lines.length, 5, "three rows and two blank lines");
@@ -399,7 +400,7 @@ test("pages are as tall as the footer leaves: it says its lines, whole under its
 
 test("on a screen too short for the page and the whole footer, three rows under its own page go tight and without fills, so pills never touch", async () => {
   const pi = harness({ rows: 10 });
-  pi.write(settingsText({ skin: "capsule", rowGap: true, rows: [{ left: ["cwd"], right: [] }, { left: ["context"], right: [] }, { left: ["model"], right: ["*"] }] }));
+  pi.write(settingsText({ skin: "plain", join: { plain: "pill" }, rowGap: true, rows: [{ left: ["cwd"], right: [] }, { left: ["context"], right: [] }, { left: ["model"], right: ["*"] }] }));
   const page = await pi.open();
   const lines = pi.record.footer.render(100);
   assert.equal(lines.length, 3, "no blank lines");

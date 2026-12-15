@@ -22,8 +22,12 @@ const saveSets = (box, sets) => { const file = toolsetsFile(stateOf(box)); mkdir
 const extension = (name, extra = {}) => ({ name, description: name, parameters: { type: "object", properties: {} }, sourceInfo: { source: "npm:x", path: "/x/index.ts" }, ...extra });
 const start = async (box, more = {}) => { await trusting(box); return startPi(box, { tools: [...BUILTINS, extension("web_search"), extension("delete_all")], ...more }); };
 const toolset = (pi, args) => pi.commands.get("toolset").handler(args, pi.context);
-/** The tools a request declares, of those active in Pi. */
-const declared = async (pi) => { const messages = [{ role: "system", content: "", toolsAdded: [...pi.active].map((name) => ({ name })) }]; return ((await pi.fire("context_with_system", { messages }))?.messages ?? messages)[0].toolsAdded?.map((tool) => tool.name).sort() ?? []; };
+/** The tools a request declares, of those active in Pi: Pi leaves out what the tools' `prepareLoadout` hide. */
+const declared = async (pi) => {
+  const all = [...pi.active].map((name) => ({ name }));
+  const hidden = new Set(pi.loadouts.flatMap((tool) => tool.prepareLoadout?.({ declared: all })?.hiddenDeclarations ?? []));
+  return all.map((tool) => tool.name).filter((name) => !hidden.has(name)).sort();
+};
 /** What a request tells the model about tool sets, at its start. */
 const noteOn = async (pi) => (await pi.fire("context_with_system", { messages: [{ role: "system", content: "" }] }))?.messages[0].sections?.tool_set;
 const run = (pi) => pi.fire("before_agent_start", { systemPromptOptions: { sections: {}, skills: [] } });

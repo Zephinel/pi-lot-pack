@@ -3,27 +3,30 @@
  * (`menu.ts`, `layout-edit.ts`, `presets.ts`), into the one in use. Pure: the caller saves through the one settings
  * store, which reads the result as every settings file is read and refuses a change that makes it unusable.
  */
+import { createHash } from "node:crypto";
+
 import { EFFECT_CHOICES, EFFECT_NAMES } from "../effects.ts";
 import { FORMAT_MOST } from "../format.ts";
 import { addRow, MOST_ROWS, putAway, whereIs, withOthers } from "../layout-edit.ts";
 import { MODULES, OTHERS } from "../modules/index.ts";
 import { THINKING_LEVELS } from "../modules/types.ts";
 import { isModuleColor, PALETTE_NAMES } from "../palettes.ts";
-import { changes, isPresetName, isProfileName, restore, startCustom, use } from "../presets.ts";
-import { CUSTOM, type Row, type Settings } from "../settings.ts";
-import { FILLS, type Fill, type Skin } from "../skins.ts";
+import { changes, isPresetName, isProfileName, restore, startCustom, tidy, use } from "../presets.ts";
+import { CUSTOM, DEFAULTS, type Row, type Sameness, type Settings } from "../settings.ts";
+import { DEFAULT_JOINS, FILLS, type Fill, JOINS, JOIN_SKINS, type Skin } from "../skins.ts";
+import { PAGE_THEME_CHOICES, type PageThemeChoice } from "./themes.ts";
 
 type Document = Record<string, unknown>;
-export const SKINS: readonly Skin[] = ["plain", "bracket", "capsule", "powerline"];
+export const SKINS: readonly Skin[] = JOIN_SKINS;
 export const PADDINGS = [0, 1, 2] as const;
 
 /** One step the page asks for. Anything else is refused before it touches the document. */
 export type Action =
-  | { readonly type: "move"; readonly id: string; readonly row: number; readonly side: "left" | "right"; readonly index: number }
+  | { readonly type: "move"; readonly id: string; readonly row: number; readonly side: "left" | "right"; readonly index: number; readonly aimed: string }
   | { readonly type: "takeOut"; readonly id: string }
   | { readonly type: "show"; readonly id: string; readonly shown: boolean }
   | { readonly type: "addRow"; readonly above: boolean }
-  | { readonly type: "removeRow"; readonly row: number }
+  | { readonly type: "removeRow"; readonly row: number; readonly aimed: string }
   | { readonly type: "color"; readonly id: string; readonly color: string | null }
   | { readonly type: "effect"; readonly id: string; readonly effect: string | null }
   | { readonly type: "restoreModule"; readonly id: string }
@@ -41,7 +44,10 @@ export type Action =
   | { readonly type: "use"; readonly name: string }
   | { readonly type: "restore" }
   | { readonly type: "fill"; readonly fill: Fill | null }
+  | { readonly type: "join"; readonly skin: Skin; readonly join: string }
   | { readonly type: "block"; readonly id: string; readonly block: Fill | null }
+  /** The page's own colors: outside every preset, so Restore defaults and another preset keep it. */
+  | { readonly type: "pageTheme"; readonly theme: PageThemeChoice }
   /**
    * Takes back the page's last change: not a change of its own, so the caller does it, never `changeFor`.
    * `of`: the change a notice is about; then it is taken back only while it is still the page's last.
@@ -51,13 +57,19 @@ export type Action =
 export type Change = Exclude<Action, { readonly type: "undo" }>;
 
 /** Why an action was not taken: a word key of `copy.ts`'s `web.refused`. */
-export type Refusal = "unknown" | "othersStay" | "tooMany" | "lastRow";
+export type Refusal = "unknown" | "othersStay" | "tooMany" | "lastRow" | "rowsChanged";
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown, most = 200): value is string => typeof value === "string" && value.length > 0 && value.length <= most;
 const whole = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value < 1000;
 const yesNo = (value: unknown): value is boolean => typeof value === "boolean";
 const fillOrNull = (value: unknown): value is Fill | null => value === null || (FILLS as readonly unknown[]).includes(value);
+/**
+ * A row's key: what a positional action names it by. A row's number means the row the page drew, so the action says
+ * which row that was (the page has each key from Pi's state), in a few letters however long the row is.
+ */
+export const rowKey = (row: Row): string => createHash("sha256").update(JSON.stringify([row.left, row.right, Boolean(row.above)])).digest("hex").slice(0, 16);
+const aimedKey = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{16}$/.test(value);
 const percentOrNull = (value: unknown): value is number | null => value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100);
 
 /** The action, if the page sent one this file knows; nothing else is taken. */
@@ -65,11 +77,11 @@ export function readAction(value: unknown): Action | undefined {
   if (!isObject(value) || typeof value.type !== "string") return undefined;
   const v = value;
   switch (v.type) {
-    case "move": return text(v.id) && whole(v.row) && (v.side === "left" || v.side === "right") && whole(v.index) ? { type: "move", id: v.id, row: v.row, side: v.side, index: v.index } : undefined;
+    case "move": return text(v.id) && whole(v.row) && (v.side === "left" || v.side === "right") && whole(v.index) && aimedKey(v.aimed) ? { type: "move", id: v.id, row: v.row, side: v.side, index: v.index, aimed: v.aimed } : undefined;
     case "takeOut": case "restoreModule": return text(v.id) ? { type: v.type, id: v.id } : undefined;
     case "show": return text(v.id) && yesNo(v.shown) ? { type: "show", id: v.id, shown: v.shown } : undefined;
     case "addRow": return yesNo(v.above) ? { type: "addRow", above: v.above } : undefined;
-    case "removeRow": return whole(v.row) ? { type: "removeRow", row: v.row } : undefined;
+    case "removeRow": return whole(v.row) && aimedKey(v.aimed) ? { type: "removeRow", row: v.row, aimed: v.aimed } : undefined;
     case "color": return text(v.id) && (v.color === null || isModuleColor(v.color)) ? { type: "color", id: v.id, color: v.color } : undefined;
     case "effect": return text(v.id) && (v.effect === null || (EFFECT_CHOICES as readonly unknown[]).includes(v.effect)) ? { type: "effect", id: v.id, effect: v.effect as string | null } : undefined;
     case "text": return text(v.id) && (v.color === null || isModuleColor(v.color)) ? { type: "text", id: v.id, color: v.color } : undefined;
@@ -87,11 +99,19 @@ export function readAction(value: unknown): Action | undefined {
     case "use": return text(v.name) && isProfileName(v.name) ? { type: "use", name: v.name } : undefined;
     case "restore": return { type: "restore" };
     case "fill": return fillOrNull(v.fill) ? { type: "fill", fill: v.fill } : undefined;
+    case "join": return (JOIN_SKINS as readonly unknown[]).includes(v.skin) && (JOINS[v.skin as Skin] as readonly unknown[]).includes(v.join) ? { type: "join", skin: v.skin as Skin, join: v.join as string } : undefined;
     case "block": return text(v.id) && fillOrNull(v.block) ? { type: "block", id: v.id, block: v.block } : undefined;
+    case "pageTheme": return (PAGE_THEME_CHOICES as readonly unknown[]).includes(v.theme) ? { type: "pageTheme", theme: v.theme as PageThemeChoice } : undefined;
     case "undo": return v.of === undefined ? { type: "undo" } : Number.isSafeInteger(v.of) && (v.of as number) > 0 ? { type: "undo", of: v.of as number } : undefined;
     default: return undefined;
   }
 }
+
+/**
+ * Whether the row an action names is the one the page aimed at: another window or the terminal may have changed the rows
+ * since the page drew them. Only that row: a change to another one leaves the aim right.
+ */
+const sameRow = (aimed: string, now: Row | undefined) => now !== undefined && rowKey(now) === aimed;
 
 const copyRows = (rows: readonly Row[]): Row[] => rows.map((row) => ({ left: [...row.left], right: [...row.right], ...(row.above ? { above: true } : {}) }));
 
@@ -99,8 +119,14 @@ const copyRows = (rows: readonly Row[]): Row[] => rows.map((row) => ({ left: [..
  * The change for `action` on the settings in use, or why it is not taken. The change writes into the one in use, as
  * the terminal pages do, apart from choosing which one is in use.
  */
-export function changeFor(action: Change, settings: Settings): { readonly change: (document: Document) => void } | { readonly refused: Refusal } {
-  const entry = (change: (one: Document) => void) => ({ change: (document: Document) => change(changes(document)) });
+/**
+ * `same`: when the change writes nothing. A choice, when the settings in use come out as they are; one that takes back
+ * earlier changes, only when the file does, as a value it takes out can be the preset's own.
+ */
+export function changeFor(action: Change, settings: Settings): { readonly change: (document: Document) => void; readonly same: Sameness } | { readonly refused: Refusal } {
+  const entry = (change: (one: Document) => void, same: Sameness = "settings") => ({ change: (document: Document) => { change(changes(document)); tidy(document); }, same });
+  /** Every preset comes with no module looks of its own (a test holds them to it), so none left is written as none. */
+  const putStyles = (one: Document, styles: Record<string, unknown>) => { if (Object.keys(styles).length) one.styles = styles; else delete one.styles; };
   const hidden = settings.hide;
   /**
    * A status text or another extension's item that no row names is drawn at `*`: taken out of the rows, it is hidden
@@ -115,10 +141,11 @@ export function changeFor(action: Change, settings: Settings): { readonly change
     const style = { ...(styles[id] as Record<string, unknown> | undefined) };
     change(style);
     if (Object.keys(style).length) styles[id] = style; else delete styles[id];
-    one.styles = styles;
+    putStyles(one, styles);
   });
   switch (action.type) {
     case "move": {
+      if (!sameRow(action.aimed, settings.rows[action.row])) return { refused: "rowsChanged" };
       const target = settings.rows[action.row];
       if (!target) return { refused: "unknown" };
       const rows = copyRows(settings.rows).map((row) => ({ ...row, left: row.left.filter((one) => one !== action.id), right: row.right.filter((one) => one !== action.id) }));
@@ -142,6 +169,7 @@ export function changeFor(action: Change, settings: Settings): { readonly change
       return rows ? entry((one) => { one.rows = rows; }) : { refused: "tooMany" };
     }
     case "removeRow": {
+      if (!sameRow(action.aimed, settings.rows[action.row])) return { refused: "rowsChanged" };
       const row = settings.rows[action.row];
       if (!row) return { refused: "unknown" };
       if (settings.rows.length <= 1) return { refused: "lastRow" };
@@ -172,8 +200,8 @@ export function changeFor(action: Change, settings: Settings): { readonly change
       if (hidden.includes(action.id)) one.hide = hidden.filter((name) => name !== action.id);
       const styles = { ...settings.styles };
       delete styles[action.id];
-      one.styles = styles;
-    });
+      putStyles(one, styles);
+    }, "file");
     case "skin": return entry((one) => { one.skin = action.skin; });
     case "palette": return entry((one) => { one.palette = action.palette; });
     case "switch": return entry((one) => { one.effects = { ...(isObject(one.effects) ? one.effects : {}), [action.name]: action.on }; });
@@ -182,12 +210,19 @@ export function changeFor(action: Change, settings: Settings): { readonly change
     case "use": {
       const name = action.name;
       // Custom, the first time, starts from the preset in use as it is now (the terminal page asks; here it is one step).
-      if (name === "custom" && !settings.customStarted) return { change: (document) => startCustom(document, isPresetName(settings.use) ? settings.use : undefined) };
-      return isProfileName(name) ? { change: (document) => use(document, name) } : { refused: "unknown" };
+      if (name === "custom" && !settings.customStarted) return { change: (document) => startCustom(document, isPresetName(settings.use) ? settings.use : undefined), same: "settings" };
+      return isProfileName(name) ? { change: (document) => use(document, name), same: "settings" } : { refused: "unknown" };
     }
-    case "restore": return { change: (document) => restore(document, settings.use) };
+    case "restore": return { change: (document) => restore(document, settings.use), same: "file" };
     case "fill": return entry((one) => { if (action.fill) one.fill = action.fill; else delete one.fill; });
+    // A look's default is not written, and no empty `join` is left.
+    case "join": return entry((one) => {
+      const joins: Record<string, unknown> = { ...(isObject(one.join) ? one.join : {}), [action.skin]: action.join };
+      if (action.join === DEFAULT_JOINS[action.skin]) delete joins[action.skin];
+      if (Object.keys(joins).length) one.join = joins; else delete one.join;
+    });
     case "block": return styled(action.id, (style) => { if (action.block) style.block = action.block; else delete style.block; });
+    case "pageTheme": return { change: (document) => { if (action.theme === DEFAULTS.pageTheme) delete document.pageTheme; else document.pageTheme = action.theme; }, same: "settings" };
   }
 }
 

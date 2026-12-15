@@ -85,7 +85,7 @@ test("a tool allowed for this session only says so on the tools page and on the 
   const { pi } = await asking(box, "session", { tools });
   await pi.call("todo", { action: "list" });
   const [main] = await pi.page("");
-  assert.ok(main.options.includes("Tools from extensions: 0 set · 1 for this session"), main.options.join("\n"));
+  assert.ok(main.options.includes("Tools from extensions: 1 tool · 0 set · 1 for this session"), main.options.join("\n"));
   const [list, page] = await pi.toolPage("todo");
   assert.ok(list.options.some((line) => /^todo +allow · this session only$/.test(line)), list.options.join("\n"));
   // U29: its page says what it is and what applies now; the choices are worded as elsewhere.

@@ -34,7 +34,7 @@ export interface FooterSource {
   onDrawn?(drawn: Drawn): void;
   /** Each item's text wrapped in marks that take no columns (the browser page). */
   mark?(id: string, text: string): string;
-  /** Each part around an item's text (its ends, arrows, brackets) wrapped likewise, so it is not read as text. */
+  /** Each part of an item that is not text (its ends, arrows, brackets, the context bar's cells) wrapped likewise, so it is not read as text. */
   markEdge?(text: string): string;
 }
 
@@ -102,6 +102,19 @@ export function rainbowOn(drawn: Rgb, lightness: number, mode: string): number[]
 const GRAY = 0.02;
 /** How much more chroma tells a tint from a neighbour. */
 const TINT_STEP = 0.1;
+/** How far the context bar's track is from the background toward the text; never closer to it than a pill. */
+const TRACK = 0.22;
+/** How far an empty cell's mark in a block is from the block toward its letters: seen, and fainter than any letter. */
+const MARK_STRENGTH = 0.4;
+/** A shape that says something, as the context bar's fill, reads at 3:1 on what it is drawn on. */
+const SHAPE_LEAST = 3;
+/**
+ * A filled cell of the context bar in a block is the block's own color a step darker or lighter, away from its letters'
+ * side, at this contrast on the block: one color with the block, and never toward the empty cells' marks.
+ */
+const FILL_STEP = 2;
+/** The mark is seen at 1.5:1 at least, whatever the block and its letters. */
+const MARK_LEAST = 1.5;
 /** How far a breath fades a pill toward the background: as an opacity of 0.55. */
 const BREATH = 0.45;
 
@@ -425,7 +438,55 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
     };
     /** The user's color for a module's letters, as it is. */
     const lettersOf = (color: ModuleColor): Color => ownColor(colorRole(color)) ?? textOf("text", colorRole(color));
-    return { dark, ground, pen, fillOf, drawnFill, letters, textOf, onto, onSolid, lch, mix, lettersOf, shown, tinted, blockRole, RAINBOW_LETTER };
+    /** The context bar's track with no pill under it: a gray that stands out from the background as a pill does. */
+    const track = clearOfGround(plain(mix(ground, textOf("text", undefined), TRACK)), away);
+    const barFills = new Map<string, Color>();
+    /**
+     * A filled cell of the context bar in a full block, at rest: the block's color at its own hue, a step away from the side
+     * of its letters (darker under light letters, lighter under dark ones), the first at `FILL_STEP` on the block and
+     * clear of the background. In a tint, where the cells keep the green, yellow and red of their places, or a full block
+     * too near that end: the letters' color moved off the background as a block
+     * is; when that leaves it under 3:1 on the block, of the colors at the letters' hue clear of the background and at 3:1
+     * on the block, the one nearest the letters in lightness, else the one that stands out most. Clear of the background
+     * comes first: a fill like the background reads as a hole.
+     */
+    const barFill = (color: Color, under: Color, full: boolean): Color => {
+      const cRgb = colorToRgb(color);
+      const uRgb = colorToRgb(under);
+      const key = `${cRgb.r},${cRgb.g},${cRgb.b}|${uRgb.r},${uRgb.g},${uRgb.b}|${full}`;
+      let known = barFills.get(key);
+      if (known !== undefined) return known;
+      if (barFills.size >= 1024) barFills.clear();
+      const shownUnder = shown(uRgb);
+      const seen = (one: Color) => contrast(shown(colorToRgb(one)), shownUnder);
+      const clear = (one: Color) => distance(shown(colorToRgb(one)), groundRgb) >= CLEAR;
+      const block = toOklch(uRgb);
+      const darker = toOklch(cRgb).l >= block.l;
+      for (let step = 1; full && step <= 100 && known === undefined; step += 1) {
+        const lightness = block.l + (darker ? -step : step) / 100;
+        if (lightness < 0 || lightness > 1) break;
+        const candidate = lch(lightness, block.c, block.h);
+        if (clear(candidate) && seen(candidate) >= FILL_STEP) known = candidate;
+      }
+      if (known !== undefined) { barFills.set(key, known); return known; }
+      known = clearOfGround(color, away);
+      if (!clear(known) || seen(known) < SHAPE_LEAST) {
+        const { l, c, h } = toOklch(cRgb);
+        let nearest: { color: Color; off: number } | undefined;
+        let most: { color: Color; seen: number } | undefined;
+        for (let step = 0; step <= 100; step += 1) {
+          const candidate = lch(step / 100, c, h);
+          if (!clear(candidate)) continue;
+          const reads = seen(candidate);
+          if (reads >= SHAPE_LEAST && (!nearest || Math.abs(step / 100 - l) < nearest.off)) nearest = { color: candidate, off: Math.abs(step / 100 - l) };
+          if (!most || reads > most.seen) most = { color: candidate, seen: reads };
+        }
+        known = nearest?.color ?? most?.color ?? known;
+      }
+      barFills.set(key, known);
+      return known;
+    };
+    return { dark, ground, pen, fillOf, drawnFill, letters, textOf, onto, onSolid, lch, mix, lettersOf, shown, tinted, blockRole, track, barFill, RAINBOW_LETTER };
   };
 
   let cachedColors: { key: string; colors: Theme["colors"]; value: ReturnType<typeof colors> } | undefined;
@@ -438,7 +499,7 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
 
   const toolsFor = (look: Look, moment: Moment, seen: { animated: boolean }): Tools => {
     const mode = theme.getColorMode();
-    const { dark, ground, pen, fillOf, drawnFill, letters, textOf, onto, mix, lettersOf, tinted, blockRole, RAINBOW_LETTER } = colorsFor(look);
+    const { dark, ground, pen, fillOf, drawnFill, letters, textOf, onto, mix, lettersOf, tinted, blockRole, track, barFill, RAINBOW_LETTER } = colorsFor(look);
     // A light passing over text without a fill goes toward the side away from the background.
     const glare = parseColor(dark ? "#ffffff" : "#000000");
     /** A breath fades the whole pill toward the background, as an opacity does. */
@@ -456,7 +517,8 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
         // The pill's own colors for its look: its fill, its letters, bold or not.
         const own = pen(blockRole(ink.fill, ink.role, form), form, ink.shade === 1 ? 1 : 0);
         let under = fillOf(ink.fill, ink.role, ink.shade, form);
-        let fg = own.text;
+        // A pill in one gray with others: its letters are as on its own pill, then moved to read on the gray (below).
+        let fg = ink.letterRole ? pen(ink.letterRole, form, 0).text : own.text;
         let bold = own.bold;
         // A state (success, warning, error) in a pill of another color: in a dark capsule its letters take its color, as
         // `main +1 ~2` does in a capsule. On a full fill the letters are black or white and no colored letter reads on
@@ -467,6 +529,18 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
         if (ink.bold) bold = true;
         // A rainbow is in the letters, bold: bright on a block deep enough for its colors (`spectrum`), deep on a pale tint.
         if (ink.hue !== undefined) { fg = oklchColor(tinted(form) ? RAINBOW_LETTER : 0.82, RAINBOW_CHROMA, ink.hue); bold = true; }
+        if (ink.track) {
+          // A cell of the context bar in a block: the block is its track. Worked out at rest, then lit and faded with the
+          // pill, as a color worked out again on a moving fill would jump between black and white as it crosses a line.
+          // An empty cell is a faint mark of the letters; a filled one the letters' color off the background (`barFill`),
+          // or the user's own color as chosen.
+          const chosen = ink.letters && ink.hue === undefined;
+          const letters = chosen ? fg : onto(fg, under, READABLE);
+          let color = ink.offTrack ? onto(mix(under, letters, MARK_STRENGTH), under, MARK_LEAST) : chosen ? letters : barFill(letters, under, !tinted(form));
+          // A light makes a cell stand out more: toward white or black on its own side of the block, never toward the block.
+          if (ink.lift) color = mix(color, parseColor(luminance(colorToRgb(color)) >= luminance(colorToRgb(under)) ? "#ffffff" : "#000000"), clamp(ink.lift) * 0.6);
+          return styleText(ink.offTrack ?? ink.text, { fg: breathed(color, ink), bg: breathed(under, ink), ...(bold && !ink.offTrack ? { bold: true } : {}) }, mode);
+        }
         // A light passes over the letters (the shimmer): dimmed toward the fill, bright where it is.
         if (ink.lift !== undefined) {
           const dim = mix(fg, under, 0.45);
@@ -483,9 +557,13 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
       let fg = ink.hue !== undefined ? oklchColor(dark ? 0.78 : 0.5, 0.15, ink.hue) : own ? lettersOf(ink.letters!) : textOf(ink.tone, ink.role);
       if (ink.lift) fg = mixColors(fg, glare, clamp(ink.lift) * 0.6);
       if (ink.breath) fg = mixColors(fg, ground, clamp(ink.breath) * 0.5);
+      // A cell of the context bar with no pill stands on the bar's gray track, so the part of a cell not filled reads as
+      // track; in a pill (above) the pill's own color is the track, as a pill stays one color.
+      const under = ink.track ? breathed(track, ink) : undefined;
+      const least = ink.lift !== undefined || ink.breath !== undefined ? MOVING_LEAST : READABLE;
       // The terminal's own background: not drawn by the footer, so not one of the 256 colors.
-      if (!own) fg = onto(fg, ground, ink.lift !== undefined || ink.breath !== undefined ? MOVING_LEAST : READABLE, false);
-      return styleText(ink.text, { fg, ...(ink.hue !== undefined || ink.bold ? { bold: true } : {}) }, mode);
+      if (!own) fg = under ? onto(fg, under, least) : onto(fg, ground, least, false);
+      return styleText(ink.text, { fg, ...(under ? { bg: under } : {}), ...(ink.hue !== undefined || ink.bold ? { bold: true } : {}) }, mode);
     };
     return {
       ...(source.mark ? { mark: source.mark } : {}),
@@ -496,7 +574,7 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
       width: visibleWidth,
       cut: (text, columns) => truncateToWidth(text, columns, MARK),
       paint: (piece: Part) => {
-        if (look.plain) return piece.text;
+        if (look.plain) return piece.offTrack ?? piece.text;
         if (piece.effect && MOVING.has(effectNow(piece.effect, moment, piece.chosen) ?? "rainbow")) seen.animated = true;
         return inks(piece, moment).map(write).join("");
       },

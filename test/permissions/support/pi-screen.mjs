@@ -5,7 +5,9 @@
 // editor's place that closes puts the editor back with the text it held when the view opened (`restoreEditor`); Pi's own
 // dialogs, or another extension's, take the editor's place the same way (`other`). Pi draws right after it hands a key to
 // what has the keys (`requestImmediateRender` in `handleInput`, on the next tick), and a moment after it is asked to
-// (`requestRender`). Each frame is recorded: what was in the editor's place and on top, and the lines drawn.
+// (`requestRender`). Each frame is recorded: what was in the editor's place and on top, and the lines drawn. A frame
+// asked for and not drawn yet is drawn when the frames are looked at (`saw`, `frames`), as Pi draws it before anything
+// else can happen on the screen: what a test waited for in what is shown now cannot be ahead of the frames.
 import { nextTurn, tick } from "../../support/time.mjs";
 
 const theme = { fg: (_color, text) => text, bold: (text) => text };
@@ -18,7 +20,7 @@ export function piScreen({ rows = 40, width = 100 } = {}) {
   const screen = {
     focusedComponent: editor,
     terminal: { rows },
-    requestRender() { nextTurn(draw); },
+    requestRender() { ask(nextTurn); },
   };
   let opened = 0;
   /** Gives the keys to `component`, telling the one that had them, as pi-tui does. */
@@ -28,6 +30,10 @@ export function piScreen({ rows = 40, width = 100 } = {}) {
     screen.focusedComponent = component;
     if (component && "focused" in component) component.focused = true;
   };
+  /** The frames asked for and not drawn yet. Looked at before they are drawn, they are drawn at once, as one. */
+  const asked = new Set();
+  const ask = (later) => { const one = {}; asked.add(one); later(() => { if (asked.delete(one)) draw(); }); };
+  const drawAsked = () => { if (asked.size) { asked.clear(); draw(); } };
   function draw() {
     const top = overlays.at(-1) ?? place;
     const lines = top === editor ? [] : top.render(width);
@@ -81,10 +87,11 @@ export function piScreen({ rows = 40, width = 100 } = {}) {
     async confirm(title) { throw new Error(`Pi's own confirm was used: ${title}`); },
   };
   return {
-    ui, screen, editor, frames,
+    ui, screen, editor,
+    get frames() { drawAsked(); return frames; },
     get opened() { return opened; },
     /** A key, as Pi hands it to what has the keys, and the frame Pi draws right after. */
-    press(...keys) { for (const key of keys) { screen.focusedComponent.handleInput?.(key); process.nextTick(draw); } },
+    press(...keys) { for (const key of keys) { screen.focusedComponent.handleInput?.(key); ask((work) => process.nextTick(work)); } },
     /** Another extension's dialog in the editor's place, as Pi shows its own; what closes it puts the editor back. */
     other(name = "theirs") {
       const theirs = { name, render: () => [name] };
@@ -98,6 +105,7 @@ export function piScreen({ rows = 40, width = 100 } = {}) {
      * the lines it wraps onto, without the frame's borders.
      */
     saw(message) {
+      drawAsked();
       const plain = (lines) => lines.join(" ").replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "").replace(/[│╭╮╰╯─]/g, " ");
       if (message instanceof RegExp) return frames.some((frame) => message.test(plain(frame.lines).replace(/\s+/g, " ")));
       const flat = (text) => text.replace(/\s/g, "");

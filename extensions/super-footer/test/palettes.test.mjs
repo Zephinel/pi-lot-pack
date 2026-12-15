@@ -14,6 +14,7 @@ import { settingsText } from "./settings-text.mjs";
 import { DEFAULTS } from "../settings.ts";
 import { createFooterView, rainbowOn, RULE_GROUND } from "../view.ts";
 import { effectsOf } from "./settings-text.mjs";
+import { LOOKS } from "./looks.mjs";
 
 const { loadThemeFromPath } = await import(join(import.meta.dirname, "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js"));
 const THEMES = join(import.meta.dirname, "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme");
@@ -213,7 +214,9 @@ function blocksOf(file, palette, over, mode = "truecolor", data = snapshot({ sta
   return out;
 }
 
-const OVERS = [{ fill: "soft" }, { fill: "solid" }, { skin: "capsule" }, { skin: "powerline" }];
+/** Blocks joined at arrows, solid: how the arrows were first drawn. */
+const ARROW = { ...LOOKS.arrow, fill: "solid" };
+const OVERS = [{ fill: "soft" }, { fill: "solid" }, LOOKS.pill, ARROW];
 /** Modules drawn gray: the neutral one, gray and its tones, a gray hex and Pi's muted as the user's colors, and the directory in a scheme. */
 const GRAY_ORDER = ["session", "cwd", "git.branch", "model", "cost", "speed", "activity"];
 const GRAY_ROW = { rows: [{ left: GRAY_ORDER, right: [] }], styles: { "git.branch": { color: "gray" }, model: { color: "gray-deep" }, cost: { color: "gray-light" }, speed: { color: "#7f7f7f" }, activity: { color: "muted" } } };
@@ -227,7 +230,7 @@ test("a gray block stays gray in every set: in 256 colors a plain gray, and next
     }
     // In truecolor a scheme's gray keeps its hue, and a tint of gray told apart from its neighbour changes in light only
     // (a full block's other shade is the scheme's bright gray).
-    if (!(over.fill === "soft" || (over.skin === "capsule" && file === "dark.json"))) continue;
+    if (!(over.fill === "soft" || (over.join?.plain === "pill" && file === "dark.json"))) continue;
     const alone = (id) => blocksOf(file, palette, { ...over, ...GRAY_ROW, rows: [{ left: [id], right: [] }] })[0].bg;
     for (const block of blocksOf(file, palette, { ...over, ...GRAY_ROW })) if (grays.has(block.id)) {
       assert.ok(oklch(block.bg).c <= oklch(alone(block.id)).c + 0.012, `${file} ${JSON.stringify(over)} ${palette} ${block.id}: ${block.bg} beside grays, ${alone(block.id)} alone`);
@@ -236,7 +239,7 @@ test("a gray block stays gray in every set: in 256 colors a plain gray, and next
 });
 
 test("grays that touch are told apart, by 0.09 at least, and clear of the background, in every set and look, 256 colors too", () => {
-  for (const palette of PALETTE_NAMES) for (const file of FILES) for (const mode of ["truecolor", "256color"]) for (const over of [{ skin: "powerline" }, { skin: "capsule" }, { fill: "solid" }, { fill: "soft" }]) {
+  for (const palette of PALETTE_NAMES) for (const file of FILES) for (const mode of ["truecolor", "256color"]) for (const over of [ARROW, LOOKS.pill, { fill: "solid" }, { fill: "soft" }]) {
     const ground = isRule(palette) ? RULE_GROUND[file.replace(".json", "")] : SCHEMES[palette][file.replace(".json", "")].background;
     const back = [1, 3, 5].map((at) => Number.parseInt(ground.slice(at, at + 2), 16));
     for (const order of [GRAY_ORDER, [...GRAY_ORDER].reverse()]) {
@@ -259,7 +262,7 @@ test("a rainbow on a gray block keeps it gray, and its letters their hues", () =
   const calm = effectsOf("calm");
   const gray = (bg) => bg[0] === bg[1] && bg[1] === bg[2];
   for (const file of FILES) for (const mode of ["truecolor", "256color"]) {
-    for (const over of [{ fill: "soft" }, ...(file === "dark.json" ? [{ skin: "capsule" }] : [])]) {
+    for (const over of [{ fill: "soft" }, ...(file === "dark.json" ? [LOOKS.pill] : [])]) {
       const row = (left) => ({ ...over, rows: [{ left, right: [] }], styles: { "git.status": { effect: "rainbow" } } });
       const alone = blocksOf(file, "graphite", row(["git.status"]), mode, snapshot({ statuses: [] }), calm).find((one) => one.id === "git.status").bg;
       const block = blocksOf(file, "graphite", row(["cwd", "git.status"]), mode, snapshot({ statuses: [] }), calm).find((one) => one.id === "git.status");
@@ -277,7 +280,7 @@ test("a rainbow on a gray block keeps it gray, and its letters their hues", () =
 test("a rainbow on a state's tint keeps its hues beside any gray, in every set, 256 colors too", () => {
   const calm = effectsOf("calm");
   const grays = [["session"], ["cwd"], ["activity", "gray"], ["activity", "#7f7f7f"], ["activity", "muted"], ["activity", "dim"], ["activity", "gray-deep"], ["activity", "gray-light"]];
-  for (const palette of PALETTE_NAMES) for (const file of FILES) for (const mode of ["truecolor", "256color"]) for (const over of [{ fill: "soft" }, ...(file === "dark.json" ? [{ skin: "capsule" }] : [])]) for (const [id, color] of grays) {
+  for (const palette of PALETTE_NAMES) for (const file of FILES) for (const mode of ["truecolor", "256color"]) for (const over of [{ fill: "soft" }, ...(file === "dark.json" ? [LOOKS.pill] : [])]) for (const [id, color] of grays) {
     // A gray tint with a rainbow between a lighter gray and the background has only a middle gray left: known.
     if (palette === "graphite" && color === "gray-light") continue;
     const settings = { ...over, rows: [{ left: [id, "git.status"], right: [] }], styles: { "git.status": { effect: "rainbow" }, ...(color ? { [id]: { color } } : {}) } };
@@ -290,7 +293,7 @@ test("a rainbow on a state's tint keeps its hues beside any gray, in every set, 
 test("a rainbow's tint beside one like it steps in light before it turns to the opposite hue", () => {
   const calm = effectsOf("calm");
   const hue = (color) => oklch(color).h;
-  for (const palette of PALETTE_NAMES) for (const file of FILES) for (const over of [{ fill: "soft" }, ...(file === "dark.json" ? [{ skin: "capsule" }] : [])]) {
+  for (const palette of PALETTE_NAMES) for (const file of FILES) for (const over of [{ fill: "soft" }, ...(file === "dark.json" ? [LOOKS.pill] : [])]) {
     const alone = blocksOf(file, palette, { ...over, rows: [{ left: ["thinking"], right: [] }] }, "truecolor", snapshot({ statuses: [] }), calm)[0].bg;
     const block = blocksOf(file, palette, { ...over, rows: [{ left: ["model", "thinking"], right: [] }] }, "truecolor", snapshot({ statuses: [] }), calm).find((one) => one.id === "thinking");
     const turned = Math.abs(((hue(block.bg) - hue(alone)) % 360 + 540) % 360 - 180);
@@ -318,7 +321,7 @@ function rainbowLetters(file, palette, over, mode, left, frame, name = "abcdefgh
 test("on a tint beside any block, each of a rainbow's letters keeps half the color it has alone, at rest and flowing, in every set", () => {
   // 36 letters: the rainbow at rest every 8 degrees; its flow at three frames goes round the rest of the circle.
   const near = [...COLORS, "gray-deep", "gray-light", "muted", "dim", "#7f7f7f"];
-  for (const palette of PALETTE_NAMES) for (const file of FILES) for (const over of [{ fill: "soft" }, ...(file === "dark.json" ? [{ skin: "capsule" }] : [])]) for (const frame of [undefined, 0, 25, 50]) {
+  for (const palette of PALETTE_NAMES) for (const file of FILES) for (const over of [{ fill: "soft" }, ...(file === "dark.json" ? [LOOKS.pill] : [])]) for (const frame of [undefined, 0, 25, 50]) {
     const effect = frame === undefined ? "rainbow" : "flow";
     const styles = (more) => ({ ...over, styles: { session: { effect }, ...more } });
     const alone = rainbowLetters(file, palette, styles({}), "truecolor", ["session"], frame);
@@ -394,7 +397,7 @@ test("the letters the layout counts on are the letters drawn, a gray as no color
       grays[letter[0] > 127 ? "white" : "black"] += 1;
     });
   };
-  for (const palette of PALETTE_NAMES) for (const file of FILES) for (const mode of ["truecolor", "256color"]) for (const over of [{ fill: "soft" }, ...(file === "dark.json" ? [{ skin: "capsule" }] : [])]) for (const color of [undefined, "gray", "muted", "red", "green", "blue", "purple"]) {
+  for (const palette of PALETTE_NAMES) for (const file of FILES) for (const mode of ["truecolor", "256color"]) for (const over of [{ fill: "soft" }, ...(file === "dark.json" ? [LOOKS.pill] : [])]) for (const color of [undefined, "gray", "muted", "red", "green", "blue", "purple"]) {
     const styles = { ...over, styles: { session: { effect: "rainbow" }, ...(color ? { activity: { color } } : {}) } };
     check(file, palette, styles, mode, color ? ["activity", "session"] : ["session"], `${JSON.stringify(over)} ${palette} beside ${color}`);
   }
@@ -421,7 +424,7 @@ test("a rainbow's deep block is not gray: beside any gray its letters keep their
   const grays = [["session"], ["cwd"], ["activity", "gray"], ["activity", "#7f7f7f"], ["activity", "muted"], ["activity", "dim"], ["activity", "gray-deep"], ["activity", "gray-light"]];
   // Taken for a gray, it was written as a plain gray beside the neighbour's, stepped to a middle gray and its letters
   // turned white. True color is not here: a dark deep block beside one like it fades its letters (a known limit).
-  for (const palette of PALETTE_NAMES) for (const file of FILES) for (const over of [{ fill: "solid" }, { skin: "powerline" }]) for (const [id, color] of grays) {
+  for (const palette of PALETTE_NAMES) for (const file of FILES) for (const over of [{ fill: "solid" }, ARROW]) for (const [id, color] of grays) {
     const settings = { ...over, rows: [{ left: [id, "git.status"], right: [] }], styles: { "git.status": { effect: "rainbow" }, ...(color ? { [id]: { color } } : {}) } };
     const block = blocksOf(file, palette, settings, "256color", snapshot({ statuses: [] }), calm).find((one) => one.id === "git.status");
     const hues = block.letters.reduce((sum, letter) => sum + oklch(letter).c, 0) / block.letters.length;
@@ -445,7 +448,7 @@ test("a colored block keeps its color in 256 colors: it is what pi-tui draws for
 });
 
 test("graphite stays gray and phosphor one hue in every fill, in rows and in 256 colors", () => {
-  for (const file of FILES) for (const mode of ["truecolor", "256color"]) for (const over of [{ fill: "soft" }, { fill: "solid" }, { skin: "capsule" }, { skin: "powerline" }]) {
+  for (const file of FILES) for (const mode of ["truecolor", "256color"]) for (const over of [{ fill: "soft" }, { fill: "solid" }, LOOKS.pill, ARROW]) {
     for (const block of blocksOf(file, "graphite", over, mode)) if (block.id !== "model") assert.ok(oklch(block.bg).c <= 0.045, `${file} ${mode} ${JSON.stringify(over)} graphite ${block.id}: ${block.bg}`);
     for (const block of blocksOf(file, "phosphor", over, mode)) if (oklch(block.bg).c > 0.03) // 256 colors have few greens: the nearest of a deep one may be teal.
       assert.ok(Math.abs(oklch(block.bg).h - 150) <= (mode === "256color" ? 50 : 30), `${file} ${mode} ${JSON.stringify(over)} phosphor ${block.id}: ${block.bg}`);
@@ -455,12 +458,12 @@ test("graphite stays gray and phosphor one hue in every fill, in rows and in 256
 test("blocks in tones: clear of the background and told apart where they touch, 256 colors too", () => {
   const styles = (shift) => Object.fromEntries(["cwd", "git.branch", "session", "model", "cost", "cache", "context", "speed", "activity"].map((id, at) => [id, { color: `${COLORS[(at + shift) % COLORS.length]}${["-deep", "", "-light"][at % 3]}` }]));
   const IDS = ["cwd", "git.branch", "session", "model", "cost", "cache", "context", "speed", "activity"];
-  // In the plain look blocks stand a space apart; in the powerline look they touch, and a row of one tone takes every
+  // Plain blocks stand a space apart; blocks joined at arrows touch, and a row of one tone takes every
   // shade. Nerd glyphs: `fills` knows a pill's edges by them (no pair was measured).
   const same = COLORS.flatMap((color) => COLOR_TONES.map((tone) => [`${color}-${tone}`, Object.fromEntries(IDS.map((id) => [id, { color: `${color}-${tone}` }]))]));
-  for (const file of FILES) for (const mode of ["truecolor", "256color"]) for (const palette of PALETTE_NAMES) for (const fill of ["soft", "solid"]) for (const skin of ["plain", "powerline"]) for (const [shift, chosen] of [[0, styles(0)], [4, styles(4)], ...(skin === "powerline" ? same : [])]) {
+  for (const file of FILES) for (const mode of ["truecolor", "256color"]) for (const palette of PALETTE_NAMES) for (const fill of ["soft", "solid"]) for (const skin of ["plain", "arrow"]) for (const [shift, chosen] of [[0, styles(0)], [4, styles(4)], ...(skin === "arrow" ? same : [])]) {
     const theme = loadThemeFromPath(join(THEMES, file), mode);
-    const settings = { ...DEFAULTS, rows: [{ left: ["cwd", "git.branch", "session", "model", "cost", "cache", "context", "speed", "activity"], right: [] }], skin, fill, glyphs: "nerd", palette, effects: effectsOf("off"), styles: chosen };
+    const settings = { ...DEFAULTS, rows: [{ left: ["cwd", "git.branch", "session", "model", "cost", "cache", "context", "speed", "activity"], right: [] }], ...LOOKS[skin], fill, glyphs: "nerd", palette, effects: effectsOf("off"), styles: chosen };
     const line = createFooterView(theme, { rows: () => compose(snapshot({ statuses: [] }), settings, words, []), fallback: () => "F", look: () => ({ palette, effects: effectsOf("off"), busy: false, plain: false, rowGap: true }) }).render(220)[0];
     const ground = [1, 3, 5].map((at) => Number.parseInt((isRule(palette) ? RULE_GROUND[file.slice(0, -5)] : SCHEMES[palette][file.slice(0, -5)].background).slice(at, at + 2), 16));
     const along = fills(line);

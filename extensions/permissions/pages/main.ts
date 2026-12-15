@@ -351,24 +351,28 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
   const isCommand = (offered: Offered) => offered.kind === "command" || offered.kind === "command-exact";
   const lookPages = dependencies.look && { ...dependencies.look, back: BACK, ignore: words.dropResult };
 
+  // What each tool's row says, and so what the main page counts: one reading for both.
+  // The value shown is what applies now: where scopes disagree, the more careful rule; and an
+  // allow given to an earlier shape of the tool is kept but shown as asking once more.
+  const value = (name: string) => {
+    const identity = dependencies.identify(name);
+    const stored = rules.current().tools.filter((item) => item.tool === name);
+    // The same test the gate uses, so the list says what will happen.
+    const rule = mergeToolRules(stored.filter((item) => toolRuleApplies(item, identity)))[0];
+    return rule ? DECISION[rule.decision] : stored.some((item) => item.decision === "allow") ? page.toolChangedValue : TOOL_VALUES[0]!;
+  };
+  /** Whether what applies to the tool was set for this session only, which the list says. */
+  const onlySession = (name: string) => {
+    const identity = dependencies.identify(name);
+    const applying = rules.current().entries.filter((entry) => entry.rule.type === "tool" && entry.rule.tool === name && toolRuleApplies(entry.rule as StoredToolRule, identity));
+    return applying.length > 0 && applying.every((entry) => entry.scope === "session");
+  };
+  const shownValue = (name: string) => (onlySession(name) ? page.tools.sessionOnly(value(name)) : value(name));
+  const names = () => [...new Set([...dependencies.toolNames(), ...rules.current().tools.map((rule) => rule.tool)])].sort();
+  /** Not set, or allowed only in an earlier shape: Pi asks about it. */
+  const undecided = (name: string) => value(name) === TOOL_VALUES[0] || value(name) === page.toolChangedValue;
+
   async function tools(): Promise<void> {
-    // The value shown is what applies now: where scopes disagree, the more careful rule; and an
-    // allow given to an earlier shape of the tool is kept but shown as asking once more.
-    const value = (name: string) => {
-      const identity = dependencies.identify(name);
-      const stored = rules.current().tools.filter((item) => item.tool === name);
-      // The same test the gate uses, so the list says what will happen.
-      const rule = mergeToolRules(stored.filter((item) => toolRuleApplies(item, identity)))[0];
-      return rule ? DECISION[rule.decision] : stored.some((item) => item.decision === "allow") ? page.toolChangedValue : TOOL_VALUES[0]!;
-    };
-    /** Whether what applies to the tool was set for this session only, which the list says. */
-    const onlySession = (name: string) => {
-      const identity = dependencies.identify(name);
-      const applying = rules.current().entries.filter((entry) => entry.rule.type === "tool" && entry.rule.tool === name && toolRuleApplies(entry.rule as StoredToolRule, identity));
-      return applying.length > 0 && applying.every((entry) => entry.scope === "session");
-    };
-    const shownValue = (name: string) => (onlySession(name) ? page.tools.sessionOnly(value(name)) : value(name));
-    const names = () => [...new Set([...dependencies.toolNames(), ...rules.current().tools.map((rule) => rule.tool)])].sort();
     const { look } = dependencies;
     /**
      * The looks at tools' code as the file holds them now, read before each page is shown: which tools can be
@@ -534,7 +538,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
     const title = `${page.tools.title}\n${page.tools.note}`;
     if (!names().length) { await ui.list(() => ({ title, items: [{ id: "nothing", label: page.tools.nothing }] })); return; }
     // One list, the tools not set yet first.
-    const notSetFirst = () => [...names().filter((name) => TOOL_VALUES[0] === value(name) || value(name) === page.toolChangedValue), ...names().filter((name) => TOOL_VALUES[0] !== value(name) && value(name) !== page.toolChangedValue)];
+    const notSetFirst = () => [...names().filter(undecided), ...names().filter((name) => !undecided(name))];
     await ui.list(async (seen) => {
       const now = await read();
       return { title, items: notSetFirst().map((name) => row(name, now)), batch: several(now, seen), search: true, status: status() };
@@ -689,8 +693,11 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
   await ui.list(async (seen) => {
     const snapshot = rules.current();
     const count = (type: RuleInput["type"], scopes?: RuleEntry["scope"][]) => snapshot.entries.filter((entry) => entry.rule.type === type && (!scopes || scopes.includes(entry.scope))).length;
-    // The tools decided for good, and those for this session only, apart.
-    const toolCount = (scopes: RuleEntry["scope"][]) => new Set(snapshot.entries.filter((entry) => entry.rule.type === "tool" && scopes.includes(entry.scope)).map((entry) => (entry.rule as { tool: string }).tool)).size;
+    // The tools as their page lists them: decided for good, for this session only, and not decided, which includes an
+    // allow given to an earlier shape of the tool.
+    const listed = names();
+    const notDecided = listed.filter(undecided).length;
+    const forSession = listed.filter((name) => !undecided(name) && onlySession(name)).length;
     // What a model suggested after reading a tool's code and the user has not decided yet, said on the tools' row.
     // Only for tools Pi has now, as the tools' page lists them.
     const suggested = dependencies.look ? (await results(dependencies.look)).filter((item) => dependencies.toolNames().includes(item.tool)).length : 0;
@@ -717,7 +724,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
         door("delegate", page.rows.delegate, snapshot.delegate.answering ? page.rows.delegateValues.on : snapshot.delegate.changed ? page.rows.delegateChanged : page.rows.delegateValues.off, page.rows.delegateHelp),
         door("directories", page.rows.directories, `${count("directory")}`, page.rows.directoriesHelp, page.groups.uses),
         door("commands", page.rows.commands, `${count("command")}`, page.rows.commandsHelp),
-        door("tools", page.rows.tools, page.rows.toolsValue(toolCount(["global", "project"]), toolCount(["session"]), suggested), page.rows.toolsHelp),
+        door("tools", page.rows.tools, page.rows.toolsValue(listed.length, listed.length - notDecided - forSession, forSession, notDecided, suggested), page.rows.toolsHelp),
         door("protected", page.rows.protected, page.rows.protectedValue(count("secret", OWN) + count("exception", OWN), count("secret", ["built-in"]) + count("exception", ["built-in"])), page.rows.protectedHelp),
         door("log", page.rows.log, page.rows.logValue(decidedThisWeek), page.rows.logHelp, page.groups.happened),
         door("session", page.rows.session, `${snapshot.entries.filter((entry) => entry.scope === "session").length + (sandbox?.state().folders ? 1 : 0) + (sandbox?.state().forSession ? 1 : 0)}`, page.rows.sessionHelp),

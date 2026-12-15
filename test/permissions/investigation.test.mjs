@@ -526,7 +526,7 @@ test("14: the result is a suggestion; the rule saved is the one on the page, pat
   assert.ok(pi.ui.notices.some((notice) => /Finished reading the code of frob_tool/.test(notice.message)));
   let shown = await pi.suggested();
   assert.ok(suggests(shown, "frob_tool"));
-  assert.match((await pi.page(""))[0].options.join("\n"), /0 set · 1 suggested by a model/, "the main page says so on the tools' row");
+  assert.match((await pi.page(""))[0].options.join("\n"), /Tools from extensions: 1 tool · 0 set · 1 not set · 1 suggested by a model/, "the main page says so on the tools' row");
   shown = await pi.toolPage("frob_tool", "See what the model suggests", "Change which inputs are file paths", "query", "(Esc)", "Always allow frob_tool");
   const detail = shown[2].title;
   for (const part of ["It reads the file named by target.", "src/index.ts:1", "whether query is ever a path", "target", "faux/first"]) assert.ok(detail.includes(part), `${part} in: ${detail}`);

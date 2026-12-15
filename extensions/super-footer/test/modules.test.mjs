@@ -12,6 +12,7 @@ import { effectNow, inks } from "../effects.ts";
 import { borderColors } from "../editor-line.ts";
 import { colorToOklch } from "@earendil-works/pi-tui";
 import { checkLines } from "../check.ts";
+import { LOOKS } from "./looks.mjs";
 
 const snapshot = (over = {}) => ({
   cwd: "/Users/kim/Development/pi-lot-pack",
@@ -108,7 +109,7 @@ test("a status text is a module of its own: placed, hidden, or at * with the oth
   assert.deepEqual(rows[0].left.map((item) => item.id), ["cwd", "status.caveman"]);
   assert.equal(text(rows[0].left[1].forms), "caveman level: FULL");
   // At * as placed, a status text takes its own color and effect.
-  const styled = compose(withStatus, { ...DEFAULTS, skin: "capsule", rows: [{ left: [], right: ["*"] }], styles: { "status.thinking-steps": { color: "orange", effect: "shimmer" } } }, words);
+  const styled = compose(withStatus, { ...DEFAULTS, ...LOOKS.pill, rows: [{ left: [], right: ["*"] }], styles: { "status.thinking-steps": { color: "orange", effect: "shimmer" } } }, words);
   const thinking = styled[0].right.find((item) => item.id === "status.thinking-steps");
   assert.ok(thinking.forms.full.filter((piece) => piece.text.trim() && !piece.edge).every((piece) => piece.role === "orange" && piece.effect === "shimmer"), JSON.stringify(thinking.forms.full));
   assert.ok(rows[0].left[1].keep, "placed, it is still cut and never hidden");
@@ -148,14 +149,14 @@ test("the check says when a status text is hidden, the permission extension's to
 });
 
 test("a module's own color and effect: the color is its role, an effect is on every part and chosen, none takes the footer's away", () => {
-  const settings = { ...DEFAULTS, skin: "capsule", styles: { cwd: { color: "red", effect: "breath" }, thinking: { effect: "none" }, cost: { color: "gray" } } };
+  const settings = { ...DEFAULTS, ...LOOKS.pill, styles: { cwd: { color: "red", effect: "breath" }, thinking: { effect: "none" }, cost: { color: "gray" } } };
   const rows = compose(snapshot({ thinking: "xhigh" }), settings, words);
   const all = rows.flatMap((row) => [...row.left, ...row.right]);
   const byId = (id) => all.find((item) => item.id === id);
   const text = (item) => item.forms.full.filter((piece) => !piece.edge && piece.text.trim());
   assert.ok(text(byId("cwd")).every((piece) => piece.role === "red" && piece.effect === "breath" && piece.chosen), JSON.stringify(byId("cwd").forms.full));
   assert.ok(text(byId("cost")).every((piece) => piece.role === "neutral"), "gray is the neutral pill");
-  const plain = compose(snapshot({ thinking: "xhigh" }), { ...DEFAULTS, skin: "capsule" }, words).flatMap((row) => [...row.left, ...row.right]);
+  const plain = compose(snapshot({ thinking: "xhigh" }), { ...DEFAULTS, ...LOOKS.pill }, words).flatMap((row) => [...row.left, ...row.right]);
   assert.ok(plain.find((item) => item.id === "thinking").forms.full.some((piece) => piece.effect === "flow"), "the footer gives a deep thinking level a rainbow, one that flows while Pi works");
   assert.ok(byId("thinking").forms.full.every((piece) => !piece.effect), "none takes it away");
   assert.ok(text(byId("git.branch")).every((piece) => piece.role === "vcs" && !piece.chosen), "a module without a style is as it was");

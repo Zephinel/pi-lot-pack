@@ -8,8 +8,13 @@ const toolCount = (set: ToolSet) => (set.tools === "all" ? "all tools" : set.too
 /** The sandbox commands may run in: on, off, or none, as without the extension that has one. */
 export type Sandbox = "on" | "off" | "none";
 
+/** What a set keeps when its tools and commands go back to a preset. */
+interface Kept { shortcut: boolean; instructions: boolean }
+const stays = ({ shortcut, instructions }: Kept): string => (shortcut && instructions ? " The shortcut and the instructions for Pi stay." : shortcut ? " The shortcut stays." : instructions ? " The instructions for Pi stay." : "");
+
 export const words = {
   commandHelp: "Choose which tools Pi can use",
+  loadoutLabel: "tool set",
   flagHelp: "Start with this tool set",
   flagUnknown: (name: string) => `There is no tool set named ${name}. The normal tools apply.`,
   status: (name: string, notReadOnly: boolean, hasSandbox: boolean) => (notReadOnly ? `tool set: ${name} (${hasSandbox ? "no sandbox, so " : ""}not fully read-only)` : `tool set: ${name}`),
@@ -27,13 +32,15 @@ export const words = {
     inUse: "in use",
     summary: (set: ToolSet) => `${toolCount(set)}, ${bashWords[set.bash]}`,
     normal: "Does not limit tools or commands",
-    normalHelp: "Pi can use all its usual tools and commands. Any permission rules still apply.",
+    normalHelp: "Pi uses its usual tools and commands. Any permission rules still apply.",
     readOnlyHelp: (sandbox: Sandbox) => (sandbox === "on"
-      ? "Pi can read files and run commands that only read. Commands can download from the sandbox's list of sites, and Pi asks about other sites. Pi cannot change files."
-      : `Pi can read files and run commands known to be read-only. Commands cannot reach the internet${sandbox === "off" ? " because the sandbox is off" : ""}.`),
+      ? "Pi can only read in the sandbox (cannot change files). Pi asks about sites."
+      : sandbox === "off"
+        ? "The sandbox is off. Known read-only commands cannot reach the internet."
+        : "Pi can read files and run read-only commands (cannot reach the internet)."),
     chatOnlyHelp: "Pi can only reply in the chat. It cannot use tools or run commands.",
     purePi: "Restarts Pi without extensions",
-    purePiHelp: "Starts a new session of plain Pi without extensions, skills, project files or permission checks. Pi can read any file and run any command.",
+    purePiHelp: "Pi runs without extensions, skills or permission checks, with full access.",
     edit: "Change a tool set…",
     editHelp: "Change the tools and commands of a tool set, or remove one that you created.",
     new: "New tool set…",
@@ -44,7 +51,7 @@ export const words = {
     newFrom: (name: string) => `Based on ${name}`,
     newFromHelp: (set: ToolSet) => `Starts with ${toolCount(set)}, ${bashWords[set.bash]}. You can change them next.`,
     backTo: (name: string) => `Restore ${name}`,
-    backToHelp: (name: string, shortcut: boolean) => `Removes your changes and restores the tools and commands of ${name}.${shortcut ? " The shortcut stays." : ""}`,
+    backToHelp: (name: string, kept: Kept) => `Removes your changes and restores the tools and commands of ${name}.${stays(kept)}`,
     notReset: (name: string) => `The tool set ${name} was not changed because the settings file could not be written.`,
     notRemoved: (name: string) => `The tool set ${name} was not removed because the settings file could not be written.`,
     editTitle: "Which tool set do you want to change?",
@@ -64,10 +71,13 @@ export const words = {
     key: (key: string | undefined) => `Shortcut: ${key ?? "none"}`,
     keyHelp: "A key combination that switches to this tool set.",
     keyTitle: "Shortcut for this tool set, such as ctrl+alt+r. Leave it empty for no shortcut. This applies after /reload.",
+    instructions: (text: string | undefined) => `Instructions for Pi: ${text ?? "none"}`,
+    instructionsHelp: "Text Pi reads while this tool set is in use, such as what it should not do.",
+    instructionsTitle: "Instructions for Pi while this tool set is in use. Leave it empty for none.",
     remove: "Remove this tool set",
     removeHelp: "Removes this tool set. If it is in use, the normal tool set applies.",
     reset: "Restore the preset",
-    resetHelp: "Removes your changes to this tool set.",
+    resetHelp: (kept: Kept) => `Removes your changes to the tools and commands.${stays(kept)}`,
     look: (count: number) => (count === 0 ? "Read the code of selected tools" : count === 1 ? "Read the code of 1 tool" : `Read the code of ${count} tools`),
     lookAction: "Read the code of a tool…",
     lookActionHelp: "A model reads the code and says if the tool makes changes or sends data to the network.",
@@ -104,6 +114,8 @@ export const words = {
       }
       return lines.join(" ");
     },
+    instructions: (set: string, text: string) => `The user's instructions for the tool set "${set}": ${text}`,
+    loadout: "This tool only serves the tool sets. It cannot be called.",
     cannotCheck: "This call was blocked because the active tool set could not be checked.",
   },
 };

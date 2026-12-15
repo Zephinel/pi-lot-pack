@@ -6,7 +6,7 @@
 
 ![A permission question for git push](images/question.png)
 
-The question offers to allow once, for this session, or always (a command in this project, any other call everywhere), or to deny. A dangerous command can be allowed once only; a change to protected configuration once or for this session. `tab` on **Allow once** or **Deny** lets you add a note for Pi. With **Allow once**, the call runs unchanged and Pi reads the note afterward. With **Deny**, the note is the reason. `escape` denies and stops the turn.
+The question offers to allow once, for this session, or always (a command in this project, any other call everywhere), or to deny. A dangerous command can be allowed once only; a change to protected configuration once or for this session. `tab` on **Allow once** or **Deny** lets you add a note for Pi. With **Allow once**, the call runs unchanged and Pi reads the note afterward. With **Deny**, the note is the reason. When the sandbox asks about a site, `tab` works the same on **Allow while this command runs** and **Deny**. Pi reads the note after the command ends. `escape` denies and stops the turn.
 
 ## Install
 
@@ -73,6 +73,10 @@ Another option, or one given to another command, changes nothing and says so.
 ## Tool sets
 
 Choosing which tools Pi can use is the [toolsets](../toolsets/README.md) extension, installed with `pi-lot-pack` or on its own. With both installed, a read-only tool set runs commands in this extension's sandbox, a call outside the set is refused before any question, and a set's page shows what reading a tool's code found here. Tool sets only take tools away: your permission rules still decide about every call.
+
+## The status in the footer
+
+Pi's footer shows one line: the permission mode, then what needs your attention, such as `sandbox on`. With [Super Footer](../super-footer/README.md), each part is a module of its own, which you place and style like any other: `status.permissions` (the mode), `status.permissions-delegate`, `status.permissions-problems`, `status.permissions-reading` and `status.permissions-sandbox`; `status.permissions-deciding` shows while Approve for me takes long and no box can show it. A part with nothing to say is not shown.
 
 ## Files
 

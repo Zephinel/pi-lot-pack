@@ -13,6 +13,12 @@
 
 import { rmSync } from "node:fs";
 
+/**
+ * The tool sets' own tool, which only tells Pi which tools to leave out of a request, its list of tools and its rules.
+ * It is never offered to the model, and no list of tools to decide about names it.
+ */
+export const LOADOUT_TOOL = "toolset_loadout";
+
 export interface ToolCallBlock {
   readonly block: true;
   readonly reason: string;

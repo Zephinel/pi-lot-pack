@@ -13,7 +13,7 @@ import { OTHERS } from "./modules/index.ts";
 import type { ModuleOptions } from "./modules/types.ts";
 import type { ModuleColor, PaletteName } from "./palettes.ts";
 import type { Row } from "./settings.ts";
-import type { Fill, Skin } from "./skins.ts";
+import type { Fill, Joins, Skin } from "./skins.ts";
 
 export const PRESET_NAMES = ["minimal", "balanced", "detailed", "dashboard"] as const;
 export type PresetName = (typeof PRESET_NAMES)[number];
@@ -27,7 +27,7 @@ export type ProfileName = (typeof PROFILE_NAMES)[number];
  */
 export interface ModuleStyle extends ModuleOptions {
   readonly effect?: EffectChoice;
-  /** This module's own block, over the footer's fill; the powerline look draws one whatever it says. */
+  /** This module's own block, over the footer's fill. */
   readonly block?: Fill;
   readonly color?: ModuleColor;
   readonly text?: ModuleColor;
@@ -52,12 +52,14 @@ export interface Profile {
   readonly rowGap: boolean;
   /** Spaces on each side of a pill's text, 0 to 2. */
   readonly padding: number;
+  /** How items meet in each look that has a choice; a look not named, as it was drawn before. */
+  readonly join?: Joins;
   /** Modules with an effect or a color of their own, by id. */
   readonly styles: Readonly<Record<string, ModuleStyle>>;
 }
 
 /** The keys a preset's entry in the file may hold; Custom's may hold `from` too. */
-export const PROFILE_KEYS: readonly (keyof Profile)[] = ["rows", "hide", "priority", "skin", "fill", "palette", "effects", "rowGap", "padding", "styles"];
+export const PROFILE_KEYS: readonly (keyof Profile)[] = ["rows", "hide", "priority", "skin", "fill", "palette", "effects", "rowGap", "padding", "join", "styles"];
 
 /** What every preset shares: the user's own colors, tuned on the color bench, and room between rows. */
 const BASE = { hide: [], priority: {}, palette: "studio", rowGap: true, padding: 1, styles: {} } as const;
@@ -88,7 +90,8 @@ export const PRESETS: Readonly<Record<PresetName, Profile>> = {
       { left: ["model", "thinking", "session"], right: ["speed"] },
       { left: ["context.bar", "context", "context.left", "tokens", "cache", "cost", "cost.rate"], right: [OTHERS] },
     ],
-    skin: "capsule",
+    skin: "plain",
+    join: { plain: "pill" },
     effects: { ...QUIET, flow: true },
   },
   // Three rows, one above the input box, everything, every effect.
@@ -99,7 +102,8 @@ export const PRESETS: Readonly<Record<PresetName, Profile>> = {
       { left: ["model", "thinking", "provider", "session"], right: ["speed", "turn"] },
       { left: ["context.bar", "context", "context.left", "tokens", "cache"], right: ["cost", "cost.rate", OTHERS] },
     ],
-    skin: "capsule",
+    skin: "plain",
+    join: { plain: "pill" },
     effects: { rainbow: true, flow: true, shimmer: true, breath: true, border: true },
   },
 };
@@ -132,6 +136,17 @@ export function changes(document: Document): Document {
 }
 
 const isEntry = (value: unknown): value is Document => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * After a change to the one in use: a preset's entry left empty is taken out, and `presets` when none is left, as
+ * Restore defaults does, so a change that takes back the last one writes nothing. Custom's stays: it says Custom started.
+ */
+export function tidy(document: Document): void {
+  const all = entries(document);
+  const name = inUse(document);
+  if (name !== "custom" && isEntry(all[name]) && !Object.keys(all[name]).length) delete all[name];
+  if (!Object.keys(all).length) delete document.presets;
+}
 
 /** Puts one in use, with what was changed in it before. */
 export function use(document: Document, name: ProfileName): void {

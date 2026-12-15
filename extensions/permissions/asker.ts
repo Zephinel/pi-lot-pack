@@ -5,6 +5,7 @@
 import { open } from "node:fs/promises";
 
 import { text } from "./copy.ts";
+import { DECIDING_KEY as THINKING_STATUS } from "./manifest.ts";
 import { TypingUnknown } from "../shared/typing.ts";
 import type { Answer, AskRequest, GateContext, Responder } from "./gate.ts";
 
@@ -40,7 +41,6 @@ async function scriptHead(path: string): Promise<string[] | undefined> {
  * than that, which is mostly a network or service problem.
  */
 export const THINKING_DELAY = 2000;
-const THINKING_STATUS = "permissions-delegate";
 
 /**
  * What the user sees while Approve for me decides, in the call's turn: in the terminal, in the place of the

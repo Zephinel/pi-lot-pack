@@ -121,3 +121,9 @@ test("a README's relative links and pictures point into the repository on GitHub
   const text = absoluteLinks("![Looks](images/looks.webp) [settings](../../docs/super-footer/settings-page.md#undo) [top](#install) [site](https://pi.dev) <img src=\"images/a.png\">", "extensions/super-footer/README.md");
   assert.equal(text, `![Looks](${RAW}extensions/super-footer/images/looks.webp) [settings](https://github.com/Zephinel/pi-lot-pack/blob/main/docs/super-footer/settings-page.md#undo) [top](#install) [site](https://pi.dev) <img src="${RAW}extensions/super-footer/images/a.png">`);
 });
+
+test("Super Footer is the first extension of pi-lot-pack, so its footer replaces Pi's before the others' session start runs", () => {
+  // Pi draws its own footer, then runs each extension's session start in load order and waits for each one; a footer
+  // can only be set there. Any extension loaded before Super Footer keeps Pi's footer on the screen while it works.
+  assert.equal(manifest.pi.extensions[0], "./extensions/super-footer/index.ts");
+});

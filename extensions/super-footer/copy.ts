@@ -45,7 +45,8 @@ export const words = {
       unknown: "?",
     },
     thinking: { full: (level: string) => `thinking ${level}` },
-    contextBar: { full: "▰", empty: "▱" },
+    /** A full cell, then a cell filled 1/8 to 7/8 from the left; an empty cell is the track alone, `offTrack` where the track is not drawn. */
+    contextBar: { full: "█", eighths: ["▏", "▎", "▍", "▌", "▋", "▊", "▉"], empty: " ", offTrack: "░" },
     model: { none: "no model" },
     git: {
       detached: "detached",
@@ -122,7 +123,7 @@ export const words = {
   menu: {
     title: "Super Footer",
     /** Above the rows when the file is not in use: a change cannot be saved over it. */
-    notUsed: (file: string, why: string) => `${file} is not used because ${why}. A change here is saved only if the file is usable with it.`,
+    notUsed: (file: string, why: string) => `${file} is not used because ${why}. Changes here are saved only if they make the file valid again.`,
     notSaved: (file: string, why: string) => `${file} was not saved because ${why}.`,
     /** The first page: which footer is in use. */
     inUse: "in use",
@@ -131,7 +132,7 @@ export const words = {
     customRow: { label: "Custom", help: "Your own footer, started empty or from a preset." },
     startTitle: "How should Custom start?",
     startFrom: (name: string) => ({ label: `From ${name}`, help: `A copy of ${name} as it is now, with your changes.` }),
-    startEmpty: { label: "Empty", help: "Only the texts of other extensions. Add modules in the browser settings or the settings file." },
+    startEmpty: { label: "Empty", help: "Only items from other extensions. Add modules in the browser settings or the settings file." },
     effect: {
       rainbow: { label: "Rainbow", help: "Thinking levels high and above appear in rainbow colors." },
       flow: { label: "Flowing rainbow", help: "The rainbow flows while Pi works, faster at a higher thinking level. It needs Rainbow on." },
@@ -234,7 +235,7 @@ export const words = {
     removeRowTip: "Remove this row. Its modules move to Not shown.",
     style: "Style",
     look: "Look",
-    lookHelp: "How each item is drawn. Round ends and arrows need a Nerd Font.",
+    lookHelp: "How each item is drawn.",
     colors: "Colors",
     colorsHelp: "Each color set has dark and light versions to match Pi's theme.",
     effects: "Effects",
@@ -248,6 +249,12 @@ export const words = {
     /** Undo of the page's last change: in the bar, and in the notice after a change. */
     undo: "Undo",
     undoHelp: "Undo the last change made on this page.",
+    /** The page's own colors, from the bar: never the footer's. */
+    pageTheme: "Page theme",
+    pageThemeHelp: "Colors for this settings page only. The footer's colors do not change.",
+    pageThemeAuto: "Follows Pi's theme (light or dark)",
+    pageThemeKinds: { light: "Light", dark: "Dark" },
+    pageThemeNames: { auto: "Auto", candy: "Candy", mint: "Mint", peach: "Peach", sky: "Sky", rose: "Rose", night: "Night", grape: "Grape", forest: "Forest", ocean: "Ocean", ember: "Ember" },
     restored: "Default settings restored.",
     rowRemoved: "Row removed. Its modules are in Not shown.",
     movedOut: "Moved to Not shown.",
@@ -255,8 +262,16 @@ export const words = {
     /** Beside the footer while the pointer is on a choice: drawn with it, not saved. */
     previewing: "Preview only. Click to use it.",
     fill: "Fill",
-    fillHelp: "Choose the background behind each item's text. Default uses the look's own style.",
+    fillHelp: "Choose the background behind the text. Default follows Between modules.",
     fillNames: { text: "Text only", soft: "Soft", solid: "Solid" },
+    join: "Between modules",
+    /** Plain's own: only its joins have shapes. */
+    joinHelp: { plain: "How modules next to each other meet. Shapes need a Nerd Font.", bracket: "How modules next to each other meet." },
+    joinNames: {
+      "space-1": "1 space", "space-2": "2 spaces", "space-3": "3 spaces", line: "Line", dashed: "Dashed line", dot: "Dot", bullet: "Bullet", slash: "Slash", angle: "Angle", bar: "Bar",
+      space: "1 space", touch: "No space",
+      pill: "Pills", merged: "Merged", round: "Round", "slant-up": "Slant /", "slant-down": "Slant \\", flame: "Flame", pixel: "Pixel", wave: "Wave", honeycomb: "Honeycomb", arrow: "Arrow", "one-color": "One color", fade: "Fade",
+    } satisfies Record<import("./skins.ts").Join, string>,
     block: "Block",
     blockHelp: "The background behind this module's text. Default uses the footer's fill.",
     toneNames: { deep: "deep", light: "light" },
@@ -335,12 +350,13 @@ export const words = {
     /** Pi answered with something the page cannot read: whether it was saved is not known. */
     unreadAnswer: "The result could not be read. Reload this page to see the current settings.",
     refused: {
-      unknown: "That change was not possible.",
+      unknown: "That change could not be applied.",
       othersStay: "* cannot be removed because items from other extensions appear there when not placed in a row. You can still move it.",
       tooMany: "You can have at most 3 rows.",
       lastRow: "The footer needs at least 1 row.",
       nothingToUndo: "There is no change to undo.",
       changedSince: "The settings changed in Pi or in the settings file after that change, so it cannot be undone.",
+      rowsChanged: "The rows changed in Pi or in another window. This was not saved. Try again.",
     },
     /** The groups of Not shown. */
     groups: { system: "System", git: "Git", session: "Session", model: "Model", context: "Context and cost", extensions: "Other extensions", custom: "Custom modules" },
@@ -410,8 +426,9 @@ export const words = {
     hide: "hide must be a list of module names",
     priority: "priority must give each module a number from 0 to 100",
     rowGap: "rowGap must be true or false",
-    effects: (names: readonly string[]) => `effects must give ${names.join(", ")} true or false`,
+    effects: (names: readonly string[]) => `effects must give ${listOr(names)} as true or false`,
     padding: "padding must be 0, 1 or 2",
+    join: (choices: Readonly<Record<string, readonly string[]>>) => `join must give each look one of its choices (${Object.entries(choices).map(([look, names]) => `${look}: ${listOr(names)}`).join(" · ")})`,
     styles: (effects: readonly string[], colors: readonly string[], blocks: readonly string[]) =>
       `styles must give each module only an effect (${effects.join(", ")}), a color and a text color (${colors.join(", ")}), a block (${blocks.join(", ")}), bold as true or false, and a format as text`,
     noOption: (id: string, key: string) => `${id} has no ${key} setting`,
@@ -433,7 +450,7 @@ export const words = {
     customEntry: (name: string) => `custom.${name} must have text, or a command as a list of words with every from 5 to 86400 seconds. Names use a to z, 0 to 9 and -`,
     choice: (key: string, choices: readonly string[]) => `${key} must be one of ${choices.join(", ")}`,
     presets: (names: readonly string[]) => `presets must give changes only to ${names.join(", ")}`,
-    start: "start must hold the changes that Custom started with, written as a preset's changes are",
+    start: "start must hold the changes that Custom started with, in the same format as a preset",
     inPreset: (name: string, why: string) => `in presets.${name}, ${why}`,
     inPresetStart: (name: string, why: string) => `in presets.${name}.start, ${why}`,
   },

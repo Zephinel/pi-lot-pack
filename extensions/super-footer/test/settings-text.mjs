@@ -1,6 +1,6 @@
 // A settings file written as the tests think of it, flat, in the file's own shape: what belongs to a
 // preset goes into Balanced's changes, the preset in use when the file names none; the rest stays at the top.
-const PROFILE = new Set(["rows", "hide", "priority", "skin", "fill", "palette", "effects", "rowGap", "padding", "styles"]);
+const PROFILE = new Set(["rows", "hide", "priority", "skin", "fill", "palette", "effects", "rowGap", "padding", "join", "styles"]);
 
 /**
  * The old levels as switches, for tests written with them: full is every effect; calm is the still rainbow; off none.

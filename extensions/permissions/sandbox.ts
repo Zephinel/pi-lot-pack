@@ -17,7 +17,7 @@ import type { CommandEnd, CommandRun } from "../../src/permissions/audit-log.ts"
 import { resolveAbsolute } from "../../src/permissions/evaluate/paths.ts";
 import { tooBroad } from "../../src/permissions/rules/directories.ts";
 import type { Decision, PathFact, Rules } from "../../src/permissions/evaluate/types.ts";
-import { coordinatorOf, type Hold, type SandboxCoordinator } from "../../src/permissions/sandbox/coordinator.ts";
+import { coordinatorOf, noteKeepers, type Hold, type SandboxCoordinator, type SharedNote } from "../../src/permissions/sandbox/coordinator.ts";
 import { filterEnvironment, secretKind } from "../../src/permissions/sandbox/environment.ts";
 import { createReadOnlyFilter } from "../../src/permissions/sandbox/network.ts";
 import { alwaysOutside, blockedBy, neverOpened, notAboutTheCommand, protectionsUnder, READ_ONLY_CLOSES, readOnlyHolds, sandboxAllows, sandboxConfig, writesRemote, xcrunCache, type Literal, type SandboxConfig } from "../../src/permissions/sandbox/policy.ts";
@@ -106,8 +106,10 @@ export interface SandboxOptions {
   /** More sites a sandboxed command may reach: a test's own server. */
   domains?: readonly string[];
   /** Asks the user about a site not on the list; `signal` takes the question away once the commands are done. */
-  /** `commands`: what runs in the sandbox now, which the question shows. */
-  askSite?: (host: string, signal?: AbortSignal, commands?: readonly string[]) => Promise<"once" | "session" | "always" | "no" | "unasked">;
+  /** `commands`: what runs in the sandbox now, which the question shows, read again when it is answered. */
+  askSite?: (host: string, signal?: AbortSignal, commands?: () => readonly { command: string; keep?: (note: SharedNote) => void }[]) => Promise<"once" | "session" | "always" | "no" | "unasked">;
+  /** Keeps a note for the model until the call it was for has run. */
+  keepNote?: (call: string, note: SharedNote) => void;
   /** Told when a site allowed always could not be saved. */
   onSaveFailed?: () => void;
   /** Told once when commands could not run with the secrets closed. */
@@ -546,6 +548,7 @@ export function createSandbox(options: SandboxOptions) {
         const commandId = randomBytes(16).toString("base64url");
         if (limit && !limit.network) noted.offline = true;
         shared.commandStarted(commandId, command, noted);
+        noteKeepers().set(commandId, (note) => options.keepNote?.(id, note));
         const reported = () => sandbox.getSandboxViolationStore().getViolationsForCommand(commandId).map((item) => item.line ?? "").filter((line) => line && !notAboutTheCommand(line));
         try {
           // pip checks certificates through a macOS service the sandbox keeps closed; with its own bundle it works (8.7). The user's own setting wins.
@@ -605,6 +608,7 @@ export function createSandbox(options: SandboxOptions) {
               else if (blocked) noted.blockedSites.add(blocked.site.toLowerCase());
             }
           } catch { /* a log's detail is not worth a command's result */ }
+          noteKeepers().delete(commandId);
           shared.commandEnded(commandId);
         }
       },
@@ -635,7 +639,7 @@ export function createSandbox(options: SandboxOptions) {
     // While the user is asked, the commands' time limits stop.
     const asking = (by: number) => { shared.asking += by; for (const told of shared.onAsking) told(); };
     asking(1);
-    const answer = options.askSite ? await options.askSite(host, shared.anyRunning ? shared.commandsDone.signal : undefined, [...shared.commands.values()]).catch(() => "unasked" as const).finally(() => asking(-1)) : (asking(-1), "unasked");
+    const answer = options.askSite ? await options.askSite(host, shared.anyRunning ? shared.commandsDone.signal : undefined, () => [...shared.commands].map(([id, command]) => ({ command, keep: noteKeepers().get(id) }))).catch(() => "unasked" as const).finally(() => asking(-1)) : (asking(-1), "unasked");
     if (answer === "once") shared.whileRunning.add(key);
     else if (answer === "session") forSession.add(key);
     else if (answer === "always") {

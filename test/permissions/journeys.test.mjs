@@ -427,6 +427,10 @@ test("J12: an unwritable log does not affect decisions and the gap is reported",
   await pi.permissions.log.flush();
   assert.match((await pi.page("")).at(-1).title, /\d+ log entries could not be written/);
   assert.match(pi.ui.status.get("permissions") ?? "", /the log could not be written/);
+  // Where Super Footer draws the footer, the problem is a part of its own.
+  pi.emitBus("super-footer:hello", { v: 1 });
+  assert.equal(pi.ui.status.get("permissions-problems"), "the log could not be written");
+  assert.doesNotMatch(pi.ui.status.get("permissions") ?? "", /log/);
 });
 
 test("J14: with the prompt view failing to load the gate still works and prompts fall back to a select", async () => {
@@ -910,6 +914,7 @@ test("the tools list shows an allow given to an earlier shape of the tool as ask
   const [list] = await pi.page("tools");
   assert.deepEqual(list.options, ["deploy   asks again because the tool changed", "Back"]);
   assert.equal(pi.permissions.rules.current().tools.length, 1, "the earlier choice is kept");
+  assert.ok((await pi.page(""))[0].options.includes("Tools from extensions: 1 tool · 0 set · 1 not set"), "the main page counts it as not set, as its list says");
   blockedWith(await pi.call("deploy", { target: "x" }), /cancelled/);
   await pi.toolPage("deploy", "Allow");
   allowed(await pi.call("deploy", { target: "x" }));
@@ -1503,7 +1508,7 @@ const mail = { name: "send_mail", description: "Sends mail", parameters: { type:
 
 /** A Pi with one classifier model to choose. */
 // The page of Approve for me starts with the same words when it is on: only the consent says what is sent.
-const consentIn = (shown) => shown.find((dialog) => /^(Let Approve for me answer routine questions for you with |Approve for me answers for you with )/.test(dialog.title) && /Approve for me sends this to/.test(dialog.title))?.title ?? "";
+const consentIn = (shown) => shown.find((dialog) => /^(Let Approve for me answer routine questions for you with |Switch Approve for me to )/.test(dialog.title) && /Approve for me sends this to/.test(dialog.title))?.title ?? "";
 const withModel = (registry, models = [{ provider: "typesafe", id: "jev-latest" }]) => ({ ...registry, getAvailableOfType: async (type) => (type === "classifier" ? models : []) });
 
 // Approve for me's answer comes after a wait, as the user's does; the settings may be unusable by then.
@@ -1562,7 +1567,7 @@ test("approve for me: switched on only by the user's agreement to what is sent a
   const other = withModel(classifier(), [{ provider: "typesafe", id: "jev-latest" }, { provider: "llama-cpp", id: "openjev" }]);
   const second = await startPi(box, { mode: "tui", sessionId: "s2", modelRegistry: other });
   const asked = await second.page("delegate", "Model", "llama-cpp/openjev", "Agree");
-  assert.match(consentIn(asked), /^Approve for me answers for you with llama-cpp\/openjev\.[\s\S]*Approve for me sends this to llama-cpp/);
+  assert.match(consentIn(asked), /^Switch Approve for me to llama-cpp\/openjev\?[\s\S]*Approve for me sends this to llama-cpp/);
   assert.deepEqual(second.permissions.rules.current().delegate.answering, { provider: "llama-cpp", model: "openjev", sends: SENDS });
 });
 
@@ -2020,6 +2025,24 @@ test("while Approve for me decides, the place of the question says so and Esc le
   for (const screen of screens) for (const line of screen.split("\n")) assert.ok(line.length <= 100);
 });
 
+test("where Super Footer draws the footer, Approve for me deciding and its part of the status do not write over each other", async () => {
+  const box = await machine();
+  await trusting(box);
+  const registry = heldModel();
+  const pi = await startPi(box, { mode: "tui", modelRegistry: registry, answer: (_title, options) => options.find((option) => option === "Deny") });
+  pi.emitBus("super-footer:hello", { v: 1 });
+  await pi.permissions.rules.apply({ kind: "delegate", settings: ON });
+  pi.say("build the app");
+  const first = pi.bash("npm run build");
+  await turns(() => pi.ui.status.has("permissions-deciding"));
+  assert.equal(pi.ui.status.get("permissions-deciding"), "approve for me is deciding: npm run build");
+  assert.equal(pi.ui.status.get("permissions-delegate"), "approve for me on");
+  registry.release();
+  assert.equal(await first, undefined);
+  assert.equal(pi.ui.status.has("permissions-deciding"), false, "cleared once it answered");
+  assert.equal(pi.ui.status.get("permissions-delegate"), "approve for me on (1 answered)", "its part stays");
+});
+
 test("in RPC the status line says it is deciding; quiet shows nothing; it never shows while a question is open", async () => {
   const box = await machine();
   await trusting(box);
@@ -2036,7 +2059,7 @@ test("in RPC the status line says it is deciding; quiet shows nothing; it never 
   registry.release();
   assert.equal(await first, undefined);
   assert.equal(waiting(), false, "cleared once it answered");
-  assert.match(pi.ui.status.get("permissions"), /approve for me on · 1 answered/);
+  assert.match(pi.ui.status.get("permissions"), /approve for me on \(1 answered\)/);
   // A question is open: a call that waits for Approve for me shows nothing until it is answered.
   const dangerous = pi.bash("rm -rf dist");
   await turns(() => open.length === 1);
