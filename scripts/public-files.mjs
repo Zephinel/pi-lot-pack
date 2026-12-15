@@ -30,6 +30,9 @@ export const KEPT_BACK = [
   // The one-off move of the maintainer's own files to the folder named after the package.
   "scripts/migrate-folder.mjs",
   "test/permissions/migrate-folder.test.mjs",
+  // The one-off rename of the notifier's files, for the maintainer's own machines; the move below uses it.
+  "scripts/migrate-notifier-name.mjs",
+  "test/migrate-notifier-name.test.mjs",
   // The one-off move of the maintainer's own machines from their earlier sync tool.
   "scripts/migrate-from-old-sync.mjs",
   "test/migrate-from-old-sync.test.mjs",
