@@ -510,6 +510,7 @@ test("a sound is imported from a path, named, chosen for the event and played; Y
   const player = join(home, "player-import.sh");
   writeFileSync(player, `#!/bin/sh\nprintf '%s' "$1" > ${JSON.stringify(played)}\n`, { mode: 0o755 });
   writeFileSync(file, JSON.stringify({ notificationSystem: "none", soundCommand: player }));
+  const { words } = await import("../copy.ts");
   const { RATE, wav } = await import("../wave.ts");
   mkdirSync(join(home, "Downloads"), { recursive: true });
   const source = join(home, "Downloads", "Door Bell.wav");
@@ -527,12 +528,17 @@ test("a sound is imported from a path, named, chosen for the event and played; Y
   await until(() => view.terminal.saw("Imported door-bell."), "the notice");
   assert.equal(saved().events.complete.tone, "imported:door-bell");
   await until(() => existsSync(played) && readFileSync(played, "utf8").endsWith("/notifier-sounds/door-bell.wav"), "the sound played");
-  assert.match(row(view.shown(), "door-bell"), /door-bell\s+in use/);
+  let picked = await view.go("\t");
+  for (let i = 0; i < 12 && !row(picked, "→ door-bell"); i++) picked = await view.go(DOWN);
+  assert.match(row(picked, "→ door-bell") ?? "", /door-bell\s+in use/);
+  assert.ok(picked.join(" ").includes(words.yourSounds.pickHelp), picked.join("\n"));
+  assert.ok(!picked.join(" ").includes("Press Enter to play it."), picked.join("\n"));
   const soundFile = join(folder, "notifier-sounds/door-bell.wav");
   assert.ok(existsSync(soundFile));
   await view.go("b", "b");
   const yours = await view.go("\t", ENTER);
   assert.match(row(yours, "door-bell"), /door-bell\s+Pi finished/);
+  assert.ok(yours.join(" ").includes(words.yourSounds.soundHelp), yours.join("\n"));
   const removing = await view.go("d");
   assert.ok(removing.join(" ").includes("Pi finished then plays its own sound again."), removing.join("\n"));
   const after = await view.go(ENTER);
@@ -844,7 +850,7 @@ test("Desktop notifications in Rex offers Rex once, also after Ghostty was offer
       assert.equal(saved().notificationSystem, "rex");
       assert.deepEqual(readLocalFile().terminalsAsked, ["ghostty", "rex"]);
       const said = wait.join(" ").replace(/\s+/g, " ");
-      assert.ok(said.includes("Rex does not show a notification from the tab you are looking at. The test notification is sent in 5 seconds."), wait.join("\n"));
+      assert.ok(said.includes("Rex does not show a notification from the tab that you are looking at. The test notification is sent in 5 seconds."), wait.join("\n"));
       assert.ok(/escape\S* stop/.test(said), wait.join("\n"));
       await stays(() => !view.shown().join(" ").includes("Did you see it?"), "no question before the wait ends");
       t.mock.timers.tick(4999);

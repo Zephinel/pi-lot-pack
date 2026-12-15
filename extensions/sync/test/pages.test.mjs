@@ -3,14 +3,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
 
 import { piScreen } from "../../../test/permissions/support/pi-screen.mjs";
 import { temporarySync } from "../../../test/support/temporary.mjs";
-import { ends, settled, until } from "../../../test/support/time.mjs";
+import { ends, settled, stays, until } from "../../../test/support/time.mjs";
 
 const home = temporarySync("sync-page-");
 const agentDir = join(home, "agent");
@@ -21,7 +22,7 @@ const { default: extension } = await import("../index.ts");
 const { fsDriver } = await import("../drivers/fs.ts");
 const { addToList } = await import("./list.mjs");
 const { syncAll } = await import("../service.ts");
-const { withRunLock } = await import("../run.ts");
+const { holdRunLock } = await import("./lock.mjs");
 
 const DOWN = "\x1b[B";
 const UP = "\x1b[A";
@@ -33,6 +34,8 @@ const TAB = "\t";
 const strip = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "");
 const row = (lines, text) => lines.find((line) => line.includes(text));
 const text = (lines) => lines.join(" ").replace(/[│╭╮╰╯─]/g, " ").replace(/\s+/g, " ");
+/** Whether the screen says `sentence`, wherever its lines wrap: a long path can wrap in the middle. */
+const says = (lines, sentence) => text(lines).replace(/ /g, "").includes(sentence.replace(/ /g, ""));
 const target = join(home, "target");
 const settings = { id: "pi-settings", path: "settings.json", kind: "file", json: { mode: "omit", keys: ["deviceId"], keepLocalPackages: true } };
 
@@ -46,7 +49,8 @@ function loaded() {
   let command;
   const handlers = new Map();
   extension({ on: (event, handler) => handlers.set(event, handler), events: { on() {}, emit() {} }, registerCommand: (_name, options) => { command = options; } });
-  return { command, start: handlers.get("session_start") };
+  // As Pi gives it: a session whose file is not kept (none here).
+  return { command, start: (event, ctx) => handlers.get("session_start")(event, { sessionManager: { getSessionFile: () => undefined }, ...ctx }) };
 }
 
 /** Adds `folder` as a folder location from the first step of /sync, as the user does. */
@@ -249,6 +253,19 @@ test("a location that could not be saved is not said to be added", { skip: proce
   } finally { chmodSync(join(agentDir, "pi-lot-pack"), 0o755); }
 });
 
+test("closing /sync, with no sync in it, tries the sessions whose push failed again: a location there may be turned off or removed", async () => {
+  const key = Symbol.for("pi-lot-pack.sync.session-pusher");
+  const real = globalThis[key];
+  let agains = 0;
+  globalThis[key] = { state: "failed", mark: () => undefined, flush: () => Promise.resolve(), watch: () => () => undefined, again: () => { agains++; } };
+  try {
+    const view = await opened();
+    assert.equal(agains, 0);
+    await view.close();
+    assert.equal(agains, 1);
+  } finally { globalThis[key] = real; }
+});
+
 test("a setting changed differently here and on the location is asked about, and the answer is written", async () => {
   writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "dark", quietStartup: false }, null, 2));
   mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
@@ -328,8 +345,8 @@ test("Pi syncs when it starts only in a session someone sees, and only at the st
   await settled();
   assert.equal(existsSync(join(target, "settings.json")), false);
   start({ type: "session_start", reason: "startup" }, { hasUI: true, ui });
-  await until(() => statuses.length > 0, "the status after the sync");
-  assert.deepEqual(statuses, [["sync", undefined]]);
+  await until(() => statuses.some(([key]) => key === "sync"), "the status after the sync");
+  assert.deepEqual(statuses.filter(([key]) => key === "sync"), [["sync", undefined]]);
   assert.deepEqual(JSON.parse(readFileSync(join(target, "settings.json"), "utf8")), { theme: "dark" });
 });
 
@@ -474,17 +491,14 @@ for (const busy of [false, true]) test(`Sign in again with a name of the SSH con
   await until(() => text(view.shown()).includes("How should this computer sign in to by-name?"), () => view.shown().join("\n"));
   await view.go(TAB, DOWN, ENTER);
   await until(() => row(view.shown(), "right-key"), () => view.shown().join("\n"));
-  let release;
-  let held;
-  if (busy) await new Promise((locked) => { held = withRunLock(agentDir, () => new Promise((done) => { release = done; locked(); })); });
+  const release = busy ? await holdRunLock(agentDir) : undefined;
   await view.go(ENTER);
   await until(() => row(view.shown(), "Sign in again"), () => view.shown().join("\n"));
   const now = JSON.parse(readFileSync(file, "utf8")).targets["by-name"];
   if (busy) {
     assert.deepEqual(now, was);
     assert.equal(readFileSync(token, "utf8"), "old");
-    release();
-    await ends(held, "the other sync");
+    await ends(release(), "the other sync");
   } else {
     assert.deepEqual(now, { ...was, options: { url: `right-key:${remote}`, branch: "dev" } });
     assert.equal(existsSync(token), false, "the sign-in before goes");
@@ -596,4 +610,156 @@ test("Esc from a step back to the first one, and the same kind again: what was t
   assert.match(row(view.shown(), "Repository"), /git@nas\.test:pi\.git/);
   assert.match(row(view.shown(), "Name"), /NAS settings/);
   await view.close();
+});
+
+/** A Git location, Home, and a zsh with settings of the test's own; Pi's sessions here: `sizes` in bytes, the first from `cwd`. */
+function sessionsWorld(sizes, { cwd = "/work/project", at: cwdAt = 0, unreadable = -1 } = {}) {
+  const remote = join(home, "remote.git");
+  rmSync(remote, { recursive: true, force: true });
+  execFileSync("git", ["init", "--bare", "--quiet", "--initial-branch=main", remote]);
+  mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "git", label: "Home", options: { url: remote, branch: "main" }, joined: [] } } }));
+  for (const [at, size] of sizes.entries()) {
+    const id = `01a2c0de-0000-7000-8000-00000000000${at}`;
+    const folder = join(agentDir, "sessions", `--work-p${at}--`);
+    mkdirSync(folder, { recursive: true });
+    const header = at === unreadable ? JSON.stringify({ type: "session", version: 3, id, cwd: 5 }) : JSON.stringify({ type: "session", version: 3, id, timestamp: "2026-12-01T00:00:00.000Z", cwd: at === cwdAt ? cwd : `/work/p${at}` });
+    writeFileSync(join(folder, `2026-12-01T00-00-00-000Z_${id}.jsonl`), `${header}\n`.padEnd(size, " "));
+  }
+  const zdotdir = join(home, "zsh");
+  rmSync(zdotdir, { recursive: true, force: true });
+  mkdirSync(zdotdir);
+  const before = { SHELL: process.env.SHELL, ZDOTDIR: process.env.ZDOTDIR };
+  Object.assign(process.env, { SHELL: "/bin/zsh", ZDOTDIR: zdotdir });
+  return {
+    zshrc: join(zdotdir, ".zshrc"),
+    target: () => JSON.parse(readFileSync(join(agentDir, "pi-lot-pack/sync.json"), "utf8")).targets.home,
+    restore: () => { for (const [name, value] of Object.entries(before)) if (value === undefined) delete process.env[name]; else process.env[name] = value; },
+  };
+}
+
+test("Pi sessions on a Git location: the page says how many, how large, where they go, that they can hold secrets, and what the shell gets; turned on, the shell's pi is set up; turned off, it goes", { skip: process.platform === "win32" || !existsSync("/bin/zsh") }, async () => {
+  // The largest is not the first one read.
+  const w = sessionsWorld([2048, 3 * 1024 * 1024], { at: 1 });
+  try {
+    writeFileSync(w.zshrc, "export KEPT=1\n");
+    const view = await opened();
+    await view.go(DOWN, ENTER);
+    await until(() => row(view.shown(), "Pi sessions"), () => view.shown().join("\n"));
+    assert.match(row(view.shown(), "Pi sessions"), /Pi sessions\s+off/);
+    await view.go(DOWN);
+    assert.ok(text(view.shown()).includes("When this is on, pi -c on another computer continues the project's latest session."), view.shown().join("\n"));
+    await view.go(ENTER);
+    await until(() => text(view.shown()).includes("Sync Pi's sessions with Home?"), () => view.shown().join("\n"));
+    for (const said of [
+      "This computer has 2 Pi sessions (3.0 MB in all).",
+      "The largest is 3.0 MB, from /work/project.",
+      "They are copied to Home, and from there to each computer that syncs sessions with Home.",
+      "If you or a tool wrote a password, key or token in a session, anyone who can read Home can read it.",
+      `These lines are added to ${w.zshrc} to do that:`,
+      "# >>> pi-lot-pack sync >>>",
+    ]) assert.ok(says(view.shown(), said), `${said}\n${view.shown().join("\n")}`);
+    // The lines go on below, to their end line.
+    await view.go("\x1b[6~");
+    assert.ok(text(view.shown()).includes('command pi "$@" } # <<< pi-lot-pack sync <<<'), view.shown().join("\n"));
+    assert.equal(w.target().sessions, undefined, "nothing saved before the answer");
+    await view.go(TAB, ENTER);
+    await until(() => view.terminal.saw("Pi's sessions now sync with Home. In a new terminal, pi -c and pi -r first fetch them from Home."), () => view.shown().join("\n"));
+    assert.equal(w.target().sessions, true);
+    assert.ok(readFileSync(w.zshrc, "utf8").startsWith("export KEPT=1\n\n# >>> pi-lot-pack sync >>>\n"));
+    await until(() => /Pi sessions\s+on/.test(row(view.shown(), "Pi sessions") ?? ""), () => view.shown().join("\n"));
+    await view.go(ENTER);
+    await until(() => view.terminal.saw(`Pi's sessions no longer sync with Home. The sessions already on Home stay there. The lines were removed from ${w.zshrc}.`), () => view.shown().join("\n"));
+    assert.equal(w.target().sessions, undefined);
+    assert.equal(readFileSync(w.zshrc, "utf8"), "export KEPT=1\n");
+    await view.close();
+  } finally { w.restore(); }
+});
+
+test("Pi sessions where the shell has a pi of its own, or is not zsh or bash: they sync, and the lines are shown to add", { skip: process.platform === "win32" || !existsSync("/bin/zsh") }, async () => {
+  const w = sessionsWorld([100]);
+  try {
+    writeFileSync(w.zshrc, 'pi() { command pi "$@"; }\n');
+    const view = await opened();
+    await view.go(DOWN, ENTER);
+    await until(() => row(view.shown(), "Pi sessions"), () => view.shown().join("\n"));
+    await view.go(DOWN, ENTER);
+    await until(() => text(view.shown()).includes("This computer has 1 Pi session (1 KB in all)."), () => view.shown().join("\n"));
+    assert.ok(!text(view.shown()).includes("The largest"), "not for one session");
+    await view.go(TAB, ENTER);
+    await until(() => text(view.shown()).includes("Lines for your shell settings"), () => view.shown().join("\n"));
+    assert.ok(view.terminal.saw("Pi's sessions now sync with Home."), view.terminal.ui.notices.join("\n"));
+    assert.ok(says(view.shown(), `Your shell already has a pi function or alias, so nothing was added to ${w.zshrc}. To fetch sessions before Pi starts, combine yours with these lines:`), view.shown().join("\n"));
+    assert.ok(row(view.shown(), "Copy the lines"), view.shown().join("\n"));
+    assert.equal(readFileSync(w.zshrc, "utf8"), 'pi() { command pi "$@"; }\n');
+    assert.equal(w.target().sessions, true);
+    await view.close();
+    // Another shell: the page says so before.
+    updateConfigSessions(undefined);
+    process.env.SHELL = "/usr/local/bin/fish";
+    const again = await opened();
+    await again.go(DOWN, ENTER);
+    await until(() => row(again.shown(), "Pi sessions"), () => again.shown().join("\n"));
+    await again.go(DOWN, ENTER);
+    await until(() => text(again.shown()).includes("Your shell is fish. The lines are added for zsh and bash only. To fetch sessions before Pi starts, add a function like this one to your shell settings:"), () => again.shown().join("\n"));
+    await again.close();
+  } finally { w.restore(); }
+});
+
+test("a folder location on this computer offers no Pi sessions", async () => {
+  mkdirSync(target, { recursive: true });
+  mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "fs", label: "Home", options: { folder: target }, joined: [] } } }));
+  const view = await opened();
+  await view.go(DOWN, ENTER);
+  const page = await until(() => row(view.shown(), "Remove this location") && view.shown(), () => view.shown().join("\n"));
+  assert.equal(row(page, "Pi sessions"), undefined);
+  await view.close();
+});
+
+/** Sets whether Home syncs sessions, as the settings file says. */
+function updateConfigSessions(sessions) {
+  const file = join(agentDir, "pi-lot-pack/sync.json");
+  const config = JSON.parse(readFileSync(file, "utf8"));
+  if (sessions) config.targets.home.sessions = true; else delete config.targets.home.sessions;
+  writeFileSync(file, JSON.stringify(config));
+}
+
+test("Pi starting writes the script the shell's pi runs, for itself, where a location syncs sessions; not where none does", async () => {
+  const pi = join(dirname(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")))), "dist", "cli.js");
+  const script = join(agentDir, "pi-lot-pack/sync/bin/pi-sessions");
+  const started = process.argv[1];
+  process.argv[1] = pi;
+  try {
+    mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+    // Another location that does not sync sessions: one that does is enough.
+    writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "git", label: "Home", options: { url: join(home, "none.git"), branch: "main" }, joined: [] }, spare: { type: "git", label: "Spare", options: { url: join(home, "spare.git"), branch: "main" }, joined: [] } } }));
+    const { start } = loaded();
+    const ui = { notify() {}, setStatus() {} };
+    start({ type: "session_start", reason: "startup" }, { hasUI: true, ui });
+    await stays(() => !existsSync(script), "no script without sessions");
+    updateConfigSessions(true);
+    start({ type: "session_start", reason: "startup" }, { hasUI: true, ui });
+    await until(() => existsSync(`${script}.mjs`) && existsSync(script), "the script");
+    assert.ok(readFileSync(`${script}.mjs`, "utf8").includes(JSON.stringify(join(dirname(dirname(pi)), "dist", "config.js"))));
+  } finally { process.argv[1] = started; }
+});
+
+test("the page on Pi sessions with none here, and with a largest one whose first line names no folder", { skip: process.platform === "win32" || !existsSync("/bin/zsh") }, async () => {
+  const w = sessionsWorld([3 * 1024 * 1024, 100], { unreadable: 0 });
+  try {
+    const view = await opened();
+    await view.go(DOWN, ENTER);
+    await until(() => row(view.shown(), "Pi sessions"), () => view.shown().join("\n"));
+    await view.go(DOWN, ENTER);
+    await until(() => text(view.shown()).includes("This computer has 2 Pi sessions (3.0 MB in all). The largest is 3.0 MB. They are copied"), () => view.shown().join("\n"));
+    await view.close();
+    rmSync(join(agentDir, "sessions"), { recursive: true });
+    const again = await opened();
+    await again.go(DOWN, ENTER);
+    await until(() => row(again.shown(), "Pi sessions"), () => again.shown().join("\n"));
+    await again.go(DOWN, ENTER);
+    await until(() => text(again.shown()).includes("This computer has no Pi sessions yet. They are copied"), () => again.shown().join("\n"));
+    await again.close();
+  } finally { w.restore(); }
 });

@@ -15,7 +15,7 @@ Every extension of Pi-lot Pack keeps its files in one folder under Pi's agent fo
 ├── notifier.debug.log           only with "debug": true
 ├── copy-shortcut.json           Copy Shortcut's settings
 ├── sync.json                    this computer's sync locations and items
-└── sync/                        the state of the last syncs, the trash and the Git cache
+└── sync/                        the state of the last syncs, the trash, the Git cache, sessions fetched for Pi's next start and the shell's script
 ```
 
 Pi's agent folder is `~/.pi/agent`, or `PI_CODING_AGENT_DIR` when it is set; every extension follows it.

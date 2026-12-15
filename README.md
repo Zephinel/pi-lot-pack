@@ -26,10 +26,10 @@ Requirements: the Node.js that Pi itself needs (`>=22.19.0`). Pi provides `@eare
 |---|---|---|
 | [`permissions`](extensions/permissions/README.md) | `/permissions` | Asks before a tool call that no rule covers, remembers your answer by scope, keeps secret files closed, can run macOS `bash` in a sandbox, and can let a model answer routine questions for you |
 | [`toolsets`](extensions/toolsets/README.md) | `/toolset`, `ctrl+alt+t`, `pi --toolset <name>` | Chooses which tools and commands Pi can use: normal, read only, chat only or a set of your own; with the permission extension, read-only commands run in its sandbox |
-| [`super-footer`](extensions/super-footer/README.md) | `/super-footer`, `/super-footer web`, `/super-footer preset <name>`, `/super-footer check`, `/skill:super-footer` | Replaces Pi's footer with rows of built-in and custom modules, four looks, 17 palettes, moving effects, a status protocol for other extensions, and a live settings page in the browser |
+| [`super-footer`](extensions/super-footer/README.md) | `/super-footer`, `/super-footer web`, `/super-footer preset <name>`, `/super-footer check`, `/skill:super-footer` | Replaces Pi's footer with rows of built-in and custom modules, two looks with many ways for modules to meet (pills, arrows and more), 17 palettes, moving effects, a status protocol for other extensions, and a live settings page in the browser |
 | [`notifier`](extensions/notifier/README.md) | `/notifier`, `/notifier status\|enable\|disable\|toggle` | Desktop notifications (OSC 777 in Ghostty and Rex, `terminal-notifier`, `osascript`), sounds, terminal bells or command hooks when Pi finishes, fails, asks a question or waits on a permission question; any other extension's events become notifications through an adapter that `/skill:notifier` writes with Pi or another agent |
 | [`copy-shortcut`](extensions/copy-shortcut/README.md) | `ctrl+alt+y` (default), `/copy-shortcut [shortcut]` | Copies the last assistant message, with OSC 52 over SSH and Mosh |
-| [`sync`](extensions/sync/README.md) | `/sync`, `/sync now` | Keeps Pi's settings and files the same on your computers through a folder or a Git repository; changes on both sides are combined or asked about, and what it removes goes to a trash for 30 days |
+| [`sync`](extensions/sync/README.md) | `/sync`, `/sync now` | Keeps Pi's settings and files the same on your computers through a folder or a Git repository; changes on both sides are combined or asked about, and what it removes goes to a trash for 30 days. With Pi's sessions on, `pi -c` on another computer continues where you stopped |
 
 The extensions are independent: turning one off does not change the others. The permission extension says on Pi's event bus when it asks a question. An adapter that comes with Pi-lot Pack makes that a notification, and `/skill:notifier` writes one for any other extension.
 
@@ -49,9 +49,9 @@ Every extension keeps its files in one folder, `~/.pi/agent/pi-lot-pack/`. Rules
 | [Super Footer](extensions/super-footer/README.md) | Modules, presets, custom modules, settings, the protocol for other extensions |
 | [Super Footer: looks and effects](docs/super-footer/looks.md) | Every look, fill, color set, effect and module style |
 | [Super Footer: the settings page](docs/super-footer/settings-page.md) | The page in the browser |
-| [Notifier](extensions/notifier/README.md) and [its settings](docs/notifier/settings.md) | Events, channels, templates, sounds and the command hook |
+| [Notifier](extensions/notifier/README.md), [in full](docs/notifier/reference.md) and [its settings](docs/notifier/settings.md) | Events, other extensions, the settings page, channels, templates, sounds and the command hook |
 | [Copy Shortcut](extensions/copy-shortcut/README.md) | What is copied, shortcuts, clipboard programs |
-| [Sync](extensions/sync/README.md) | Sync locations, templates, how a sync decides, the trash |
+| [Sync](extensions/sync/README.md) and [every step and limit](docs/sync/reference.md) | Sync locations, signing in, templates, how a sync decides, Pi sessions, the trash, limits |
 | [Configuration](docs/configuration.md) | Where each extension keeps its files |
 
 ## Development

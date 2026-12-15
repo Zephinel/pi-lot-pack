@@ -6,8 +6,8 @@
  *   such a link, which is already on this computer; the sync makes no links. A delete of a file that is itself a link
  *   removes the link, not what it leads to.
  * - Where a file really is decides, not its path in the item (`refused`), for what is read and for what is written: the
- *   sync's own files never sync, Pi's settings sync only as `settings.json`, and an item in the home folder (`~/…`)
- *   never reaches into the Pi folder or holds it. What is refused is said, and left alone on both sides.
+ *   sync's own files never sync, Pi's sessions sync only by themselves (`session-run.ts`), Pi's settings only as
+ *   `settings.json`, and an item in the home folder (`~/…`) never reaches into the Pi folder or holds it. What is refused is said, and left alone on both sides.
  * - A link to a folder or file that the item already syncs, through itself or through another link, is said and not
  *   followed: no file syncs twice.
  * - A file is written or deleted only when it still has the bytes read before, and its old content goes to the trash
@@ -22,7 +22,7 @@ import { basename, dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 
 import type { Item } from "./manifest.ts";
-import { anyCase, below, cleanPath, inHome, isOwn, isSystemFile, isUnfinished, joinPath, localPath, matches, ownFolder, settingsPath, unfinishedIn } from "./paths.ts";
+import { anyCase, below, cleanPath, inHome, isOwn, isSystemFile, isUnfinished, joinPath, localPath, matches, ownFolder, sessionsFolder, settingsPath, unfinishedIn } from "./paths.ts";
 import { parseObject, project, viewText, type JsonObject } from "./transform.ts";
 
 /** Pi's own settings, relative to the agent folder: written under Pi's lock. */
@@ -43,7 +43,7 @@ export interface LocalFile {
   readonly object?: JsonObject;
 }
 
-export type LocalProblem = "link" | "not-json" | "name" | "unreadable" | "pi-folder" | "own" | "settings";
+export type LocalProblem = "link" | "not-json" | "name" | "unreadable" | "pi-folder" | "own" | "sessions" | "settings";
 
 export interface Scanned {
   /** By the item's path of each file (in the agent folder, or after `~/`). */
@@ -79,24 +79,26 @@ export function realOf(file: string): string {
 
 /**
  * Why the file or folder at `path` of an item, really at `real`, is not synced; `undefined` when it is. The sync's own
- * files never sync, Pi's settings only as `settings.json` (which is written under Pi's lock), and an item in the home
- * folder never reaches into the Pi folder or holds it.
+ * files never sync, Pi's sessions only by themselves, Pi's settings only as `settings.json` (which is written under Pi's
+ * lock), and an item in the home folder never reaches into the Pi folder or holds it.
  */
 function refused(places: Places, path: string, real: string): Refused | undefined {
   if (places.own.some((own) => below(own, real) !== undefined)) return "own";
   if (inHome(path) && (below(places.agent, real) !== undefined || below(real, places.agent) !== undefined)) return "pi-folder";
+  if (below(places.sessions, real) !== undefined) return "sessions";
   // In any letter case: a name not there yet that a system without letter case would take for it.
   if (path !== PI_SETTINGS && anyCase(real) === anyCase(places.settings)) return "settings";
   return undefined;
 }
 
-type Refused = "own" | "pi-folder" | "settings";
+type Refused = "own" | "pi-folder" | "sessions" | "settings";
 
-/** Where the Pi folder, the sync's own files and Pi's settings really are: each also through links. */
-interface Places { readonly agent: string; readonly own: readonly string[]; readonly settings: string }
+/** Where the Pi folder, the sync's own files, Pi's sessions and Pi's settings really are: each also through links. */
+interface Places { readonly agent: string; readonly own: readonly string[]; readonly sessions: string; readonly settings: string }
 const placesOf = (agentDir: string): Places => ({
   agent: realOf(agentDir),
   own: [realOf(ownFolder(agentDir)), realOf(settingsPath(agentDir))],
+  sessions: realOf(sessionsFolder(agentDir)),
   settings: realOf(join(agentDir, PI_SETTINGS)),
 });
 

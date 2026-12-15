@@ -22,8 +22,9 @@ import { isPresetName, PRESET_NAMES, use } from "./presets.ts";
 import { createSegments, HELLO, SEGMENT, VERSION } from "./protocol.ts";
 import type { Phase, Snapshot, Status } from "./modules/types.ts";
 import { readConfigFingerprint, readRepo, repositoryFiles } from "./repo.ts";
+import { isBlockJoin } from "./skins.ts";
 import { nerdFontLikely } from "./glyphs.ts";
-import { createSettingsStore, type Observation, placedIn, type Settings, settingsPath, withGlyphs } from "./settings.ts";
+import { createSettingsStore, type Observation, placedIn, type Sameness, type Settings, settingsPath, withGlyphs } from "./settings.ts";
 import { isNearest, type Place, placeOf } from "./nearest.ts";
 import { compactAt, createUsageCache, readSnapshot, statusesOf } from "./state.ts";
 import { lineSlot, type LineLook } from "./editor-line.ts";
@@ -318,8 +319,11 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     if (whole()) return settings;
     const together = settings.rows.filter((row) => row.above).length > 1 || settings.rows.filter((row) => !row.above).length > 1;
     if (!together) return settings;
-    const { fill: _fill, ...rest } = settings;
-    return { ...rest, skin: "plain" as const, styles: Object.fromEntries(Object.entries(settings.styles).map(([id, { block: _block, ...style }]) => [id, style])) };
+    const { fill: _fill, join, ...rest } = settings;
+    // A join of blocks gives way too: plain's own spaces stand there instead.
+    const { plain, ...joins } = join ?? {};
+    const texts = isBlockJoin(plain) ? joins : join;
+    return { ...rest, skin: "plain" as const, ...(texts ? { join: texts } : {}), styles: Object.fromEntries(Object.entries(settings.styles).map(([id, { block: _block, ...style }]) => [id, style])) };
   };
   const look = () => ({
     palette: store.current.palette, effects: store.current.effects, busy: working(), plain: Boolean(process.env.NO_COLOR),
@@ -696,6 +700,12 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
       if (saved.ok) took();
       return saved;
     };
+    /** A choice from the browser page: one that leaves the settings as they are writes nothing (`store.choose`). */
+    const choose = (change: (document: Record<string, unknown>) => void, same: Sameness) => {
+      const saved = store.choose(change, same);
+      if (saved.ok && !("same" in saved)) took();
+      return saved;
+    };
     /**
      * The settings page in the browser: started, or the one open shown again. Its changes go through the same
      * save as this page's. Not over SSH: a browser there cannot reach this machine.
@@ -770,11 +780,11 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
               }
               const change = changeFor(action, store.current);
               if ("refused" in change) return { ok: false, why: words.web.refused[change.refused] };
-              const saved = save(change.change);
+              const saved = choose(change.change, change.same);
               if (!saved.ok) return { ok: false, why: words.web.notSaved(saved.why) };
-              // Only a change that changed the file is one to take back, and only while what was there before can be put
-              // back: a save that changes nothing keeps the page's last change.
-              if (saved.before === saved.after) return { ok: true, changed: false };
+              // Only a change that changed the settings is one to take back, and only while what was there before can be
+              // put back: a choice already in use, or one that changes nothing, keeps the page's last change.
+              if ("same" in saved || saved.before === saved.after) return { ok: true, changed: false };
               if (!store.restorable(saved.before)) { lasts.delete(page); return { ok: true, changed: true }; }
               const id = (numbered += 1);
               lasts.set(page, { id, before: saved.before, after: saved.after, at: saved.at });

@@ -15,6 +15,7 @@ let S; // The last state Pi sent.
 let W; // Its words.
 let open; // The module chosen: the side panel shows its choices in place of Style.
 let dragging; // A drag in progress.
+let pressing; // The press on a module that owns the pointer until it ends: { pointerId, stop }.
 
 /* ---------- Talking to Pi ---------- */
 
@@ -24,7 +25,19 @@ const events = new EventSource(`events?page=${PAGE}`);
 // The server forgets a page whose connection ended: after it comes back, what the page looked at is gone with it.
 events.addEventListener("open", () => { endLookHere(); });
 let lostTimer;
-events.addEventListener("state", (event) => { clearTimeout(lostTimer); $("lost").hidden = true; const frame = S && S.frame; S = JSON.parse(event.data); S.frame = frame || { rows: [], hidden: [] }; W = S.words; render(); });
+events.addEventListener("state", (event) => {
+  clearTimeout(lostTimer);
+  $("lost").hidden = true;
+  const frame = S && S.frame;
+  const rows = S && JSON.stringify(S.rows);
+  S = JSON.parse(event.data);
+  S.frame = frame || { rows: [], hidden: [] };
+  W = S.words;
+  // A drag is aimed at the rows it started on: when they change (in the terminal, in another window), it ends, and
+  // drops nothing.
+  if (dragging && JSON.stringify(S.rows) !== rows) endDrag(false);
+  render();
+});
 /**
  * A frame of the footer as saved comes without `seq`, one of a change looked at with the `seq` of that look: the
  * saved one is kept, for Not shown and for when the look ends; one of another look is old, and dropped.
@@ -34,7 +47,10 @@ events.addEventListener("frame", (event) => {
   const frame = JSON.parse(event.data);
   if (frame.seq === undefined) {
     savedFrame = frame;
-    if (looking && looking.shown) { drawTray(); return; }
+    // Pi sends a state, then the footer drawn from it: from here the rows on the page are these.
+    drawnRows = { rows: S.rows, keys: S.rowKeys };
+    trayFollows();
+    if (looking && looking.shown) return;
   } else {
     if (!looking || frame.seq !== looking.seq) return;
     looking.shown = true;
@@ -46,16 +62,33 @@ events.addEventListener("frame", (event) => {
 events.addEventListener("closed", () => { events.close(); showLost(W ? W.closed : ""); });
 events.addEventListener("error", () => { clearTimeout(lostTimer); lostTimer = setTimeout(() => { if (events.readyState !== EventSource.OPEN && W) showLost(events.readyState === EventSource.CLOSED ? W.closed : W.lost); }, 4000); });
 
+/**
+ * A text as it should read, written only when it reads otherwise: each state Pi sends draws the page again, and a text
+ * written anew, even the same one, is laid out and drawn again.
+ */
+const say = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+
 /** Pi gone or the page closed: a line at the top, the page still there to read. */
 function showLost(text) { $("lost").textContent = text; $("lost").hidden = false; endLookHere(); }
 /** The footer as last sent, drawn again. */
-function drawFrame() { drawGround(); drawBorder(); drawContrast(); if (!dragging) drawRows(); }
+function drawFrame() { drawGround(); drawBorder(); drawContrast(); drawRows(); }
 
 /**
- * A change sent to Pi. Each failure says only what is known: not reached, not taken, or not read.
- * `said`: what a notice says once it is saved, with Undo beside it.
+ * A change sent to Pi, after the ones sent before it have been answered: two sent at once could be saved in another order
+ * than they were made, and the earlier one be the one kept. Each caller gets its own answer; one that failed does not
+ * hold up the next. A look (`preview`) is not a change and does not wait.
  */
-async function act(body, said) {
+let acting = Promise.resolve();
+function act(body, said) {
+  const mine = acting.then(() => sendChange(body, said));
+  acting = mine.then(() => {}, () => {});
+  return mine;
+}
+/**
+ * Each failure says only what is known: not reached, not taken, or not read. `said`: what a notice says once it is
+ * saved, with Undo beside it.
+ */
+async function sendChange(body, said) {
   let response;
   try { response = await fetch("act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ page: PAGE, action: body }) }); } catch { toast(W.lost); return false; }
   if (!response.ok) { toast(W.notTaken); return false; }
@@ -64,7 +97,11 @@ async function act(body, said) {
   if (!result || typeof result !== "object" || typeof result.ok !== "boolean") { toast(W.unreadAnswer); return false; }
   // Undo beside a notice only for a change that can be taken back, and naming it (`undo`); a change with no notice of
   // its own takes away the Undo of one before it, which it is no longer about.
-  if (result.ok) { flashSaved(); if (said) toast(said, result.undo); else if (result.changed) hideUndoToast(); } else toast(result.why || W.notTaken);
+  // A choice already in use comes back unchanged: it says nothing, and the notice of the change before it, with its
+  // Undo, stays.
+  const changed = result.changed === true;
+  if (!result.ok) toast(result.why || W.notTaken);
+  else if (changed) { flashSaved(); if (said) toast(said, result.undo); else hideUndoToast(); }
   return result.ok;
 }
 
@@ -125,9 +162,11 @@ function lookable(node, action, name, checked, where = "panel") {
     node.dataset.look = key;
     lookables.set(key, { action, name, where });
   }
+  // The choice in use is not looked at, but a click on it is sent as any other: what the page shows as in use may
+  // already be on its way out, behind a change not answered yet. Pi answers that nothing changed when it is in use.
   node.onclick = async () => {
     const seq = looking && looking.key === key ? looking.seq : undefined;
-    if (!checked) await act(action);
+    await act(action);
     // The look this click was on ends, not a later one.
     if (seq !== undefined && looking && looking.seq === seq) setLook(undefined);
   };
@@ -141,9 +180,15 @@ document.addEventListener("pointerover", (event) => {
   const node = event.target && event.target.closest ? event.target.closest("[data-look]") : null;
   const one = node ? lookables.get(node.dataset.look) : undefined;
   setLook(one ? { action: one.action, name: one.name } : undefined);
+  // Between the tiles the card keeps the theme looked at: the page does not flash back to the saved one on the way
+  // from one theme to the next.
+  if (themesOpen()) {
+    const name = themeAt(event.target);
+    if (name || !(event.target.closest && event.target.closest("#themes"))) lookAtTheme(name);
+  }
 });
-document.documentElement.addEventListener("pointerleave", () => setLook(undefined));
-window.addEventListener("blur", () => setLook(undefined));
+document.documentElement.addEventListener("pointerleave", () => { setLook(undefined); if (S) lookAtTheme(undefined); });
+window.addEventListener("blur", () => { setLook(undefined); if (S) lookAtTheme(undefined); });
 
 let savedTimer;
 function flashSaved() { const node = $("saved"); node.textContent = W.saved; node.classList.add("on"); clearTimeout(savedTimer); savedTimer = setTimeout(() => node.classList.remove("on"), 1200); }
@@ -166,10 +211,20 @@ function toast(text, undo) {
 
 /** Runs as spans, the runs of one module in one span of its own (`.mod`). */
 /**
- * The Nerd Font characters of pill ends and powerline arrows, drawn as shapes one cell wide and one line high: a
+ * The Nerd Font characters of pill ends and arrows, drawn as shapes one cell wide and one line high: a
  * browser's font may not be the terminal's, and in another font they are wider or sit higher than the pill.
  */
-const SHAPES = { "\ue0b6": "round-left", "\ue0b4": "round-right", "\ue0b0": "arrow-right", "\ue0b2": "arrow-left", "\ue0b7": "thin-left", "\ue0b5": "thin-right" };
+const SHAPES = {
+  "\ue0b6": "round-left", "\ue0b4": "round-right", "\ue0b0": "arrow-right", "\ue0b2": "arrow-left", "\ue0b7": "thin-left", "\ue0b5": "thin-right",
+  // Where two pills join (`linkOf` in `skins.ts`): each shape and its mirror, for the right side.
+  "\ue0bc": "slant-up", "\ue0be": "slant-up mirror", "\ue0b8": "slant-down", "\ue0ba": "slant-down mirror", "\ue0c0": "flame", "\ue0c2": "flame mirror",
+  "\ue0c4": "pixel", "\ue0c5": "pixel mirror", "\ue0c8": "wave", "\ue0ca": "wave mirror", "\ue0cc": "honeycomb",
+};
+/**
+ * The context bar's blocks, a full cell and one filled 1/8 to 7/8 from the left, drawn as shapes too: in a font they
+ * fall short of the cell and a hair of the track shows between two, where a terminal draws them edge to edge itself.
+ */
+const BLOCKS = { "\u2588": 8, "\u2589": 7, "\u258a": 6, "\u258b": 5, "\u258c": 4, "\u258d": 3, "\u258e": 2, "\u258f": 1 };
 function runSpan(run) {
   const span = el("span", "run");
   // Exactly its columns wide: two colors meet on a cell's edge, never with a hair of the ground between them.
@@ -178,9 +233,11 @@ function runSpan(run) {
   const flush = () => { if (text) span.append(document.createTextNode(text)); text = ""; };
   for (const char of run.text) {
     const shape = SHAPES[char];
-    if (!shape) { text += char; continue; }
+    const eighths = BLOCKS[char];
+    if (!shape && !eighths) { text += char; continue; }
     flush();
-    const cell = el("span", `glyph ${shape}`);
+    const cell = el("span", shape ? `glyph ${shape}` : eighths === 8 ? "glyph block" : "glyph block part");
+    if (eighths && eighths < 8) cell.style.setProperty("--part", String(eighths / 8));
     cell.style.setProperty("--shape", run.fg || "currentColor");
     span.append(cell);
   }
@@ -213,29 +270,29 @@ function drawRuns(runs, into, marked) {
 
 function render() {
   const root = document.documentElement;
-  for (const [key, value] of Object.entries(paletteOf(S.surround))) root.style.setProperty(`--${key}`, value);
-  root.toggleAttribute("data-light", !S.surround.dark);
-  document.title = W.title;
+  paintPage();
+  if (document.title !== W.title) document.title = W.title;
   $("app").hidden = false;
-  $("title").textContent = W.title;
+  say($("title"), W.title);
   $("problem").hidden = !S.problem;
-  $("problem").textContent = S.problem || "";
+  say($("problem"), S.problem || "");
   // Restore and Undo act at once: a change is undone after, not asked about before.
   const restore = $("restore");
-  restore.textContent = W.restore;
+  say(restore, W.restore);
   restore.dataset.tip = W.restoreHelp;
   restore.onclick = () => act({ type: "restore" }, W.restored);
   const undo = $("undo");
-  undo.textContent = W.undo;
+  say(undo, W.undo);
   undo.dataset.tip = W.undoHelp;
   undo.classList.toggle("muted", !S.canUndo);
   undo.setAttribute("aria-disabled", String(!S.canUndo));
   undo.onclick = () => (S.canUndo ? act({ type: "undo" }) : toast(W.refused.nothingToUndo));
   drawPresets();
-  $("layout-title").textContent = W.layout;
-  $("layout-help").textContent = W.layoutHelp;
-  $("width").textContent = S.widthSaid;
-  $("input").textContent = W.input;
+  drawThemes();
+  say($("layout-title"), W.layout);
+  say($("layout-help"), W.layoutHelp);
+  say($("width"), S.widthSaid);
+  say($("input"), W.input);
   drawPreviewing();
   drawGround();
   drawBorder();
@@ -291,7 +348,7 @@ function segment(label, checked, onPick) {
   button.type = "button";
   button.setAttribute("role", "radio");
   button.setAttribute("aria-checked", String(checked));
-  if (onPick) button.onclick = () => { if (!checked) onPick(); };
+  if (onPick) button.onclick = () => onPick();
   return button;
 }
 
@@ -327,7 +384,14 @@ function switchRow(label, on, onToggle, help) {
  * pointer is on is marked again at once, so nothing under it flickers.
  */
 let rowsKey;
+// The saved rows the rows on the page stand for, with Pi's key for each: those of the state the last footer as saved
+// was drawn from. A state comes before its footer, and until that comes the rows drawn are the ones before it. What a
+// pointer is over and what is sent both come from here, and a drag keeps the one it started with.
+let drawnRows; // { rows, keys }
+const drawnNow = () => drawnRows || { rows: S.rows, keys: S.rowKeys };
 function drawRows() {
+  // A drag holds the rows and Not shown as they were, whatever a frame or a state brings: both follow when it ends.
+  if (dragging) return;
   const above = $("above");
   const below = $("below");
   // Built again only when the rows themselves change: how many, and which stand above the input box. What they hold is
@@ -340,6 +404,8 @@ function drawRows() {
   above.classList.toggle("gap", gap);
   below.classList.toggle("gap", gap);
   const key = JSON.stringify([layout, looked]);
+  // Marks go on the nodes made here: those drawn before keep theirs.
+  let made = key !== rowsKey;
   if (key !== rowsKey) {
     rowsKey = key;
     above.replaceChildren();
@@ -355,7 +421,8 @@ function drawRows() {
         remove.type = "button";
         remove.setAttribute("aria-label", W.removeRow);
         remove.dataset.tip = W.removeRowTip;
-        remove.onclick = () => act({ type: "removeRow", row: index }, W.rowRemoved);
+        // With the rows it was aimed at: Pi takes it only while that row is still the one drawn here.
+        remove.onclick = () => act({ type: "removeRow", row: index, aimed: drawnNow().keys[index] }, W.rowRemoved);
         box.append(remove);
       }
       (up ? above : below).append(box);
@@ -364,7 +431,8 @@ function drawRows() {
   for (const box of document.querySelectorAll(".row")) {
     const index = Number(box.dataset.row);
     const runs = S.frame.rows[index] || [];
-    const drawn = JSON.stringify(runs);
+    // Which of them are drawn from the sample is part of it: their outline.
+    const drawn = JSON.stringify([runs, runs.filter((run) => S.sampled.includes(run.id)).map((run) => run.id)]);
     if (box.dataset.drawn === drawn) continue;
     box.dataset.drawn = drawn;
     const line = el("span", "line");
@@ -372,9 +440,10 @@ function drawRows() {
     box.replaceChild(line, box.querySelector(".line"));
     box.classList.toggle("empty", !runs.some((run) => run.id));
     if (!looked) for (const node of line.querySelectorAll(".mod")) wireDrag(node, node.dataset.id);
+    made = true;
   }
+  if (!made) return;
   markPointed();
-  drawTray();
   if (open) for (const node of document.querySelectorAll(`.mod[data-id="${CSS.escape(open.id)}"]`)) node.classList.add("open");
 }
 
@@ -398,7 +467,7 @@ document.addEventListener("pointermove", (event) => {
 function drawRowTools() {
   for (const [id, above, label] of [["add-above", true, W.addAbove], ["add-below", false, W.addBelow]]) {
     const button = $(id);
-    button.textContent = `+ ${label}`;
+    say(button, `+ ${label}`);
     // At the most rows it stays where it is, dimmed, and says why when pressed.
     button.classList.toggle("muted", !S.roomForRow);
     button.setAttribute("aria-disabled", String(!S.roomForRow));
@@ -428,16 +497,30 @@ let searchWired = false;
 
 /** Every module not drawn now, by its group, as the search finds them. */
 function drawTray() {
-  $("tray-title").textContent = W.notShown;
-  $("tray-help").textContent = W.notShownHelp;
+  say($("tray-title"), W.notShown);
+  say($("tray-help"), W.notShownHelp);
   const search = $("search");
   search.placeholder = W.search;
   search.setAttribute("aria-label", W.search);
-  if (!searchWired) { searchWired = true; search.addEventListener("input", () => { query = search.value; drawTray(); }); }
+  if (!searchWired) { searchWired = true; search.addEventListener("input", () => { query = search.value; drawChips(); }); }
+  drawChips();
+}
+/**
+ * Between two states, the saved footer changes Not shown only by which modules it draws: a frame that draws the same
+ * ones (a moving effect's next step) leaves it as it is.
+ */
+let trayDrawn; // The modules drawn when Not shown was last gone through: set there only.
+const drawnKey = () => JSON.stringify([...drawnIds()].sort());
+function trayFollows() {
+  if (drawnKey() !== trayDrawn) drawChips();
+}
+function drawChips() {
+  if (dragging) return;
+  trayDrawn = drawnKey();
   const box = $("tray-chips");
   // Every module not drawn now: not in a row, hidden, or with no room; and `*` while nothing is at it.
   const all = S.modules.map((one) => ({ ...one, why: notDrawnWhy(one.id) })).filter((one) => one.why);
-  $("tray-count").textContent = String(all.length);
+  say($("tray-count"), String(all.length));
   const wanted = query.trim().toLowerCase();
   const said = (one) => [one.id, one.help || "", W.groups[one.group] || ""].join(" ").toLowerCase();
   const found = wanted ? all.filter((one) => said(one).includes(wanted)) : all;
@@ -485,20 +568,27 @@ function notDrawnWhy(id) {
 let mood = "all";
 
 function drawPanel() {
-  if (unchanged($("panel"), [S.skin, S.fill, S.palette, S.samples, S.palettes, mood, S.choices, W])) return;
+  if (unchanged($("panel"), [S.skin, S.fill, S.join, S.palette, S.samples, S.palettes, mood, S.choices, W])) return;
   forgetLookables("panel");
-  $("look-label").textContent = W.look;
-  $("look-help").textContent = W.lookHelp;
+  say($("look-label"), W.look);
+  say($("look-help"), W.lookHelp);
   $("skins").replaceChildren(...S.choices.skins.map((skin) => tile(skin, S.samples.skins[skin], S.skin === skin, { type: "skin", skin })));
-  $("fill-label").textContent = W.fill;
-  $("fill-help").textContent = W.fillHelp;
+  say($("fill-label"), W.fill);
+  say($("fill-help"), W.fillHelp);
   $("fills").replaceChildren(...[null, ...S.choices.fills].map((fill) => {
     const label = fill === null ? W.asFooter : W.fillNames[fill];
     const checked = (S.fill ?? null) === fill;
     return lookable(segment(label, checked), { type: "fill", fill }, label, checked);
   }));
-  $("colors-label").textContent = W.colors;
-  $("colors-help").textContent = W.colorsHelp;
+  // Each join as a tile: its name and a sample drawn in it, those between texts apart from those of blocks.
+  const joins = S.choices.joins[S.skin];
+  say($("join-label"), W.join);
+  say($("join-help"), W.joinHelp[S.skin]);
+  const joinTile = (join) => tile(W.joinNames[join], S.samples.joins[join], S.join === join, { type: "join", skin: S.skin, join });
+  const groups = [joins.filter((join) => !S.choices.blockJoins.includes(join)), joins.filter((join) => S.choices.blockJoins.includes(join))].filter((group) => group.length);
+  $("joins").replaceChildren(...groups.map((group) => { const grid = el("div", "tiles"); grid.append(...group.map(joinTile)); return grid; }));
+  say($("colors-label"), W.colors);
+  say($("colors-help"), W.colorsHelp);
   $("moods").replaceChildren(...["all", ...S.choices.moods].map((one) => segment(one === "all" ? W.allMoods : W.moods[one], mood === one, () => { mood = one; drawPanel(); })));
   const shown = S.choices.palettes.filter((palette) => mood === "all" || S.palettes[palette].moods.includes(mood));
   $("palettes").replaceChildren(...shown.map((palette) => tile(palette === "pi" ? W.piTheme : palette, S.samples.palettes[palette], S.palette === palette, { type: "palette", palette }, W.sources[S.palettes[palette].source], S.palettes[palette].ground)));
@@ -508,30 +598,157 @@ function drawPanel() {
 /** Effects, the gap between rows and the space around the text: under Not shown. */
 function drawSettings() {
   if (unchanged($("switches"), [S.effects, S.rowGap, S.padding, S.choices, W])) return;
-  $("effects-label").textContent = W.effects;
-  $("effects-help").textContent = W.effectsHelp;
+  say($("effects-label"), W.effects);
+  say($("effects-help"), W.effectsHelp);
   $("switches").replaceChildren(...S.choices.switches.map((name) => switchRow(W.switches[name].label, S.effects[name], (on) => act({ type: "switch", name, on }), W.switches[name].help)));
   $("gap").replaceChildren(switchRow(W.rowGap, S.rowGap, (on) => act({ type: "rowGap", on }), W.rowGapHelp));
-  $("padding-label").textContent = W.padding;
-  $("padding-help").textContent = W.paddingHelp;
+  say($("padding-label"), W.padding);
+  say($("padding-help"), W.paddingHelp);
   $("paddings").replaceChildren(...S.choices.paddings.map((padding) => segment(String(padding), S.padding === padding, () => act({ type: "padding", padding }))));
 }
 
 /** The screen's padding on both sides together: the left one holds each row's remove button. */
 const SIDES = 54;
 
-/** The moving line under the input box, column by column in the terminal's colors, while that effect is on. */
+/**
+ * The moving line under the input box, column by column in the terminal's colors, while that effect is on. A cell is
+ * made per column and kept; each frame colors the line once, with a band per column that shows through the letters.
+ */
 function drawBorder() {
-  const colors = S.frame && S.frame.border;
+  const colors = (S.frame && S.frame.border) || [];
+  // The bands span the cells, so a band is a share of them: no length to work out in each frame.
+  const at = (column) => `${((column * 100) / colors.length).toFixed(4)}%`;
+  const bands = colors.length ? `linear-gradient(to right, ${colors.map((color, column) => `${color} ${at(column)} ${at(column + 1)}`).join(", ")})` : "";
   // Both lines of the input box flow, as in the terminal.
   for (const id of ["input-top", "input-line"]) {
     const line = $(id);
-    line.replaceChildren();
-    line.classList.toggle("plain", !colors);
-    if (!colors) continue;
-    for (const color of colors) { const cell = el("span", "", "━"); cell.style.color = color; cell.style.width = "var(--cell)"; line.append(cell); }
+    line.classList.toggle("plain", !colors.length);
+    if (line.children.length !== colors.length) {
+      line.replaceChildren(...colors.map(() => { const cell = el("span", "", "━"); cell.style.width = "var(--cell)"; return cell; }));
+      line.style.backgroundSize = `calc(${colors.length} * var(--cell)) 100%`;
+    }
+    line.style.backgroundImage = bands;
   }
 }
+
+/* ---------- The page's own colors ---------- */
+
+// A theme under the pointer or the focus colors the whole page at once, nothing sent; a click saves it. Only the page:
+// the footer and the screen it stands on keep their colors.
+// A click saves it and the card stays open, as every other choice on the page: the pointer is still on the theme, so
+// the page stays in its colors until Pi's state says it is in use.
+let themeLook; // The theme looked at in the open card, or undefined.
+let painted; // What the page's colors were made from: the theme shown and Pi's colors.
+function paintPage() {
+  const theme = themeOf(themeLook || S.pageTheme, S.surround);
+  const from = JSON.stringify([theme, S.surround]);
+  if (from === painted) return;
+  painted = from;
+  const root = document.documentElement;
+  for (const [key, value] of Object.entries(paletteOf(S.surround, theme))) root.style.setProperty(`--${key}`, value);
+  root.toggleAttribute("data-light", !theme.dark);
+}
+function lookAtTheme(name) { themeLook = name; paintPage(); }
+const dots = (theme) => { const box = el("span", "theme-dots"); for (const color of [theme["chrome-top"], theme.card, theme.accent]) { const dot = el("span"); dot.style.background = color; box.append(dot); } return box; };
+/**
+ * A small page in the theme's colors: its ground, a card on it with a line of text and an accent. In solid colors: the
+ * page draws no rounded box with a gradient elsewhere, and the browser made the card wait while it got ready to draw one.
+ */
+function themeMini(theme) {
+  const mini = el("span", "theme-mini");
+  mini.style.background = theme.chrome;
+  const card = el("span", "theme-card");
+  card.style.background = theme.card;
+  card.style.borderColor = theme.line;
+  card.style.boxShadow = `2px 2px 0 ${theme.shade}`;
+  const text = el("span", "theme-text");
+  text.style.background = theme.text;
+  const accent = el("span", "theme-accent");
+  accent.style.background = theme.accent;
+  card.append(text, accent);
+  mini.append(card);
+  return mini;
+}
+let themeTiles = []; // The tiles of the card, as drawn.
+function themeTile(name) {
+  const button = el("button", name === "auto" ? "theme-tile auto" : "theme-tile");
+  button.type = "button";
+  button.dataset.theme = name;
+  button.setAttribute("role", "radio");
+  button.setAttribute("aria-checked", String(S.pageTheme === name));
+  // Auto shows both: the light one beside the dark one.
+  const look = name === "auto" ? el("span", "theme-pair") : themeMini(themeOf(name, S.surround));
+  if (name === "auto") look.append(themeMini(S.pageThemes[S.autoThemes.light]), themeMini(S.pageThemes[S.autoThemes.dark]));
+  const label = el("span", "theme-label");
+  label.append(el("span", "tile-name", W.pageThemeNames[name]));
+  if (name === "auto") label.append(el("span", "tile-sub", W.pageThemeAuto));
+  button.append(look, label);
+  themeTiles.push(button);
+  button.onclick = () => act({ type: "pageTheme", theme: name });
+  return button;
+}
+function drawThemes() {
+  const button = $("theme");
+  if (!unchanged(button, [S.pageTheme, S.surround.dark, W.pageTheme])) {
+    button.replaceChildren(dots(themeOf(S.pageTheme, S.surround)), el("span", "", W.pageTheme));
+    button.onclick = () => ($("themes").hidden ? openThemes() : closeThemes());
+  }
+  const list = $("theme-list");
+  // Which one is in use changes in place: a tile built again would lose the focus it has.
+  for (const tile of themeTiles) tile.setAttribute("aria-checked", String(S.pageTheme === tile.dataset.theme));
+  if (unchanged(list, [S.surround.dark, W.pageThemeNames, W.pageThemeKinds, W.pageThemeAuto])) return;
+  say($("themes-title"), W.pageTheme);
+  say($("themes-help"), W.pageThemeHelp);
+  themeTiles = [];
+  list.replaceChildren(themeTile("auto"));
+  for (const dark of [false, true]) {
+    list.append(el("div", "sublabel", W.pageThemeKinds[dark ? "dark" : "light"]));
+    const row = el("div", "theme-row");
+    for (const name of S.choices.pageThemes) if (name !== "auto" && S.pageThemes[name].dark === dark) row.append(themeTile(name));
+    list.append(row);
+  }
+}
+function openThemes() {
+  $("themes").hidden = false;
+  placeThemes();
+  $("theme").setAttribute("aria-expanded", "true");
+  const chosen = $("theme-list").querySelector('[aria-checked="true"]');
+  if (!chosen) return;
+  chosen.focus({ preventScroll: true });
+  // In a card that scrolls, the focus is where it can be seen.
+  if ($("themes").style.overflowY) chosen.scrollIntoView({ block: "nearest" });
+}
+/**
+ * The card below its button, inside the window: in a narrow window it moves right, up to the window's edge, and
+ * narrows; in a short one it scrolls. Only then: a box that cuts what it holds is drawn otherwise.
+ */
+function placeThemes() {
+  const card = $("themes");
+  card.style.right = "";
+  card.style.width = "";
+  card.style.maxHeight = "";
+  card.style.overflowY = "";
+  const pick = card.parentElement.getBoundingClientRect();
+  const width = Math.min(card.offsetWidth, window.innerWidth - 2 * THEMES_EDGE);
+  const right = Math.min(window.innerWidth - THEMES_EDGE, Math.max(pick.right, THEMES_EDGE + width));
+  if (width < card.offsetWidth) card.style.width = `${width}px`;
+  if (right !== pick.right) card.style.right = `${pick.right - right}px`;
+  // From where it stands, not where its opening animation has it now.
+  const room = window.innerHeight - (pick.top + card.offsetTop) - THEMES_EDGE;
+  if (card.offsetHeight > room) { card.style.maxHeight = `${room}px`; card.style.overflowY = "auto"; }
+}
+const THEMES_EDGE = 12;
+function closeThemes() {
+  if ($("themes").hidden) return;
+  $("themes").hidden = true;
+  $("theme").setAttribute("aria-expanded", "false");
+  lookAtTheme(undefined);
+}
+const themeAt = (target) => { const tile = target && target.closest ? target.closest("[data-theme]") : null; return tile ? tile.dataset.theme : undefined; };
+// The pointer, the focus, a press and Escape reach the theme card through the page's one listener of each (below and
+// in Tips): off the card the saved theme is shown again; a press outside the card or Escape closes it.
+const themesOpen = () => Boolean(S) && !$("themes").hidden;
+document.addEventListener("focusin", (event) => { if (themesOpen()) lookAtTheme(themeAt(event.target)); });
 
 /* ---------- Colors that read ---------- */
 
@@ -554,20 +771,28 @@ function ink(color, grounds, least = 4.5) {
 /** Text on a fill: whichever of the two reads better. */
 const onFill = (fill, a, b) => (contrast(a, fill) >= contrast(b, fill) ? a : b);
 
-/** The page around the screen, light or dark as Pi's theme is: the style's own colors, not the theme's. */
-const STYLES = {
-  light: { chrome: "#eaf4ff", "chrome-top": "#fffdf7", card: "#ffffff", hover: "#ede9fe", line: "#1e2433", shade: "#d8ccfb", text: "#1e2433", muted: "#56607a", accent: "#7c3aed", danger: "#fb7185" },
-  dark: { chrome: "#1d2236", "chrome-top": "#262c48", card: "#2f3754", hover: "#3c4668", line: "#0c101c", shade: "#141827", text: "#f4f6fc", muted: "#b9c2dc", accent: "#a78bfa", danger: "#fb7185" },
-};
+/**
+ * The page around the screen in its own theme (`web/themes.ts`), never in the footer's colors: the one chosen, or with
+ * Auto the light or the dark one as Pi's theme is.
+ */
+const themeOf = (name, s) => S.pageThemes[name === "auto" ? S.autoThemes[s.dark ? "dark" : "light"] : name];
 
-/** `s`: what the screen stands on and Pi's colors there. Chips and samples stand on it too, so text is measured on it. */
-function paletteOf(s) {
-  const style = STYLES[s.dark ? "dark" : "light"];
-  const grounds = [s.ground, style.chrome, style["chrome-top"], style.card, style.hover];
+/**
+ * `s`: what the screen stands on and Pi's colors there; `theme`: the page's own colors. Chips and samples stand on the
+ * screen's ground too, so text is measured on it.
+ */
+function paletteOf(s, theme) {
+  const { dark: _dark, ...style } = theme;
+  // The page's text stands on the page's colors only. What stands on the screen's ground (the footer, chips, samples,
+  // the marks on modules) takes the `pi-` colors, measured there: the page's theme can be light on a dark Pi.
+  const field = mix(style.card, style.chrome, 0.5);
+  const grounds = [style.chrome, style["chrome-top"], style.card, style.hover, field];
   const accent = ink(style.accent, grounds, 3);
   return {
     ...style,
+    field,
     ground: s.ground,
+    "pi-accent": ink(style.accent, [s.ground], 3),
     "pi-text": ink(s.text, [s.ground], 7),
     "pi-muted": ink(s.muted, [s.ground]),
     border: s.border,
@@ -610,30 +835,74 @@ function fitScreen() {
   screen.style.setProperty("--columns", String(S.width + 1));
 }
 let resizing;
-window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (S) fitScreen(); }, 60); });
+window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (S) fitScreen(); if (themesOpen()) placeThemes(); }, 60); });
 
 /* ---------- Dragging ---------- */
+
+/**
+ * How long a finger holds still on a module before it drags it. Before that, a finger that moves is scrolling the page,
+ * so a swipe that starts on a module or a chip still scrolls (as SortableJS's `delayOnTouchOnly`). A mouse or a pen
+ * drags at once.
+ */
+const HOLD_MS = 250;
+/** How far a press may move and still be a click, or a finger still be holding. */
+const STILL_PX = 5;
 
 function wireDrag(node, id) {
   // From the keyboard too: Tab to a module, Enter or Space opens its own page.
   node.tabIndex = 0;
   node.setAttribute("role", "button");
   node.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openInspector(id); } });
+  // Pointer events cannot keep the browser from scrolling once a finger moves; a touch event can. A finger that
+  // started a drag moves the module, not the page. The listener is on the module, which the moves of a touch go to.
+  node.addEventListener("touchmove", (event) => { if (dragging && event.cancelable) event.preventDefault(); }, { passive: false });
+  // A long press opens no menu while it drags.
+  node.addEventListener("contextmenu", (event) => { if (pressing) event.preventDefault(); });
   node.addEventListener("pointerdown", (down) => {
     if (down.button !== 0) return;
+    // One press at a time, from the press on: a new one, from any pointer, ends the one before it, which drops nothing.
+    // The page may never have been told the old one was let go (outside the window, in another app), so it cannot
+    // wait for that.
+    if (pressing) { pressing.stop(); if (dragging) endDrag(false); }
     down.preventDefault();
     const start = { x: down.clientX, y: down.clientY };
+    const finger = down.pointerType === "touch";
+    // A finger may drag only once it has held still; a mouse or a pen may at once.
+    let held = !finger;
+    // The drag has begun; and the pointer has gone from where it pressed, so a release drops.
     let moved = false;
-    const move = (event) => {
-      if (!moved && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5) return;
-      if (!moved) { moved = true; beginDrag(node, id); }
-      dragTo(event.clientX, event.clientY);
-    };
-    const up = (event) => {
+    let went = false;
+    let hold;
+    // The pointer that pressed: another one (a mouse beside a finger) neither moves nor ends this drag.
+    const mine = (event) => event.pointerId === down.pointerId;
+    const stop = () => {
+      clearTimeout(hold);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
-      if (moved) endDrag(event.type === "pointerup"); else openInspector(id);
+      if (pressing === press) pressing = undefined;
+    };
+    const press = { pointerId: down.pointerId, stop };
+    pressing = press;
+    const begin = (x, y) => { moved = true; beginDrag(node, id); dragging.stop = stop; dragTo(x, y); };
+    if (finger) hold = setTimeout(() => { held = true; begin(start.x, start.y); }, HOLD_MS);
+    const move = (event) => {
+      if (!mine(event)) return;
+      // No button down any more: it was let go where the page was not told, outside the window. Nothing is dropped.
+      if (!(event.buttons & 1)) { stop(); if (moved) endDrag(false); return; }
+      const far = Math.hypot(event.clientX - start.x, event.clientY - start.y) >= STILL_PX;
+      // A finger that moves before it has held: the page scrolls, and this press is no click and no drag.
+      if (!held) { if (far) stop(); return; }
+      went ||= far;
+      if (!moved && !far) return;
+      if (!moved) begin(event.clientX, event.clientY); else dragTo(event.clientX, event.clientY);
+    };
+    const up = (event) => {
+      if (!mine(event)) return;
+      stop();
+      // A press the browser took back (pointercancel) is no click; a finger that held and let go where it was drops
+      // nothing, and is no click either.
+      if (moved) endDrag(event.type === "pointerup" && went); else if (event.type === "pointerup") openInspector(id);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -651,7 +920,7 @@ function beginDrag(node, id) {
   document.body.append(ghost);
   for (const one of document.querySelectorAll(`.mod[data-id="${CSS.escape(id)}"]`)) one.classList.add("picked");
   node.classList.add("picked");
-  dragging = { id, ghost, target: undefined, caret: undefined };
+  dragging = { id, ghost, target: undefined, caret: undefined, drawn: drawnNow() };
   document.body.style.cursor = "grabbing";
 }
 
@@ -689,7 +958,7 @@ function nearestRow(y) {
 
 function aimAtRow(rowNode, x) {
   const index = Number(rowNode.dataset.row);
-  const row = S.rows[index];
+  const row = dragging.drawn.rows[index];
   rowNode.classList.add("target");
   const line = rowNode.querySelector(".line");
   const box = line.getBoundingClientRect();
@@ -730,12 +999,17 @@ function clearTarget() {
 }
 
 function endDrag(dropped) {
-  const { id, ghost, target } = dragging;
+  const { id, ghost, target, stop, drawn } = dragging;
+  // Ended here or by a state: the pointer's moves and release are no longer this drag's.
+  if (stop) stop();
   clearTarget();
   ghost.remove();
   dragging = undefined;
   document.body.style.cursor = "";
   for (const node of document.querySelectorAll(".picked")) node.classList.remove("picked");
+  // What came while it lasted: the rows and Not shown, from the last frame and state.
+  drawFrame();
+  drawChips();
   if (!dropped || !target) return;
   if (!target.tray && S.frame.seq !== undefined) return;
   const placed = S.rows.some((row) => row.left.includes(id) || row.right.includes(id));
@@ -745,7 +1019,8 @@ function endDrag(dropped) {
     else if (gathered(id) && !S.hide.includes(id)) act({ type: "show", id, shown: false }, W.movedOut);
     return;
   }
-  act({ type: "move", id, row: target.row, side: target.side, index: target.index });
+  // With the row it was aimed at: the drag ends when the rows change here, and Pi refuses it when that row changed there.
+  act({ type: "move", id, row: target.row, side: target.side, index: target.index, aimed: drawn.keys[target.row] });
 }
 
 /* ---------- One module's choices ---------- */
@@ -780,7 +1055,13 @@ function closeInspector() {
   drawSide();
   for (const node of document.querySelectorAll(".mod.open")) node.classList.remove("open");
 }
-document.addEventListener("keydown", (event) => { if (event.key === "Escape") { if (open) closeInspector(); setLook(undefined); } });
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  // The theme card is on top: Escape closes it alone, and the focus goes back to its button.
+  if (themesOpen()) { closeThemes(); $("theme").focus(); return; }
+  if (open) closeInspector();
+  setLook(undefined);
+});
 
 /**
  * Drawn again only when what it shows changes: rebuilt with every state Pi sends, a button under a
@@ -852,11 +1133,11 @@ function field(label, help, body) {
 
 /**
  * Whether the module has a block now, as the footer decides it (`blockOf`): its own, else the footer's fill, else
- * the look's; powerline draws one whatever they say.
+ * the join's: a join of blocks gives one.
  */
 const hasBlock = (style) => {
   const chosen = style.block ?? S.fill;
-  return S.skin === "powerline" || (chosen ? chosen !== "text" : S.skin === "capsule");
+  return chosen ? chosen !== "text" : S.choices.blockJoins.includes(S.join);
 };
 
 /** The module's block: the footer's, text only, a soft one or a solid one, each drawn by Pi. */
@@ -874,7 +1155,7 @@ function drawContrast() {
   const ground = ((S.frame && S.frame.surround) || S.surround).ground;
   const runs = S.frame.rows.flat().filter((run) => run.id === open.id && !run.edge && run.fg && run.text.trim());
   const lowest = runs.length ? Math.min(...runs.map((run) => contrast(run.fg, run.bg || ground))) : undefined;
-  contrastNode.textContent = lowest === undefined ? "–" : `${lowest.toFixed(1)}:1`;
+  say(contrastNode, lowest === undefined ? "–" : `${lowest.toFixed(1)}:1`);
 }
 
 function cell(name, runs, checked, onPick, className = "cell") {
@@ -885,8 +1166,8 @@ function cell(name, runs, checked, onPick, className = "cell") {
   const drawn = el("span", "drawn");
   if (runs && runs.length) drawRuns(runs, drawn, false); else drawn.textContent = "·";
   button.append(drawn, el("span", "", name));
-  // The chosen one again changes nothing: nothing is sent, as with the other choices.
-  button.onclick = () => { if (!checked) onPick(); };
+  // The chosen one again is sent too, as with the other choices: Pi answers that nothing changed.
+  button.onclick = () => onPick();
   return button;
 }
 
@@ -977,13 +1258,7 @@ function levelsField(id, style) {
     choices.setAttribute("role", "radiogroup");
     choices.setAttribute("aria-label", level);
     for (const effect of [null, ...S.choices.effects]) {
-      const button = el("button", "seg", effect === null ? W.asFooter : W.effectNames[effect]);
-      button.type = "button";
-      button.setAttribute("role", "radio");
-      const chosen = (levels[level] || null) === effect;
-      button.setAttribute("aria-checked", String(chosen));
-      button.onclick = () => { if (!chosen) act({ type: "level", id, level, effect }); };
-      choices.append(button);
+      choices.append(segment(effect === null ? W.asFooter : W.effectNames[effect], (levels[level] || null) === effect, () => act({ type: "level", id, level, effect })));
     }
     row.append(choices);
     box.append(row);
@@ -1001,13 +1276,7 @@ function stateEffectsField(id, style, names) {
     choices.setAttribute("role", "radiogroup");
     choices.setAttribute("aria-label", W.switches[name].label);
     for (const [label, on] of [[W.asFooter, null], [W.on, true], [W.off, false]]) {
-      const button = el("button", "seg", label);
-      button.type = "button";
-      button.setAttribute("role", "radio");
-      const chosen = (own[name] ?? null) === on;
-      button.setAttribute("aria-checked", String(chosen));
-      button.onclick = () => { if (!chosen) act({ type: "stateEffect", id, name, on }); };
-      choices.append(button);
+      choices.append(segment(label, (own[name] ?? null) === on, () => act({ type: "stateEffect", id, name, on })));
     }
     row.append(choices);
     box.append(row);
@@ -1114,7 +1383,27 @@ document.addEventListener("pointermove", (event) => {
   tipKey = key;
   if (key) tipTimer = setTimeout(showTip, 350);
 });
-document.addEventListener("pointerdown", () => { hideTip(); tipKey = undefined; });
+document.addEventListener("pointerdown", (event) => {
+  hideTip();
+  tipKey = undefined;
+  if (themesOpen() && !(event.target.closest && event.target.closest(".theme-pick"))) closeThemes();
+});
+// Any scroll moves what the tip points at: it goes at once, and comes back only when the pointer moves again. Scroll
+// events do not bubble, so they are caught on the way down, from the page and from each scroll area in it.
+document.addEventListener("scroll", () => { hideTip(); tipKey = undefined; }, { capture: true, passive: true });
+
+/** How far a node's hard shadows reach below it: the shadow is part of what the eye sees as the node. */
+function dropOf(node) {
+  let most = 0;
+  for (const shadow of getComputedStyle(node).boxShadow.split(/,(?![^(]*\))/)) {
+    if (shadow.includes("inset")) continue;
+    const lengths = (shadow.match(/-?[\d.]+px/g) || []).map(parseFloat);
+    if (lengths.length >= 2) most = Math.max(most, lengths[1] + (lengths[2] || 0) + (lengths[3] || 0));
+  }
+  return most;
+}
+/** The space between a tip and what it is about, as seen: from the outline and shadow of each, not their boxes. */
+const TIP_GAP = 10;
 
 function showTip() {
   const node = tipTarget(document.elementFromPoint(pointer.x, pointer.y));
@@ -1131,11 +1420,16 @@ function showTip() {
     if (note) tip.append(el("div", "tip-note", note));
   } else tip.append(el("div", "tip-help", node.dataset.tip));
   tip.hidden = false;
-  const rect = node.getBoundingClientRect();
+  // A button in a group is drawn inside the group's outline: the tip keeps clear of that outline, above or below it,
+  // and is centered on the button itself.
+  const frame = node.closest(".segmented") || node;
+  const rect = frame.getBoundingClientRect();
+  const own = node.getBoundingClientRect();
   const width = tip.offsetWidth;
-  const height = tip.offsetHeight;
-  const left = Math.min(window.innerWidth - width - 8, Math.max(8, rect.left + rect.width / 2 - width / 2));
-  const top = rect.top - height - 8 >= 8 ? rect.top - height - 8 : rect.bottom + 8;
+  const height = tip.offsetHeight + dropOf(tip);
+  const left = Math.min(window.innerWidth - width - 8, Math.max(8, own.left + own.width / 2 - width / 2));
+  const above = rect.top - TIP_GAP - height;
+  const top = above >= 8 ? above : rect.bottom + dropOf(frame) + TIP_GAP;
   tip.style.left = `${left}px`;
   tip.style.top = `${top}px`;
 }

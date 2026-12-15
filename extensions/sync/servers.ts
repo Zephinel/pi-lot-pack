@@ -36,10 +36,10 @@ process.on("exit", () => { for (const kill of running) kill(); });
 
 /**
  * Runs `command` in a process group of its own, so that what it starts stops with it. `heard` sees what it printed so
- * far and may write to it, close its input, or end it with `true`. Ends with `undefined` when it could not start or was
+ * far and may write to it, or end it with `true`. Ends with `undefined` when it could not start or was
  * stopped.
  */
-function run(command: string, args: readonly string[], options: { input?: string; heard?: (out: string, write: (text: string) => void, close: () => void) => boolean | void; signal?: AbortSignal; wait: number }): Promise<Ran | undefined> {
+function run(command: string, args: readonly string[], options: { input?: string; heard?: (out: string, write: (text: string) => void) => boolean | void; signal?: AbortSignal; wait: number }): Promise<Ran | undefined> {
   return new Promise((resolve) => {
     if (options.signal?.aborted) { resolve(undefined); return; }
     let out = "";
@@ -52,8 +52,7 @@ function run(command: string, args: readonly string[], options: { input?: string
     const timer = setTimeout(() => end({ code: null, out }), options.wait);
     unlisten = onStop(options.signal, () => end(undefined));
     const write = (text: string) => { child.stdin.write(text); };
-    const close = () => { child.stdin.end(); };
-    const hear = (chunk: Buffer) => { out += chunk.toString("utf8"); if (options.heard?.(out, write, close) === true) end({ code: 0, out }); };
+    const hear = (chunk: Buffer) => { out += chunk.toString("utf8"); if (options.heard?.(out, write) === true) end({ code: 0, out }); };
     child.stdout.on("data", hear);
     child.stderr.on("data", hear);
     child.stdin.on("error", () => undefined);
@@ -135,7 +134,7 @@ export function readShares(text: string): string[] | undefined {
 
 /**
  * Why `smbutil` did not open the server, by its own error lines alone: what else was printed, as the question for the
- * password, is not why. The terminal of `script` may write the end of input (`^D`) in front of one.
+ * password, is not why. An error line is found wherever it starts, also after other text on its line.
  */
 function why(out: string): NotOpened {
   const said = (out.match(/smbutil: [^\r\n]*/g) ?? []).join("\n");
@@ -149,6 +148,8 @@ const serverUrl = (host: string, user: string) => `//${user ? `${encodeURICompon
 
 /** What the shell prints once `script` ended, on a line of its own, with the exit status, which is that of `smbutil`. */
 const ENDED = /^smbutil-exit=(\d+)\s*$/m;
+/** `smbutil` asking for a password, at the end of what it printed so far. */
+const ASKS = /Password[^\n]*:\s*$/i;
 
 /**
  * The shared folders on `host` that `user` can connect. With no password, a computer that is signed in to the server
@@ -159,22 +160,25 @@ export async function listShares(host: string, user: string, password: string | 
   const url = serverUrl(host, user);
   /** Where the question for the password ended in what was printed, once the password is typed. */
   let asked = -1;
+  /** Asked again: the password was not taken. */
+  let again = false;
   const ran = password
     ? await run("sh", ["-c", `cat | { script -q /dev/null smbutil view "$1"; printf '\\nsmbutil-exit=%s\\n' "$?"; }`, "sh", url], {
       // `cat` passes what is typed to `script` through a pipe, as `script` cannot read Node's own.
-      // It asks only when the computer is not signed in to the server yet. The input closes once the password is read
-      // (the line after the question ends): `script` passes the close on as an end of input, which read before the
-      // password would take its place. The shell waits for `cat` too, which waits for more input: the run ends when
-      // the shell says that `script` ended.
-      heard: (out, write, close) => {
-        if (asked < 0 && /Password[^\n]*:\s*$/i.test(out)) { asked = out.length; write(`${password}\n`); }
-        else if (asked >= 0 && out.indexOf("\n", asked) >= 0) { asked = Infinity; close(); }
+      // It asks only when the computer is not signed in to the server yet. The input is never closed: `script` would
+      // pass the close on as an end of input, which the terminal echoes as `^D` into what `smbutil` prints, in the
+      // middle of the list of shares. The shell waits for `cat` too, which waits for more input: the run ends when the
+      // shell says that `script` ended, or when `smbutil` asks again.
+      heard: (out, write) => {
+        if (asked < 0 && ASKS.test(out)) { asked = out.length; write(`${password}\n`); }
+        else if (asked >= 0 && ASKS.test(out.slice(asked))) { again = true; return true; }
         return ENDED.test(out);
       },
       wait: WAIT, ...(signal ? { signal } : {}),
     })
     : await run("smbutil", ["view", "-N", url], { wait: WAIT, ...(signal ? { signal } : {}) });
   if (!ran) return undefined;
+  if (again) return { failed: "sign-in" };
   if (ran.code === null) return { failed: "network" };
   const code = password ? Number(ENDED.exec(ran.out)?.[1] ?? -1) : ran.code;
   const shares = code === 0 ? readShares(ran.out) : undefined;

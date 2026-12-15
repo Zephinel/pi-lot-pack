@@ -7,6 +7,7 @@ import type { AuditEntry } from "../../src/permissions/audit-log.ts";
 import { text } from "./copy.ts";
 import { hold } from "../shared/screen.ts";
 import { TypingUnknown } from "../shared/typing.ts";
+import type { SharedNote } from "../../src/permissions/sandbox/coordinator.ts";
 
 export type SiteAnswer = "once" | "session" | "always" | "no" | "unasked";
 
@@ -29,14 +30,19 @@ export interface SiteQuestionDependencies {
   own?: (context: Dialog) => { context: Dialog; end(): void };
   /** The home folder, so the folder beside the question is written from `~`. */
   home?: string;
+  /** What the user typed with a yes or a no, for the model, with the commands running when it was answered. */
+  onNote?: (host: string, allowed: boolean, note: string, commands: readonly Running[]) => void;
 }
+
+/** A command running in the sandbox, and how a note goes to the session whose call runs it: none for one another copy of this extension started. */
+export interface Running { command: string; keep?: (note: SharedNote) => void }
 
 type Answered = "once" | "session" | "always" | "no";
 
 export function createSiteQuestions(dependencies: SiteQuestionDependencies) {
   /** One question per site at a time: connections that come together share it. */
   const open = new Map<string, Promise<SiteAnswer>>();
-  async function show(host: string, signal?: AbortSignal, commands: readonly string[] = []): Promise<SiteAnswer> {
+  async function show(host: string, signal?: AbortSignal, running: () => readonly Running[] = () => []): Promise<SiteAnswer> {
     const context = dependencies.context();
     if (!context?.hasUI || !dependencies.mayAsk()) return "unasked";
     const choices = ["once", "session", "always", "no"] as const;
@@ -45,17 +51,22 @@ export function createSiteQuestions(dependencies: SiteQuestionDependencies) {
     // The dialog failed: nobody answered. The site is not reached, the sandbox is not paused,
     // nobody is said to have said no, and the log says an error decided.
     let failed = false;
+    let note = "";
     /** In the terminal, drawn as every other question, with the commands that run now. */
     const drawn = async (on: typeof context): Promise<Answered | undefined | "none"> => {
       if (on.mode !== "tui" || typeof on.ui.custom !== "function") return "none";
       try {
         const { showPrompt } = await import("../shared/prompt-view.ts");
+        // The commands as they are when it opens, after the questions before it.
+        const commands = running();
         const place = context.cwd && dependencies.home && context.cwd.startsWith(`${dependencies.home}/`) ? `~${context.cwd.slice(dependencies.home.length)}` : context.cwd ?? "";
         const picked = await showPrompt<Answered>(on.ui, {
-          title: text.site.heading(host), summary: commands.length ? commands.join("\n") : text.site.unknownCommand, why: text.site.why, careful: true, cwd: context.cwd ?? "", place,
+          title: text.site.heading(host), summary: commands.length ? commands.map((item) => item.command).join("\n") : text.site.unknownCommand, why: text.site.why, careful: true, cwd: context.cwd ?? "", place,
+          noteHelp: text.site.noteHelp, whyHelp: text.site.whyHelp,
           options: choices.map((choice, index) => ({ choice, label: labels[index]! })),
-        }, signal, { notes: false, escape: text.site.escape });
-        return picked === undefined ? "none" : picked === "deny-stop" ? "no" : picked === "cancel" || typeof picked === "object" ? undefined : picked;
+        }, signal, { escape: text.site.escape });
+        if (typeof picked === "object") { note = picked.note; return picked.choice; }
+        return picked === undefined ? "none" : picked === "deny-stop" ? "no" : picked === "cancel" ? undefined : picked;
       } catch (error) {
         // Not whether the user types: no dialog opens, and the site is not reached. Nobody was asked, so nothing pauses.
         if (error instanceof TypingUnknown) { shown = undefined; return undefined; }
@@ -86,10 +97,11 @@ export function createSiteQuestions(dependencies: SiteQuestionDependencies) {
     const allowed = answer === "once" || answer === "session" || answer === "always";
     dependencies.record({ outcome: allowed ? "allow" : "deny", by: asked ? "user" : failed ? "error" : "default", summary: `site ${host}`, ...(asked ? { answer, waited: Date.now() - shown! } : {}) });
     if (answer === "no" && asked) dependencies.onDenied();
+    if (note && asked) dependencies.onNote?.(host, allowed, note, running());
     return answer;
   }
   return {
-    ask(host: string, signal?: AbortSignal, commands?: readonly string[]): Promise<SiteAnswer> {
+    ask(host: string, signal?: AbortSignal, commands?: () => readonly Running[]): Promise<SiteAnswer> {
       const key = host.toLowerCase();
       const waiting = open.get(key);
       if (waiting) return waiting;

@@ -25,6 +25,7 @@ At the top of the file:
 |---|---|---|
 | `use` | `minimal`, `balanced`, `detailed`, `dashboard` or `custom`: the footer in use. | `balanced` |
 | `presets` | `{ "<name>": { ... } }`: the changes of each, with the keys of the next table. `presets.custom.from` names the preset Custom started from; without it Custom started with `*` only. | `{}` |
+| `pageTheme` | The colors of the settings page in the browser, never the footer's: `candy`, `mint`, `peach`, `sky`, `rose`, `night`, `grape`, `forest`, `ocean`, `ember`, or `auto` (light or dark as Pi's theme is). Outside every preset. | `peach` |
 | `glyphs` | `auto`: on in Ghostty, WezTerm and kitty, which bring the symbols, or when a Nerd Font is installed (not counted over SSH); `nerd` or `unicode` to say so. | `auto` |
 | `custom` | `{ "<name>": { "text": "...", "tone": "..." } }` or `{ "<name>": { "cmd": ["program", "arg"], "every": 60, "tone": "..." } }`. Shown as `custom.<name>` in a row. Names use `a` to `z`, `0` to `9` and `-`. `tone` is a color name of the theme, `muted` by default. | `{}` |
 
@@ -35,12 +36,13 @@ In `presets.<name>`:
 | `rows` | 1 to 3 rows. Each row is `{ "left": [...], "right": [...] }`: module names from the left edge, and from the right edge; `"above": true` draws the row above the input box. The footer always draws this many rows. |
 | `hide` | Names not to show. |
 | `priority` | `{ "<name>": 0 to 100 }`. When a row is too narrow, the lowest gives way first. |
-| `skin` | `plain`, `bracket`, `capsule` or `powerline`: how each item is wrapped. |
-| `fill` | `text` (no block), `soft` (a tint of the item's color) or `solid` (its color in full). Left out, as the look draws it: none in `plain` and `bracket`, pills in `capsule` and `powerline`. `powerline` always has blocks: `text` there is as left out. |
+| `skin` | `plain` or `bracket`: how each item is wrapped. |
+| `fill` | `text` (no block), `soft` (a tint of the item's color) or `solid` (its color in full). Left out, as the `join` draws it: a join of blocks gives each item one (a tint on a dark terminal, full on a light one), the others none. |
 | `palette` | `studio`, `mist`, `pi` (studio with the hues of Pi's theme), `catppuccin`, `tokyo-night`, `github`, `one-half`, `gruvbox`, `rose-pine`, `nord`, `dracula`, `solarized`, `kanagawa`, `neon` (strong), `ember` (warm), `graphite` (gray with one accent) or `phosphor` (one hue). Each has a dark and a light variant; the one for Pi's theme is used. |
 | `effects` | `{ "<effect>": true or false }` for `rainbow`, `flow`, `shimmer`, `breath` and `border` (see below); one not named is as the preset has it. |
 | `rowGap` | `true`: a blank line between two rows (left out under `/super-footer`'s own page only on a screen too short for it). |
 | `padding` | 0, 1 or 2 spaces on each side of an item's text. |
+| `join` | How modules next to each other meet, one entry for each look, as `{ "plain": "round" }`; a look left out uses its default. `plain`: `space-1`, `space-2` (default), `space-3`, `line` (`│`), `dashed` (`┊`), `dot` (`·`), `bullet` (`•`), `slash` (`/`), `angle` (`›`, `‹` on the right side), `bar`, or blocks: `pill` (round pills apart), `merged`, `round`, `slant-up`, `slant-down`, `flame`, `pixel`, `wave`, `honeycomb`, `arrow` (shapes need a Nerd Font, else apart), `one-color` (one gray, a line between blocks), `fade` (one strip, `░▒▓` at both its ends). `bracket`: `space` (default), `touch`, `line`, `dot`, `slash`, `angle`. |
 | `styles` | `{ "<module>": { ... } }`, each key optional: `effect` (`none`, `rainbow`, `flow`, `shimmer`, `breath`); `color` and `text` (the pill's and the letters' color: `red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `pink`, `gray`, a tone of one of these as `<color>-deep` or `<color>-light`, a color of Pi's theme `accent`, `success`, `warning`, `error`, `muted`, `dim`, `text`, or `#rrggbb`); `bold` (`true` makes the letters bold; a colored solid block is bold already); `format` (built-in modules only: `{value}` names, `[ ]` shown only when a value in it is not empty or 0, `\` before `{ } [ ] \`); `warn` and `error` (`context`, `context.bar`: percents, 70 and 90 by default); `levels` (`thinking`: `{ "<level>": "<effect>" }` for `off` to `max`). `effects` (`thinking`: `rainbow`, `flow`; `activity`: `shimmer`, `breath`; `context`, `context.bar`, `context.left`: `breath`): the footer's effects for this module alone, each `true` or `false`; one not set follows the top-level `effects`, one set `true` is drawn whatever it says. `block` (`text`, `soft`, `solid`) is this module's own, over `fill`. `color` is the block's, so it is drawn only where the module has one; the letters stay readable on it unless `text` is set, which is drawn as given. A `color` wins over the colors of states (the counts of `git.status`, a failed check); left out, the states keep theirs. The look (`skin`) is only for the whole footer. |
 
 Any other key is reported as unknown and has no effect. A wrong value in any preset's changes, in use or not, makes
@@ -58,8 +60,8 @@ preset has `speed`. Each preset's own values, before any change:
 |---|---|---|---|
 | `minimal` | 1: `cwd`, `git.branch` · `*`, `speed`, `context`, `model` | `plain` | none |
 | `balanced` | the default rows below | `plain` | `rainbow`, `border` |
-| `detailed` | 3, the first above the input box: `cwd`, `git.branch`, `git.status`, `git.lines`, `pr` · `activity`, `elapsed`; `model`, `thinking`, `session` · `speed`; `context.bar`, `context`, `context.left`, `tokens`, `cache`, `cost`, `cost.rate` · `*` | `capsule` | `rainbow`, `flow`, `border` |
-| `dashboard` | 3, the first above the input box: `cwd`, `git.branch`, `git.status`, `git.lines`, `pr` · `activity`, `elapsed`; `model`, `thinking`, `provider`, `session` · `speed`, `turn`; `context.bar`, `context`, `context.left`, `tokens`, `cache` · `cost`, `cost.rate`, `*` | `capsule` | all five |
+| `detailed` | 3, the first above the input box: `cwd`, `git.branch`, `git.status`, `git.lines`, `pr` · `activity`, `elapsed`; `model`, `thinking`, `session` · `speed`; `context.bar`, `context`, `context.left`, `tokens`, `cache`, `cost`, `cost.rate` · `*` | `plain`, `pill` | `rainbow`, `flow`, `border` |
+| `dashboard` | 3, the first above the input box: `cwd`, `git.branch`, `git.status`, `git.lines`, `pr` · `activity`, `elapsed`; `model`, `thinking`, `provider`, `session` · `speed`, `turn`; `context.bar`, `context`, `context.left`, `tokens`, `cache` · `cost`, `cost.rate`, `*` | `plain`, `pill` | all five |
 
 All have `palette` `studio`, `rowGap` `true`, `padding` 1, no `hide` and no `priority`.
 
@@ -135,14 +137,14 @@ Super Footer's settings file has no key for this, and the skill does not change 
 
 ## Looks, colors and effects
 
-- `capsule` and `powerline` fill each item with its role's color; a powerline arrow sits on the next item's color. Their round ends and arrows are
+- Plain's joins of blocks (`pill`, `arrow` and the others) fill each item with its role's color; an arrow sits on the next item's color. Their round ends and shapes are
   Nerd Font characters. `glyphs` is `auto` by default and guesses: when the user sees boxes, set `"glyphs": "unicode"`;
-  when they see flat blocks though their font is a Nerd Font, set `"glyphs": "nerd"`. Without them the two looks are
+  when they see flat blocks though their font is a Nerd Font, set `"glyphs": "nerd"`. Without them those joins are
   flat blocks.
 - Every palette has a dark and a light variant, chosen by Pi's theme. One module can have a pill color of its own in
   `styles` (`red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `pink`, `gray`, each also as `<color>-deep` and `<color>-light`, a color of Pi's theme
   `accent`, `success`, `warning`, `error`, `muted`, `dim`, `text`, or any color as `#rrggbb`), drawn where
-  the module has a block (`fill`, its own `block`, or the `capsule` and `powerline` looks; elsewhere use `text` for text color): the block is that color (in a soft block or a dark capsule, a tint of it with the color
+  the module has a block (`fill`, its own `block`, or a join of blocks; elsewhere use `text` for text color): the block is that color (in a soft block or a join of blocks on a dark terminal, a tint of it with the color
   in the text), its text black or white, whichever reads, unless `text` is set. A rainbow or flowing rainbow on a module uses its own
   colors instead, while it is drawn: a solid block is then deep and shows no state; a soft one keeps its tint.
 - Effects, each on or off by itself in `effects`: `rainbow`, the thinking level from `high` up in rainbow colors;
@@ -156,11 +158,11 @@ Super Footer's settings file has no key for this, and the skill does not change 
   `breath`): it is drawn whatever `effects` says, and moves alongside the others. Things move only while Pi works, in a terminal with true color; elsewhere the rainbow stands still and
   nothing else moves. With `NO_COLOR` set there are no colors at all.
 - There are no other effects and no other colors. Say so when the user asks for one, and offer the closest: a color
-  in `styles`, another palette, another look, or `effects`. The look is the whole footer's; one module cannot have its
-  own, only its own `block`.
+  in `styles`, another palette, another look or join, or `effects`. The look and the join are the whole footer's; one
+  module cannot have its own, only its own `block`.
 
 ```json
-{ "presets": { "balanced": { "skin": "capsule", "palette": "catppuccin", "effects": { "shimmer": true, "breath": true } } }, "glyphs": "nerd" }
+{ "presets": { "balanced": { "join": { "plain": "pill" }, "palette": "catppuccin", "effects": { "shimmer": true, "breath": true } } }, "glyphs": "nerd" }
 ```
 
 ## How a narrow row gives way

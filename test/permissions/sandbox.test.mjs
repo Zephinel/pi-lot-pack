@@ -265,6 +265,22 @@ test("switch off: this bash runs commands as Pi's own does, TMPDIR left as it is
   assert.equal(existsSync(join(box.home, ".cache", "pi-permissions")), false, "no session folder is made");
 });
 
+test("the status is one line in Pi's own footer, and a status for each part once Super Footer says it draws the footer", async () => {
+  const { pi } = await trial();
+  const others = ["permissions-delegate", "permissions-problems", "permissions-reading", "permissions-sandbox"];
+  const line = pi.ui.status.get("permissions") ?? "";
+  assert.match(line, /^permissions: \w+ mode · sandbox on$/, "Pi joins statuses with a space: the parts stay one line");
+  assert.deepEqual(others.filter((key) => pi.ui.status.has(key)), []);
+  pi.emitBus("super-footer:hello", { v: 1 });
+  assert.equal(pi.ui.status.get("permissions"), line.replace(" · sandbox on", ""), "the mode keeps the key and its prefix");
+  assert.equal(pi.ui.status.get("permissions-sandbox"), "sandbox on");
+  assert.deepEqual(others.filter((key) => pi.ui.status.has(key)), ["permissions-sandbox"], "a part with nothing to say has no status");
+  // A change later is drawn apart too: turned off on its page, the sandbox's status goes.
+  await pi.page("", "Sandbox: on", "Sandbox: on");
+  assert.equal(pi.ui.status.has("permissions-sandbox"), false);
+  assert.doesNotMatch(pi.ui.status.get("permissions") ?? "", /sandbox/);
+});
+
 test("switch on: Pi's bash is replaced, judged as Pi's own, and the sandbox takes the question over", async () => {
   const { pi, backend } = await trial();
   assert.equal(pi.registered.length, 1);
@@ -632,6 +648,33 @@ test("stopping while the package initializes resets it once it has, so its monit
   assert.equal(backend.resets, 1);
   assert.equal(pi.permissions.sandbox.state().ready, false);
 });
+
+/** As Pi does to the context of a session that ended (another one started, or /reload): reading it throws. */
+function ended(context) {
+  for (const key of ["cwd", "hasUI", "ui", "mode", "sessionManager"]) Object.defineProperty(context, key, { get() { throw new Error("This extension ctx is stale after session replacement or reload"); } });
+}
+
+for (const [name, trusted] of Object.entries({ "with nothing to ask": true, "with the first-run guide due": false })) {
+  test(`what a session's start still does once Pi ended that session leaves the ended session alone, ${name}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const box = await machine();
+    if (trusted) await trusting(box);
+    putSandbox(box.runtimeDir, { enabled: true });
+    const backend = heldBackend();
+    const failures = [];
+    const failed = (error) => failures.push(String(error?.message ?? error));
+    process.on("unhandledRejection", failed);
+    t.after(() => process.off("unhandledRejection", failed));
+    const pi = await startPi(box, { settle: false, sandbox: { load: async () => backend, platform: "darwin", temporary: box.temporary, run: async () => 0, environment: () => ({ PATH: "" }) } });
+    await backend.entered;
+    // Pi waits a limited time for the sandbox to stop; then the session is over, and its context with it.
+    await endsAfter(t, 2000, pi.fire("session_shutdown"), "the session's end");
+    ended(pi.context);
+    backend.release();
+    await settled();
+    assert.deepEqual(failures, []);
+  });
+}
 
 test("a session closed before its rules are loaded never starts the sandbox", async () => {
   const box = await machine();
@@ -2856,7 +2899,202 @@ test("in the terminal a site is asked about as every other question: a title, th
   assert.match(text, /Pi wants to reach example\.org from the sandbox/);
   assert.match(text, /curl -sI https:\/\/example\.org/, "the command that wants it");
   assert.match(text, /deny/, "Esc says what it does");
-  assert.doesNotMatch(text, /tell Pi why/);
+  assert.match(text, /tab allow, add a note/, "Tab adds a note to the yes for the commands running");
+});
+
+/** A site question in the terminal answered by `keys`, while two commands run: what the model is sent, and when. */
+async function siteNoted(...keys) {
+  const { initTheme } = await import("@earendil-works/pi-coding-agent");
+  try { initTheme(); } catch { /* already */ }
+  const box = await machine();
+  await switchedOn(box);
+  const backend = fakeBackend();
+  const releases = [];
+  const run = () => new Promise((done) => { releases.push(() => done(0)); });
+  const pi = await startPi(box, { mode: "tui", answer: (_title, options) => options[0], sandbox: { load: async () => backend, platform: "darwin", temporary: box.temporary, run } });
+  await pi.permissions.sandbox.whenStarted();
+  const screens = [];
+  pi.ui.custom = (factory) => new Promise((resolve) => {
+    const view = factory({ requestRender() {}, terminal: { rows: 30 } }, { fg: (_color, text) => text, bold: (text) => text }, {}, resolve);
+    for (const key of keys) { view.handleInput(key); screens.push(view.render(80).map((line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "")).join("\n")); }
+  });
+  assert.equal(await pi.bash("curl -sI https://example.org"), undefined);
+  assert.equal(await pi.bash("npm test"), undefined);
+  const calls = [pi.registered[0].execute("call-1", { command: "curl -sI https://example.org" }, undefined, undefined, pi.context), pi.registered[0].execute("call-2", { command: "npm test" }, undefined, undefined, pi.context)];
+  await until(() => releases.length === 2);
+  const answer = await backend.initialized[0].ask({ host: "example.org", port: 443 });
+  return { pi, answer, screens, finish: async () => { for (const release of releases) release(); await Promise.all(calls); } };
+}
+
+test("a note with a yes to a site goes to the model once, after the first of the commands it was for has run", async () => {
+  const { pi, answer, screens, finish } = await siteNoted("\t", "\x1b[200~use the mirror next time\x1b[201~", "\r");
+  assert.equal(answer, true);
+  assert.match(screens[0], /The command continues as it is\. Pi reads your note afterward\./);
+  assert.match(screens[0], /enter allow/);
+  await finish();
+  assert.deepEqual(pi.sent, [], "not while the commands run");
+  pi.fire("tool_result", { toolName: "bash", toolCallId: "call-1", isError: false, content: [] });
+  pi.fire("tool_result", { toolName: "bash", toolCallId: "call-2", isError: false, content: [] });
+  assert.equal(pi.sent.length, 1, "one note for both commands");
+  assert.equal(pi.sent[0].content, "The user allowed example.org for these commands in the sandbox and added a note:\ncurl -sI https://example.org\nnpm test\n\nuse the mirror next time");
+  assert.deepEqual(pi.sent[0].details, { about: ["example.org", "curl -sI https://example.org", "npm test"], note: "use the mirror next time" }, "the chat shows the site, the commands and the note");
+  assert.equal(pi.permissions.sandbox.state().paused, false);
+  await pi.permissions.sandbox.stop();
+});
+
+test("a reason with a no to a site goes to the model, and the sandbox pauses as with a plain no", async () => {
+  const down = "\x1b[B";
+  const { pi, answer, screens, finish } = await siteNoted(down, down, down, "\t", "\x1b[200~use the local copy\x1b[201~", "\r");
+  assert.equal(answer.allow, false);
+  assert.match(screens[2], /tab deny, tell Pi why/);
+  assert.match(screens[3], /The command cannot reach the site\. Pi reads your reason afterward\./);
+  assert.match(screens[3], /enter deny/);
+  assert.equal(pi.permissions.sandbox.state().paused, true);
+  await finish();
+  pi.fire("tool_result", { toolName: "bash", toolCallId: "call-2", isError: false, content: [] });
+  assert.equal(pi.sent.length, 1);
+  assert.match(pi.sent[0].content, /^The user did not allow example\.org for these commands in the sandbox and gave a reason:\ncurl -sI https:\/\/example\.org\nnpm test\n\nuse the local copy$/);
+  assert.equal(pi.permissions.log.recent().at(-1).answer, "no");
+  await pi.permissions.sandbox.stop();
+});
+
+/** Keys for a site question in the terminal; each open question takes the next set. */
+function keysFor(pi, ...answers) {
+  pi.ui.custom = (factory) => new Promise((resolve) => {
+    const view = factory({ requestRender() {}, terminal: { rows: 30 } }, { fg: (_color, text) => text, bold: (text) => text }, {}, resolve);
+    for (const key of answers.shift() ?? ["\x1b"]) view.handleInput(key);
+  });
+}
+const NOTE_KEYS = (note) => ["\t", `\x1b[200~${note}\x1b[201~`, "\r"];
+
+test("a note about a site for a command of another session of this process goes to that session", async () => {
+  const { initTheme } = await import("@earendil-works/pi-coding-agent");
+  try { initTheme(); } catch { /* already */ }
+  const box = await machine();
+  await switchedOn(box);
+  const backend = fakeBackend();
+  let release;
+  const running = new Promise((done) => { release = done; });
+  const sandbox = { load: async () => backend, platform: "darwin", temporary: box.temporary, run: async () => { await running; return 0; }, environment: () => ({ PATH: "" }) };
+  const parent = await startPi(box, { sessionId: "note-parent", mode: "tui", sandbox });
+  await parent.permissions.sandbox.whenStarted();
+  const child = await startPi(box, { sessionId: "note-child", hasUI: false, mode: "print", sandbox });
+  await child.permissions.sandbox.whenStarted();
+  keysFor(parent, NOTE_KEYS("from the parent"));
+  assert.equal(await child.call("bash", { command: "curl -sI https://example.org" }, "child-1"), undefined);
+  const call = child.registered[0].execute("child-1", { command: "curl -sI https://example.org" }, undefined, undefined, child.context);
+  await settled();
+  assert.equal(await backend.initialized[0].ask({ host: "example.org", port: 443 }), true);
+  release();
+  await call;
+  child.fire("tool_result", { toolName: "bash", toolCallId: "child-1", isError: false, content: [] });
+  assert.equal(child.sent.length, 1, "the session whose command it was is told");
+  assert.match(child.sent[0].content, /^The user allowed example\.org for this command in the sandbox and added a note: curl -sI https:\/\/example\.org\n\nfrom the parent$/);
+  assert.deepEqual(parent.sent, []);
+  await child.permissions.sandbox.stop();
+  await parent.permissions.sandbox.stop();
+});
+
+test("a call keeps every note it was given: its own question's and each site's", async () => {
+  const { initTheme } = await import("@earendil-works/pi-coding-agent");
+  try { initTheme(); } catch { /* already */ }
+  const box = await machine();
+  await switchedOn(box);
+  const backend = fakeBackend();
+  let release;
+  const running = new Promise((done) => { release = done; });
+  const pi = await startPi(box, { mode: "tui", sandbox: { load: async () => backend, platform: "darwin", temporary: box.temporary, run: async () => { await running; return 0; } } });
+  await pi.permissions.sandbox.whenStarted();
+  keysFor(pi, NOTE_KEYS("first site"), ["\x1b[B", "\x1b[B", "\x1b[B", ...NOTE_KEYS("not the second")]);
+  assert.equal(await pi.bash("curl -sI https://a.example && curl -sI https://b.example"), undefined);
+  const call = pi.registered[0].execute("call-1", { command: "curl -sI https://a.example && curl -sI https://b.example" }, undefined, undefined, pi.context);
+  await settled();
+  assert.equal(await backend.initialized[0].ask({ host: "a.example", port: 443 }), true);
+  assert.equal((await backend.initialized[0].ask({ host: "b.example", port: 443 })).allow, false);
+  release();
+  await call;
+  pi.fire("tool_result", { toolName: "bash", toolCallId: "call-1", isError: false, content: [] });
+  assert.deepEqual(pi.sent.map((message) => message.details.note), ["first site", "not the second"]);
+  await pi.permissions.sandbox.stop();
+});
+
+test("a note about a site goes with the commands running when it is answered; with none, at once", async () => {
+  const { initTheme } = await import("@earendil-works/pi-coding-agent");
+  try { initTheme(); } catch { /* already */ }
+  const box = await machine();
+  await switchedOn(box);
+  const backend = fakeBackend();
+  const releases = new Map();
+  const run = (wrapped) => new Promise((done) => { releases.set(wrapped.includes("first") ? "first" : "second", () => done(0)); });
+  const pi = await startPi(box, { mode: "tui", sandbox: { load: async () => backend, platform: "darwin", temporary: box.temporary, run } });
+  await pi.permissions.sandbox.whenStarted();
+  // The question waits for keys until the first command has ended and a second runs.
+  let answer;
+  pi.ui.custom = (factory) => new Promise((resolve) => {
+    const view = factory({ requestRender() {}, terminal: { rows: 30 } }, { fg: (_color, text) => text, bold: (text) => text }, {}, resolve);
+    answer = (keys) => { for (const key of keys) view.handleInput(key); };
+  });
+  for (const [id, command] of [["c1", "echo first"], ["c2", "echo second"]]) assert.equal(await pi.bash(command), undefined);
+  const first = pi.registered[0].execute("c1", { command: "echo first" }, undefined, undefined, pi.context);
+  await until(() => releases.has("first"));
+  const asked = backend.initialized[0].ask({ host: "example.org", port: 443 });
+  await until(() => answer !== undefined);
+  const second = pi.registered[0].execute("c2", { command: "echo second" }, undefined, undefined, pi.context);
+  await until(() => releases.has("second"));
+  releases.get("first")();
+  await first;
+  pi.fire("tool_result", { toolName: "bash", toolCallId: "c1", isError: false, content: [] });
+  answer(NOTE_KEYS("for what runs now"));
+  assert.equal(await asked, true);
+  assert.deepEqual(pi.sent, [], "kept for the command still running");
+  releases.get("second")();
+  await second;
+  pi.fire("tool_result", { toolName: "bash", toolCallId: "c2", isError: false, content: [] });
+  assert.equal(pi.sent.length, 1);
+  assert.match(pi.sent[0].content, /for this command in the sandbox and added a note: echo second\n\nfor what runs now$/);
+  // Asked with no command running: sent at once.
+  keysFor(pi, NOTE_KEYS("nothing runs"));
+  assert.equal(await backend.initialized[0].ask({ host: "other.example", port: 443 }), true);
+  assert.equal(pi.sent.length, 2);
+  assert.equal(pi.sent[1].content, "The user allowed other.example in the sandbox and added a note.\n\nnothing runs");
+  await pi.permissions.sandbox.stop();
+});
+
+test("a command that another copy of this extension started: shown, the answer holds, and its note is sent at once", async () => {
+  const { initTheme } = await import("@earendil-works/pi-coding-agent");
+  try { initTheme(); } catch { /* already */ }
+  const { coordinatorOf } = await import("../../src/permissions/sandbox/coordinator.ts");
+  const box = await machine();
+  await switchedOn(box);
+  const backend = fakeBackend();
+  const pi = await startPi(box, { mode: "tui", sandbox: { load: async () => backend, platform: "darwin", temporary: box.temporary, run: async () => 0 } });
+  await pi.permissions.sandbox.whenStarted();
+  let screen = "";
+  pi.ui.custom = (factory) => new Promise((resolve) => {
+    const view = factory({ requestRender() {}, terminal: { rows: 30 } }, { fg: (_color, text) => text, bold: (text) => text }, {}, resolve);
+    screen = view.render(80).join("\n");
+    for (const key of NOTE_KEYS("from another copy")) view.handleInput(key);
+  });
+  // As an older copy records a command: the same coordinator, no keeper.
+  const coordinator = coordinatorOf(backend);
+  coordinator.commandStarted("older-copy", "make deploy", { sites: new Set(), blockedSites: new Set() });
+  try {
+    assert.equal(await backend.initialized[0].ask({ host: "example.org", port: 443 }), true, "the yes holds");
+  } finally { coordinator.commandEnded("older-copy"); }
+  assert.match(screen, /make deploy/);
+  assert.equal(pi.sent.length, 1, "sent at once, in the session that was asked");
+  assert.match(pi.sent[0].content, /for this command in the sandbox and added a note: make deploy\n\nfrom another copy$/);
+  await pi.permissions.sandbox.stop();
+});
+
+test("a site's options that last take no note, and Tab with nothing typed is the plain answer", async () => {
+  const { pi, answer, screens, finish } = await siteNoted("\x1b[B", "\t", "\x1b[A", "\t", "\r");
+  assert.equal(answer, true);
+  assert.doesNotMatch(screens[1], /tab |Pi reads your/, "for the session: no Tab");
+  await finish();
+  pi.fire("tool_result", { toolName: "bash", toolCallId: "call-1", isError: false, content: [] });
+  assert.deepEqual(pi.sent, []);
+  await pi.permissions.sandbox.stop();
 });
 
 test("the first no that pauses the sandbox says what that means, once", async () => {

@@ -5,7 +5,7 @@
 import { CHAT_ONLY_NAME, isPreset, NORMAL, NORMAL_NAME, PURE_PI_NAME, PRESETS, READ_ONLY_NAME, sameChoices, validName, type BashLimit, type ToolSet } from "../../src/toolsets/model.ts";
 import type { ToolCodeFinding } from "../shared/capabilities.ts";
 import { dialogs, type Acted, type DialogContext, type Option } from "../shared/dialog.ts";
-import { hold } from "../shared/screen.ts";
+import { changeText, hold } from "../shared/screen.ts";
 import { words, type Sandbox } from "./copy.ts";
 
 export interface ToolRow {
@@ -103,15 +103,24 @@ async function showToolsets(context: PageContext, dependencies: PageDependencies
           const { key: _old, ...rest } = now();
           return put(typed.trim() ? { ...rest, key: typed.trim() } : rest);
         } },
-        ...(isPreset(name) ? (shipped && !sameChoices(set, shipped) ? [{ id: "reset", label: words.page.reset, description: words.page.resetHelp, act: async (): Promise<Acted> => {
-          if (now().key) return put({ ...shipped, key: now().key! });
+        { id: "instructions", label: words.page.instructions(set.instructions), description: words.page.instructionsHelp, opens: true, act: async () => {
+          const typed = await changeText(context.ui, words.page.instructionsTitle, now().instructions ?? "");
+          // Removed in another window while the box was open: it stays removed.
+          if (typed === undefined || !named(name)) return;
+          const { instructions: _old, ...rest } = now();
+          return put(typed.trim() ? { ...rest, instructions: typed.trim() } : rest);
+        } },
+        ...(isPreset(name) ? (shipped && !sameChoices(set, shipped) ? [{ id: "reset", label: words.page.reset, description: words.page.resetHelp({ shortcut: set.key !== undefined, instructions: set.instructions !== undefined }), act: async (): Promise<Acted> => {
+          // What the user added, the shortcut and the instructions, stays: only the choices are the preset's again.
+          const { key, instructions } = now();
+          if (key || instructions) return put({ ...shipped, ...(key ? { key } : {}), ...(instructions ? { instructions } : {}) });
           if (!await dependencies.remove(name)) context.ui.notify(words.page.notReset(name), "warning");
         } }] : [])
           : [
-            ...(base && !sameChoices(set, base) ? [{ id: "back-to", label: words.page.backTo(base.name), description: words.page.backToHelp(base.name, set.key !== undefined), act: () => {
+            ...(base && !sameChoices(set, base) ? [{ id: "back-to", label: words.page.backTo(base.name), description: words.page.backToHelp(base.name, { shortcut: set.key !== undefined, instructions: set.instructions !== undefined }), act: () => {
               // Whole, so that a choice the preset does not have goes.
-              const { key, from } = now();
-              return put({ name, tools: base.tools, bash: base.bash, ...(base.network === undefined ? {} : { network: base.network }), ...(key === undefined ? {} : { key }), ...(from === undefined ? {} : { from }) });
+              const { key, from, instructions } = now();
+              return put({ name, tools: base.tools, bash: base.bash, ...(base.network === undefined ? {} : { network: base.network }), ...(key === undefined ? {} : { key }), ...(from === undefined ? {} : { from }), ...(instructions === undefined ? {} : { instructions }) });
             } }] : []),
             { id: "remove", label: words.page.remove, description: words.page.removeHelp, removes: true as const, act: async (): Promise<Acted> => {
               if (await dependencies.remove(name)) return "leave";

@@ -42,7 +42,7 @@ export async function loadState(agentDir: string): Promise<State> {
 }
 
 /** Writes a file whole: a new file beside it takes its place. */
-async function replace(file: string, text: string | Uint8Array): Promise<void> {
+export async function replace(file: string, text: string | Uint8Array): Promise<void> {
   const unfinished = `${file}.${randomUUID()}.tmp`;
   try {
     await writeFile(unfinished, text, { flag: "wx" });

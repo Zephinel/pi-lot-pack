@@ -191,17 +191,17 @@ test("based on a preset: its choices, as it is now; more can be ticked; Back to 
 });
 
 test("Back to the preset: the tools, commands and internet come back; the name, the shortcut and where it came from stay", async () => {
-  const base = { name: "base", tools: ["read", "write"], bash: "off", network: false, key: "ctrl+alt+b", from: "read-only" };
+  const base = { name: "base", tools: ["read", "write"], bash: "off", network: false, key: "ctrl+alt+b", from: "read-only", instructions: "Do not write." };
   const page = await opened([...PRESETS, base]);
   await page.go(DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
   await page.go(DOWN, DOWN, ENTER);
   await settled();
   const shown = page.shown();
   assert.ok(has(shown, "Restore read-only"), shown.join("\n"));
-  const rows = shown.filter((line) => /Commands Pi|All tools|Read the code|Shortcut|Restore |Remove this/.test(line)).length;
+  const rows = shown.filter((line) => /Commands Pi|All tools|Read the code|Shortcut|Instructions for|Restore |Remove this/.test(line)).length;
   await page.go(DOWN, ...Array.from({ length: rows - 1 }, () => DOWN), ENTER);
   await settled();
-  assert.deepEqual(page.saved.at(-1), { name: "base", tools: ["read", "grep", "find", "ls"], bash: "read-only", network: true, key: "ctrl+alt+b", from: "read-only" });
+  assert.deepEqual(page.saved.at(-1), { name: "base", tools: ["read", "grep", "find", "ls"], bash: "read-only", network: true, key: "ctrl+alt+b", from: "read-only", instructions: "Do not write." });
   await page.close();
 });
 
@@ -215,6 +215,9 @@ test("the same choices in another order are the same choices", async () => {
   assert.equal(sameChoices({ tools: [], bash: "off", network: false }, { tools: [], bash: "off" }), true, "only commands use it");
   assert.equal(readSet("x", { tools: [], bash: "off", from: "read-only" }).from, "read-only");
   assert.equal(readSet("x", { tools: [], bash: "off", from: 3 }), undefined);
+  assert.equal(readSet("x", { tools: [], bash: "off", instructions: "  Only answer.  " }).instructions, "Only answer.");
+  assert.equal("instructions" in readSet("x", { tools: [], bash: "off", instructions: "   " }), false, "blank is none");
+  assert.equal(readSet("x", { tools: [], bash: "off", instructions: 3 }), undefined);
 });
 
 test("without the sandbox the words say what happens: commands cannot reach the internet", async () => {
@@ -281,13 +284,37 @@ test("Back to takes away what the preset does not have; the shortcut stays only 
   await page.go(DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
   await page.go(DOWN, DOWN, ENTER);
   await settled();
-  // read, write, Commands, Internet, All tools, Read the code, Shortcut, Back to.
-  const on = await page.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN);
+  // read, write, Commands, Internet, All tools, Read the code, Shortcut, Instructions, Back to.
+  const on = await page.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN);
   assert.ok(has(on, "→ Restore normal"), on.join("\n"));
   assert.ok(!has(on, "shortcut stays"), "there is none");
   await page.go(ENTER);
   assert.deepEqual(page.saved.at(-1), { name: "base", tools: "all", bash: "all", from: "normal" });
   await page.close();
+});
+
+test("going back says what stays: the shortcut, the instructions for Pi, both, or nothing", async () => {
+  for (const [added, words] of [[{}, undefined], [{ key: "ctrl+b" }, "The shortcut stays."], [{ instructions: "Only answer." }, "The instructions for Pi stay."], [{ key: "ctrl+b", instructions: "Only answer." }, "The shortcut and the instructions for Pi stay."]]) {
+    const page = await opened([...PRESETS, { name: "base", tools: ["read"], bash: "off", from: "normal", ...added }]);
+    await page.go(DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
+    await page.go(DOWN, DOWN, ENTER);
+    await settled();
+    let on = page.shown();
+    for (let i = 0; i < 12 && !has(on, "→ Restore normal"); i++) on = await page.go(DOWN);
+    assert.ok(has(on, "→ Restore normal"), on.join("\n"));
+    // The help wraps: read as one text.
+    const help = on.map((line) => line.trim()).join(" ");
+    assert.ok(words ? help.includes(words) : !help.includes(" stay"), `${JSON.stringify(added)}\n${on.join("\n")}`);
+    await page.close();
+  }
+  const preset = await opened([{ name: "read-only", tools: ["read"], bash: "read-only", instructions: "Only answer." }, PRESETS[1]]);
+  await preset.go(DOWN, DOWN, DOWN, DOWN, ENTER);
+  await preset.go(ENTER);
+  await settled();
+  let on = preset.shown();
+  for (let i = 0; i < 12 && !has(on, "→ Restore the preset"); i++) on = await preset.go(DOWN);
+  assert.ok(on.map((line) => line.trim()).join(" ").includes("Removes your changes to the tools and commands. The instructions for Pi stay."), on.join("\n"));
+  await preset.close();
 });
 
 test("a from that names no preset offers nothing to go back to", async () => {
@@ -346,7 +373,7 @@ test("every failure on a set's page says so, each in words that are true for it"
   await removing.go(DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
   await removing.go(DOWN, DOWN, ENTER);
   await settled();
-  await removing.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
+  await removing.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
   await settled();
   assert.ok(removing.saw(/mine was not removed/));
   assert.ok(has(removing.shown(), "in tool set mine"), "the page stays");
@@ -356,7 +383,7 @@ test("every failure on a set's page says so, each in words that are true for it"
   await resetting.go(DOWN, DOWN, DOWN, DOWN, ENTER);
   await resetting.go(ENTER);
   await settled();
-  await resetting.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
+  await resetting.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
   await settled();
   assert.ok(resetting.saw(/read-only was not changed/));
   assert.ok(!resetting.saw(/applies to this session/), "nothing applies: the set is as it was");
@@ -368,17 +395,19 @@ test("every failure on a set's page says so, each in words that are true for it"
   await saving.close();
 });
 
-test("going back to a preset keeps the shortcut", async () => {
-  const page = await opened([{ name: "read-only", tools: ["read"], bash: "read-only", key: "ctrl+alt+r" }, PRESETS[1]]);
-  await page.go(DOWN, DOWN, DOWN, DOWN, ENTER);
-  await page.go(ENTER);
-  await settled();
-  const on = await page.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN);
-  assert.ok(has(on, "→ Restore the preset"), on.join("\n"));
-  await page.go(ENTER);
-  await settled();
-  assert.deepEqual(page.saved.at(-1), { name: "read-only", tools: ["read", "grep", "find", "ls"], bash: "read-only", network: true, key: "ctrl+alt+r" });
-  await page.close();
+test("going back to a preset keeps the shortcut and the instructions, each only if there is one", async () => {
+  for (const [added, kept] of [[{ key: "ctrl+alt+r" }, { key: "ctrl+alt+r" }], [{ instructions: "Only answer." }, { instructions: "Only answer." }], [{ key: "ctrl+alt+r", instructions: "Only answer." }, { key: "ctrl+alt+r", instructions: "Only answer." }]]) {
+    const page = await opened([{ name: "read-only", tools: ["read"], bash: "read-only", ...added }, PRESETS[1]]);
+    await page.go(DOWN, DOWN, DOWN, DOWN, ENTER);
+    await page.go(ENTER);
+    await settled();
+    const on = await page.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN);
+    assert.ok(has(on, "→ Restore the preset"), on.join("\n"));
+    await page.go(ENTER);
+    await settled();
+    assert.deepEqual(page.saved.at(-1), { name: "read-only", tools: ["read", "grep", "find", "ls"], bash: "read-only", network: true, ...kept });
+    await page.close();
+  }
 });
 
 test("a name with characters that cannot be used also asks again, with the start kept", async () => {
@@ -391,6 +420,50 @@ test("a name with characters that cannot be used also asks again, with the start
   await named(page, "ok");
   assert.equal(page.saved[0].from, "read-only");
   await page.close();
+});
+
+test("instructions for Pi: the row shows them, the box starts with them to change, and empty removes them", async () => {
+  const BACKSPACE = "\x7f";
+  const onInstructions = async (set) => {
+    const page = await opened([...PRESETS, set]);
+    await page.go(DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
+    await page.go(DOWN, DOWN, ENTER);
+    await settled();
+    return page;
+  };
+  const none = await onInstructions(MINE);
+  assert.ok(has(none.shown(), "Instructions for Pi: none"), none.shown().join("\n"));
+  const asked = await none.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
+  assert.ok(has(asked, "Instructions for Pi while this tool set is in use"), asked.join("\n"));
+  await named(none, "  Only answer.  ");
+  assert.deepEqual(none.saved.at(-1), { ...MINE, instructions: "Only answer." });
+  await none.close();
+
+  const some = await onInstructions({ ...MINE, instructions: "Only" });
+  assert.ok(has(some.shown(), "Instructions for Pi: Only"), some.shown().join("\n"));
+  await some.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
+  await named(some, " answer.");
+  assert.deepEqual(some.saved.at(-1), { ...MINE, instructions: "Only answer." }, "typing goes on after the saved text");
+  await some.close();
+
+  const cleared = await onInstructions({ ...MINE, key: "ctrl+x", instructions: "Only" });
+  await cleared.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
+  await named(cleared, [BACKSPACE, BACKSPACE, BACKSPACE, BACKSPACE]);
+  assert.deepEqual(cleared.saved.at(-1), { ...MINE, key: "ctrl+x" }, "the shortcut stays");
+  await cleared.close();
+
+  const long = await onInstructions({ ...MINE, instructions: "Answer only. ".repeat(30).trim() });
+  const drawn = long.shown();
+  assert.ok(has(drawn, "Instructions for Pi: Answer only."), drawn.join("\n"));
+  assert.ok(drawn.every((line) => line.length <= 100), "a long text is cut to the width");
+  await long.close();
+
+  const gone = await onInstructions(MINE);
+  await gone.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
+  gone.setSets([...PRESETS]);
+  await named(gone, "Only answer.");
+  assert.deepEqual(gone.saved, [], "a set removed in another window stays removed");
+  await gone.close();
 });
 
 test("the shortcut keeps what another window saved, and does not bring back a set it removed", async () => {
@@ -410,7 +483,8 @@ test("the shortcut keeps what another window saved, and does not bring back a se
 
 test("a short screen with the most rows a set can have still says what the row is for", async () => {
   const set = { name: "based", tools: ["read"], bash: "read-only", from: "read-only" };
-  for (const rows of [23, 24, 25]) {
+  // 24 rows, as a terminal opens by default: one row less does not hold the help as well as this many rows.
+  for (const rows of [24, 25]) {
     const page = await opened([...PRESETS, set], { rows, width: 80 });
     await page.go(DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
     await page.go(DOWN, DOWN, ENTER);

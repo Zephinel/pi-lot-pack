@@ -17,6 +17,8 @@ const OWN = [`${PACKAGE_FOLDER}/sync.json`, `${PACKAGE_FOLDER}/sync`] as const;
 
 /** Where the sync extension keeps its state, trash and caches on this computer. */
 export const ownFolder = (agentDir: string): string => join(agentDir, OWN[1]);
+/** Where Pi keeps its sessions on this computer: a folder for each working folder (Pi's default `sessionDir`). */
+export const sessionsFolder = (agentDir: string): string => join(agentDir, "sessions");
 /** This computer's sync settings. */
 export const settingsPath = (agentDir: string): string => join(agentDir, OWN[0]);
 
@@ -24,6 +26,8 @@ export const settingsPath = (agentDir: string): string => join(agentDir, OWN[0])
 const RESERVED = "_sync";
 /** The list of a target's items. */
 export const MANIFEST_KEY = `${RESERVED}/items.json`;
+/** Where a target keeps Pi's sessions: a folder for each project, as Pi has them on this computer. */
+export const SESSIONS_KEY = `${RESERVED}/sessions`;
 
 // A control character (C0, DEL or C1), a mark that changes the direction of text (a name would read as another one), a
 // backslash (a folder mark on Windows), or a character Windows cannot store in a name (a colon would make an alternate

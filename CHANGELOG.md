@@ -5,6 +5,7 @@
 ### New extension: sync
 
 - `sync` (`/sync`, package `pi-lot-pack-sync`) keeps Pi's settings and files the same on your computers, through a Git repository, a folder or a network folder. It does nothing until you add a location.
+- Pi's sessions can sync through a Git repository or a network folder: turn on `Pi sessions` on the location's page, on each computer. A running Pi sends its session after each turn, and `pi -c` or `pi -r` on another computer first fetches the project's sessions, then continues. For this, the page adds a `pi` function to your zsh or bash settings, or shows the lines to add yourself. See [Pi sessions](extensions/sync/README.md#pi-sessions) for what it needs and its limits.
 
 ### Tool sets
 
@@ -24,7 +25,10 @@
 
 ### Permissions
 
+- Where Super Footer draws the footer, the permission status is several modules, each placed and styled on its own and joined as you chose in Between modules: `status.permissions` (the permission mode), `status.permissions-delegate`, `status.permissions-problems`, `status.permissions-reading` and `status.permissions-sandbox`. "approve for me is deciding" is now the status `permissions-deciding`. A style or place you gave `status.permissions` now applies to the mode only; give the same to the others to keep them together. Without Super Footer, the status is one line as before.
 - A permission question can be answered with a note for Pi. `tab` on **Allow once** or **Deny** opens a text box. With **Allow once**, the call runs unchanged and Pi reads the note afterward. Before, `tab` denied whatever was chosen.
+- When the sandbox asks about a site, `tab` on **Allow while this command runs** or **Deny** adds a note too. Pi reads it once the command has run.
+- The `Tools from extensions` row of `/permissions` now counts the same tools as its page. It shows how many tools there are, how many are set and how many are not set. A tool that you allowed before it changed counts as not set, as on its page. Earlier versions counted only the tools that had a saved rule.
 - The sandbox can be used in You Shall Pass: `Use it in You Shall Pass` on the sandbox page, or `/permissions pass-sandbox`.
 - A question about a command the sandbox could run offers to turn the sandbox on for the session; where there is no sandbox, it offers to allow commands that name only the folders Pi can use, for the session. A question about a complex command no longer offers a rule that would almost never match again.
 - In the sandbox, Git over SSH fails at once instead of asking about a site it cannot reach anyway.
@@ -34,11 +38,16 @@
 
 ### Super Footer
 
+- The looks `capsule` and `powerline` are gone. A settings file with `"skin": "capsule"` or `"skin": "powerline"` is not used until you change it: write `"skin": "plain", "join": { "plain": "pill" }` for a capsule, and `"skin": "plain", "join": { "plain": "arrow" }, "fill": "solid"` for powerline.
 - The setting `trusted` is gone. `git.status` and `git.lines` run in every repository, with the programs a repository can configure switched off; `pr` and `runtime` run only in projects you trusted with Pi's `/trust`.
 - Git status is read again as soon as the repository's git folder changes, for example after `!git push`.
 - The permission extension's status can be hidden, moved and ordered as any other, and Super Footer says once when another extension takes the footer's place.
 - The moving border goes through the whole rainbow.
-- The browser settings page has a new look, light or dark as Pi's theme is.
+- Super Footer takes the place of Pi's footer sooner when Pi starts: it is the first extension of `pi-lot-pack`, so the others in the package no longer delay it.
+- How modules next to each other meet can be chosen for each look (`join`, Between modules on the browser page, each shown with its name and a sample): more or fewer spaces or a sign such as `│` or `›` in plain and bracket; in plain also blocks: round pills apart, blocks that join with a straight, round, slanted, flame, pixel, wave, honeycomb or arrow edge, one gray with a line between blocks, or one strip that fades at both ends.
+- A background at the edge of the terminal (the context bar's track, a block) keeps one column clear, as many terminals stretch it over their margin.
+- The context bar fills each of its 10 cells in eighths, so it moves every 1.25%. It stands on a track of its own; in a block, empty cells are a faint `░`; in a solid block, filled cells are the block's own color a step darker or lighter, in a soft block they keep the green, yellow and red of their places.
+- The browser settings page has a new look, in the Peach theme. Page theme, at the top of the page, chooses one of ten themes for the page, or Auto, light or dark as Pi's theme is; the footer keeps its own colors. Tips on the page no longer touch what they are about, and go when the page scrolls. While Pi works, the page no longer builds the input box's border and Not shown again for each new frame of the footer. A module dropped into a row, or a row removed, is not saved when that row changed in another window or in the terminal first; the page says so. Restore this module, or clearing a module's last own setting, no longer leaves an empty `styles` or preset entry in the settings file. On a touch screen, a module or a chip is dragged after you hold it for a moment, and a swipe that starts on one scrolls the page.
 
 ### Every page
 

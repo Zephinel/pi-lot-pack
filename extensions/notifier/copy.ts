@@ -193,7 +193,7 @@ export const words = {
     terminalTitle: (terminal: string) => `This terminal is ${terminal}. Send desktop notifications through ${terminal}?`,
     useTerminal: (terminal: string) => `Use ${terminal} (recommended)`,
     /** Rex shows no notification from the tab you are looking at, so its test waits, with a way to stop. */
-    rexWait: (seconds: number) => `Go to another tab or app. Rex does not show a notification from the tab you are looking at. The test notification is sent in ${seconds === 1 ? "1 second" : `${seconds} seconds`}.`,
+    rexWait: (seconds: number) => `Go to another tab or app. Rex does not show a notification from the tab that you are looking at. The test notification is sent in ${seconds === 1 ? "1 second" : `${seconds} seconds`}.`,
     stopKey: "stop",
     keepSystem: "Keep the current app for notifications",
     testTitle: "Test notification",
@@ -228,7 +228,7 @@ export const words = {
     about: (origin: "shipped" | "yours", file: string, dropped: readonly string[], replaces = false) =>
       `${origin === "yours" ? `Your adapter is ${file}.` : `This adapter comes with the pack (${file}).`}${replaces ? " It is used in place of the adapter that comes with the pack." : ""}${dropped.length ? ` ${dropped.length === 1 ? "1 entry" : `${dropped.length} entries`} cannot be used.\n${dropped.join("\n")}` : ""}`,
     unmatchedHelp: (name: string) => `Events from ${name} arrived in this session, but none of them had the fields that this adapter reads. If this continues, the extension possibly changed what it sends. Press Enter to connect it again.`,
-    notLoadedHelp: (name: string, origin: "shipped" | "yours") => `No extension with a command or a tool has the name ${name} in this session, and no event from it was heard.${origin === "yours" ? ` If its extension is listed under “Not connected” with another name, choose it there and select “Use your adapter ${name}”.` : ""}`,
+    notLoadedHelp: (name: string, origin: "shipped" | "yours") => `No extension with a command or a tool has the name ${name} in this session, and no event from it was heard.${origin === "yours" ? ` If its extension is listed under “Not connected” with another name, choose it there and choose “Use your adapter ${name}”.` : ""}`,
     problem: (why: string, file: string, replaces = false) => `${file} cannot be used because ${why}.${replaces ? " The adapter that comes with the pack is not used in its place." : ""}`,
     issue: (issue: AdapterIssue): string => {
       switch (issue.kind) {
@@ -255,10 +255,11 @@ export const words = {
   },
   yourSounds: {
     label: "Your sounds",
-    help: "The sounds you imported. Play, import or remove them.",
+    help: "The sounds that you imported. Play, import or remove them.",
     group: "Your sounds",
     title: "Your sounds",
-    soundHelp: "A sound you imported. Enter plays it.",
+    soundHelp: "A sound that you imported. Press Enter to play it.",
+    pickHelp: "A sound that you imported.",
     none: "You have not imported any sounds yet.",
     unusable: (count: number) => `${count} ${count === 1 ? "file" : "files"} in the sounds folder cannot be used. Import ${count === 1 ? "the sound" : "the sounds"} again from the original ${count === 1 ? "file" : "files"}.`,
     removeTitle: (name: string) => `Remove the sound ${name}?`,
@@ -336,7 +337,7 @@ export const words = {
     command: (time: string, program: string, file: string) => `The command at ${time} did not start (${program}). Check command.path in ${file}.`,
     /** `terminal`: the terminal that shows desktop notifications, when the settings name one. */
     ssh: (terminal?: string) => (terminal === "Rex"
-      ? "Pi runs over SSH, so sounds play on the computer that runs Pi, not on your computer. Desktop notifications go to Rex on your computer, which shows them only from a tab you are not looking at."
+      ? "Pi runs over SSH, so sounds play on the computer that runs Pi, not on your computer. Desktop notifications go to Rex on your computer, which shows them only from a tab that you are not looking at."
       : terminal
       ? `Pi runs over SSH, so sounds play on the computer that runs Pi, not on your computer. Desktop notifications use ${terminal} and are shown on your computer.`
       : "Pi runs over SSH, so sounds and desktop notifications stay on the computer that runs Pi, not on your computer."),

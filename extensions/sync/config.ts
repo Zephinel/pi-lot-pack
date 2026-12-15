@@ -25,6 +25,8 @@ export interface TargetConfig {
    * and turns them on; until then they are this computer's only.
    */
   readonly pending?: readonly PendingItem[];
+  /** Whether this computer agreed to sync Pi's sessions with the location: only the page that asks sets it. */
+  readonly sessions?: true;
 }
 
 export interface SyncConfig {
@@ -43,7 +45,7 @@ function readTarget(value: unknown): TargetConfig | undefined {
   const joined = Array.isArray(value.joined) ? value.joined.filter((id): id is string => typeof id === "string") : [];
   // Each checked as the location's list checks it: one changed by hand into one that is not usable is left out.
   const pending = Array.isArray(value.pending) ? value.pending.map(readItem).flatMap((item) => (typeof item === "string" ? [] : [(({ key: _key, ...rest }) => rest)(item)])) : [];
-  return { type: value.type, label: value.label, options: value.options, joined, ...(pending.length ? { pending } : {}) };
+  return { type: value.type, label: value.label, options: value.options, joined, ...(pending.length ? { pending } : {}), ...(value.sessions === true ? { sessions: true as const } : {}) };
 }
 
 /** The file read, or `undefined` when there is none; `false` when it cannot be read as the settings. */

@@ -758,8 +758,8 @@ test("a trusted folder inside an untrusted repository is not trusted: the reposi
 });
 
 test("NO_COLOR draws text only; a color set of the footer's own draws its colors; 256 colors draw no true color", () => {
-  // Powerline fills a pill with the scheme's own color (a dark capsule is a deep tint of it).
-  const settings = settingsText({ palette: "tokyo-night", skin: "powerline", effects: "full" });
+  // A solid block is the scheme's own color (a block join's own, on a dark terminal, is a deep tint of it).
+  const settings = settingsText({ palette: "tokyo-night", join: { plain: "arrow" }, fill: "solid", effects: "full" });
   const before = process.env.NO_COLOR;
   try {
     process.env.NO_COLOR = "1";

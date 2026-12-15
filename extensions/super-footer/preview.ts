@@ -21,7 +21,7 @@ import { createFooterView } from "./view.ts";
  */
 export const SAMPLE: Snapshot = {
   cwd: "/Users/you/projects/pi-lot-pack", home: "/Users/you", branch: "main", sessionName: "footer design",
-  model: { id: "claude-opus-5-5", provider: "anthropic", reasoning: true }, thinking: "xhigh",
+  model: { id: "Navi 1.0", provider: "pi-lot-pack", reasoning: true }, thinking: "xhigh",
   context: { percent: 72, tokens: 144_000, window: 200_000 },
   usage: { input: 1_200_000, output: 48_000, cacheRead: 890_000, cacheWrite: 12_000, cost: 1.84 }, cacheHit: 94, subscription: true,
   git: { ahead: 1, behind: 0, staged: 1, modified: 2, untracked: 0, conflicts: 0, added: 120, removed: 34 },

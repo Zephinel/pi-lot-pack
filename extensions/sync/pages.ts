@@ -32,6 +32,9 @@ import { connectShare, findServers, listShares, userOn, type Server } from "./se
 import { report } from "./report.ts";
 import { removeFromManifest, fetchManifest, sameItem, type Answer } from "./run.ts";
 import { changeTarget, removeTarget, syncAll, type Outcome } from "./service.ts";
+import { sessionsHere, sessionsOffered } from "./session-run.ts";
+import { launcherPath, refreshLauncher } from "./launcher.ts";
+import { piFunction, removeShell, setUpShell, settingsFileOf, shellOf } from "./shell.ts";
 import { runsAsCode, TEMPLATES, type Template } from "./templates.ts";
 
 type UI = DialogContext["ui"] & {
@@ -296,7 +299,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     if (reservedKey(path)) return say(words.location.addPath.reserved);
     // Where it really is, through links: the same check as each sync makes.
     const refused = refusedAt(agentDir, path);
-    if (refused) return say({ own: words.location.addPath.own, settings: words.location.addPath.settings, "pi-folder": words.location.addPath.intoPi }[refused]);
+    if (refused) return say({ own: words.location.addPath.own, sessions: words.location.addPath.sessions, settings: words.location.addPath.settings, "pi-folder": words.location.addPath.intoPi }[refused]);
     let kind: Item["kind"];
     try { kind = statSync(localPath(agentDir, path)).isDirectory() ? "folder" : "file"; } catch { return say(words.location.addPath.missing(path)); }
     // Also the ids of entries the list leaves out: one of them would hold the new item back.
@@ -309,6 +312,76 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     return true;
   };
 
+  /** A page of the lines for the user's shell settings, under `why`, with a way to copy them. */
+  const linesPage = async (why: string): Promise<void> => {
+    const s = words.location.sessions;
+    const lines = piFunction(launcherPath(agentDir));
+    let copied: boolean | undefined;
+    await page.list(() => ({
+      title: s.manualTitle,
+      items: [why, ...lines.split("\n")].map((label, at) => ({ id: `line:${at}`, label })),
+      actions: [{ id: "copy", label: s.copy.label, description: s.copy.help, act: async () => { copied = await copyToClipboard(lines).then(() => true, () => false); } }],
+      ...(copied === undefined ? {} : { status: [copied ? s.copied : s.notCopied] }),
+    }));
+  };
+
+  /**
+   * Turns sessions on with the location `id`, and puts the shell's pi into the user's shell settings: where it cannot,
+   * the lines are shown for the user to add.
+   */
+  const sessionsOn = async (id: string, label: string): Promise<void> => {
+    const s = words.location.sessions;
+    const saved = updateConfig(agentDir, (config) => {
+      const target = config.targets[id];
+      return target ? { ...config, targets: { ...config.targets, [id]: { ...target, sessions: true as const } } } : config;
+    });
+    if (saved !== "saved") { notify(s.notSaved(settingsPath(agentDir)), true); return; }
+    await refreshLauncher(agentDir);
+    // Not stopped by Esc: what it writes, it checks and takes away itself.
+    const setting = setUpShell(launcherPath(agentDir), process.env);
+    await waitFor(s.settingUp, label, () => setting);
+    const done = await setting;
+    if (done.done === "set" || done.done === "already") { notify(s.on(label)); return; }
+    notify(s.onWithout(label));
+    const shell = shellOf(process.env);
+    const file = shell.kind === "other" ? "" : settingsFileOf(shell, process.env);
+    await linesPage(done.done === "taken" ? s.taken(file) : done.done === "not-found" ? s.notFound(file) : done.done === "unwritable" ? s.unwritable(done.file) : s.otherShell(shell.kind === "other" ? shell.name : shell.kind));
+  };
+
+  /** Turns sessions off with the location `id`; with no location left that syncs them, the shell's pi goes. */
+  const sessionsOff = async (id: string, label: string): Promise<void> => {
+    const saved = updateConfig(agentDir, (config) => {
+      const target = config.targets[id];
+      if (!target) return config;
+      const { sessions: _was, ...rest } = target;
+      return { ...config, targets: { ...config.targets, [id]: rest } };
+    });
+    if (saved !== "saved") { notify(words.notSaved(settingsPath(agentDir)), true); return; }
+    const still = Object.values(loadConfig(agentDir).config.targets).some((target) => target.sessions);
+    notify(words.location.sessions.off(label, still ? [] : await removeShell(process.env).catch(() => [])));
+  };
+
+  /** The page that asks whether Pi's sessions sync with the location `id`: what goes where, and what the shell gets. */
+  const sessionsPage = async (id: string, label: string): Promise<void> => {
+    const s = words.location.sessions;
+    const here = await sessionsHere(agentDir);
+    const shell = shellOf(process.env);
+    const file = shell.kind === "other" ? undefined : settingsFileOf(shell, process.env);
+    const said = [
+      here.count ? s.here(here.count, here.bytes) : s.none,
+      ...(here.largest && here.count > 1 ? [s.largest(here.largest.bytes, here.largest.cwd)] : []),
+      s.where(label),
+      s.secrets(label),
+      file ? s.shell(label, file) : s.otherShell(shell.kind === "other" ? shell.name : ""),
+      ...piFunction(launcherPath(agentDir)).split("\n"),
+    ];
+    await page.list(() => ({
+      title: s.title(label),
+      items: said.map((line, at) => ({ id: `line:${at}`, label: line })),
+      actions: [{ id: "turn-on", label: s.turnOn.label, description: s.turnOn.help(file), act: async (): Promise<Acted> => { await sessionsOn(id, label); return "leave"; } }],
+    }));
+  };
+
   /**
    * A location's page. Just after it is added (`added`), the items already on it are turned on for this computer,
    * except those that run as code and those outside the Pi folder, and the notice says so.
@@ -317,6 +390,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     const first = loadConfig(agentDir).config.targets[id];
     if (!first) return;
     const list: { manifest?: Manifest; error?: SyncErrorCode | "type" | "options" } = (await readList(id, first)) ?? {};
+    const offered = await sessionsOffered(first);
     const reread = async (target: TargetConfig) => Object.assign(list, { manifest: undefined, error: undefined }, (await readList(id, target)) ?? {});
     if (added) {
       const found = list.manifest && !list.manifest.unusable ? list.manifest.items : [];
@@ -380,6 +454,11 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
           notify(saved === "saved" ? words.location.pendingRemoved(item.path) : words.notSaved(settingsPath(agentDir)), saved !== "saved");
         },
       }));
+      const sessions: Option[] = offered ? [{
+        id: "sessions", onOff: true, label: words.location.sessions.label, value: onOff(Boolean(target.sessions)), description: words.location.sessions.help,
+        ...(target.sessions ? {} : { opens: true }),
+        act: () => (target.sessions ? sessionsOff(id, target.label) : sessionsPage(id, target.label)),
+      }] : [];
       // Also when the list could not be read now (no network): what is added waits for a sync anyway.
       const canEdit = !list.manifest?.unusable;
       const repository = target.type === "git" && typeof target.options.url === "string" ? readRepository(target.options.url) : undefined;
@@ -406,7 +485,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
       ];
       return {
         title: target.label,
-        items: [...git, ...notes, ...rows, ...pendingRows],
+        items: [...git, ...notes, ...rows, ...pendingRows, ...sessions],
         actions: [
           ...(empty || pending.length ? [] : syncActions),
           ...(canEdit ? [

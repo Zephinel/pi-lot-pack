@@ -135,7 +135,7 @@ export const delegateText = {
      * and the model changes.
      */
     consent: (provider: string, model: string, turningOn = true) => [
-      turningOn ? `Let Approve for me answer routine questions for you with ${provider}/${model}?` : `Approve for me answers for you with ${provider}/${model}.`,
+      turningOn ? `Let Approve for me answer routine questions for you with ${provider}/${model}?` : `Switch Approve for me to ${provider}/${model}?`,
       "",
       "  - Steps that it allows run without asking you.",
       "  - Steps that it does not allow do not run. Pi gets the reason and can ask you to allow the step.",
@@ -180,7 +180,7 @@ export const delegateText = {
       ...roots.map((root) => `  ${root}`),
       "For each tool, the model then says which inputs are file paths, and whether to allow the tool or ask each time.",
       "",
-      "It does not get the node_modules and .git folders inside them, or files that Pi cannot open.",
+      `It does not get the node_modules and .git folders inside ${roots.length > 1 ? "them" : "it"}, or files that Pi cannot open.`,
       "In the files, standard keys, passwords in web addresses and secret values in lines such as API_KEY=… are hidden.",
       "",
       "Nothing changes until you accept the suggestions.",

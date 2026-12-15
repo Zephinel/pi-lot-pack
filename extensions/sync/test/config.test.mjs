@@ -182,6 +182,31 @@ test("when one of several locations did not sync, the result does not say it all
   assert.equal(report([{ id: "home", label: "Home", result }]).text, "Synced. Nothing changed on this computer.");
 });
 
+test("a sync says which Pi sessions did not sync and why, and how many newer ones this computer gets the next time Pi starts from the shell", async () => {
+  const { report } = await import("../report.ts");
+  const result = { manifest: {}, planned: [], notJoined: [], done: [], waiting: [], problems: [], changedHere: [] };
+  const none = { pushed: [], fetched: [], conflicts: [], problems: [] };
+  const fetched = (path) => ({ path, text: "", latest: 0, against: null });
+  assert.equal(report([{ id: "home", label: "Home", result, sessions: { ...none, pushed: ["--a--/x.jsonl"] } }]).text, "Synced. Nothing changed on this computer.", "pushed only: nothing more to say");
+  const one = report([{ id: "home", label: "Home", result, sessions: { ...none, fetched: [fetched("--a--/x.jsonl")] } }]);
+  assert.equal(one.text, "Synced. Nothing changed on this computer.\n1 Pi session is newer on Home. This computer gets it the next time Pi starts from your shell.");
+  assert.equal(one.warning, false);
+  const said = report([
+    { id: "home", label: "Home", result, sessions: { ...none, fetched: [fetched("--a--/x.jsonl"), fetched("--b--/y.jsonl")], conflicts: ["--a--/z.jsonl"], problems: [{ side: "local", path: "--a--/v.jsonl", why: "version" }, { side: "remote", path: "--b--", why: "link" }] } },
+    { id: "work", label: "Work", result, sessions: { ...none, conflicts: ["--a--/z.jsonl", "--b--/w.jsonl"], error: "NETWORK" } },
+  ]);
+  assert.equal(said.text, [
+    "1 Pi session differs on this computer and on Home in a way that cannot be combined. Neither copy was changed.",
+    "The Pi session --a--/v.jsonl on this computer was not synced because this version cannot read its format.",
+    "The Pi sessions in --b-- on Home were not synced because it is a link.",
+    "Pi's sessions did not sync with Work. Work could not be reached. Check the network connection. For a network folder, make sure that it is connected.",
+    "2 Pi sessions differ on this computer and on Work in a way that cannot be combined. Neither copy was changed.",
+    "Synced. Nothing changed on this computer.",
+    "2 Pi sessions are newer on Home. This computer gets them the next time Pi starts from your shell.",
+  ].join("\n"));
+  assert.equal(said.warning, true);
+});
+
 test("a name from a location is shown as text: a control character in it neither styles the screen nor starts a line", async () => {
   const { report } = await import("../report.ts");
   const { words } = await import("../copy.ts");

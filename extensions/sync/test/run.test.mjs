@@ -7,13 +7,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { temporarySync } from "../../../test/support/temporary.mjs";
-import { until } from "../../../test/support/time.mjs";
 import { fsDriver } from "../drivers/fs.ts";
 import { SyncError } from "../driver.ts";
 import { gitDriver } from "../drivers/git.ts";
 import { joinKey } from "../paths.ts";
 import { removeFromManifest, syncTarget, withRunLock } from "../run.ts";
 import { addToList } from "./list.mjs";
+import { holdRunLock } from "./lock.mjs";
 
 const settingsItem = { id: "settings", path: "settings.json", kind: "file", json: { mode: "omit", keys: ["deviceId", "shellPath", "lastChangelogVersion"], keepLocalPackages: true } };
 const agentsItem = { id: "agents", path: "agents", kind: "folder", include: ["**/*.md"] };
@@ -261,12 +261,9 @@ test("another computer's write during a sync is not overwritten: the sync reads 
 test("only one sync runs at a time in an agent folder; another is told it is busy", async () => {
   const { computer } = world();
   const a = computer("a");
-  let release;
-  const first = withRunLock(a.dir, () => new Promise((done) => { release = done; }));
-  await until(() => release);
+  const release = await holdRunLock(a.dir);
   assert.equal(await withRunLock(a.dir, async () => "ran"), "busy");
-  release("first");
-  assert.equal(await first, "first");
+  await release();
   assert.equal(await withRunLock(a.dir, async () => "ran"), "ran");
 });
 

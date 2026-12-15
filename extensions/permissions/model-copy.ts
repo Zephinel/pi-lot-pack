@@ -90,26 +90,36 @@ export function blocked(decision: Decision, how: "denied" | "cancelled" | "unsho
   return how === "strict" ? `${base} The permission mode is Strict, which denies instead of asking.${way}` : `${base} This session cannot show a question.${way}`;
 }
 
+/** A call by its first line, a long one cut, so that a note after it stands apart. */
+export function callNamed(call: string): string {
+  const first = call.split("\n")[0]!;
+  return first.length > 120 ? `${first.slice(0, 119)}…` : first === call ? first : `${first} …`;
+}
+
 export const toModel = {
   /** Passwords and keys kept from the model. */
   hidden: {
     note: "A word that starts with pi_hidden_ and goes on with 16 letters and digits stands for a password or key that is kept from you. Write it exactly as it is in any tool call: the tool receives the real value, and its output shows the word again. Only the path of read, write, edit, ls, find or grep cannot hold such a word. You cannot read the value or work it out; to encode it or measure it, write a command that does so.",
     gone: "This call uses a pi_hidden_ word that is not known, most likely because Pi was restarted. Nothing ran. Read the value again from its source, and use the new word. If the word is meant as plain text, build it in a command from two parts.",
     path: "This path holds a pi_hidden_ word, which stands for a value that is kept from you. A path with such a value in it cannot be checked, so nothing ran. Write the path without the word.",
-    unsafe: "The hidden value in this command holds characters that a shell reads, so it cannot go into a command as text. Nothing ran. Use it through a file: put it in one with the write tool, then have the command read that file.",
+    unsafe: "The hidden value in this command holds characters that a shell reads, so it cannot go into a command as text. Nothing ran. Write it to a file with the write tool, then read that file in the command.",
   },
   /** What the user typed with the yes to a call, sent once the call has run; also shown in the chat. A long call is cut, so that the note stands apart. */
-  note: (call: string, note: string) => {
-    const first = call.split("\n")[0]!;
-    const named = first.length > 120 ? `${first.slice(0, 119)}…` : first === call ? first : `${first} …`;
-    return `The user allowed this call and added a note: ${named}\n\n${note}`;
+  note: (call: string, note: string) => `The user allowed this call and added a note: ${callNamed(call)}\n\n${note}`,
+  /** What the user typed when asked about a site for the commands running in the sandbox, sent once one of them has run. */
+  siteNote: (host: string, allowed: boolean, commands: readonly string[], note: string) => {
+    const answer = `The user ${allowed ? "allowed" : "did not allow"} ${host}`;
+    const said = allowed ? "added a note" : "gave a reason";
+    if (!commands.length) return `${answer} in the sandbox and ${said}.\n\n${note}`;
+    if (commands.length === 1) return `${answer} for this command in the sandbox and ${said}: ${callNamed(commands[0]!)}\n\n${note}`;
+    return `${answer} for these commands in the sandbox and ${said}:\n${commands.map(callNamed).join("\n")}\n\n${note}`;
   },
   /** The ask-for-approval tool: what the model reads about it, and what it is told back. */
   approval: {
     description: `Ask the user to allow a call that Approve for me blocked. Use it only with the call id a block named, after Approve for me said no, when the call is needed as it is. The user sees the call, your reason, labelled as yours, and what Approve for me found, and decides. If the user allows it, make the very same call again.`,
     call: "The call id the block named.",
     reason: "For the user, in at most two short sentences: what this call does, and how that relates to what Approve for me found. Say only what the call shows.",
-    unknown: "No blocked call with that id waits for the user. Only a call Approve for me blocked in this session can be asked about, by the id its block named.",
+    unknown: "No blocked call with that id is waiting for the user. Only a call that Approve for me blocked in this session can be asked about, using the id from its block message.",
     noScreen: "This session cannot show a question. Say in your reply what you need and why.",
     allowed: (note?: string) => {
       const trimmed = note?.trim();
@@ -142,7 +152,7 @@ export const toModel = {
   ].join("\n"),
   /** The system prompt's section while bash runs with password and key files blocked, without the sandbox mode. */
   secretsClosed: [
-    "Your bash commands cannot read or change password and key files (such as .env, ~/.ssh, ~/.aws), and do not receive environment variables named like passwords or keys. Folders that the user blocked are also blocked. ssh, gh and a few other programs can still use their own login files. Everything else works as usual.",
+    "Your bash commands cannot read or change password and key files (such as .env, ~/.ssh, ~/.aws). They also do not receive environment variables named like passwords or keys. Folders that the user blocked are also blocked. ssh, gh and a few other programs can still use their own login files. Everything else works as usual.",
     "Reading or changing a blocked file fails, usually with \"operation not permitted\". Some programs take it for a missing file, or for a missing setting. A program that starts its own sandbox, such as a browser, possibly fails too.",
     "Do not work around it by other commands, tools, paths or encodings. If the command is needed as it is, run it again with outsideSandbox: true and outsideReason saying why in one sentence. It is judged as usual.",
   ].join("\n"),

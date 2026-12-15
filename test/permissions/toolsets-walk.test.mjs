@@ -49,7 +49,7 @@ const SAVED = [
 /** What the page's row for commands goes to next. */
 const NEXT = { all: "read-only", "read-only": "off", off: "all" };
 const limited = (set) => set.tools !== "all" || set.bash !== "all";
-const allows = (set, tool) => (tool === "request_approval" ? true : tool === "bash" ? set.bash !== "off" : set.tools === "all" || set.tools.includes(tool));
+const allows = (set, tool) => (tool === "toolset_loadout" ? false : tool === "request_approval" ? true : tool === "bash" ? set.bash !== "off" : set.tools === "all" || set.tools.includes(tool));
 const text = (value) => (typeof value === "string" ? value : JSON.stringify(value));
 
 /** Another extension: a tool that calls another one, one that comes late, and one that turns tools off and on. */

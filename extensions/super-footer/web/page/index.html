@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-light>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -16,6 +16,10 @@
     <div id="presets" class="segmented" role="radiogroup"></div>
     <div class="bar-end">
       <span id="saved" class="saved"></span>
+      <div class="theme-pick">
+        <button id="theme" class="button ghost theme-button" type="button" aria-haspopup="dialog" aria-controls="themes" aria-expanded="false"></button>
+        <div id="themes" class="themes" role="dialog" aria-labelledby="themes-title" hidden><h3 id="themes-title"></h3><p id="themes-help" class="help"></p><div id="theme-list" class="theme-list" role="radiogroup" aria-labelledby="themes-title"></div></div>
+      </div>
       <button id="undo" class="button ghost" type="button"></button>
       <button id="restore" class="button ghost" type="button"></button>
     </div>
@@ -56,10 +60,11 @@
       </section>
     </main>
     <div class="side-cell"><div class="side-track">
-    <aside id="side" class="side card">
+    <aside class="side card"><div id="side" class="side-scroll">
       <div id="panel" class="panel">
         <div class="field"><div class="label" id="look-label"></div><div id="skins" class="tiles" role="radiogroup"></div><p id="look-help" class="help"></p></div>
         <div class="field"><div class="label" id="fill-label"></div><div id="fills" class="segmented wide" role="radiogroup"></div><p id="fill-help" class="help"></p></div>
+        <div class="field" id="join-field"><div class="label" id="join-label"></div><div id="joins" class="join-groups" role="radiogroup"></div><p id="join-help" class="help"></p></div>
         <div class="field">
           <div class="label" id="colors-label"></div>
           <div id="moods" class="moods" role="radiogroup"></div>
@@ -68,7 +73,7 @@
         </div>
       </div>
       <div id="inspector" class="inspector" hidden></div>
-    </aside>
+    </div></aside>
     </div></div>
   </div>
 </div>

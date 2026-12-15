@@ -15,7 +15,7 @@ import type { Row, Settings } from "../settings.ts";
 import { borderColors } from "../editor-line.ts";
 import { createFooterView, FRAME, RULE_GROUND } from "../view.ts";
 import { SAMPLE } from "../preview.ts";
-import type { Skin } from "../skins.ts";
+import { type Join, JOINS, type Skin } from "../skins.ts";
 
 /** A piece of a line in one style; `id` is the module it belongs to, none between modules. */
 export interface Run {
@@ -26,7 +26,7 @@ export interface Run {
   readonly id?: string;
   /** The columns it takes: the page makes it exactly that many cells wide, so colors meet on a cell's edge. */
   readonly w: number;
-  /** Around the module's text, not text: a pill's end, an arrow, a bracket (`markEdge`). */
+  /** Not text: a pill's end, an arrow, a bracket, the context bar's cells (`markEdge`). */
   readonly edge?: true;
 }
 
@@ -184,8 +184,8 @@ export function paletteSwatches(drawing: Drawing, palettes: readonly string[]): 
   if (known) return known;
   const ids = ["cwd", "git.branch", "model", "context", "cost"];
   const out = Object.fromEntries(palettes.map((palette) => {
-    const { fill: _fill, ...own } = drawing.settings;
-    const settings = { ...own, palette: palette as Settings["palette"], skin: "capsule" as const, glyphs: "unicode" as const, styles: {}, hide: [], rows: [{ left: ids, right: [] }] };
+    const { fill: _fill, join: _join, ...own } = drawing.settings;
+    const settings = { ...own, palette: palette as Settings["palette"], skin: "plain" as const, join: { plain: "pill" as const }, glyphs: "unicode" as const, styles: {}, hide: [], rows: [{ left: ids, right: [] }] };
     const runs = draw({ ...drawing, at: 0 }, settings, 200).lines[0] ?? [];
     const fills = ids.map((id) => runs.find((run) => run.id === id && run.bg)?.bg).filter((fill): fill is string => Boolean(fill));
     return [palette, fills];
@@ -196,10 +196,14 @@ export function paletteSwatches(drawing: Drawing, palettes: readonly string[]): 
 
 /** The modules of a sample row: one of each kind of color. */
 export const SAMPLE_IDS = ["cwd", "git.branch", "model", "context", "cost"] as const;
+/** The modules of a join's sample: two short ones, to show how they meet and how the row ends, in a tile's width. */
+const JOIN_SAMPLE_IDS = ["git.branch", "cost"] as const;
 
 export interface Samples {
   readonly palettes: Readonly<Record<string, readonly Run[]>>;
   readonly skins: Readonly<Record<Skin, readonly Run[]>>;
+  /** The current look's joins. */
+  readonly joins: Readonly<Partial<Record<Join, readonly Run[]>>>;
 }
 
 /** The last samples drawn, and what they were drawn from: the state is made again every few frames. */
@@ -214,7 +218,7 @@ export function samplesOf(drawing: Drawing, palettes: readonly string[], skins: 
   const { rows: _rows, hide: _hide, ...shown } = drawing.settings;
   const key = JSON.stringify([shown, palettes, skins]);
   if (samplesSeen?.theme === drawing.theme && samplesSeen.snapshot === drawing.snapshot && samplesSeen.key === key) return samplesSeen.samples;
-  const row = (settings: Settings) => trimmed(draw(drawing, { ...settings, rows: [{ left: [...SAMPLE_IDS], right: [] }], hide: [] }, 200).lines[0] ?? []);
+  const row = (settings: Settings, ids: readonly string[] = SAMPLE_IDS) => trimmed(draw(drawing, { ...settings, rows: [{ left: [...ids], right: [] }], hide: [] }, 200).lines[0] ?? []);
   const each = <T extends string>(names: readonly T[], change: (name: T) => Partial<Settings>): Record<T, readonly Run[]> => {
     const out = {} as Record<T, readonly Run[]>;
     for (const name of names) out[name] = row({ ...drawing.settings, ...change(name) });
@@ -223,6 +227,7 @@ export function samplesOf(drawing: Drawing, palettes: readonly string[], skins: 
   const samples = {
     palettes: each(palettes, (palette) => ({ palette: palette as Settings["palette"] })),
     skins: each(skins, (skin) => ({ skin })),
+    joins: Object.fromEntries(JOINS[drawing.settings.skin].map((join) => [join, row({ ...drawing.settings, join: { ...drawing.settings.join, [drawing.settings.skin]: join } }, JOIN_SAMPLE_IDS)])),
   };
   samplesSeen = { theme: drawing.theme, snapshot: drawing.snapshot, key, samples };
   return samples;

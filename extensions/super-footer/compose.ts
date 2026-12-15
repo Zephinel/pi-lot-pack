@@ -8,7 +8,7 @@ import type { ModuleStyle } from "./presets.ts";
 import { MAX_COLUMNS, type Segment } from "./protocol.ts";
 import { CUSTOM, type Settings } from "./settings.ts";
 import { colorRole, ROLES, type Role } from "./palettes.ts";
-import { blockOf, dressForms, dressPart, type Glyphs, separatorOf, type Side } from "./skins.ts";
+import { blockOf, dressForms, dressPart, type Glyphs, joinOf, linkOf, type Side } from "./skins.ts";
 
 /** Nerd Font characters only when the settings say so: `auto` is made one or the other before (`withGlyphs`). */
 const glyphsOf = (settings: Settings): Glyphs => (settings.glyphs === "nerd" ? "nerd" : "unicode");
@@ -119,14 +119,15 @@ export function compose(snapshot: Snapshot, settings: Settings, words: Words, se
     });
     return { ...item, forms: { full: set(item.forms.full)!, ...(item.forms.short ? { short: set(item.forms.short)! } : {}), ...(item.forms.min ? { min: set(item.forms.min)! } : {}) } };
   };
-  const moreOn = (count: number, side: Side) => dressPart(part(words.more(count), "dim"), settings.skin, glyphsOf(settings), side, settings.padding, blockOf(settings.skin, settings.fill));
+  const join = joinOf(settings.skin, settings.join);
+  const moreOn = (count: number, side: Side) => dressPart(part(words.more(count), "dim"), settings.skin, glyphsOf(settings), side, settings.padding, blockOf(join, settings.fill), join);
   /** `+1` to `+n` for as many items of other extensions as the row has, in the look, as data (`RowItems.more`). */
   const moreFor = (row: RowItems): RowItems => {
     const counts = Array.from({ length: [...row.left, ...row.right].filter((item) => item.counted).length }, (_, at) => at + 1);
     return counts.length ? { ...row, more: { left: counts.map((count) => moreOn(count, "left")), right: counts.map((count) => moreOn(count, "right")) } } : row;
   };
-  const separator = separatorOf(settings.skin, glyphsOf(settings));
-  const rows: RowItems[] = settings.rows.map((row) => ({ left: items(row.left).map(styled), right: items(row.right).map(styled), separator }));
+  const link = linkOf(glyphsOf(settings), join);
+  const rows: RowItems[] = settings.rows.map((row) => ({ left: items(row.left).map(styled), right: items(row.right).map(styled), link }));
   // A status text another extension set stays in view unless the settings hide it: with no place for it in the
   // settings, it goes to the last row. The items the protocol sent show only where the settings put them.
   if (!named.has(OTHERS) && statuses.length) {
@@ -144,7 +145,7 @@ export function compose(snapshot: Snapshot, settings: Settings, words: Words, se
     const forms = item.forms;
     // A rainbow on a block: the block is the rainbow's, so the letters keep their colors. Asked of
     // `effectNow`, as drawing does: one the switches turn off has no block of its own.
-    const block = blockOf(settings.skin, settings.fill, settings.styles[item.id]?.block);
+    const block = blockOf(join, settings.fill, settings.styles[item.id]?.block);
     const rainbow = block !== "none" && forms.full.some((piece) => effectNow(stillOf(piece), { on: settings.effects, motion: false, frame: 0 }, piece.chosen) === "rainbow");
     // The user's color for the module, else what its color says. It is the block's: with no block
     // it is not drawn, and the letters take only the text color.
@@ -152,6 +153,6 @@ export function compose(snapshot: Snapshot, settings: Settings, words: Words, se
     const role: Role = rainbow ? "spectrum" : color ? colorRole(color) : ROLES[item.id] ?? "neutral";
     const fix = (parts: readonly Part[] | undefined) => parts?.map((piece) => ({ ...(piece.effect ? { ...piece, effect: stillOf(piece) } : piece), role }));
     const settled = { full: fix(forms.full)!, ...(forms.short ? { short: fix(forms.short)! } : {}), ...(forms.min ? { min: fix(forms.min)! } : {}) };
-    return { ...item, forms: dressForms(settled, settings.skin, glyphsOf(settings), side, settings.padding, Boolean(color) && !rainbow, block) };
+    return { ...item, forms: dressForms(settled, settings.skin, glyphsOf(settings), side, settings.padding, Boolean(color) && !rainbow, block, join) };
   }
 }

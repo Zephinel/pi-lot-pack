@@ -5,13 +5,20 @@ import { Box, Text } from "@earendil-works/pi-tui";
 /** Control characters, which would reach the terminal as they are; not the line ends. */
 const plain = (text: string) => text.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, " ");
 
-/** The message is what Pi was sent: a line that ends with what the note is about, a blank line, the note. Any other is left to Pi. */
+/** What the chat shows of a note: what it is about, a line each, and the note. Sent with it, so that the text the model reads can take any form. */
+export interface NoteDetails { about: readonly string[]; note: string }
+
+const isDetails = (value: unknown): value is NoteDetails => {
+  const details = value as Partial<NoteDetails> | null | undefined;
+  return typeof details?.note === "string" && Array.isArray(details.about) && details.about.every((line) => typeof line === "string");
+};
+
+/** A message without such details is left to Pi. */
 export const noteRenderer = (title: string): MessageRenderer => (message, options, theme) => {
-  const parts = typeof message.content === "string" ? /^[^\n:]*: ([^\n]*)\n\n([\s\S]+)$/.exec(message.content) : null;
-  if (!parts) return undefined;
+  if (!isDetails(message.details)) return undefined;
   const box = new Box(options.outputPad, 1, (line) => theme.bg("customMessageBg", line));
   box.addChild(new Text(theme.fg("customMessageLabel", theme.bold(title)), 0, 0));
-  box.addChild(new Text(theme.fg("muted", plain(parts[1]!)), 0, 0));
-  box.addChild(new Text(theme.fg("customMessageText", plain(parts[2]!)), 0, 0));
+  if (message.details.about.length) box.addChild(new Text(theme.fg("muted", plain(message.details.about.join("\n"))), 0, 0));
+  box.addChild(new Text(theme.fg("customMessageText", plain(message.details.note)), 0, 0));
   return box;
 };

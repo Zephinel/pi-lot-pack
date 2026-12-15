@@ -3,15 +3,19 @@
  * colored come from the caller, so this file draws nothing itself (`test/tui-one-look.test.mjs`). The caller still cuts
  * every line it gets to the width: Pi stops on a line that is too long.
  */
-import type { Forms, Part, Shade } from "./modules/types.ts";
+import { type Forms, part, type Part, type Shade } from "./modules/types.ts";
 import { APART } from "./contrast.ts";
 import { roleOf } from "./palettes.ts";
+import type { Link } from "./skins.ts";
 
 export interface Item {
   readonly id: string;
   readonly priority: number;
   readonly forms: Forms;
-  /** The texts other extensions set with `setStatus`: never hidden, only cut, and given at least `KEEP` columns. */
+  /**
+   * The texts other extensions set with `setStatus`: never hidden to make room for modules, only cut, and given at least
+   * `KEEP` columns; one left with too little room to show any text is not drawn.
+   */
   readonly keep?: boolean;
   /** Drawn at most this wide (the items of other extensions). */
   readonly maxColumns?: number;
@@ -28,8 +32,8 @@ export interface RowItems {
    * (`+n` kept its old fill).
    */
   readonly more?: { readonly left: readonly (readonly Part[])[]; readonly right: readonly (readonly Part[])[] };
-  /** What stands between two items of a side, two spaces when not given; two bare texts stand two columns apart whatever it says. */
-  readonly separator?: string;
+  /** What stands between two items of a side (`linkOf` in `skins.ts`); two spaces when not given. */
+  readonly link?: Link;
 }
 
 export interface Tools {
@@ -51,15 +55,15 @@ export interface Tools {
   /** Each item's drawn text, wrapped so its place on the line can be found again (the browser page); none in the terminal. */
   mark?(id: string, text: string): string;
   /**
-   * A part around the text (`edge` or `frame`: a pill's ends, an arrow, a bracket), wrapped likewise, so that what reads
-   * the text does not take it for text (the page's contrast was measured on a pill's end).
+   * A part that is not text (`edge` or `frame`: a pill's ends, an arrow, a bracket; `track`: the context bar's cells),
+   * wrapped likewise, so that what reads the text does not take it for text (the page's contrast was measured on a pill's end).
    */
   markEdge?(text: string): string;
 }
 
 /** Columns between the left and the right side. */
 export const GAP = 2;
-export const DEFAULT_SEPARATOR = "  ";
+const DEFAULT_LINK: Link = { bare: { left: "  ", right: "  " }, sign: { left: "  ", right: "  " } };
 export const KEEP = 24;
 
 const FULL = 0;
@@ -70,8 +74,23 @@ const HIDDEN = 3;
 const formAt = (forms: Forms, level: number): readonly Part[] =>
   level === FULL ? forms.full : level === SHORT ? forms.short ?? forms.full : forms.min ?? forms.short ?? forms.full;
 
+/** What stands between two items as drawn: a text, a joint's shape or line; the facing ends taken off; its columns, net. */
+interface Meet {
+  readonly kind: "text" | "shape" | "line";
+  readonly text: string;
+  readonly dropLast: boolean;
+  readonly dropFirst: boolean;
+  readonly columns: number;
+}
+
 /** Text with nothing around it: no block, no brackets, no ends. */
 const bare = (parts: readonly Part[]): boolean => !parts.some((piece) => piece.fill || piece.edge || piece.frame);
+
+/**
+ * A part with a background of its own: at the screen's edge many terminals stretch that color over their margin, so
+ * the row keeps one column clear there.
+ */
+const grounded = (piece: Part | undefined): boolean => Boolean(piece && (piece.fill || piece.track));
 
 /** One line: the full forms first; then, from the lowest priority up, the short forms, the shortest, and last hiding. */
 export function layoutRow(row: RowItems, width: number, tools: Tools, hiddenIds?: Set<string>): string {
@@ -83,17 +102,36 @@ export function layoutRow(row: RowItems, width: number, tools: Tools, hiddenIds?
   // Where `+n` goes: after the items of other extensions, on their side.
   const countedSide = row.left.some((item) => item.counted) ? row.left : row.right;
   const hiddenCount = () => items.filter((item) => item.counted && level.get(item) === HIDDEN).length;
-  const separator = row.separator ?? DEFAULT_SEPARATOR;
-  /** Between two items that meet, by what is drawn of each: the one place, for counting the columns and for drawing. */
-  const between = (a: readonly Part[], b: readonly Part[]) => (bare(a) && bare(b) ? DEFAULT_SEPARATOR : separator);
-  const gaps = (drawn: readonly (readonly Part[])[]) => drawn.slice(1).reduce((sum, parts, at) => sum + between(drawn[at]!, parts).length, 0);
+  const link = row.link ?? DEFAULT_LINK;
+  /**
+   * Between two items that meet, by what is drawn of each: the one place, for counting the columns and for drawing. Two
+   * pills that join lose the ends that face each other, and the joint stands where they were.
+   */
+  const meet = (a: readonly Part[], b: readonly Part[], side: "left" | "right"): Meet => {
+    if (bare(a) && bare(b)) return { kind: "text", text: link.bare[side], dropLast: false, dropFirst: false, columns: tools.width(link.bare[side]) };
+    const last = a.at(-1)!;
+    const first = b[0]!;
+    // One gray joins only the pills it made gray: a pill in a color the user chose keeps its ends.
+    const joins = link.joint && (last.fill || last.cap === "end") && (first.fill || first.cap === "start") && (link.joint.kind !== "line" || (last.letterRole !== undefined && first.letterRole !== undefined));
+    if (link.joint && joins) {
+      const dropLast = last.cap === "end";
+      const dropFirst = first.cap === "start";
+      const text = link.joint[side];
+      const dropped = (dropLast ? tools.width(last.text) : 0) + (dropFirst ? tools.width(first.text) : 0);
+      return { kind: link.joint.kind, text, dropLast, dropFirst, columns: tools.width(text) - dropped };
+    }
+    const text = link.sign[side];
+    return { kind: "text", text, dropLast: false, dropFirst: false, columns: tools.width(text) };
+  };
+  const gaps = (drawn: readonly (readonly Part[])[], side: "left" | "right") => drawn.slice(1).reduce((sum, parts, at) => sum + meet(drawn[at]!, parts, side).columns, 0);
   const morePart = () => (hiddenCount() ? row.more?.[countedSide === row.left ? "left" : "right"][hiddenCount() - 1] : undefined);
   // `side` is always one of the row's two lists, never a copy: `+n` is counted by which side it is.
   const sideWidth = (side: readonly Item[], measure: (item: Item) => number, without?: Item) => {
     const visible = shown(side).filter((item) => item !== without);
     const more = side === countedSide ? morePart() : undefined;
     const drawn = [...visible.map((item) => formAt(item.forms, level.get(item)!)), ...(more ? [more] : [])];
-    return visible.reduce((sum, item) => sum + measure(item), 0) + (more ? columns(more) : 0) + gaps(drawn);
+    const edge = side === row.left ? grounded(drawn[0]?.[0]) : grounded(drawn.at(-1)?.at(-1));
+    return visible.reduce((sum, item) => sum + measure(item), 0) + (more ? columns(more) : 0) + gaps(drawn, side === row.left ? "left" : "right") + (edge ? 1 : 0);
   };
   // The texts that are never hidden keep `KEEP` columns together, however many there are (24 each
   // hid the footer's own modules as more extensions set a status); below, they share what the row leaves.
@@ -147,35 +185,44 @@ export function layoutRow(row: RowItems, width: number, tools: Tools, hiddenIds?
   // Every item that is cut but never hidden shares what the others leave, one after another: the highest priority first
   // (the user's `priority`), then in row order, each up to its whole width (equal parts left none of
   // two texts readable at 80 columns; as one item at `*` they were cut from the end, the first one read whole).
-  const keptShown = kept.filter((item) => widthOf(item) > 0);
-  const share = new Map<Item, number>(keptShown.map((item) => [item, 0]));
-  if (keptShown.length) {
-    const rest = (item: Item) => (keptShown.includes(item) ? 0 : widthOf(item));
-    const leftWidth = sideWidth(row.left, rest);
-    const rightWidth = sideWidth(row.right, rest);
-    let room = Math.max(0, width - leftWidth - rightWidth - (withRoom(row.left).length && withRoom(row.right).length ? GAP : 0));
-    for (const item of [...keptShown].sort((a, b) => b.priority - a.priority)) {
-      const given = Math.min(widthOf(item), room);
-      share.set(item, given);
-      room -= given;
-    }
-  }
   /**
    * What is drawn of each item, decided once, before anything is colored: its parts, cut to the columns it has, or
    * nothing. The pills that touch are counted from this, so an arrow never joins a pill that had no room (user,
    * The arrow of a status text stood on the background, joined to a text that was not drawn).
    */
   const fitted = new Map<Item, readonly Part[]>();
-  for (const item of [...withRoom(row.left), ...withRoom(row.right)]) {
-    const parts = formAt(item.forms, level.get(item)!);
-    const most = share.has(item) ? Math.min(share.get(item)!, item.maxColumns ?? Infinity) : item.maxColumns;
-    const parted = most === undefined || columns(parts) <= most ? parts : within(parts, most);
-    if (parted?.length) fitted.set(item, parted);
+  for (;;) {
+    const keptShown = kept.filter((item) => widthOf(item) > 0);
+    const share = new Map<Item, number>(keptShown.map((item) => [item, 0]));
+    if (keptShown.length) {
+      const rest = (item: Item) => (keptShown.includes(item) ? 0 : widthOf(item));
+      const leftWidth = sideWidth(row.left, rest);
+      const rightWidth = sideWidth(row.right, rest);
+      let room = Math.max(0, width - leftWidth - rightWidth - (withRoom(row.left).length && withRoom(row.right).length ? GAP : 0));
+      for (const item of [...keptShown].sort((a, b) => b.priority - a.priority)) {
+        const given = Math.min(widthOf(item), room);
+        share.set(item, given);
+        room -= given;
+      }
+    }
+    fitted.clear();
+    for (const item of [...withRoom(row.left), ...withRoom(row.right)]) {
+      const parts = formAt(item.forms, level.get(item)!);
+      const most = share.has(item) ? Math.min(share.get(item)!, item.maxColumns ?? Infinity) : item.maxColumns;
+      const parted = most === undefined || columns(parts) <= most ? parts : within(parts, most);
+      if (parted?.length) fitted.set(item, parted);
+    }
+    // A text with no room is not drawn, and what stands beside it changes with it (a joint, or the spaces between two
+    // texts): it is taken out and the room shared again, counted as it will be drawn (a row was too wide).
+    // One at a time, the lowest priority first: the room it leaves may let the next one in.
+    const none = keptShown.filter((item) => !fitted.has(item)).sort((a, b) => a.priority - b.priority);
+    if (!none.length) break;
+    level.set(none[0]!, HIDDEN);
   }
   const inView = (sideItems: readonly Item[]) => withRoom(sideItems).filter((item) => fitted.has(item));
   if (hiddenIds) for (const item of items) if (!fitted.has(item)) hiddenIds.add(item.id);
-  // One place decides which pills touch, for both the shades and the powerline arrows: the
-  // pills of a side in order, one an item. Known only now that the row has given way.
+  // One place decides which pills touch, for both the shades and the joints: the pills of a side in order, one an
+  // item. Known only now that the row has given way.
   interface Pill { readonly item: Item; readonly first: Part; readonly last: Part }
   const pillsOf = (item: Item): Pill[] => {
     const pieces = fitted.get(item)!.filter((piece) => piece.fill && !piece.edge);
@@ -192,7 +239,10 @@ export function layoutRow(row: RowItems, width: number, tools: Tools, hiddenIds?
     pills.forEach((one, at) => {
       let shade: Shade = 0;
       const before = pills[at - 1];
-      if (before && apart(before.last, shadeOf(before.item), one.first, 0) < APART) {
+      // A pill in one gray by choice (`one-color`) stays that gray: a line parts it from the next gray pill, and a pill in
+      // a color the user chose keeps its own ends.
+      const oneGray = one.first.letterRole !== undefined;
+      if (before && !oneGray && apart(before.last, shadeOf(before.item), one.first, 0) < APART) {
         const far = (choice: Shade) => apart(before.last, shadeOf(before.item), one.first, choice);
         // Of the shades far enough, those that leave the most letters a color; of them the first that keeps them,
         // else the first in the order more chroma, a small step in light, the opposite hue; failing all, the farthest.
@@ -206,25 +256,47 @@ export function layoutRow(row: RowItems, width: number, tools: Tools, hiddenIds?
       where.set(one.item, { pills, at });
     });
   }
-  // With the pill's effect: the arrow's ground is that pill, and breathes with it (a block stayed bright).
+  // With the pill's effect: a joint's ground is that pill, and breathes with it (a block stayed bright).
   const colorOf = (piece: Part, shade: Shade) => ({ tone: piece.fill!, ...(piece.form ? { form: piece.form } : {}), ...(piece.role ? { role: piece.role } : {}), ...(shade ? { shade } : {}), ...(piece.effect ? { effect: piece.effect } : {}), ...(piece.chosen ? { chosen: true } : {}) });
-  /** A powerline arrow takes the color of the pill it points into: the next one, or the one before for an arrow pointing back. */
-  const joined = (item: Item, piece: Part): Part => {
-    if (!piece.join) return piece;
-    const place = where.get(item);
-    const other = place && place.pills[place.at + (piece.join === "next" ? 1 : -1)];
-    if (!other) return piece;
-    return { ...piece, under: colorOf(piece.join === "next" ? other.first : other.last, shadeOf(other.item)) };
-  };
-  const paintItem = (item: Item) => fitted.get(item)!.map((piece) => {
+  const paintPiece = (item: Item, piece: Part) => {
     const shade = piece.fill || piece.edge ? shadeOf(item) : 0;
-    const painted = tools.paint(joined(item, shade ? { ...piece, shade } : piece));
-    return tools.markEdge && (piece.edge || piece.frame) ? tools.markEdge(painted) : painted;
-  }).join("");
+    const painted = tools.paint(shade ? { ...piece, shade } : piece);
+    // The context bar's cells are a shape, not letters, as ends and brackets are.
+    return tools.markEdge && (piece.edge || piece.frame || piece.track) ? tools.markEdge(painted) : painted;
+  };
+  /**
+   * What stands between two items: spaces as they are; a sign, dim; a joint's shape in one pill's color on the other's,
+   * the first pill's on the left side and the next one's on the right, as an arrow points; a line on the first
+   * pill, in the letters of its gray.
+   */
+  const paintMeet = (one: Meet, a: Item, b: Item, side: "left" | "right"): string => {
+    if (!one.text) return "";
+    if (one.kind === "text") return one.text.trim() ? paintPiece(a, { ...part(one.text, "dim"), frame: true }) : one.text;
+    const aParts = fitted.get(a)!;
+    const bParts = fitted.get(b)!;
+    if (one.kind === "line") {
+      const { letterRole: _letterRole, ...on } = pillsOf(a)[0]!.last;
+      // Only a breath, which fades the block it stands on: a light or a rainbow is in the letters, not in the line.
+      return paintPiece(a, { text: one.text, tone: "muted", fill: on.fill!, frame: true, ...(on.form ? { form: on.form } : {}), ...(on.role ? { role: on.role } : {}), ...(on.effect === "breath" ? { effect: on.effect, ...(on.chosen ? { chosen: true as const } : {}) } : {}) });
+    }
+    const [owner, end, onto, under] = side === "left" ? [a, aParts.at(-1)!, b, pillsOf(b)[0]!.first] : [b, bParts[0]!, a, pillsOf(a)[0]!.last];
+    const { cap: _cap, ...shape } = end;
+    return paintPiece(owner, { ...shape, text: one.text, under: colorOf(under, shadeOf(onto)) });
+  };
   const side = (items: readonly Item[]) => {
     const mark = tools.mark;
-    const drawn = inView(items).map((item) => { const text = paintItem(item); return { parts: fitted.get(item)!, text: text && mark ? mark(item.id, text) : text }; }).filter((one) => one.text);
-    return drawn.map((one, at) => (at ? between(drawn[at - 1]!.parts, one.parts) : "") + one.text).join("");
+    const name = items === row.left ? "left" : "right";
+    const shownItems = inView(items);
+    const meets = shownItems.slice(1).map((item, at) => meet(fitted.get(shownItems[at]!)!, fitted.get(item)!, name));
+    const edge = name === "left" ? grounded(fitted.get(shownItems[0]!)?.[0]) : grounded(fitted.get(shownItems.at(-1)!)?.at(-1));
+    const drawn = shownItems.map((item, at) => {
+      const before = at ? meets[at - 1] : undefined;
+      const after = meets[at];
+      const parts = fitted.get(item)!.slice(before?.dropFirst ? 1 : 0, after?.dropLast ? -1 : undefined);
+      const text = parts.map((piece) => paintPiece(item, piece)).join("");
+      return (before ? paintMeet(before, shownItems[at - 1]!, item, name) : "") + (text && mark ? mark(item.id, text) : text);
+    }).join("");
+    return !edge ? drawn : name === "left" ? ` ${drawn}` : `${drawn} `;
   };
   const left = side(row.left);
   const right = side(row.right);

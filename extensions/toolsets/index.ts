@@ -8,8 +8,10 @@
  *
  * A set never takes a tool out of Pi's active tools: Pi keeps those in the session and brings them back, so that what was
  * taken out would have to be put back on every way out of a set. `check` refuses what is outside the set, also what
- * another tool calls, and is what holds; each request leaves out those tools' declarations, so that the model does not
- * try. The set in force is worked out from the session's branch and `--toolset` each time one is opened or moved in.
+ * another tool calls, and is what holds. So that the model does not try, a tool of this extension's own, never offered to
+ * the model, tells Pi which active tools to hide: Pi then leaves them out of each request's declarations and out of its
+ * list of tools and its rules together, so that what the prompt names and what the model can call agree. The set in force
+ * is worked out from the session's branch and `--toolset` each time one is opened or moved in.
  */
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -20,7 +22,7 @@ import type { ContextWithSystemEvent, ExtensionAPI, ExtensionContext } from "@ea
 import { holds, limits, nextSet, NORMAL, NORMAL_NAME, PURE_PI_NAME, sameChoices, type ToolSet } from "../../src/toolsets/model.ts";
 import type { onlyReads as OnlyReadsFn } from "../../src/toolsets/read-only.ts";
 import { readSets, TOOLSET_CYCLE_KEY, TOOLSET_FLAG, toolsetCompletions, toolsetsFile, writeSet } from "../../src/toolsets/store.ts";
-import { capability, lend, removeFolders, type ToolCallBlock, type ToolCallEvent } from "../shared/capabilities.ts";
+import { capability, lend, LOADOUT_TOOL, removeFolders, type ToolCallBlock, type ToolCallEvent } from "../shared/capabilities.ts";
 import { registerCommand } from "../shared/command.ts";
 import { packageFolder } from "../shared/folder.ts";
 import { requireInSubagents } from "../shared/subagents.ts";
@@ -39,6 +41,8 @@ const SOURCE = "toolsets";
 const SECTION = "tool_set";
 /** A request's messages, as Pi hands them to extensions. */
 type Messages = ContextWithSystemEvent["messages"];
+/** The tools of a session, as Pi hands them to a tool that may hide some. */
+interface Loadout { readonly declared: readonly { name: string }[] }
 export const STATUS_KEY = "toolset";
 export const ENTRY_TYPE = "toolset";
 export const FLAG = TOOLSET_FLAG;
@@ -96,12 +100,15 @@ export function createToolsets(pi: ExtensionAPI, options: ToolsetOptions = {}) {
     return sets.find((set) => set.name === name);
   }
 
-  /** Makes active what the set names and Pi has off, such as `grep`. It stays on after: what turned it on last is not known. */
+  /**
+   * Makes active the tool that hides the others, and what the set names and Pi has off, such as `grep`. A tool the set
+   * named stays on after: what turned it on last is not known.
+   */
   function activate(): void {
-    if (!limits(current) || current.tools === "all") return;
+    const named = limits(current) && current.tools !== "all" ? current.tools : [];
     const active = pi.getActiveTools();
     const all = pi.getAllTools().map((tool) => tool.name);
-    const off = current.tools.filter((tool) => all.includes(tool) && !active.includes(tool));
+    const off = [LOADOUT_TOOL, ...named].filter((tool) => all.includes(tool) && !active.includes(tool));
     if (off.length) pi.setActiveTools([...active, ...off]);
   }
 
@@ -181,7 +188,7 @@ export function createToolsets(pi: ExtensionAPI, options: ToolsetOptions = {}) {
           tools: async () => {
             const reader = capability(session, "codeReader");
             const [found, lookable] = reader ? await Promise.all([reader.all(), reader.lookable()]) : [[], []];
-            return pi.getAllTools().filter((tool) => tool.name !== "bash" && !internal().includes(tool.name)).map((tool) => {
+            return pi.getAllTools().filter((tool) => tool.name !== "bash" && tool.name !== LOADOUT_TOOL && !internal().includes(tool.name)).map((tool) => {
               const look = found.find((item) => item.tool === tool.name);
               const source = tool.sourceInfo?.source;
               return { name: tool.name, ...(source && source !== "builtin" ? { source } : {}), lookable: lookable.includes(tool.name), ...((tool as { annotations?: { readOnlyHint?: boolean } }).annotations?.readOnlyHint ? { readOnlyHint: true } : {}), ...(look ? { look, current: look.current } : {}) };
@@ -241,24 +248,30 @@ export function createToolsets(pi: ExtensionAPI, options: ToolsetOptions = {}) {
    * At the end it would move each time, and Anthropic, whose last cache point is there, would cache none of the conversation.
    */
   function note(): string | undefined {
+    const own = current.instructions ? words.toModel.instructions(current.name, current.instructions) : undefined;
     // On a branch that had a limit, the model is told, too, that there is none now.
-    if (!limits(current) && !kept().some((entry) => entry.set && limits(entry.set))) return undefined;
-    return limits(current) ? words.toModel.section(current, sandboxed(), pi.getActiveTools().filter(usable)) : current.name === NORMAL_NAME ? words.toModel.normal : words.toModel.noLimit(current.name);
+    if (!limits(current) && !kept().some((entry) => entry.set && limits(entry.set))) return own;
+    const said = limits(current) ? words.toModel.section(current, sandboxed(), pi.getActiveTools().filter(usable)) : current.name === NORMAL_NAME ? words.toModel.normal : words.toModel.noLimit(current.name);
+    return own ? `${said}\n${own}` : said;
   }
 
-  const usable = (tool: string) => holds(current, tool, internal());
+  /** Whether the model may use this tool now; never the tool that hides the others. */
+  const usable = (tool: string) => tool !== LOADOUT_TOOL && holds(current, tool, internal());
 
-  /** A request's messages without the declarations of tools outside the set. */
-  function declare<T extends { role: string }>(messages: readonly T[]): T[] {
-    if (!limits(current)) return [...messages];
-    return messages.map((message) => {
-      if (message.role !== "system") return message;
-      const { toolsAdded, toolsRemoved, ...rest } = message as T & { toolsAdded?: { name: string }[]; toolsRemoved?: { name: string }[] };
-      const added = toolsAdded?.filter((tool) => usable(tool.name)) ?? [];
-      const removed = toolsRemoved?.filter((tool) => usable(tool.name)) ?? [];
-      return { ...rest, ...(added.length ? { toolsAdded: added } : {}), ...(removed.length ? { toolsRemoved: removed } : {}) } as unknown as T;
-    });
-  }
+  /**
+   * Hides from the model every active tool it may not use, and this tool itself. Pi asks before each request of a run, so
+   * a switch holds from the next request, and leaves the hidden tools out of the declarations, its list of tools and its
+   * rules alike. They stay active: nothing has to be put back on the way out of a set.
+   */
+  pi.registerTool({
+    name: LOADOUT_TOOL,
+    label: words.loadoutLabel,
+    description: words.toModel.loadout,
+    exposure: "model-only",
+    parameters: { type: "object", properties: {} },
+    prepareLoadout: (loadout: Loadout) => ({ hiddenDeclarations: loadout.declared.map((tool) => tool.name).filter((name) => !usable(name)) }),
+    async execute() { return { content: [{ type: "text", text: words.toModel.loadout }], isError: true, details: {} }; },
+  } as never);
 
   /** A request's messages with what the model is told in the system message they start with, as one more section of Pi's prompt. */
   function saying(messages: Messages, said: string): Messages {
@@ -270,8 +283,9 @@ export function createToolsets(pi: ExtensionAPI, options: ToolsetOptions = {}) {
 
   /** Whether a call may go on; a refusal says why to the model. Never asks the user. */
   function check(event: ToolCallEvent, on: { cwd: string }): ToolCallBlock | undefined | Promise<ToolCallBlock | undefined> {
-    if (!limits(current)) return undefined;
     const refuse = (reason: string) => ({ block: true as const, reason });
+    if (event.toolName === LOADOUT_TOOL) return refuse(words.toModel.loadout);
+    if (!limits(current)) return undefined;
     if (event.toolName === "bash") {
       if (current.bash === "off") return refuse(words.toModel.bashOff(current.name));
       if (current.bash === "read-only" && !sandboxed()) {
@@ -331,7 +345,7 @@ export function createToolsets(pi: ExtensionAPI, options: ToolsetOptions = {}) {
   pi.on("context_with_system", (event) => {
     try {
       const said = note();
-      return said === undefined ? undefined : { messages: saying(declare(event.messages), said) };
+      return said === undefined ? undefined : { messages: saying(event.messages, said) };
     } catch {
       // What another extension made of the messages cannot be read: the request goes as it is, and calls are still refused.
       return undefined;
