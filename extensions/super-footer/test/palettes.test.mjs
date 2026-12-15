@@ -97,7 +97,7 @@ const BY_ROLE = { path: "cwd", vcs: "git.branch", model: "model", money: "cost",
 /** One module's letters and block in a set, alone in its row. */
 function draw(file, palette, id, over = {}, mode = "truecolor") {
   const theme = loadThemeFromPath(join(THEMES, file), mode);
-  const settings = { ...DEFAULTS, rows: [{ left: [id], right: [] }], skin: "plain", fill: "solid", glyphs: "nerd", palette, effects: effectsOf("off"), ...over };
+  const settings = { ...DEFAULTS, rows: [{ left: [id], right: [] }], skin: "plain", fill: "solid", ends: "flat", glyphs: "nerd", palette, effects: effectsOf("off"), ...over };
   const view = createFooterView(theme, { rows: () => compose(snapshot({ statuses: [] }), settings, words, []), fallback: () => "F", look: () => ({ palette, effects: effectsOf("off"), busy: false, plain: false, rowGap: true }) });
   return cells(view.render(80)[0]).find((cell) => cell.ch.trim());
 }
@@ -230,7 +230,7 @@ test("a gray block stays gray in every set: in 256 colors a plain gray, and next
     }
     // In truecolor a scheme's gray keeps its hue, and a tint of gray told apart from its neighbour changes in light only
     // (a full block's other shade is the scheme's bright gray).
-    if (!(over.fill === "soft" || (over.join?.plain === "pill" && file === "dark.json"))) continue;
+    if (!(over.fill === "soft" || (over.join?.plain === "apart" && file === "dark.json"))) continue;
     const alone = (id) => blocksOf(file, palette, { ...over, ...GRAY_ROW, rows: [{ left: [id], right: [] }] })[0].bg;
     for (const block of blocksOf(file, palette, { ...over, ...GRAY_ROW })) if (grays.has(block.id)) {
       assert.ok(oklch(block.bg).c <= oklch(alone(block.id)).c + 0.012, `${file} ${JSON.stringify(over)} ${palette} ${block.id}: ${block.bg} beside grays, ${alone(block.id)} alone`);

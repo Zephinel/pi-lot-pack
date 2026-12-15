@@ -5,13 +5,13 @@
 These are a preset's: each preset, and Custom, has its own (see [presets](../../extensions/super-footer/README.md#the-page-and-presets)).
 
 - `skin`: `plain` (default) or `bracket` (each item in `[ ]`). Pills, arrows and the other blocks are plain's `join`s
-  (below). Their round ends and shapes need Nerd Font characters, else they are flat blocks. `glyphs` is `auto` by
+  (below), and how a block ends is `ends`. Their shapes need Nerd Font characters, else the blocks stay apart and the ends are flat. `glyphs` is `auto` by
   default: on in Ghostty, WezTerm and kitty, which bring the symbols, or when a Nerd Font is installed (not counted over
   SSH); set `nerd` or `unicode` when the guess is wrong.
 - `fill`: what stands behind the text in any look: `text` (nothing), `soft` (a tint) or `solid` (the color in full).
   Left out, as the join draws it: a join of blocks gives each item a block, a tint on a dark terminal and full on a
-  light one; the others none. With `text` there, an item keeps thin round ends in a Nerd Font (none with `arrow` or
-  `fade`) and does not join. A module can have its own (`block` in `styles`). A background at the terminal's left or
+  light one; the others none. With `text` there, an item keeps thin round ends in a Nerd Font when `ends` is `round`
+  (none with other ends) and does not join. A module can have its own (`block` in `styles`). A background at the terminal's left or
   right edge (a block, the context bar's track) keeps one column clear, as many terminals stretch it over their margin. A tint's text reads on any terminal; how
   far the tint stands out from the background is a guess, as Pi does not give extensions that color.
 - Each module has a color role: the directory, version control, what runs, the model, the cost, the cache, success,
@@ -23,10 +23,15 @@ These are a preset's: each preset, and Custom, has its own (see [presets](../../
   - `plain`: `space-1`, `space-2` (default) or `space-3` between two texts (a block stays one column from its
     neighbor), or a sign between
     the modules: `line` (`│`), `dashed` (`┊`), `dot` (`·`), `bullet` (`•`), `slash` (`/`), `angle` (`›` on the left,
-    `‹` on the right) or `bar` (`|`); or blocks: `pill` (round pills one column apart); `merged`, blocks that meet touch at a straight edge; `round`, `slant-up`, `slant-down`, `flame`, `pixel`, `wave`, `honeycomb` or `arrow`, the first block's edge in that shape on the next one's color (on the right side the mirror); `one-color`, every block in one gray with a line between two; `fade`, the blocks of a side in one flat strip that fades (`░▒▓`) at both its ends. The shapes need a Nerd Font, else the blocks stay apart; `merged`, `one-color` and `fade` draw in any font. A module with no block does not join. One whose color
+    `‹` on the right) or `bar` (`|`); or blocks: `apart` (blocks one column apart); `merged`, blocks that meet touch at a straight edge; `round`, `slant-up`, `slant-down`, `flame`, `pixel`, `wave`, `honeycomb` or `arrow`, the first block's edge in that shape on the next one's color (on the right side the mirror); `one-color`, every block in one gray with a line between two. The shapes need a Nerd Font, else the blocks stay apart; `merged` and `one-color` draw in any font. A module with no block does not join. One whose color
     you chose joins in that color, but in `one-color` it stays out of the gray and keeps its own ends. On a tint the
     letters of a gray block keep each module's own color; on a full block they are black or white.
-  - `bracket`: `space` (default), `touch` (`[a][b]`), `line`, `dot`, `slash` or `angle`.
+  - `bracket`: `space` (default), `touch` (`[a][b]`; blocks touch at a straight edge), `line`, `dot`, `slash` or `angle`.
+- `ends`: the shape at the left and right ends of a block, in either look: `flat`, `round` (default), `arrow`
+  (points away from the screen's edge, flat at it), `slant-up`, `slant-down`, `flame`, `pixel`, `wave`, `honeycomb` or
+  `fade` (`░▒▓`, `▓▒░`). Blocks that join have ends only at the outer sides of their strip; blocks apart have both. The
+  shapes need a Nerd Font, else they are flat; `flat` and `fade` draw in any font. Powerline is the `arrow` join with
+  `arrow` ends and a `solid` fill.
 - `palette`: `studio` (default, tuned by hand), `mist` (quiet), `pi` (studio with the hues of Pi's theme), `neon` (strong),
   `ember` (warm), `graphite` (gray with one accent), `phosphor` (one hue), or one of ten published terminal schemes:
   `catppuccin`, `tokyo-night`, `github`, `one-half`, `gruvbox`, `rose-pine`, `nord`, `dracula`, `solarized`,

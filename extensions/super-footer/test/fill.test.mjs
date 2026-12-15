@@ -28,8 +28,8 @@ const filled = (parts) => parts.filter((piece) => !piece.edge).every((piece) => 
 
 test("each look in each fill: what stands around the text, and whether it has a block", () => {
   const cases = [
-    ["plain", undefined, "main", false], ["plain", "text", "main", false], ["plain", "soft", " main ", true], ["plain", "solid", " main ", true],
-    ["bracket", undefined, "[main]", false], ["bracket", "text", "[main]", false], ["bracket", "soft", " [main] ", true], ["bracket", "solid", " [main] ", true],
+    ["plain", undefined, "main", false], ["plain", "text", "main", false], ["plain", "soft", "\ue0b6 main \ue0b4", true], ["plain", "solid", "\ue0b6 main \ue0b4", true],
+    ["bracket", undefined, "[main]", false], ["bracket", "text", "[main]", false], ["bracket", "soft", "\ue0b6 [main] \ue0b4", true], ["bracket", "solid", "\ue0b6 [main] \ue0b4", true],
     ["pill", undefined, "\ue0b6 main \ue0b4", true], ["pill", "text", "\ue0b7main\ue0b5", false], ["pill", "soft", "\ue0b6 main \ue0b4", true], ["pill", "solid", "\ue0b6 main \ue0b4", true],
     ["arrow", undefined, " main \ue0b0", true], ["arrow", "text", "main", false], ["arrow", "soft", " main \ue0b0", true], ["arrow", "solid", " main \ue0b0", true],
   ];
@@ -39,8 +39,14 @@ test("each look in each fill: what stands around the text, and whether it has a 
     assert.equal(filled(parts), block, `${look} ${fill}: a block`);
   }
   assert.equal(text(draw({ ...LOOKS.pill, fill: "text", glyphs: "unicode" })), "main", "no Nerd Font: no ends");
-  assert.equal(text(draw({ skin: "plain", fill: "soft", padding: 0 })), "main");
-  assert.equal(text(draw({ skin: "plain", fill: "soft", padding: 2 })), "  main  ");
+  // A block's ends are its own setting, whatever the join and the look; no block, no ends.
+  assert.equal(text(draw({ skin: "plain", fill: "soft", ends: "flat" })), " main ");
+  assert.equal(text(draw({ skin: "bracket", fill: "solid", ends: "flat" })), " [main] ");
+  assert.equal(text(draw({ skin: "plain", ends: "arrow" })), "main", "no block: no ends");
+  assert.equal(text(draw({ ...LOOKS.pill, ends: "arrow" })), " main \ue0b0");
+  assert.equal(text(draw({ ...LOOKS.pill, fill: "text", ends: "arrow" })), "main", "an outline is round ends only");
+  assert.equal(text(draw({ skin: "plain", fill: "soft", ends: "flat", padding: 0 })), "main");
+  assert.equal(text(draw({ skin: "plain", fill: "soft", ends: "flat", padding: 2 })), "  main  ");
 });
 
 test("soft and solid are drawn the same way in every look and join; a join of blocks gives a block where no fill is set", () => {
@@ -106,13 +112,16 @@ test("between two items: two columns between bare texts, one beside a block, bra
   assert.equal(drawn({ ...LOOKS.pill, fill: "text" }), `\ue0b7main\ue0b5 \ue0b7${model}\ue0b5 \ue0b7${cwd}\ue0b5`);
   assert.equal(drawn({ skin: "bracket" }), `[main] [${model}] [${cwd}]`);
   // A block at the screen's edge keeps one column clear there.
-  for (const fill of ["soft", "solid"]) assert.equal(drawn({ skin: "plain", fill }), `  main   ${model}   ${cwd}`, fill);
+  for (const fill of ["soft", "solid"]) assert.equal(drawn({ skin: "plain", fill, ends: "flat" }), `  main   ${model}   ${cwd}`, fill);
+  // Blocks apart (no joint between them): each has its own two ends.
+  assert.equal(drawn({ skin: "plain", fill: "soft" }), `\ue0b6 main \ue0b4 \ue0b6 ${model} \ue0b4 \ue0b6 ${cwd} \ue0b4`);
+  assert.equal(drawn({ skin: "plain", fill: "soft", ends: "fade" }), `░▒▓ main ▓▒░ ░▒▓ ${model} ▓▒░ ░▒▓ ${cwd} ▓▒░`);
   assert.equal(drawn(LOOKS.arrow), `  main \ue0b0 ${model} \ue0b0 ${cwd} \ue0b0`);
   assert.equal(drawn({ ...LOOKS.arrow, fill: "text" }), `main  ${model}  ${cwd}`);
   // One footer, items of both kinds: each two that meet.
   const none = { block: "text" };
-  assert.equal(drawn({ skin: "plain", fill: "soft", padding: 0, styles: { "git.branch": none, model: none } }), `main  ${model} ${cwd}`);
-  assert.equal(drawn({ skin: "plain", padding: 0, styles: { "git.branch": { block: "soft" }, model: { block: "soft" } } }), ` main ${model} ${cwd}`);
+  assert.equal(drawn({ skin: "plain", fill: "soft", ends: "flat", padding: 0, styles: { "git.branch": none, model: none } }), `main  ${model} ${cwd}`);
+  assert.equal(drawn({ skin: "plain", ends: "flat", padding: 0, styles: { "git.branch": { block: "soft" }, model: { block: "soft" } } }), ` main ${model} ${cwd}`);
 });
 
 test("a row with items of both kinds is never wider than its width", () => {

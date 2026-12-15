@@ -13,7 +13,7 @@ import { OTHERS } from "./modules/index.ts";
 import type { ModuleOptions } from "./modules/types.ts";
 import type { ModuleColor, PaletteName } from "./palettes.ts";
 import type { Row } from "./settings.ts";
-import type { Fill, Joins, Skin } from "./skins.ts";
+import type { Ends, Fill, Joins, Skin } from "./skins.ts";
 
 export const PRESET_NAMES = ["minimal", "balanced", "detailed", "dashboard"] as const;
 export type PresetName = (typeof PRESET_NAMES)[number];
@@ -54,12 +54,14 @@ export interface Profile {
   readonly padding: number;
   /** How items meet in each look that has a choice; a look not named, as it was drawn before. */
   readonly join?: Joins;
+  /** How a block ends where it does not join the next one; not set: round. */
+  readonly ends?: Ends;
   /** Modules with an effect or a color of their own, by id. */
   readonly styles: Readonly<Record<string, ModuleStyle>>;
 }
 
 /** The keys a preset's entry in the file may hold; Custom's may hold `from` too. */
-export const PROFILE_KEYS: readonly (keyof Profile)[] = ["rows", "hide", "priority", "skin", "fill", "palette", "effects", "rowGap", "padding", "join", "styles"];
+export const PROFILE_KEYS: readonly (keyof Profile)[] = ["rows", "hide", "priority", "skin", "fill", "palette", "effects", "rowGap", "padding", "join", "ends", "styles"];
 
 /** What every preset shares: the user's own colors, tuned on the color bench, and room between rows. */
 const BASE = { hide: [], priority: {}, palette: "studio", rowGap: true, padding: 1, styles: {} } as const;
@@ -91,7 +93,7 @@ export const PRESETS: Readonly<Record<PresetName, Profile>> = {
       { left: ["context.bar", "context", "context.left", "tokens", "cache", "cost", "cost.rate"], right: [OTHERS] },
     ],
     skin: "plain",
-    join: { plain: "pill" },
+    join: { plain: "apart" },
     effects: { ...QUIET, flow: true },
   },
   // Three rows, one above the input box, everything, every effect.
@@ -103,7 +105,7 @@ export const PRESETS: Readonly<Record<PresetName, Profile>> = {
       { left: ["context.bar", "context", "context.left", "tokens", "cache"], right: ["cost", "cost.rate", OTHERS] },
     ],
     skin: "plain",
-    join: { plain: "pill" },
+    join: { plain: "apart" },
     effects: { rainbow: true, flow: true, shimmer: true, breath: true, border: true },
   },
 };

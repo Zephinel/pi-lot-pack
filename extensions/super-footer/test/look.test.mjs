@@ -79,19 +79,19 @@ test("the looks wrap each item; pills and arrows use Nerd Font ends only when as
   const text = (parts) => parts.map((piece) => piece.text).join("");
   assert.equal(text(dressForms(forms, "plain", "unicode").full), "main");
   assert.equal(text(dressForms(forms, "bracket", "unicode").full), "[main]");
-  const flat = dressForms(forms, "plain", "unicode", "left", 1, false, "capsule", "pill").full;
+  const flat = dressForms(forms, "plain", "unicode", "left", 1, false, "capsule", "apart").full;
   assert.equal(text(flat), " main ");
   assert.ok(flat.every((piece) => piece.fill === "accent" && !piece.edge));
-  const round = dressForms(forms, "plain", "nerd", "left", 1, false, "capsule", "pill").full;
+  const round = dressForms(forms, "plain", "nerd", "left", 1, false, "capsule", "apart").full;
   assert.deepEqual([round[0].edge, round.at(-1).edge, text(round)], [true, true, " main "]);
   // Arrow: the text, then its arrow, the end of the block toward the middle; the right side mirrors.
-  const left = dressForms(forms, "plain", "nerd", "left", 1, false, "powerline", "arrow").full;
+  const left = dressForms(forms, "plain", "nerd", "left", 1, false, "powerline", "arrow", "arrow").full;
   assert.deepEqual([left.at(-1).edge, left.at(-1).cap, text(left)], [true, "end", " main \ue0b0"]);
-  const right = dressForms(forms, "plain", "nerd", "right", 1, false, "powerline", "arrow").full;
+  const right = dressForms(forms, "plain", "nerd", "right", 1, false, "powerline", "arrow", "arrow").full;
   assert.deepEqual([right[0].edge, right[0].cap, text(right)], [true, "start", "\ue0b2 main "]);
   // One column between blocks and brackets, two between bare texts (fill.test.mjs); two arrows join at one.
-  assert.deepEqual([undefined, "space", "pill", "arrow"].map((join) => linkOf("unicode", join).sign.left), [" ", " ", " ", " "]);
-  assert.deepEqual([undefined, "space", "pill", "arrow"].map((join) => linkOf("unicode", join).bare.left), ["  ", "  ", "  ", "  "]);
+  assert.deepEqual([undefined, "space", "apart", "arrow"].map((join) => linkOf("unicode", join).sign.left), [" ", " ", " ", " "]);
+  assert.deepEqual([undefined, "space", "apart", "arrow"].map((join) => linkOf("unicode", join).bare.left), ["  ", "  ", "  ", "  "]);
   assert.deepEqual(linkOf("nerd", "arrow").joint, { kind: "shape", left: "\ue0b0", right: "\ue0b2" });
 });
 
@@ -121,7 +121,7 @@ test("in every look, whatever the width, a row fits", () => {
     context: { percent: 81, tokens: 160_000, window: 200_000 }, usage: { input: 9000, output: 800, cacheRead: 5000, cacheWrite: 100, cost: 2.5 }, cacheHit: 80, subscription: false,
     git: { ahead: 1, behind: 0, staged: 1, modified: 2, untracked: 0, conflicts: 0 }, activity: { tools: [["bash", 2]] }, busy: true, statuses: [{ key: "permissions", text: "permissions: sandbox paused" }],
   };
-  for (const [skin, join] of [["plain"], ["bracket"], ["plain", "pill"], ["plain", "arrow"], ["plain", "fade"]]) {
+  for (const [skin, join] of [["plain"], ["bracket"], ["plain", "apart"], ["plain", "arrow"], ["plain", "merged"]]) {
     for (const glyphs of ["unicode", "nerd"]) {
       const rows = compose(snapshot, { ...DEFAULTS, skin, glyphs, ...(join ? { join: { plain: join } } : {}), rows: [...DEFAULTS.rows, { left: ["context.bar"], right: [] }] }, words);
       for (let width = 8; width <= 160; width += 3) {
@@ -176,7 +176,7 @@ test("a pill left with no room for its text is not drawn: no empty pill", async 
   const { dressForms } = await import("../skins.ts");
   const { truncateToWidth, visibleWidth } = await import("@earendil-works/pi-tui");
   const tools = { width: visibleWidth, cut: (text, columns) => truncateToWidth(text, columns, "…"), paint: (piece) => (piece.fill ? `<${piece.text}>` : piece.text) };
-  const pill = (id, priority, text) => ({ id, priority, keep: true, forms: dressForms({ full: [{ text, tone: "muted" }] }, "plain", "unicode", "left", 1, false, "capsule", "pill") });
+  const pill = (id, priority, text) => ({ id, priority, keep: true, forms: dressForms({ full: [{ text, tone: "muted" }] }, "plain", "unicode", "left", 1, false, "capsule", "apart") });
   const first = pill("status.permissions", 1, "permissions: ask");
   // 18 columns for the first pill and a separator, then the second has room for its padding, or for one more column.
   for (const width of [22, 23]) {

@@ -28,7 +28,7 @@ test("the guess: the terminal first, then the fonts installed, which over SSH do
 });
 
 test("auto is drawn as the guess has it; nerd and unicode as they say", () => {
-  const capsule = { ...DEFAULTS, skin: "plain", join: { plain: "pill" }, rows: [{ left: ["cwd"], right: [] }] };
+  const capsule = { ...DEFAULTS, skin: "plain", join: { plain: "apart" }, rows: [{ left: ["cwd"], right: [] }] };
   const snapshot = { cwd: "/w", home: "/h", statuses: [], custom: new Map() };
   const ends = (settings) => compose(snapshot, settings, words, [])[0].left[0].forms.full.filter((piece) => piece.edge).length;
   assert.equal(capsule.glyphs, "auto");

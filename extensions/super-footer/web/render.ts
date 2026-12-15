@@ -15,7 +15,7 @@ import type { Row, Settings } from "../settings.ts";
 import { borderColors } from "../editor-line.ts";
 import { createFooterView, FRAME, RULE_GROUND } from "../view.ts";
 import { SAMPLE } from "../preview.ts";
-import { type Join, JOINS, type Skin } from "../skins.ts";
+import { blockOf, type Ends, ENDS, type Join, joinOf, JOINS, type Skin } from "../skins.ts";
 
 /** A piece of a line in one style; `id` is the module it belongs to, none between modules. */
 export interface Run {
@@ -185,7 +185,7 @@ export function paletteSwatches(drawing: Drawing, palettes: readonly string[]): 
   const ids = ["cwd", "git.branch", "model", "context", "cost"];
   const out = Object.fromEntries(palettes.map((palette) => {
     const { fill: _fill, join: _join, ...own } = drawing.settings;
-    const settings = { ...own, palette: palette as Settings["palette"], skin: "plain" as const, join: { plain: "pill" as const }, glyphs: "unicode" as const, styles: {}, hide: [], rows: [{ left: ids, right: [] }] };
+    const settings = { ...own, palette: palette as Settings["palette"], skin: "plain" as const, join: { plain: "apart" as const }, glyphs: "unicode" as const, styles: {}, hide: [], rows: [{ left: ids, right: [] }] };
     const runs = draw({ ...drawing, at: 0 }, settings, 200).lines[0] ?? [];
     const fills = ids.map((id) => runs.find((run) => run.id === id && run.bg)?.bg).filter((fill): fill is string => Boolean(fill));
     return [palette, fills];
@@ -204,6 +204,19 @@ export interface Samples {
   readonly skins: Readonly<Record<Skin, readonly Run[]>>;
   /** The current look's joins. */
   readonly joins: Readonly<Partial<Record<Join, readonly Run[]>>>;
+  /** Each way a block ends, with the join as it is: joined blocks show them at the strip's two outer sides only. */
+  readonly ends: Readonly<Record<Ends, readonly Run[]>>;
+}
+
+/**
+ * The settings an end's sample is drawn in: as they are when the footer gives blocks; when only a module's own block
+ * does, the sample's modules take that block, as ends on no block would all look the same.
+ */
+function endsShown(settings: Settings): Settings {
+  if (blockOf(joinOf(settings.skin, settings.join), settings.fill) !== "none") return settings;
+  const own = Object.values(settings.styles).map((style) => style.block).find((block) => block && block !== "text");
+  if (!own) return settings;
+  return { ...settings, styles: { ...settings.styles, ...Object.fromEntries(JOIN_SAMPLE_IDS.map((id) => [id, { ...settings.styles[id], block: own }])) } };
 }
 
 /** The last samples drawn, and what they were drawn from: the state is made again every few frames. */
@@ -228,6 +241,7 @@ export function samplesOf(drawing: Drawing, palettes: readonly string[], skins: 
     palettes: each(palettes, (palette) => ({ palette: palette as Settings["palette"] })),
     skins: each(skins, (skin) => ({ skin })),
     joins: Object.fromEntries(JOINS[drawing.settings.skin].map((join) => [join, row({ ...drawing.settings, join: { ...drawing.settings.join, [drawing.settings.skin]: join } }, JOIN_SAMPLE_IDS)])),
+    ends: Object.fromEntries(ENDS.map((ends) => [ends, row({ ...endsShown(drawing.settings), ends }, JOIN_SAMPLE_IDS)])) as Readonly<Record<string, readonly Run[]>> as Readonly<Record<Ends, readonly Run[]>>,
   };
   samplesSeen = { theme: drawing.theme, snapshot: drawing.snapshot, key, samples };
   return samples;

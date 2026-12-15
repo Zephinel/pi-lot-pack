@@ -262,16 +262,21 @@ export const words = {
     /** Beside the footer while the pointer is on a choice: drawn with it, not saved. */
     previewing: "Preview only. Click to use it.",
     fill: "Fill",
-    fillHelp: "Choose the background behind the text. Default follows Between modules.",
+    fillHelp: "Choose the background behind the text. Default gives a block only when Between modules uses blocks.",
     fillNames: { text: "Text only", soft: "Soft", solid: "Solid" },
     join: "Between modules",
     /** Plain's own: only its joins have shapes. */
-    joinHelp: { plain: "How modules next to each other meet. Shapes need a Nerd Font.", bracket: "How modules next to each other meet." },
+    joinHelp: { plain: "How two modules next to each other meet: a space or a sign between them, or blocks that touch. Shapes need a Nerd Font.", bracket: "How two modules next to each other meet." },
     joinNames: {
       "space-1": "1 space", "space-2": "2 spaces", "space-3": "3 spaces", line: "Line", dashed: "Dashed line", dot: "Dot", bullet: "Bullet", slash: "Slash", angle: "Angle", bar: "Bar",
       space: "1 space", touch: "No space",
-      pill: "Pills", merged: "Merged", round: "Round", "slant-up": "Slant /", "slant-down": "Slant \\", flame: "Flame", pixel: "Pixel", wave: "Wave", honeycomb: "Honeycomb", arrow: "Arrow", "one-color": "One color", fade: "Fade",
+      apart: "Apart", merged: "Merged", round: "Round", "slant-up": "Slant /", "slant-down": "Slant \\", flame: "Flame", pixel: "Pixel", wave: "Wave", honeycomb: "Honeycomb", arrow: "Arrow", "one-color": "One color",
     } satisfies Record<import("./skins.ts").Join, string>,
+    ends: "Ends",
+    endsHelp: "The shape at the left and right ends of each block. Blocks that touch have ends only at the outer sides. Shapes need a Nerd Font. Without one, they are flat. Flat and Fade show in any font.",
+    endNames: {
+      flat: "Flat", round: "Round", arrow: "Arrow", "slant-up": "Slant /", "slant-down": "Slant \\", flame: "Flame", pixel: "Pixel", wave: "Wave", honeycomb: "Honeycomb", fade: "Fade",
+    } satisfies Record<import("./skins.ts").Ends, string>,
     block: "Block",
     blockHelp: "The background behind this module's text. Default uses the footer's fill.",
     toneNames: { deep: "deep", light: "light" },

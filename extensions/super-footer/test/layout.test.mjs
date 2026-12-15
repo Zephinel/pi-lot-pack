@@ -145,7 +145,7 @@ test("the 24 columns kept are of text: a pill's ends and padding come on top", (
 // was square: the caveman text between them had no room and was not drawn, and the arrow still joined it.
 test("an arrow joins the block drawn beside it, never one that had no room", async () => {
   const { dressForms, linkOf } = await import("../skins.ts");
-  const pill = (id, priority, text, keep) => ({ id, priority, keep, forms: dressForms({ full: [{ text, tone: "muted", role: id }] }, "plain", "nerd", "right", 1, false, "powerline", "arrow") });
+  const pill = (id, priority, text, keep) => ({ id, priority, keep, forms: dressForms({ full: [{ text, tone: "muted", role: id }] }, "plain", "nerd", "right", 1, false, "powerline", "arrow", "arrow") });
   const row = {
     left: [],
     right: [pill("cost", 40, "$0.043/h"), pill("caveman", 0, "caveman level: FULL", true), pill("permissions", 1, "permissions: approve for me on · 1 answered · sandbox on", true)],

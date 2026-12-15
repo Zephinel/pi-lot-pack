@@ -8,7 +8,7 @@ import { EFFECT_CHOICES, EFFECT_NAMES, type Effects } from "./effects.ts";
 import { COLORS, isModuleColor, PALETTE_NAMES, type PaletteName, PI_COLORS, COLOR_TONES } from "./palettes.ts";
 import { parseFormat } from "./format.ts";
 import { ERROR, WARN } from "./modules/context.ts";
-import { DEFAULT_JOINS, type Fill, FILLS, type Glyphs, JOINS, JOIN_SKINS, type Joins, type Skin } from "./skins.ts";
+import { DEFAULT_ENDS, DEFAULT_JOINS, type Ends, ENDS, type Fill, FILLS, type Glyphs, JOINS, JOIN_SKINS, type Joins, type Skin } from "./skins.ts";
 import { customStarted, isPresetName, type ModuleStyle, PRESET_NAMES, PRESETS, PROFILE_KEYS, PROFILE_NAMES, startOf, type PresetName, type Profile, type ProfileName } from "./presets.ts";
 import { THINKING_LEVELS, type Tone } from "./modules/types.ts";
 import { PAGE_THEME_CHOICES, type PageThemeChoice } from "./web/themes.ts";
@@ -184,7 +184,7 @@ function readProfile(document: Record<string, unknown>, start: Profile, known: (
     priority = value as Record<string, number>;
   }
 
-  const choose = <T extends string>(key: "skin" | "fill" | "palette", choices: readonly T[], fallback: T): T | string => {
+  const choose = <T extends string>(key: "skin" | "fill" | "palette" | "ends", choices: readonly T[], fallback: T): T | string => {
     const value = document[key];
     if (value === undefined) return fallback;
     return typeof value === "string" && (choices as readonly string[]).includes(value) ? (value as T) : `!${words.settings.choice(key, choices)}`;
@@ -192,7 +192,9 @@ function readProfile(document: Record<string, unknown>, start: Profile, known: (
   const skin = choose("skin", SKINS, start.skin);
   const palette = choose("palette", PALETTE_NAMES, start.palette);
   const fill = choose("fill", FILLS, start.fill ?? "");
-  const wrongChoice = [skin, palette, fill].find((value) => value.startsWith("!"));
+  // The default written by hand is as not set, as the page writes it.
+  const ends = choose("ends", ENDS, start.ends ?? DEFAULT_ENDS);
+  const wrongChoice = [skin, palette, fill, ends].find((value) => value.startsWith("!"));
   if (wrongChoice) return wrongChoice.slice(1);
 
   const rowGap = given(document.rowGap, start.rowGap);
@@ -236,7 +238,7 @@ function readProfile(document: Record<string, unknown>, start: Profile, known: (
     styles = read;
   }
 
-  return { rows, hide, priority, skin: skin as Skin, ...(fill ? { fill: fill as Fill } : {}), palette: palette as PaletteName, effects, rowGap, padding, ...(join && Object.keys(join).length ? { join } : {}), styles };
+  return { rows, hide, priority, skin: skin as Skin, ...(fill ? { fill: fill as Fill } : {}), palette: palette as PaletteName, effects, rowGap, padding, ...(join && Object.keys(join).length ? { join } : {}), ...(ends !== DEFAULT_ENDS ? { ends: ends as Ends } : {}), styles };
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

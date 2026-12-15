@@ -38,7 +38,8 @@ const TWO_ROWS = { ...COUNTED, rows: [{ left: ["*"], right: [] }, { left: ["thin
 // One change of each setting the drawing reads, on the footer that shows it.
 const LOOK = [
   ...["text", "soft", "solid"].map((fill) => ({ fill })),
-  LOOKS.bracket, LOOKS.pill, LOOKS.arrow, { ...LOOKS.plain, join: { plain: "fade" } },
+  LOOKS.bracket, LOOKS.pill, LOOKS.arrow, { ...LOOKS.plain, join: { plain: "merged" } },
+  ...["flat", "arrow", "fade"].map((ends) => ({ fill: "soft", ends })),
   { padding: 0 }, { padding: 2 }, { glyphs: "unicode" },
   ...["nord", "gruvbox", "graphite"].map((palette) => ({ palette })),
   { styles: { ...COUNTED.styles, "ext.one": { block: "soft" } } },

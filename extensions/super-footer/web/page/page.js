@@ -225,6 +225,11 @@ const SHAPES = {
  * fall short of the cell and a hair of the track shows between two, where a terminal draws them edge to edge itself.
  */
 const BLOCKS = { "\u2588": 8, "\u2589": 7, "\u258a": 6, "\u258b": 5, "\u258c": 4, "\u258d": 3, "\u258e": 2, "\u258f": 1 };
+/**
+ * The shades a fading end is made of, as the share of the cell its color covers: a whole cell, as a terminal draws it.
+ * Only on the background, where a fading end stands: the context bar's empty cells on a block keep their dots.
+ */
+const SHADES = { "\u2591": 0.25, "\u2592": 0.5, "\u2593": 0.75 };
 function runSpan(run) {
   const span = el("span", "run");
   // Exactly its columns wide: two colors meet on a cell's edge, never with a hair of the ground between them.
@@ -234,10 +239,12 @@ function runSpan(run) {
   for (const char of run.text) {
     const shape = SHAPES[char];
     const eighths = BLOCKS[char];
-    if (!shape && !eighths) { text += char; continue; }
+    const shade = run.bg ? undefined : SHADES[char];
+    if (!shape && !eighths && !shade) { text += char; continue; }
     flush();
-    const cell = el("span", shape ? `glyph ${shape}` : eighths === 8 ? "glyph block" : "glyph block part");
+    const cell = el("span", shape ? `glyph ${shape}` : shade ? "glyph shade" : eighths === 8 ? "glyph block" : "glyph block part");
     if (eighths && eighths < 8) cell.style.setProperty("--part", String(eighths / 8));
+    if (shade) cell.style.setProperty("--part", String(shade));
     cell.style.setProperty("--shape", run.fg || "currentColor");
     span.append(cell);
   }
@@ -568,7 +575,7 @@ function notDrawnWhy(id) {
 let mood = "all";
 
 function drawPanel() {
-  if (unchanged($("panel"), [S.skin, S.fill, S.join, S.palette, S.samples, S.palettes, mood, S.choices, W])) return;
+  if (unchanged($("panel"), [S.skin, S.fill, S.join, S.ends, S.styles, S.palette, S.samples, S.palettes, mood, S.choices, W])) return;
   forgetLookables("panel");
   say($("look-label"), W.look);
   say($("look-help"), W.lookHelp);
@@ -587,6 +594,12 @@ function drawPanel() {
   const joinTile = (join) => tile(W.joinNames[join], S.samples.joins[join], S.join === join, { type: "join", skin: S.skin, join });
   const groups = [joins.filter((join) => !S.choices.blockJoins.includes(join)), joins.filter((join) => S.choices.blockJoins.includes(join))].filter((group) => group.length);
   $("joins").replaceChildren(...groups.map((group) => { const grid = el("div", "tiles"); grid.append(...group.map(joinTile)); return grid; }));
+  // Ends are only on blocks: with none in the footer there is nothing to choose.
+  const blocks = hasBlock({}) || Object.values(S.styles).some((style) => style.block && style.block !== "text");
+  $("ends-field").hidden = !blocks;
+  say($("ends-label"), W.ends);
+  say($("ends-help"), W.endsHelp);
+  $("ends").replaceChildren(...(blocks ? S.choices.ends.map((ends) => tile(W.endNames[ends], S.samples.ends[ends], S.ends === ends, { type: "ends", ends })) : []));
   say($("colors-label"), W.colors);
   say($("colors-help"), W.colorsHelp);
   $("moods").replaceChildren(...["all", ...S.choices.moods].map((one) => segment(one === "all" ? W.allMoods : W.moods[one], mood === one, () => { mood = one; drawPanel(); })));
@@ -1133,7 +1146,7 @@ function field(label, help, body) {
 
 /**
  * Whether the module has a block now, as the footer decides it (`blockOf`): its own, else the footer's fill, else
- * the join's: a join of blocks gives one.
+ * the join's: a join of blocks gives one. With no style of its own: whether the footer gives blocks.
  */
 const hasBlock = (style) => {
   const chosen = style.block ?? S.fill;

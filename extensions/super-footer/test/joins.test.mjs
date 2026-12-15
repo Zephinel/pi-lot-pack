@@ -10,7 +10,7 @@ import { words } from "../copy.ts";
 import { layoutRow } from "../layout.ts";
 import { previewLines } from "../preview.ts";
 import { DEFAULTS, parseSettings } from "../settings.ts";
-import { BLOCK_JOINS, DEFAULT_JOINS, dressForms, JOINS, linkOf } from "../skins.ts";
+import { BLOCK_JOINS, DEFAULT_ENDS, DEFAULT_JOINS, dressForms, ENDS, JOINS, linkOf } from "../skins.ts";
 import { changeFor, readAction } from "../web/actions.ts";
 import { inBalanced, settingsText } from "./settings-text.mjs";
 
@@ -24,19 +24,21 @@ const ROUND_LEFT = "";
 const ROUND_RIGHT = "";
 const STATUSES = [{ key: "caveman", text: "caveman level: FULL" }, { key: "permissions", text: "permissions: approve for me on · 1 answered · sandbox on" }];
 
-test("each look's joins: spaces or a sign, one that points turned on the right side; a shape needs a Nerd Font, merged, one color and fade do not", () => {
+test("each look's joins: spaces or a sign, one that points turned on the right side; a shape needs a Nerd Font, merged and one color do not", () => {
   assert.deepEqual(["space-1", "space-2", "space-3"].map((one) => linkOf("unicode", one).bare.left), [" ", "  ", "   "]);
   assert.deepEqual(linkOf("unicode", "space-3").sign, { left: " ", right: " " }, "a block stays one column from its neighbor");
   assert.deepEqual(linkOf("unicode", "angle"), { bare: { left: " › ", right: " ‹ " }, sign: { left: " › ", right: " ‹ " } });
   assert.deepEqual(linkOf("nerd", "pixel").joint, { kind: "shape", left: "\ue0c4", right: "\ue0c5" }, "the small squares and their mirror");
   assert.deepEqual(linkOf("unicode", "line").sign, { left: " │ ", right: " │ " });
   assert.deepEqual(linkOf("unicode", "touch").sign, { left: "", right: "" });
-  assert.equal(linkOf("nerd", "pill").joint, undefined);
+  assert.equal(linkOf("nerd", "apart").joint, undefined);
   assert.deepEqual(linkOf("nerd", "round").joint, { kind: "shape", left: ROUND_RIGHT, right: ROUND_LEFT });
   assert.deepEqual(linkOf("nerd", "slant-up").joint, { kind: "shape", left: "\ue0bc", right: "\ue0be" });
   assert.deepEqual(linkOf("nerd", "arrow").joint, { kind: "shape", left: "\ue0b0", right: "\ue0b2" });
   for (const shape of ["round", "arrow"]) assert.equal(linkOf("unicode", shape).joint, undefined, `${shape}: no shape without a Nerd Font, apart`);
-  for (const any of ["merged", "fade"]) assert.deepEqual(linkOf("unicode", any).joint, { kind: "shape", left: "", right: "" }, any);
+  assert.deepEqual(linkOf("unicode", "merged").joint, { kind: "shape", left: "", right: "" });
+  // How a block ends is not a join: the joins that were ends too are gone.
+  for (const gone of ["pill", "fade"]) assert.ok(!JOINS.plain.includes(gone), gone);
   assert.deepEqual(linkOf("unicode", "one-color").joint, { kind: "line", left: "│", right: "│" });
   // No join given: two spaces, as plain's default.
   assert.deepEqual(linkOf("nerd"), linkOf("nerd", DEFAULT_JOINS.plain));
@@ -46,14 +48,14 @@ test("each look's joins: spaces or a sign, one that points turned on the right s
 });
 
 test("arrow: the blocks of a side join at arrows that point away from the screen's edge; the outer end is flat, the inner end an arrow on the background", () => {
-  const row = { left: ["a", "b"].map((id) => pill(id, "left", "arrow")), right: ["x", "y"].map((id) => pill(id, "right", "arrow")), link: linkOf("nerd", "arrow") };
+  const row = { left: ["a", "b"].map((id) => pill(id, "left", "arrow", "nerd", "capsule", "arrow")), right: ["x", "y"].map((id) => pill(id, "right", "arrow", "nerd", "capsule", "arrow")), link: linkOf("nerd", "arrow") };
   const line = layoutRow(row, 40, marked);
   assert.match(line, /^  a \{\ue0b0a<b\} b \{\ue0b0b<\}/, "one column clear at the screen's edge, then the first block, flat");
   assert.match(line, /\{\ue0b2x<\} x \{\ue0b2y<x\} y  $/, "on the right side the next block's arrow stands on the one before");
 });
 
 // Each pill's role is its id here, so what an end or a joint stands on can be read from the line.
-const pill = (id, side, join, glyphs = "nerd", form = "capsule") => ({ id, priority: 50, forms: dressForms({ full: [{ text: id, tone: "muted", role: id }] }, "plain", glyphs, side, 1, false, form, join) });
+const pill = (id, side, join, glyphs = "nerd", form = "capsule", ends = DEFAULT_ENDS) => ({ id, priority: 50, forms: dressForms({ full: [{ text: id, tone: "muted", role: id }] }, "plain", glyphs, side, 1, false, form, join, ends) });
 const marked = { ...tools, paint: (piece) => (piece.edge ? `{${piece.text}${piece.role}<${piece.under?.role ?? ""}}` : piece.text) };
 
 test("two pills that join lose the ends that face each other; the joint is the first pill's shape on the next one's color, mirrored on the right side", () => {
@@ -224,18 +226,56 @@ test("one color: the pills share one gray, are not shaded apart, and each module
   const own = { id: "o", priority: 50, forms: dressForms({ full: [{ text: "o", tone: "muted", role: "neutral" }] }, "plain", "nerd", "left", 1, true, "capsule", "one-color") };
   layoutRow({ left: [own, gray("a"), gray("b")], right: [], link: linkOf("nerd", "one-color") }, 80, { ...tools, paint });
   assert.deepEqual(seen.filter(([text]) => text !== "o"), [["a", 0], ["b", 0]]);
-  assert.notDeepEqual(shades("pill"), [0, 0]);
+  assert.notDeepEqual(shades("apart"), [0, 0]);
 });
 
-test("fade joins the blocks of a side into one strip, flat inside and fading at both its ends, in any font", () => {
+test("fade ends: merged blocks are one strip that fades at its two outer ends; blocks apart each fade at both of theirs; in any font", () => {
   for (const glyphs of ["nerd", "unicode"]) {
     for (const side of ["left", "right"]) {
-      const parts = pill("a", side, "fade", glyphs).forms.full;
+      const parts = pill("a", side, "merged", glyphs, "capsule", "fade").forms.full;
       assert.deepEqual([parts[0].text, parts[0].cap, parts.at(-1).text, parts.at(-1).cap], ["░▒▓", "start", "▓▒░", "end"], `${glyphs} ${side}`);
     }
-    const row = { left: ["a", "b"].map((id) => pill(id, "left", "fade", glyphs)), right: ["x", "y"].map((id) => pill(id, "right", "fade", glyphs)), link: linkOf(glyphs, "fade") };
-    assert.equal(layoutRow(row, 34, tools), `░▒▓ a  b ▓▒░${" ".repeat(10)}░▒▓ x  y ▓▒░`, glyphs);
+    const row = (join) => ({ left: ["a", "b"].map((id) => pill(id, "left", join, glyphs, "capsule", "fade")), right: ["x", "y"].map((id) => pill(id, "right", join, glyphs, "capsule", "fade")), link: linkOf(glyphs, join) });
+    assert.equal(layoutRow(row("merged"), 34, tools), `░▒▓ a  b ▓▒░${" ".repeat(10)}░▒▓ x  y ▓▒░`, glyphs);
+    assert.equal(layoutRow(row("apart"), 50, tools), `░▒▓ a ▓▒░ ░▒▓ b ▓▒░${" ".repeat(12)}░▒▓ x ▓▒░ ░▒▓ y ▓▒░`, glyphs);
   }
+});
+
+test("any join with any ends: a joint stands only between blocks that touch, the ends only at the outer sides of a strip", () => {
+  const row = (join, ends, glyphs = "nerd") => ({ left: ["a", "b"].map((id) => pill(id, "left", join, glyphs, "capsule", ends)), right: ["x", "y"].map((id) => pill(id, "right", join, glyphs, "capsule", ends)), link: linkOf(glyphs, join) });
+  // The two sides of a row, without the room between them.
+  const sides = (line) => line.trim().split(/ {3,}/);
+  // Flat ends: the joint is still the first block's shape in its own color on the next one, mirrored on the right side.
+  assert.deepEqual(sides(layoutRow(row("round", "flat"), 60, marked)), ["a {\ue0b4a<b} b", "x {\ue0b6y<x} y"]);
+  // Arrow ends on round joints: the outer side toward the middle points there, the side at the screen's edge is flat.
+  assert.deepEqual(sides(layoutRow(row("round", "arrow"), 60, marked)), ["a {\ue0b4a<b} b {\ue0b0b<}", "{\ue0b2x<} x {\ue0b6y<x} y"]);
+  // Slanted ends on an arrow join: the shape at the end of each strip, its mirror at the start.
+  assert.deepEqual(sides(layoutRow(row("arrow", "slant-up"), 60, marked)), ["{\ue0bea<} a {\ue0b0a<b} b {\ue0bcb<}", "{\ue0bex<} x {\ue0b2y<x} y {\ue0bcy<}"]);
+  // A text join: blocks apart, each with both ends.
+  assert.deepEqual(sides(layoutRow(row("line", "round"), 90, marked)), ["{\ue0b6a<} a {\ue0b4a<} │ {\ue0b6b<} b {\ue0b4b<}", "{\ue0b6x<} x {\ue0b4x<} │ {\ue0b6y<} y {\ue0b4y<}"]);
+  // Bracket blocks that touch meet at a straight edge: their facing ends go, as merged ones do.
+  const bracket = (id, ends) => ({ id, priority: 50, forms: dressForms({ full: [{ text: id, tone: "muted", role: id }] }, "bracket", "nerd", "left", 1, false, "soft", "touch", ends) });
+  assert.equal(layoutRow({ left: [bracket("a", "fade"), bracket("b", "fade")], right: [], link: linkOf("nerd", "touch") }, 40, tools).trim(), "░▒▓ [a]  [b] ▓▒░");
+  assert.equal(layoutRow({ left: [{ id: "a", priority: 50, forms: dressForms({ full: [{ text: "a", tone: "muted" }] }, "bracket", "nerd") }, { id: "b", priority: 50, forms: dressForms({ full: [{ text: "b", tone: "muted" }] }, "bracket", "nerd") }], right: [], link: linkOf("nerd", "touch") }, 40, tools).trim(), "[a][b]", "no block: brackets touch");
+  // No Nerd Font: a shaped end is flat (a background at the screen's edge keeps its column), fade still fades.
+  for (const ends of ENDS.filter((one) => one !== "fade")) assert.deepEqual(sides(layoutRow(row("merged", ends, "unicode"), 40, marked)), ["a  b", "x  y"], ends);
+});
+
+test("ends in the settings: one choice for every look, the default not kept, a wrong one told; the page sets it", () => {
+  assert.equal(DEFAULTS.ends, undefined);
+  assert.equal(parseSettings(settingsText({ ends: "wave" }), words).settings.ends, "wave");
+  assert.equal(parseSettings(settingsText({ ends: DEFAULT_ENDS }), words).settings.ends, undefined, "the default is as not set, as the page writes it");
+  for (const wrong of ["pill", "Round", 1, null]) assert.deepEqual(parseSettings(settingsText({ ends: wrong }), words), { ok: false, why: inBalanced(words.settings.choice("ends", ENDS)) }, JSON.stringify(wrong));
+  // The joins that were ends too are not read.
+  for (const gone of ["pill", "fade"]) assert.equal(parseSettings(settingsText({ join: { plain: gone } }), words).ok, false, gone);
+  const apply = (action, settings = DEFAULTS) => {
+    const document = { presets: { balanced: settings.ends ? { ends: settings.ends } : {} } };
+    changeFor(readAction(action), settings).change(document);
+    return document.presets?.balanced;
+  };
+  assert.deepEqual(apply({ type: "ends", ends: "flame" }), { ends: "flame" });
+  assert.equal(apply({ type: "ends", ends: DEFAULT_ENDS }, { ...DEFAULTS, ends: "flame" }), undefined, "the default is not written");
+  for (const wrong of [{ type: "ends", ends: "pill" }, { type: "ends" }]) assert.equal(readAction(wrong), undefined, JSON.stringify(wrong));
 });
 
 test("join in the settings: each look its own choice, kept while another look is in use; a wrong look or choice is told", () => {
@@ -274,8 +314,9 @@ test("a background at the screen's edge keeps one column clear there, on either 
   // The bar's gray track stands at the left edge; the model is bare text at the right one.
   assert.equal(edges(line({}))[0], " ", "the bar's track");
   assert.notEqual(edges(line({}))[1], " ", "bare text");
-  assert.deepEqual(edges(line({ fill: "soft" })), [" ", " "], "blocks at both edges");
-  assert.deepEqual(edges(line({ join: { plain: "pill" } })), ["", ""], "round ends stand on the background");
-  assert.deepEqual(edges(line({ join: { plain: "fade" } })), ["░", "░"], "a fade stands on the background");
+  assert.deepEqual(edges(line({ fill: "soft", ends: "flat" })), [" ", " "], "blocks at both edges");
+  assert.deepEqual(edges(line({ join: { plain: "apart" } })), ["", ""], "round ends stand on the background");
+  assert.deepEqual(edges(line({ join: { plain: "merged" }, ends: "fade" })), ["░", "░"], "a fade stands on the background");
+  assert.deepEqual(edges(line({ join: { plain: "merged" }, ends: "flat" })), [" ", " "], "flat ends: a background at the edge");
   assert.equal(plain, 120, "the row still fills its width");
 });
