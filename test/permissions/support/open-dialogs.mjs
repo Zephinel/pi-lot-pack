@@ -251,13 +251,14 @@ export const signature = (dialog) => JSON.stringify(dialog).replace(/plp-journey
 const DEPTH = 7;
 /**
  * The dialogs reached from the main page without changing anything, and for each option what it writes with nothing
- * changed. What follows an answer that wrote is the seeded state no more, and is not gone into.
+ * changed. What follows an answer that wrote is the seeded state no more, and is not gone into. `depths`: how many
+ * dialogs deep, for a test of the walk itself.
  */
-export async function explore(template, terminal = false) {
+export async function explore(template, terminal = false, depths = DEPTH) {
   const edges = [];
   const seen = new Set();
   let frontier = [{ path: [], trail: [], dialog: (await walk(template, [], undefined, undefined, false, terminal)).target }];
-  for (let depth = 0; depth < DEPTH && frontier.length; depth++) {
+  for (let depth = 0; depth < depths && frontier.length; depth++) {
     const steps = [];
     for (const { path, trail, dialog } of frontier) {
       if (seen.has(signature(dialog))) continue;
@@ -270,7 +271,7 @@ export async function explore(template, terminal = false) {
     frontier = [];
     steps.forEach((step, index) => {
       const { wrote, next } = done[index];
-      edges.push({ ...step, wrote, next });
+      edges.push({ ...step, depth, wrote, next });
       if (next && !wrote.size) frontier.push({ path: [...step.path, step.option], trail: step.trail, dialog: next });
     });
   }
