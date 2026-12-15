@@ -1,7 +1,7 @@
-// Tests never reach the user's own Pi agent folder: every test command loads test/support/own-agent-dir.mjs.
+// Tests never reach the user's own Pi agent folder or home folder: every test command loads test/support/own-agent-dir.mjs.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -12,9 +12,16 @@ import { readsSource } from "./support/mutation.mjs";
 test("this test process has an agent folder of its own, and Pi's code uses it", () => {
   const own = process.env.PI_CODING_AGENT_DIR;
   assert.ok(own, "PI_CODING_AGENT_DIR is set: run the tests with --import ./test/support/own-agent-dir.mjs");
-  assert.notEqual(own, join(homedir(), ".pi", "agent"));
+  assert.notEqual(own, join(userInfo().homedir, ".pi", "agent"));
   assert.ok(own.includes("agent-dir-"), own);
   assert.equal(getAgentDir(), own);
+});
+
+test("this test process has a home folder of its own, and os.homedir() gives it", () => {
+  const own = process.env.HOME;
+  assert.ok(own?.includes("home-"), own);
+  assert.notEqual(own, userInfo().homedir, "not the user's own home folder");
+  assert.equal(homedir(), own);
 });
 
 test("every test command loads it", { skip: readsSource }, () => {

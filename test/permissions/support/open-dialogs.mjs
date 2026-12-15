@@ -12,6 +12,7 @@ import { entryId } from "../../../src/permissions/storage/document.ts";
 import { DEFAULT_ASSIGNABLE } from "../../../src/permissions/evaluate/variables.ts";
 import { createKept } from "../../../src/permissions/storage/kept.ts";
 import { text } from "../../../extensions/permissions/copy.ts";
+import { words } from "../../../extensions/shared/copy.ts";
 import { BUILTINS, machine, startPi, trusting } from "./fake-pi.mjs";
 import { layoutOf, writeSandbox } from "./settings.mjs";
 import { SENDS } from "../../../src/permissions/delegate/state.ts";
@@ -143,9 +144,27 @@ const LEAVES = new Set([text.page.back, text.page.close, text.investigation.canc
  */
 export async function walk(template, path, answer, mutate, known = false, terminal = false) {
   const box = await copyOf(template);
-  const other = mutate ? await open(box) : undefined;
-  // In the terminal, for the key d: the lists are answered as ever, and the few other views are left with Esc.
-  const pi = await open(box, terminal ? { mode: "tui" } : {});
+  // Both sessions end with the walk, as Pi ends one when it quits: one left open is kept until the file ends, and the
+  // thousands of walks of one file would fill the memory. Each is ended though the other failed to open or to end; a
+  // session that fails to end is told only when the walk itself went well, so that it does not hide why the walk failed.
+  const sessions = [];
+  let walked = false;
+  try {
+    const other = mutate ? await open(box) : undefined;
+    if (other) sessions.push(other);
+    // In the terminal, for the key d: the lists are answered as ever, and the few other views are left with Esc.
+    const pi = await open(box, terminal ? { mode: "tui" } : {});
+    sessions.push(pi);
+    const run = await answered(box, pi, other, path, answer, mutate, known, terminal);
+    walked = true;
+    return run;
+  } finally {
+    let failed;
+    for (const host of sessions) { try { await host.fire("session_shutdown", { reason: "quit" }); } catch (error) { failed ??= error; } }
+    if (failed && walked) throw failed;
+  }
+}
+async function answered(box, pi, other, path, answer, mutate, known, terminal) {
   if (terminal) pi.ui.custom = async () => undefined;
   const labels = [];
   let target, next, view, before, after, mutated, lost, drifted;
@@ -218,6 +237,9 @@ export async function pool(items, width, work) {
  * are not, and then what can be done with them.
  */
 const choices = (dialog) => {
+  // The folders of the computer, where a path is chosen: no row there can be removed with d, the key the terminal's walk
+  // is for, and going into them would walk the whole disk from the home folder up.
+  if (dialog.title.split("\n").some((line) => line.startsWith(words.pick.current("")))) return [];
   const places = dialog.options.map((option, place) => ({ option, place })).filter(({ option }) => !LEAVES.has(option));
   if (dialog.title !== text.page.batch.title) return places.map(({ place }) => place);
   const box = ({ option }) => /^\[[ x]\] /.test(option);

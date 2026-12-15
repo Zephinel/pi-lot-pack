@@ -3040,6 +3040,18 @@ test("several at once: every folder the user saved can be removed together", asy
   assert.deepEqual(left, []);
 });
 
+test("a folder typed from ~ is in the home folder the page was given, not the computer's", async () => {
+  const box = await machine();
+  await trusting(box);
+  const pi = await startPi(box);
+  await mkdir(join(box.home, "kept"), { recursive: true });
+  pi.ui.typed.push("~/kept");
+  await pi.page("", "Folders", "Add a folder", "Only read");
+  // Kept from `~`, as written: from the computer's own home folder it would be kept as a whole path.
+  const paths = pi.permissions.rules.current().rules.directories.map((item) => item.path);
+  assert.ok(paths.includes("~/kept"), paths.join(" "));
+});
+
 // What the words promise is what happens.
 // "your settings file" reads as Pi's own settings.json; the extension's hand-written file is the
 // permission settings file. And "Pi" is the assistant or the app, never what the extension does.

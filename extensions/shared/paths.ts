@@ -7,11 +7,11 @@ export const fromHome = (path: string, home: string | undefined): string => (hom
 
 /**
  * A path as a terminal gives it: dragging a file in quotes it, or, outside Windows, puts `\` before each space; `~/` is
- * the home folder; any other path that is not absolute is in `base`. On Windows `\` separates folders. The rest is kept
+ * the home folder (`home`, the user's own unless the caller has another); any other path that is not absolute is in `base`. On Windows `\` separates folders. The rest is kept
  * as typed, `..` included: after a link, `..` is the folder above where the link leads, which only the caller's own
  * check, following links, can tell (`~/cache/link/..` is not `~/cache`). `undefined`: nothing but quotes was typed.
  */
-export function pathFromInput(input: string, platform: NodeJS.Platform = process.platform, base: string = process.cwd()): string | undefined {
+export function pathFromInput(input: string, platform: NodeJS.Platform = process.platform, base: string = process.cwd(), home: string = homedir()): string | undefined {
   const paths = platform === "win32" ? win32 : posix;
   let value = input.trim();
   const quoted = /^(['"])(.*)\1$/.exec(value);
@@ -22,7 +22,7 @@ export function pathFromInput(input: string, platform: NodeJS.Platform = process
   if (!value.trim()) return undefined;
   /** `inside` in `folder`, with one separator between them also where `folder` is the root. */
   const within = (folder: string, inside: string) => (folder.endsWith(paths.sep) ? `${folder}${inside}` : `${folder}${paths.sep}${inside}`);
-  if (value === "~") return homedir();
-  if (value.startsWith("~/")) return within(homedir(), value.slice(2));
+  if (value === "~") return home;
+  if (value.startsWith("~/")) return within(home, value.slice(2));
   return paths.isAbsolute(value) ? value : within(base, value);
 }

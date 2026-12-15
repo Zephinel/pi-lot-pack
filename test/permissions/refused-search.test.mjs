@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -23,9 +23,11 @@ import { temporarySync } from "../support/temporary.mjs";
 const HIDDEN = /PRIVATE_MARK|SECRET_MARK/;
 const ODD = "we{ir}d, [x] *?";
 
-const INSTALL = join(homedir(), ".pi", "agent", "install");
 const versions = [{ version: VERSION, grep: createGrepToolDefinition }];
 try {
+  // The Pi installed for the user, only read: HOME is a folder of the test process, so it is found by the user's
+  // account; inside the try, as an account the system has no entry for has no home folder to read.
+  const INSTALL = join(userInfo().homedir, ".pi", "agent", "install");
   const current = readFileSync(join(INSTALL, "current-version"), "utf8").trim();
   const entry = join(INSTALL, "releases", current, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "index.js");
   if (current !== VERSION && existsSync(entry)) versions.push({ version: current, grep: (await import(entry)).createGrepToolDefinition });

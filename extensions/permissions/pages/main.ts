@@ -181,7 +181,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
     // A folder already on the list is changed from its own row.
     const listed = entries("directory").map((entry) => (entry.rule as { path: string }).path);
     const shortcuts = [...new Set([cwd, root])].filter((path) => !listed.includes(path)).map((path) => ({ label: fromHome(path, dependencies.home), path }));
-    const path = await pickPath(context, { title: page.directories.which, pick: "folder", start: cwd, shortcuts });
+    const path = await pickPath(context, { title: page.directories.which, pick: "folder", start: cwd, shortcuts, home: dependencies.home });
     if (!path) return;
     const access = await ui.ask(() => ({ title: page.directories.whatMay(path), actions: [{ id: "read-and-change", label: page.directories.readAndChange }, { id: "read-only", label: page.directories.onlyRead }] }));
     if (access === "read-and-change" || access === "read-only") context.ui.notify(await trustDirectory(context, dependencies, path, access));

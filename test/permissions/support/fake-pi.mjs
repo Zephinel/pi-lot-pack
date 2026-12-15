@@ -16,6 +16,8 @@ const open = new Set();
 // started, such as a sandbox: a test that failed before its own last line left one, and the file would never end.
 // One that fails to close does not keep the others open.
 after(async () => { for (const host of [...open]) { try { await host.fire("session_shutdown", { reason: "quit" }); } catch { /* the next still closes */ } } });
+/** How many sessions this file started are still open. */
+export const openSessions = () => open.size;
 
 /** The file Pi records for a tool this extension registers. */
 export const OWN_ENTRY = fileURLToPath(new URL("../../../extensions/permissions/index.ts", import.meta.url));

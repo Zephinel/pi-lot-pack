@@ -3,7 +3,6 @@
  * that asks only what applies here; afterwards one page changes each thing, at once. Everything is kept in the
  * user's own sandbox file (sb-09). Pi's own dialogs only.
  */
-import { homedir } from "node:os";
 
 import type { Told } from "../../../src/permissions/system-error.ts";
 import { tooBroad } from "../../../src/permissions/rules/directories.ts";
@@ -153,9 +152,9 @@ export async function openSandbox(context: Context, ui: Dialogs<Seen>, control: 
         })),
         actions: [{ id: "add", label: page.addCache, opens: true, act: async () => {
           // Caches are in the home folder: it is shown first, and a folder in it is kept from `~`, as the page shows it.
-          const picked = await pickPath(context, { title: page.addCacheInput, pick: "folder", start: homedir() });
+          const picked = await pickPath(context, { title: page.addCacheInput, pick: "folder", start: control.home, home: control.home });
           if (!picked) return;
-          const written = fromHome(picked, homedir());
+          const written = fromHome(picked, control.home);
           // Judged as the folder the sandbox will take, links followed and `..` taken the same way.
           const path = control.resolve(written);
           // A folder too broad, or one holding passwords and keys, is refused as when trusting a directory.
