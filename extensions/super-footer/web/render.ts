@@ -14,7 +14,6 @@ import type { Segment } from "../protocol.ts";
 import type { Row, Settings } from "../settings.ts";
 import { borderColors } from "../editor-line.ts";
 import { createFooterView, FRAME, RULE_GROUND } from "../view.ts";
-import { SAMPLE } from "../preview.ts";
 import { blockOf, type Ends, ENDS, type Join, joinOf, JOINS, type Skin } from "../skins.ts";
 
 /** A piece of a line in one style; `id` is the module it belongs to, none between modules. */
@@ -104,20 +103,26 @@ export interface Drawing {
   readonly settings: Settings;
   readonly words: Words;
   readonly snapshot: Snapshot;
+  /** What a module with nothing to show in `snapshot` is drawn from; none, and it is not drawn. */
+  readonly sample: Snapshot | undefined;
   readonly segments: readonly Segment[];
   readonly width: number;
   /** The moment drawn: moving effects are where they are at this time. */
   readonly at: number;
 }
 
+/** Pi at work, as the terminal counts it: on a turn, or compacting, which a /compact does with Pi otherwise idle. */
+const working = (snapshot: Snapshot): boolean => snapshot.busy || snapshot.activity?.phase === "compacting";
+
 /** One view of `rows` at `width`, as runs; the ids hidden for room as well. */
 function draw(drawing: Drawing, settings: Settings, width: number): { lines: Run[][]; hidden: readonly string[] } {
-  const rows = compose(drawing.snapshot, settings, drawing.words, drawing.segments, SAMPLE);
+  const rows = compose(drawing.snapshot, settings, drawing.words, drawing.segments, drawing.sample);
   if (!rows.length) return { lines: [], hidden: [] };
   const view = createFooterView(inTrueColor(drawing.theme), {
     rows: () => rows,
     fallback: () => "",
-    look: () => ({ palette: settings.palette, effects: settings.effects, busy: true, plain: false, rowGap: false }),
+    // Moving effects move while Pi works, as in the terminal: the demo and the sample are drawn working.
+    look: () => ({ palette: settings.palette, effects: settings.effects, busy: working(drawing.snapshot), plain: false, rowGap: false }),
     mark: markItem,
     markEdge,
   }, undefined, () => drawing.at);
@@ -144,7 +149,8 @@ export interface Frame {
 /** The footer as the terminal draws it now: each row on its own line, without the blank lines between rows. */
 export function frameOf(drawing: Drawing): Frame {
   const { lines, hidden } = draw(drawing, drawing.settings, drawing.width);
-  const border = drawing.settings.effects.border
+  // The line under the input box is drawn only while Pi works, as in the terminal; else Pi's own line stands there.
+  const border = drawing.settings.effects.border && working(drawing.snapshot)
     ? borderColors(drawing.width, Math.floor(drawing.at / FRAME), true).map((color) => { const { r, g, b } = colorToRgb(color); return hex(r, g, b); })
     : undefined;
   return {

@@ -41,6 +41,8 @@ export interface Settings extends Profile {
   readonly glyphs: GlyphChoice;
   /** The browser page's own colors (`web/themes.ts`): `auto` as Pi's theme is, light or dark. Not the footer's. */
   readonly pageTheme: PageThemeChoice;
+  /** Whether the browser page's footer draws a module with nothing to show now from sample data. Not the terminal's. */
+  readonly sampleData: boolean;
 }
 
 const SKINS: readonly Skin[] = ["plain", "bracket"];
@@ -53,13 +55,13 @@ export type Sameness = "settings" | "file";
 const inOrder = (value: unknown) => JSON.stringify(value, (_key, one: unknown) => (one && typeof one === "object" && !Array.isArray(one) ? Object.fromEntries(Object.entries(one).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : one));
 
 /** No file: Balanced, as it came, the Nerd Font guessed. */
-export const DEFAULTS: Settings = { use: "balanced", customStarted: false, ...PRESETS.balanced, custom: {}, glyphs: "auto", pageTheme: "peach" };
+export const DEFAULTS: Settings = { use: "balanced", customStarted: false, ...PRESETS.balanced, custom: {}, glyphs: "auto", pageTheme: "peach", sampleData: true };
 
 /** The settings as the footer draws them: `auto` made `nerd` or `unicode` by the guess. */
 export const withGlyphs = (settings: Settings, nerdFound: boolean): Settings =>
   settings.glyphs === "auto" ? { ...settings, glyphs: nerdFound ? "nerd" : "unicode" } : settings;
 
-const KEYS = new Set(["use", "presets", "custom", "glyphs", "pageTheme"]);
+const KEYS = new Set(["use", "presets", "custom", "glyphs", "pageTheme", "sampleData"]);
 /** As many rows as Pi's own footer has. */
 const MAX_ROWS = 3;
 
@@ -101,6 +103,8 @@ export function parseSettings(text: string, words: Words): Parsed {
   if (typeof glyphs !== "string" || !(GLYPHS as readonly string[]).includes(glyphs)) return { ok: false, why: words.settings.choice("glyphs", GLYPHS) };
   const pageTheme = given(document.pageTheme, DEFAULTS.pageTheme);
   if (typeof pageTheme !== "string" || !(PAGE_THEME_CHOICES as readonly string[]).includes(pageTheme)) return { ok: false, why: words.settings.choice("pageTheme", PAGE_THEME_CHOICES) };
+  const sampleData = given(document.sampleData, DEFAULTS.sampleData);
+  if (typeof sampleData !== "boolean") return { ok: false, why: words.settings.sampleData };
   const use = given(document.use, DEFAULTS.use);
   if (typeof use !== "string" || !(PROFILE_NAMES as readonly string[]).includes(use)) return { ok: false, why: words.settings.choice("use", PROFILE_NAMES) };
 
@@ -134,7 +138,7 @@ export function parseSettings(text: string, words: Words): Parsed {
     if (name === use) { profile = read; from = start; }
   }
 
-  return { ok: true, settings: { use: use as ProfileName, ...(from ? { from } : {}), customStarted: customStarted(document), ...profile!, custom, glyphs: glyphs as GlyphChoice, pageTheme: pageTheme as PageThemeChoice }, unknown };
+  return { ok: true, settings: { use: use as ProfileName, ...(from ? { from } : {}), customStarted: customStarted(document), ...profile!, custom, glyphs: glyphs as GlyphChoice, pageTheme: pageTheme as PageThemeChoice, sampleData }, unknown };
 }
 
 /** A key's value, or what it is when the file does not give it: `null` is a value, a wrong one. */

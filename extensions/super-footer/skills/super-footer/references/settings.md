@@ -26,6 +26,7 @@ At the top of the file:
 | `use` | `minimal`, `balanced`, `detailed`, `dashboard` or `custom`: the footer in use. | `balanced` |
 | `presets` | `{ "<name>": { ... } }`: the changes of each, with the keys of the next table. `presets.custom.from` names the preset Custom started from; without it Custom started with `*` only. | `{}` |
 | `pageTheme` | The colors of the settings page in the browser, never the footer's: `candy`, `mint`, `peach`, `sky`, `rose`, `night`, `grape`, `forest`, `ocean`, `ember`, or `auto` (light or dark as Pi's theme is). Outside every preset. | `peach` |
+| `sampleData` | Whether the footer on the settings page draws a module with nothing to show in the session now from sample data, with a dashed outline (Show sample data). `false` shows the footer as the terminal does now. Never the terminal's footer. Outside every preset. | `true` |
 | `glyphs` | `auto`: on in Ghostty, WezTerm and kitty, which bring the symbols, or when a Nerd Font is installed (not counted over SSH); `nerd` or `unicode` to say so. | `auto` |
 | `custom` | `{ "<name>": { "text": "...", "tone": "..." } }` or `{ "<name>": { "cmd": ["program", "arg"], "every": 60, "tone": "..." } }`. Shown as `custom.<name>` in a row. Names use `a` to `z`, `0` to `9` and `-`. `tone` is a color name of the theme, `muted` by default. | `{}` |
 

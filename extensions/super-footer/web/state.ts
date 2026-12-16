@@ -84,8 +84,11 @@ const STILL_SAMPLE = withDemo(SAMPLE, 0);
 const GROUPS = [...MODULE_GROUPS, "extensions", "custom"] as const;
 const groupOf = (id: string): (typeof GROUPS)[number] => MODULES.get(id)?.group ?? (id.startsWith(CUSTOM) ? "custom" : "extensions");
 
-/** What is drawn at `at`: the session, with the demo's step of that moment while Pi is idle. */
-const drawingOf = (inputs: Inputs, at = inputs.at): Drawing => ({ theme: inputs.theme, settings: inputs.settings, words: inputs.words, snapshot: withDemo(withSample(inputs.snapshot), at), segments: inputs.segments, width: inputs.width, at });
+/**
+ * What is drawn at `at`. With `sample`: the session, what it has nothing for drawn from the sample, and the demo's step
+ * of that moment while Pi is idle. Without: the session as it is, as the terminal draws it, idle too.
+ */
+const drawingOf = (inputs: Inputs, at = inputs.at, sample = true): Drawing => ({ theme: inputs.theme, settings: inputs.settings, words: inputs.words, snapshot: sample ? withDemo(withSample(inputs.snapshot), at) : inputs.snapshot, sample: sample ? SAMPLE : undefined, segments: inputs.segments, width: inputs.width, at });
 
 /** Every module the page can place: the built-in ones, the user's own, other extensions' items and status texts, and `*`. */
 function moduleIds(inputs: Inputs): string[] {
@@ -143,6 +146,7 @@ export function stateOf(inputs: Inputs) {
     widthSaid: inputs.words.web.width(inputs.width),
     surround: surroundOf(inputs.theme, settings),
     pageTheme: settings.pageTheme,
+    sampleData: settings.sampleData,
     pageThemes: PAGE_THEMES,
     autoThemes: AUTO_THEMES,
     width: inputs.width,
@@ -185,8 +189,8 @@ export function stateOf(inputs: Inputs) {
   };
 }
 
-/** The footer alone, for each frame of a moving effect. */
-export const frameNow = (inputs: Inputs): Frame => frameOf(drawingOf(inputs));
+/** The footer alone, for each frame of a moving effect: from the sample only while `sampleData` is on. */
+export const frameNow = (inputs: Inputs): Frame => frameOf(drawingOf(inputs, inputs.at, inputs.settings.sampleData));
 
 /** One module in each color and each effect, as the choices show them. */
 export function variantsNow(inputs: Inputs, id: string) {

@@ -54,7 +54,6 @@ events.addEventListener("frame", (event) => {
   } else {
     if (!looking || frame.seq !== looking.seq) return;
     looking.shown = true;
-    drawPreviewing();
   }
   S.frame = frame;
   drawFrame();
@@ -113,7 +112,7 @@ async function sendChange(body, said) {
  */
 // One place changes what is looked at: `setLook`. Each look has a number, `seq`, that Pi keeps
 // with it and sends back on its frames; a reply or a frame of an earlier look is old, whatever order they come in.
-let looking; // { key, name, seq, accepted, shown }
+let looking; // { key, seq, shown }
 let lookSeq = 0;
 let savedFrame; // The last frame of the footer as saved.
 /** The choices that can be looked at, by their action's key, and where they are: the presets, or the side panel. */
@@ -123,17 +122,15 @@ function setLook(next) {
   if ((looking && looking.key) === key) return;
   lookSeq += 1;
   const seq = lookSeq;
-  looking = next ? { key, name: next.name, seq, accepted: false, shown: false } : undefined;
+  looking = next ? { key, seq, shown: false } : undefined;
   if (!looking) showSaved();
-  drawPreviewing();
   fetch("preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ page: PAGE, action: next ? next.action : null, seq }) })
     .then((response) => response.json())
     .then((result) => {
       if (!looking || looking.seq !== seq) return;
-      if (result && result.ok) { looking.accepted = true; drawPreviewing(); return; }
+      if (result && result.ok) return;
       looking = undefined;
       showSaved();
-      drawPreviewing();
       toast((result && result.why) || W.notTaken);
     })
     .catch(() => {});
@@ -144,23 +141,16 @@ function endLookHere() {
   lookSeq += 1;
   looking = undefined;
   showSaved();
-  drawPreviewing();
 }
 function showSaved() { if (savedFrame && S) { S.frame = savedFrame; drawFrame(); } }
 /** After a list is drawn anew: a look at a choice no longer there ends. */
 function checkLook() { if (looking && !lookables.has(looking.key)) setLook(undefined); }
-function drawPreviewing() {
-  const node = $("previewing");
-  const said = Boolean(looking && (looking.accepted || looking.shown));
-  node.hidden = !said;
-  if (said) node.replaceChildren(el("strong", "", looking.name), el("span", "", W.previewing));
-}
 /** A choice that is looked at while the pointer is on it (`data-look`, read by one listener below), and saved with a click. */
-function lookable(node, action, name, checked, where = "panel") {
+function lookable(node, action, checked, where = "panel") {
   const key = JSON.stringify(action);
   if (!checked) {
     node.dataset.look = key;
-    lookables.set(key, { action, name, where });
+    lookables.set(key, { action, where });
   }
   // The choice in use is not looked at, but a click on it is sent as any other: what the page shows as in use may
   // already be on its way out, behind a change not answered yet. Pi answers that nothing changed when it is in use.
@@ -179,7 +169,12 @@ function forgetLookables(where) { for (const [key, one] of lookables) if (one.wh
 document.addEventListener("pointerover", (event) => {
   const node = event.target && event.target.closest ? event.target.closest("[data-look]") : null;
   const one = node ? lookables.get(node.dataset.look) : undefined;
-  setLook(one ? { action: one.action, name: one.name } : undefined);
+  // In the gap between two choices of the list the look is in (the list itself) it stays, so that the footer does not
+  // flash back to the saved one on the way from one choice to the next. The choice in use, which has no look, another
+  // list and anywhere else end it.
+  const list = !node && looking && event.target && event.target.matches && event.target.matches(".tiles, .segmented, .palettes") ? event.target : undefined;
+  const between = Boolean(list && [...list.querySelectorAll("[data-look]")].some((one) => one.dataset.look === looking.key));
+  if (!between) setLook(one ? { action: one.action } : undefined);
   // Between the tiles the card keeps the theme looked at: the page does not flash back to the saved one on the way
   // from one theme to the next.
   if (themesOpen()) {
@@ -299,8 +294,8 @@ function render() {
   say($("layout-title"), W.layout);
   say($("layout-help"), W.layoutHelp);
   say($("width"), S.widthSaid);
+  if (!unchanged($("sample-data"), [S.sampleData, W.sampleData, W.sampleDataHelp])) $("sample-data").replaceChildren(switchRow(W.sampleData, S.sampleData, (on) => act({ type: "sampleData", on }), W.sampleDataHelp));
   say($("input"), W.input);
-  drawPreviewing();
   drawGround();
   drawBorder();
   drawRows();
@@ -343,7 +338,7 @@ function drawPresets() {
   const names = [...S.choices.presets, "custom"];
   for (const name of names) {
     const label = name === "custom" ? W.custom : W.presetNames[name];
-    const button = lookable(segment(label, S.use === name), { type: "use", name }, label, S.use === name, "presets");
+    const button = lookable(segment(label, S.use === name), { type: "use", name }, S.use === name, "presets");
     button.dataset.tip = name === "custom" ? W.customHelp : W.presetHelp[name];
     box.append(button);
   }
@@ -370,7 +365,7 @@ function tile(label, runs, checked, action, sub, ground) {
   if (runs && runs.length) drawRuns(runs, drawn, false);
   button.append(drawn, el("span", "tile-name", label));
   if (sub) button.append(el("span", "tile-sub", sub));
-  return lookable(button, action, label, checked);
+  return lookable(button, action, checked);
 }
 
 function switchRow(label, on, onToggle, help) {
@@ -566,6 +561,7 @@ function notDrawnWhy(id) {
   if (drawn.has(id)) return undefined;
   if (id === S.others) return savedRows().flat().some((run) => run.id && !placedIds().has(run.id) && (run.id.startsWith("status.") || run.id.includes("."))) ? undefined : "others";
   if (S.hide.includes(id)) return "hidden";
+  if (!S.sampleData && S.sampled.includes(id) && placedIds().has(id)) return "sampleOff";
   if (placedIds().has(id)) return "noRoom";
   if (id.startsWith("status.") || (gathered(id) && placedIds().has(S.others))) return "noRoom";
   return "notPlaced";
@@ -585,7 +581,7 @@ function drawPanel() {
   $("fills").replaceChildren(...[null, ...S.choices.fills].map((fill) => {
     const label = fill === null ? W.asFooter : W.fillNames[fill];
     const checked = (S.fill ?? null) === fill;
-    return lookable(segment(label, checked), { type: "fill", fill }, label, checked);
+    return lookable(segment(label, checked), { type: "fill", fill }, checked);
   }));
   // Each join as a tile: its name and a sample drawn in it, those between texts apart from those of blocks.
   const joins = S.choices.joins[S.skin];
@@ -1429,7 +1425,7 @@ function showTip() {
     tip.append(el("div", "tip-name", id === S.others ? `${S.others} ${W.others}` : id));
     if (module && module.help) tip.append(el("div", "tip-help", module.help));
     const why = notDrawnWhy(id);
-    const note = why === "hidden" ? W.hiddenNote : why === "noRoom" ? W.noRoomNote : why === "others" ? W.othersNote : S.untrusted.includes(id) ? W.untrustedNote : S.sampled.includes(id) ? W.sampleNote : undefined;
+    const note = why === "hidden" ? W.hiddenNote : why === "noRoom" ? W.noRoomNote : why === "sampleOff" ? W.sampleOffNote : why === "others" ? W.othersNote : S.untrusted.includes(id) ? W.untrustedNote : S.sampled.includes(id) ? W.sampleNote : undefined;
     if (note) tip.append(el("div", "tip-note", note));
   } else tip.append(el("div", "tip-help", node.dataset.tip));
   tip.hidden = false;
