@@ -701,17 +701,22 @@ test("a file that cannot be used connects nothing; an adapter saved but not read
   } finally { rmSync(adaptersFolder, { recursive: true, force: true }); }
 });
 
-/** A terminal-notifier of the test's own on PATH: it writes what it was given, so that no real notification is shown. */
+/**
+ * A terminal-notifier of the test's own on PATH: it writes what it was given, so that no real notification is shown.
+ * Each notification is one line written at once: in two writes, the next one sent could come between them, and two
+ * notifications would be read as one.
+ */
 function fakeNotifier() {
   const bin = join(home, "bin");
   const out = join(home, "notified.out");
   mkdirSync(bin, { recursive: true });
   rmSync(out, { force: true });
-  writeFileSync(join(bin, "terminal-notifier"), `#!/bin/sh\nprintf '%s|' "$@" >> ${JSON.stringify(out)}\nprintf '\\n' >> ${JSON.stringify(out)}\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "terminal-notifier"), `#!/bin/sh\nline=$(printf '%s|' "$@")\nprintf '%s\\n' "$line" >> ${JSON.stringify(out)}\n`, { mode: 0o755 });
   const before = { PATH: process.env.PATH, TERM_PROGRAM: process.env.TERM_PROGRAM };
   process.env.PATH = `${bin}:${process.env.PATH}`;
   return {
-    sent: () => (existsSync(out) ? readFileSync(out, "utf8").split("\n").filter(Boolean) : []),
+    // Only whole lines: a line not ended yet is still being written.
+    sent: () => (existsSync(out) ? readFileSync(out, "utf8").split("\n").slice(0, -1) : []),
     restore: () => { process.env.PATH = before.PATH; if (before.TERM_PROGRAM === undefined) delete process.env.TERM_PROGRAM; else process.env.TERM_PROGRAM = before.TERM_PROGRAM; },
   };
 }
