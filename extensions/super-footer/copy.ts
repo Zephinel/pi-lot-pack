@@ -226,6 +226,7 @@ export const words = {
     /** In a module's tip: why it is where it is. */
     hiddenNote: "Hidden. Drag it into a row to show it.",
     noRoomNote: "In a row, but there is no room for it at this width.",
+    sampleOffNote: "In a row, but it has nothing to show in this session right now. Turn on Show sample data to see it in the footer.",
     sampleNote: "Nothing to show in this session right now, so sample data is shown.",
     untrustedNote: "Sample data. This module runs only in projects that you trusted with /trust (then restart Pi).",
     othersNote: "No other extensions have items to show right now.",
@@ -242,6 +243,8 @@ export const words = {
     effectsHelp: "Turn each effect on or off. Effects move only while Pi works, and only with true color.",
     rowGap: "Blank line between rows",
     rowGapHelp: "Keeps two rows apart. Line height is set in your terminal.",
+    sampleData: "Show sample data",
+    sampleDataHelp: "A module with nothing to show in this session now is drawn from sample data, with a dashed outline. Turn this off to see the footer as your terminal shows it now. This changes only this page, not the footer in your terminal.",
     padding: "Space around the text",
     paddingHelp: "Spaces on each side of each module's text (0, 1 or 2).",
     restore: "Restore defaults",
@@ -259,8 +262,6 @@ export const words = {
     rowRemoved: "Row removed. Its modules are in Not shown.",
     movedOut: "Moved to Not shown.",
     moduleRestored: "Module restored.",
-    /** Beside the footer while the pointer is on a choice: drawn with it, not saved. */
-    previewing: "Preview only. Click to use it.",
     fill: "Fill",
     fillHelp: "Choose the background behind the text. Default gives a block only when Between modules uses blocks.",
     fillNames: { text: "Text only", soft: "Soft", solid: "Solid" },
@@ -431,6 +432,7 @@ export const words = {
     hide: "hide must be a list of module names",
     priority: "priority must give each module a number from 0 to 100",
     rowGap: "rowGap must be true or false",
+    sampleData: "sampleData must be true or false",
     effects: (names: readonly string[]) => `effects must give ${listOr(names)} as true or false`,
     padding: "padding must be 0, 1 or 2",
     join: (choices: Readonly<Record<string, readonly string[]>>) => `join must give each look one of its choices (${Object.entries(choices).map(([look, names]) => `${look}: ${listOr(names)}`).join(" · ")})`,

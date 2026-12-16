@@ -140,7 +140,8 @@ Every text reads at 4.5:1 at least on what it is drawn on. How each one works, a
 the first time, starts from a preset as it is then or empty with `*`), Open settings in browser, the Nerd Font switch,
 your commands and the check. Layout, modules, the look, colors, effects and formats are changed in the browser. Each
 preset keeps its own changes, also while another is in use. Each change is saved at once, and a preview of the footer,
-drawn from sample data with the status texts and items other extensions show now, stands under the title.
+drawn from sample data with the status texts and items other extensions show now, stands under the title; Show sample
+data, beside it, turns the sample off to show the footer as the terminal does now.
 
 `/super-footer preset <name>` puts a preset in use, with its changes. Every preset shows the model's speed.
 

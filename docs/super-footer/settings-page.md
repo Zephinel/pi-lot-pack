@@ -27,4 +27,7 @@ served on `127.0.0.1` at a port the system picks, under a one-time token, only w
 after the last page is closed, after 30 minutes without a change, or with the session. It is not offered over SSH. Your
 commands are allowed on the Commands page of `/super-footer`, and `pr` and `runtime` run only in projects trusted with
 Pi's `/trust`; neither is on the page. A module in the preview that shows sample data, because the session has nothing
-for it now or because it does not run in this project, has a dashed outline, and its tip says which.
+for it now or because it does not run in this project, has a dashed outline, and its tip says which. Show sample data,
+beside the preview, turns these off (`sampleData`, outside every preset): the preview then shows only what the terminal
+shows now, without the demo turn, and moves and draws the line under the input box only while Pi works or compacts. A placed module it hides is listed in Not shown,
+where its tip says so.

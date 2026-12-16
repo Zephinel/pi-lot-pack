@@ -155,7 +155,7 @@ test("fill and block are read from the settings; a wrong one makes the file unus
 
 test("the page shows each color set in its colors whatever the fill is, the first drawn with no block too", () => {
   const theme = loadThemeFromPath(new URL("../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/dark.json", import.meta.url).pathname, "truecolor");
-  const swatches = (over) => paletteSwatches({ theme, settings: { ...DEFAULTS, ...over }, words, snapshot: { ...snapshot, context: { percent: 38, tokens: 76_000, window: 200_000 }, usage: { ...snapshot.usage, cost: 1.84 } }, segments: [], width: 120, at: 0 }, PALETTE_NAMES);
+  const swatches = (over) => paletteSwatches({ theme, settings: { ...DEFAULTS, ...over }, words, snapshot: { ...snapshot, context: { percent: 38, tokens: 76_000, window: 200_000 }, usage: { ...snapshot.usage, cost: 1.84 } }, sample: undefined, segments: [], width: 120, at: 0 }, PALETTE_NAMES);
   const first = swatches({ fill: "text", styles: { cwd: { block: "text" } } });
   for (const palette of PALETTE_NAMES) assert.equal(first[palette].length, 5, palette);
 });

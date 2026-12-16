@@ -75,6 +75,84 @@ test("a module with nothing to show in the session now is drawn from the sample 
   assert.deepEqual(compose(empty, settings, words)[0].left.map((item) => item.id), [], "the terminal draws nothing for them");
 });
 
+test("with sample data off, the page's footer draws only what the terminal does now; the rest of the page keeps the sample", () => {
+  const empty = { ...SAMPLE, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, cacheHit: undefined, subscription: false, statuses: [] };
+  const rows = [{ left: ["cwd", "tokens", "cache", "cost"], right: ["model"] }];
+  const on = { ...DEFAULTS, rows };
+  const off = { ...on, sampleData: false };
+  const idsOf = (settings) => frameNow(inputs(settings, empty)).rows.flat().map((run) => run.id).filter(Boolean);
+  assert.deepEqual([...new Set(idsOf(on))], ["cwd", "tokens", "cache", "cost", "model"]);
+  assert.deepEqual([...new Set(idsOf(off))], ["cwd", "model"]);
+  // What it hides is still said to be sample, and still drawn as a chip in Not shown and on the cards.
+  const state = stateOf(inputs(off, empty));
+  assert.equal(state.sampleData, false);
+  assert.deepEqual(state.sampled, stateOf(inputs(on, empty)).sampled);
+  assert.deepEqual(state.chips, stateOf(inputs(on, empty)).chips);
+  assert.deepEqual(state.samples, stateOf(inputs(on, empty)).samples);
+  // A session with something to show for each, while Pi works: the same footer either way.
+  assert.deepEqual(frameNow(inputs(off)), frameNow(inputs(on)));
+  // While Pi is idle: no demo turn and nothing moves, as in the terminal; with the sample, the demo plays.
+  const idle = { ...SAMPLE, busy: false, activity: { tools: [] }, context: { percent: 12, tokens: 24_000, window: 200_000 }, statuses: [] };
+  const lively = { ...off, rows: [{ left: ["activity", "context", "thinking", "model"], right: [] }], effects: { rainbow: true, flow: true, shimmer: true, breath: true, border: true } };
+  const at = (settings, ms) => frameNow({ ...inputs(settings, idle), at: ms });
+  assert.deepEqual(at(lively, 0), at(lively, 4000), "idle: drawn the same at any moment, the line under the input box too");
+  const text = (frame) => frame.rows.flat().map((run) => run.text).join("");
+  assert.ok(text(at(lively, 0)).includes("12%") && !text(at(lively, 0)).includes("bash"), text(at(lively, 0)));
+  assert.equal(at(lively, 0).border, undefined, "idle: Pi's own line under the input box, as in the terminal");
+  // A /compact with Pi otherwise idle: it works, so what moves moves, the line too.
+  const compacting = { ...idle, activity: { tools: [], phase: "compacting" } };
+  const during = (ms) => frameNow({ ...inputs(lively, compacting), at: ms });
+  assert.notDeepEqual(during(0).rows, during(4000).rows, "compacting: the effects move");
+  assert.ok(during(0).border && during(0).border.length === 120, "compacting: the moving line");
+  const demo = { ...lively, sampleData: true };
+  assert.notDeepEqual(at(demo, 0).rows, at(demo, 4000).rows, "with the sample, the demo turn plays");
+  assert.notDeepEqual(at(demo, 0).border, at(demo, 4000).border, "and moves");
+});
+
+test("with sample data off, a placed module with nothing to show is in Not shown and says why, not that there is no room", () => {
+  const empty = { ...SAMPLE, pr: undefined, statuses: [] };
+  const settings = { ...DEFAULTS, rows: [{ left: ["cwd", "pr"], right: [] }], sampleData: false };
+  const page = pageDom({ ...stateOf(inputs(settings, empty)), frame: frameNow(inputs(settings, empty)) });
+  assert.equal(page.run("notDrawnWhy('pr')"), "sampleOff");
+  assert.equal(page.run("notDrawnWhy('cwd')"), undefined);
+  assert.ok(page.find("tray-chips", "pr", "chip"), "a chip in Not shown, to drag");
+  const on = { ...settings, sampleData: true };
+  const shown = pageDom({ ...stateOf(inputs(on, empty)), frame: frameNow(inputs(on, empty)) });
+  assert.equal(shown.run("notDrawnWhy('pr')"), undefined, "drawn from the sample");
+});
+
+test("sample data is the page's own: outside every preset, kept by Restore defaults, on by default and then not written", () => {
+  const apply = (document, action, settings = DEFAULTS) => { const read = readAction(action); assert.ok(read, JSON.stringify(action)); changeFor(read, settings).change(document); return document; };
+  assert.equal(DEFAULTS.sampleData, true);
+  assert.equal(parseSettings("{}", words).settings.sampleData, true);
+  const document = apply({ presets: { balanced: { skin: "plain" } } }, { type: "sampleData", on: false });
+  assert.equal(document.sampleData, false, "at the top of the file");
+  assert.deepEqual(document.presets, { balanced: { skin: "plain" } });
+  const read = parseSettings(JSON.stringify(document), words);
+  assert.ok(read.ok && read.settings.sampleData === false && read.unknown.length === 0);
+  apply(document, { type: "restore" }, read.settings);
+  assert.equal(document.sampleData, false, "Restore defaults is the footer's");
+  apply(document, { type: "sampleData", on: true });
+  assert.ok(!("sampleData" in document), "on is the default: the file says nothing");
+  assert.equal(readAction({ type: "sampleData", on: "no" }), undefined);
+  const wrong = parseSettings(JSON.stringify({ sampleData: "no" }), words);
+  assert.equal(wrong.ok, false);
+  assert.equal(wrong.why, words.settings.sampleData);
+});
+
+test("the switch for sample data stands by the footer, says what it does, and sends the change", async () => {
+  const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) });
+  const button = page.element("sample-data").children[0];
+  assert.equal(button.attributes["aria-checked"], "true");
+  assert.equal(button.children[0].textContent, words.web.sampleData);
+  assert.equal(button.dataset.tip, words.web.sampleDataHelp);
+  await button.onclick();
+  await tick();
+  assert.deepEqual(page.sent(), [{ type: "sampleData", on: false }]);
+  page.dispatch("state", stateOf(inputs({ ...DEFAULTS, sampleData: false })));
+  assert.equal(page.element("sample-data").children[0].attributes["aria-checked"], "false");
+});
+
 test("every built-in module has something to show in the sample, so none is a bare name on the page", async () => {
   const { MODULES } = await import("../modules/index.ts");
   const { moduleForms } = await import("../compose.ts");
@@ -1025,6 +1103,8 @@ function pageDom(state, answer = () => ({ ok: true, status: 200, json: async () 
     over: (node) => handlers.get("document pointerover")({ target: { closest: () => node } }),
     /** The pointer onto the page where no choice is. */
     overNothing: () => handlers.get("document pointerover")({ target: { closest: () => null } }),
+    /** The pointer into the gap between the choices of a list (`kind`, e.g. `.tiles`) that holds `choices`: on the list itself. */
+    overGap: (kind, choices) => handlers.get("document pointerover")({ target: { closest: () => null, matches: (selector) => selector.split(", ").includes(kind), querySelectorAll: () => choices.filter((one) => one.dataset.look) } }),
     /** What the page's connection to Pi sends it: an event and its data. */
     dispatch: (name, data) => handlers.get(`events ${name}`)?.({ data: typeof data === "string" ? data : JSON.stringify(data) }),
     handlers,
@@ -1084,13 +1164,19 @@ test("the page shows a look, a fill, a color set or a preset while the pointer i
   page.over(nord);
   assert.deepEqual(page.fetched.at(-1).body, { page: page.run("PAGE"), action: { type: "palette", palette: "nord" }, seq: 1 });
   await tick();
-  assert.equal(page.element("previewing").hidden, false, "said once Pi takes it");
-  assert.equal(page.element("previewing").children[0].textContent, "nord");
   page.over(nord);
   assert.equal(page.looked().length, 1, "the pointer on within the same card: nothing new");
+  const palettes = page.element("palettes").children;
+  page.overGap(".palettes", palettes);
+  assert.equal(page.looked().length, 1, "in the gap between two choices the look stays: the footer does not flash back");
+  page.overGap(".tiles", page.element("skins").children);
+  assert.deepEqual(page.looked().at(-1), null, "the gap of another list ends it");
+  page.over(nord);
+  page.overGap(".palettes", palettes.filter((one) => one !== nord));
+  assert.deepEqual(page.looked().at(-1), null, "a list without the choice looked at ends it");
+  page.over(nord);
   page.overNothing();
-  assert.deepEqual(page.fetched.at(-1).body, { page: page.run("PAGE"), action: null, seq: 2 });
-  assert.equal(page.element("previewing").hidden, true);
+  assert.deepEqual(page.fetched.at(-1).body, { page: page.run("PAGE"), action: null, seq: 6 });
   page.over(nord);
   await nord.onclick();
   assert.deepEqual(page.sent(), [{ type: "palette", palette: "nord" }]);
@@ -1449,16 +1535,14 @@ test("a look ends when Pi goes, and the footer as saved is drawn", async (t) => 
   assert.notEqual(a.run("S.frame.surround.ground"), ground);
   session.close();
   assert.equal(a.run("S.frame.surround.ground"), ground);
-  assert.equal(a.element("previewing").hidden, true);
 });
 
-test("a look Pi cannot draw is not said to be shown, and why is", async (t) => {
+test("a look Pi cannot draw ends, and why is said", async (t) => {
   const session = await reviewSession(t);
   const a = session.tab();
   session.host.write("{");
   a.over(a.find("palettes", "nord", "tile"));
   await tick();
-  assert.equal(a.element("previewing").hidden, true);
   assert.equal(a.element("toast").hidden, false);
   assert.equal(a.run("looking"), undefined);
 });
