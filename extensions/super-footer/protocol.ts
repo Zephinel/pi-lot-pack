@@ -138,3 +138,21 @@ export function createSegments(options: SegmentOptions) {
 }
 
 export type Segments = ReturnType<typeof createSegments>;
+
+/**
+ * The sync extension's protocol, version 1, which the footer listens to without depending on it: after a sync changed
+ * files on this computer it sends `sync:changed` with their paths, relative to Pi's agent folder. The footer says which
+ * file it reads again (`sync:handles`), at load and on each `sync:hello`, so that sync does not ask for /reload for it.
+ */
+export const SYNC_CHANGED = "sync:changed";
+export const SYNC_HELLO = "sync:hello";
+export const SYNC_HANDLES = "sync:handles";
+export const SYNC_SOURCE = "super-footer";
+export const SYNC_VERSION = 1;
+
+/** Whether a `sync:changed` message names `path`; anything that is not one names nothing. */
+export function syncChanged(data: unknown, path: string): boolean {
+  if (typeof data !== "object" || data === null) return false;
+  const message = data as Record<string, unknown>;
+  return message.v === SYNC_VERSION && Array.isArray(message.paths) && message.paths.includes(path);
+}

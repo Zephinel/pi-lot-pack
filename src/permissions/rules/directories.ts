@@ -4,6 +4,12 @@ export type DirectoryRisk = "refuse" | "confirm" | "ok";
 const CREDENTIALS = [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config/gh"];
 const BROAD = ["Downloads", "Desktop", ".pi/agent"];
 
+/**
+ * Whether a typed command or path holds a line break or another control character. A folder can be named so, but in a
+ * path that was typed, pasted or read from a file it means that more than the path came along.
+ */
+export const hasControl = (typed: string): boolean => /[\u0000-\u001f\u007f-\u009f]/.test(typed);
+
 const inside = (parent: string, child: string) => child === parent || child.startsWith(`${parent === "/" ? "" : parent}/`);
 
 /** Whether Pi can never be let loose in all of `path`: the root, the home or a directory around it, a credentials directory. */

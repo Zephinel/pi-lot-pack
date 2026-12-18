@@ -27,7 +27,7 @@ const SYNC = new URL("../index.ts", import.meta.url).pathname;
  * the one `pi -c` takes.
  */
 async function startPi(agentDir, project, { resume = false } = {}) {
-  delete globalThis[Symbol.for("pi-lot-pack.sync.session-pusher")];
+  delete globalThis[Symbol.for("pi-lot-pack.sync.session-pusher.v2")];
   process.env.PI_CODING_AGENT_DIR = agentDir;
   const faux = fauxProvider({ provider: "plp-sync", models: [{ id: "scripted" }], tokensPerSecond: 100000 });
   const credentials = { read: async () => undefined, list: async () => [], modify: async (_id, change) => change(undefined), delete: async () => {} };
@@ -72,7 +72,7 @@ async function world() {
   return {
     agentDir, url, project, b, pi, faux, held, say, quit, sessionManager,
     /** What B gets of the location. */
-    fetchedByB: () => syncSessions({ agentDir: b, targetId: "home", backend: gitDriver.create(options, { folder: join(b, "work") }), message: "sessions" }),
+    fetchedByB: () => syncSessions({ choice: true, agentDir: b, targetId: "home", backend: gitDriver.create(options, { folder: join(b, "work") }), message: "sessions" }),
   };
 }
 

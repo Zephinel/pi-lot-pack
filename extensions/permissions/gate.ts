@@ -23,11 +23,11 @@ export function preloadEvaluate(): Promise<void> {
 import { blocked, refusedByDelegate, toModel } from "./model-copy.ts";
 import type { Decided } from "./delegate.ts";
 import { TypingUnknown } from "../shared/typing.ts";
-import { text, type Choice, type SessionOffer } from "./copy.ts";
+import { ruleFor, text, type Choice, type SessionOffer } from "./copy.ts";
 import { effectOf, keeps, NO, rulesFor, valid } from "./answers.ts";
 import { asked, byOf, createGateLog, wholeSummary, type Asked } from "./gate-log.ts";
 import { createModelAsks } from "./model-asks.ts";
-import { question, type Answer, type AskRequest, type Asking, type Judged, type ToUser } from "./question.ts";
+import { overruledRule, question, type Answer, type AskRequest, type Asking, type Judged, type ToUser } from "./question.ts";
 
 export type { Answer, AskRequest } from "./question.ts";
 
@@ -74,7 +74,8 @@ export interface GateDependencies {
   /** Tried in order. Phase 2 has one: the person at the keyboard. */
   responders: readonly Responder[];
   /** Given every decision as it is recorded, to count what the user allows once (habits). Must return at once. */
-  onRecorded: (recorded: { decision: Decision; outcome: "allow" | "deny"; by: AuditEntry["by"]; answer?: string; project: string }) => void;
+  /** `kept`: the entry as the log keeps it, its secrets hidden. */
+  onRecorded: (recorded: { decision: Decision; outcome: "allow" | "deny"; by: AuditEntry["by"]; answer?: string; project: string; kept?: AuditEntry }) => void;
   /** Told after a question was answered; the answer is in the log by then. */
   onAnswered?: () => void;
   /** Whether a question about this tool offers to look at its code: it is a habit, can be looked at, and was not yet. Must answer at once. */
@@ -179,6 +180,12 @@ export function createGate(dependencies: GateDependencies) {
   function pausedNow(): GateResult | undefined {
     const paused = rules.current().paused;
     return paused ? { block: true, reason: text.entry.paused(paused) } : undefined;
+  }
+
+  /** The allow rule of the user's that held for a command still refused, as a refusal names it to the model. */
+  function overruledName(judged: Judged, context: GateContext): string | undefined {
+    const rule = overruledRule(judged.decision, judged.entries);
+    return rule && ruleFor(rule, dependencies.environment(context.cwd).home);
   }
 
   function judge(event: GateEvent, context: GateContext): Judged {
@@ -304,7 +311,7 @@ export function createGate(dependencies: GateDependencies) {
     }
     if (!context.hasUI) {
       record(now(place), event, decision, "deny", "default", undefined, decided?.judgement);
-      return { result: { block: true, reason: blocked(decision, "no-ui") } };
+      return { result: { block: true, reason: blocked(decision, "no-ui", undefined, overruledName(judged, context)) } };
     }
     // Refused again after the user allowed it: the question says what it found, with what the user can do about it.
     if (asking.heardBefore) {
@@ -547,12 +554,12 @@ export function createGate(dependencies: GateDependencies) {
       const fixed = decision.reason === "secret-path" || decision.reason === "user-deny-rule";
       record(now(place), event, decision, "deny", fixed ? byOf(decision.reason) : "default");
       // Only Strict refuses what it would otherwise ask about; any other refusal is the rules' own (You Shall Pass refuses a search it cannot list).
-      return { block: true, reason: blocked(decision, !fixed && judged.level === "strict" ? "strict" : "rule") };
+      return { block: true, reason: blocked(decision, !fixed && judged.level === "strict" ? "strict" : "rule", undefined, overruledName(judged, context)) };
     }
     // Without a screen only Approve for me can answer, when the user let it (6b); ask() refuses what it leaves.
     if (!context.hasUI && !dependencies.delegate) {
       record(now(place), event, decision, "deny", "default");
-      return { block: true, reason: blocked(decision, "no-ui") };
+      return { block: true, reason: blocked(decision, "no-ui", undefined, overruledName(judged, context)) };
     }
     return shown(event, context, judged, place);
   }
@@ -638,7 +645,7 @@ export function createGate(dependencies: GateDependencies) {
       try { rules.checkStale(true); } catch { /* the rules as last read */ }
       const judged = judge(held.event, context);
       if (judged.decision.kind === "allow") return toModel.approval.settled;
-      if (judged.decision.kind === "deny") return toModel.approval.blocked(blocked(judged.decision, "rule"));
+      if (judged.decision.kind === "deny") return toModel.approval.blocked(blocked(judged.decision, "rule", undefined, overruledName(judged, context)));
       const plain = said.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
       let outside = false;
       let note: string | undefined;

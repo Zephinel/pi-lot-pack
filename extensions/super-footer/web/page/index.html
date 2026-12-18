@@ -6,12 +6,14 @@
 <title>Super Footer</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="page.css">
+<script src="cells.js" defer></script>
+<script src="drawer.js" defer></script>
 <script src="page.js" defer></script>
 </head>
 <body>
 <div id="app" class="app" hidden>
   <div id="lost" class="banner" role="status" hidden></div>
-  <header class="bar">
+  <header id="bar" class="bar">
     <div class="brand"><img class="brand-mark" src="icon.svg" alt=""><span id="title"></span></div>
     <div id="presets" class="segmented" role="radiogroup"></div>
     <div class="bar-end">
@@ -26,11 +28,10 @@
   </header>
   <div id="problem" class="problem" hidden></div>
   <div class="columns">
-    <section class="stage">
+    <section id="stage" class="stage">
       <div class="stage-head">
         <div><h2 id="layout-title"></h2><p id="layout-help" class="help"></p></div>
-        <span id="width" class="meta"></span>
-        <span id="sample-data"></span>
+        <div class="stage-head-end"><span id="sample-data"></span><span id="width" class="help"></span></div>
       </div>
       <div id="screen" class="screen">
         <div class="screen-scroll">
@@ -48,30 +49,30 @@
       <section id="tray" class="tray card">
         <div class="tray-head">
           <h2 id="tray-title"></h2><span id="tray-count" class="count"></span>
+          <p id="tray-help" class="help"></p>
           <input id="search" class="text-input search" type="text" spellcheck="false" autocomplete="off">
         </div>
-        <p id="tray-help" class="help"></p>
         <div id="tray-chips" class="groups"></div>
-      </section>
-      <section class="card settings">
-        <div class="field"><div class="label" id="effects-label"></div><div id="switches" class="switches"></div><p id="effects-help" class="help"></p></div>
-        <div class="field"><div id="gap" class="switches"></div></div>
-        <div class="field"><div class="label" id="padding-label"></div><div id="paddings" class="segmented" role="radiogroup"></div><p id="padding-help" class="help"></p></div>
       </section>
     </main>
     <div class="side-cell"><div class="side-track">
-    <aside class="side card"><div id="side" class="side-scroll">
+    <aside class="side card"><div id="side-tabs" class="segmented wide side-tabs" role="radiogroup"></div><div id="side" class="side-scroll">
       <div id="panel" class="panel">
-        <div class="field"><div class="label" id="look-label"></div><div id="skins" class="tiles" role="radiogroup"></div><p id="look-help" class="help"></p></div>
-        <div class="field"><div class="label" id="fill-label"></div><div id="fills" class="segmented wide" role="radiogroup"></div><p id="fill-help" class="help"></p></div>
-        <div class="field" id="join-field"><div class="label" id="join-label"></div><div id="joins" class="join-groups" role="radiogroup"></div><p id="join-help" class="help"></p></div>
-        <div class="field" id="ends-field"><div class="label" id="ends-label"></div><div id="ends" class="tiles" role="radiogroup"></div><p id="ends-help" class="help"></p></div>
+        <div class="field"><div class="label" id="fill-label"></div><p id="fill-help" class="help"></p><div id="fills" class="tiles" role="radiogroup"></div></div>
+        <div class="field" id="join-field"><div class="label" id="join-label"></div><p id="join-help" class="help"></p><div id="joins" role="radiogroup"><div class="sublabel" id="separate-label"></div><div id="joins-separate" class="tiles"></div><div class="sublabel" id="connected-label"></div><p id="connected-help" class="help"></p><div id="joins-connected" class="tiles"></div></div></div>
+        <div class="field" id="ends-outer-field"><div class="label" id="ends-outer-label"></div><p id="ends-outer-help" class="help"></p><div id="ends-outer" class="tiles" role="radiogroup"></div></div>
+        <div class="field" id="ends-inner-field"><div class="label" id="ends-inner-label"></div><p id="ends-inner-help" class="help"></p><div id="ends-inner" class="tiles" role="radiogroup"></div></div>
         <div class="field">
           <div class="label" id="colors-label"></div>
+          <p id="colors-help" class="help"></p>
           <div id="moods" class="moods" role="radiogroup"></div>
           <div id="palettes" class="palettes" role="radiogroup"></div>
-          <p id="colors-help" class="help"></p>
         </div>
+      </div>
+      <div id="settings" class="panel" hidden>
+        <div class="field"><div class="label" id="effects-label"></div><p id="effects-help" class="help"></p><div id="switches" class="switches"></div></div>
+        <div class="field"><div id="gap" class="switches"></div></div>
+        <div class="field"><div class="label" id="padding-label"></div><p id="padding-help" class="help"></p><div id="paddings" class="segmented" role="radiogroup"></div></div>
       </div>
       <div id="inspector" class="inspector" hidden></div>
     </div></aside>

@@ -193,7 +193,7 @@ test("the rules store pauses on saved settings that cannot be used, and recovers
   assert.equal(rules.backupUsable(), true);
   assert.equal(rules.recover("backup"), true);
   assert.equal(rules.current().paused, undefined);
-  assert.deepEqual(rules.current().rules.commands, [{ prefix: ["rm"], decision: "deny" }]);
+  assert.deepEqual(rules.current().rules.commands.map(({ id: _id, ...rule }) => rule), [{ prefix: ["rm"], decision: "deny" }]);
 });
 
 test("whether the first-run question was asked in a project is kept with the grants", async () => {
@@ -203,4 +203,29 @@ test("whether the first-run question was asked in a project is kept with the gra
   await rules.apply({ kind: "asked", project: "/work/p" });
   assert.deepEqual(json(layout.grants).asked, { "/work/p": true });
   assert.equal(existsSync(layout.snapshot), false, "the settings are not written for it");
+});
+
+test("a rule's id is the same for the same rule where it applies, and differs between projects and between sessions, also sessions without an id", async () => {
+  const { runtimeDir } = place();
+  const rules = createRulesStore({ runtimeDir, home: "/homes/u" });
+  const rule = { type: "command", prefix: ["make"], decision: "allow" };
+  const ids = () => Object.fromEntries(rules.current().entries.filter((entry) => entry.rule.type === "command").map((entry) => [entry.scope, entry.id]));
+  await rules.load({ cwd: "/work/p", projectRoot: "/work/p", sessionId: "s1" });
+  await rules.apply([{ kind: "add", scope: "global", rule }, { kind: "add", scope: "project", rule }, { kind: "add", scope: "session", rule }]);
+  const first = ids();
+  assert.equal(new Set(Object.values(first)).size, 3, "each place its own id");
+  await rules.load({ cwd: "/work/q", projectRoot: "/work/q", sessionId: "s2" });
+  await rules.apply([{ kind: "add", scope: "project", rule }, { kind: "add", scope: "session", rule }]);
+  const second = ids();
+  assert.equal(second.global, first.global);
+  assert.notEqual(second.project, first.project);
+  assert.notEqual(second.session, first.session);
+  const unnamed = [];
+  for (const cwd of ["/work/r", "/work/s"]) {
+    await rules.load({ cwd, projectRoot: "/work/p" });
+    await rules.apply({ kind: "add", scope: "session", rule });
+    unnamed.push(ids().session);
+  }
+  assert.notEqual(unnamed[0], unnamed[1]);
+  assert.ok(!unnamed.includes(first.session));
 });

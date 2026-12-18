@@ -61,7 +61,7 @@ function world(kind = "fs") {
       session: (path) => join(dir, "sessions", ...path.split("/")),
       write: (fileText, path = PATH) => { mkdirSync(dirname(self.session(path)), { recursive: true }); writeFileSync(self.session(path), fileText); },
       read: (path = PATH) => readFileSync(self.session(path), "utf8"),
-      sync: (extra = {}) => syncSessions({ agentDir: dir, targetId: "home", backend, message: "sessions", ...extra }),
+      sync: (extra = {}) => syncSessions({ choice: true, agentDir: dir, targetId: "home", backend, message: "sessions", ...extra }),
     };
     return self;
   };
@@ -195,6 +195,29 @@ test("a pass of one project's folder neither pushes another project's sessions n
   // The other project's session is in its folder, which this pass neither reads here nor lists there.
   assert.deepEqual((await a.sync({ folders: [FOLDER] })).fetched, []);
   assert.deepEqual((await a.sync()).fetched.map((one) => one.path), [other]);
+});
+
+test("a session not chosen is neither pushed nor fetched, is not taken for deleted, and syncs once chosen again", async () => {
+  const { computer, keys } = world();
+  const [a, b] = [computer("a"), computer("b")];
+  const otherId = "01a2c0de-0000-7000-8000-000000000002";
+  const other = `--work-other--/2026-12-01T00-00-00-000Z_${otherId}.jsonl`;
+  const otherText = (...entries) => [header(otherId, "/work/other"), ...entries].map((e) => JSON.stringify(e)).join("\n") + "\n";
+  a.write(text(a1));
+  a.write(otherText(a1), other);
+  const onlyThis = { folders: [], files: [PATH] };
+  assert.deepEqual((await a.sync({ choice: onlyThis })).pushed, [PATH]);
+  assert.equal(keys().some((key) => key.endsWith(other)), false, "the session not chosen stays on this computer");
+  // B has more of A's chosen session and a session of its own in the other project.
+  await b.sync();
+  b.write(text(a1, a2));
+  const third = `--work-other--/2026-12-01T00-00-00-000Z_01a2c0de-0000-7000-8000-000000000003.jsonl`;
+  b.write([header("01a2c0de-0000-7000-8000-000000000003", "/work/other"), a1].map((e) => JSON.stringify(e)).join("\n") + "\n", third);
+  await b.sync();
+  assert.deepEqual((await a.sync({ choice: onlyThis })).fetched.map((one) => one.path), [PATH], "only the chosen session is fetched");
+  // Chosen again, as its whole project: the session that stayed here is pushed, and B's new one in that project is fetched.
+  const all = await a.sync({ choice: { folders: ["--work-other--"], files: [] } });
+  assert.deepEqual([all.pushed, all.fetched.map((one) => one.path)], [[other], [third]]);
 });
 
 test("a session never seen here, only fetched, is not taken for deleted", async () => {

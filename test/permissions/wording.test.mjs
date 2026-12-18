@@ -20,7 +20,6 @@ import { words as notifierWords } from "../../extensions/notifier/copy.ts";
 import { renderTemplate } from "../../extensions/notifier/template-config.ts";
 import { words as sharedWords } from "../../extensions/shared/copy.ts";
 import { words as footerWords } from "../../extensions/super-footer/copy.ts";
-import { JOINS } from "../../extensions/super-footer/skins.ts";
 import { words as syncWords } from "../../extensions/sync/copy.ts";
 import { TEMPLATES } from "../../extensions/sync/templates.ts";
 import { words as toolsetWords } from "../../extensions/toolsets/copy.ts";
@@ -373,7 +372,8 @@ test("wording: parameterized copy functions render whole sentences across edge v
   assert.match(footerWords.notices.unknownSettings("f", ["a", "b"]), /does not know these settings in f: a, b\./);
   assert.equal(footerWords.settings.stateEffects("activity", ["a", "b", "c"]), "effects of activity must give a, b or c as true or false");
   assert.equal(footerWords.settings.effects(["a", "b", "c"]), "effects must give a, b or c as true or false");
-  checkText(footerWords.settings.join(JOINS), "footer.settings.join(JOINS)");
+  assert.equal(footerWords.settings.ends(["outer", "inner"], ["a", "b", "c"]), "ends must give outer and inner one of a, b or c");
+  checkText(footerWords.settings.fillColor(["own", "gray", "red"], ["saturation", "lightness"], 100), "footer.settings.fillColor");
   assert.equal(footerWords.settings.inPresetStart("custom", "bad"), "in presets.custom.start, bad");
   assert.match(footerWords.settings.format("git.branch", { kind: "unknown", name: "x" }, ["branch"]), /Its value is \{branch\}$/);
   assert.match(footerWords.settings.format("git.lines", { kind: "unknown", name: "x" }, ["added", "removed"]), /Its values are \{added\}, \{removed\}$/);
@@ -425,8 +425,12 @@ test("wording: parameterized copy functions render whole sentences across edge v
   assert.doesNotMatch(notifierWords.yourSounds.pickHelp, /Enter/i, "sound picker help must not say Enter only plays");
 
   // sync copy edge values: singular/plural, GitHub vs non-GitHub token errors, preview lines.
-  assert.match(syncWords.sync.done(1), /1 file changed on this computer\. Run \/reload to use it\.$/);
-  assert.match(syncWords.sync.done(2), /2 files changed on this computer\. Run \/reload to use them\.$/);
+  assert.match(syncWords.sync.done(1, 1), /1 file changed on this computer\. Run \/reload to use it\.$/);
+  assert.match(syncWords.sync.done(2, 2), /2 files changed on this computer\. Run \/reload to use them\.$/);
+  assert.match(syncWords.sync.done(3, 1), /3 files changed on this computer\. Run \/reload to use 1 of them\.$/);
+  assert.equal(syncWords.sync.done(1, 0), "Synced. 1 file changed on this computer.");
+  assert.equal(syncWords.sync.done(0, 0, true), "Synced with the other locations. Nothing changed on this computer.");
+  assert.equal(syncWords.sync.changedHere(2, 2), "2 files changed on this computer. Run /reload to use them.");
   assert.equal(syncWords.templates.add(1), "Add the selected item (1)");
   assert.equal(syncWords.templates.add(2), "Add the selected items (2)");
   assert.match(syncWords.questions.fields("s.json", "Repo", ["theme"]), /Which value do you want to keep\?/);

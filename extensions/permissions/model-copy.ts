@@ -68,8 +68,16 @@ export function refusedByDelegate(decision: Decision, flagged: readonly string[]
   return `This call was blocked. ${BECAUSE[decision.reason]} Approve for me, which answers for the user, did not allow it${why}. ${SAME_RESULT}${way}`;
 }
 
-/** The reason a blocked call gets, which the model reads. It names the way out. */
-export function blocked(decision: Decision, how: "denied" | "cancelled" | "unshown" | "stopped" | "no-ui" | "strict" | "rule", note?: string): string {
+/**
+ * The reason a blocked call gets, which the model reads. It names the way out. `overruled`: one of the user's allow rules
+ * held for the command (`ruleFor`), and a refusal no one was asked about says so.
+ */
+export function blocked(decision: Decision, how: "denied" | "cancelled" | "unshown" | "stopped" | "no-ui" | "strict" | "rule", note?: string, overruled?: string): string {
+  const said = blockedFor(decision, how, note);
+  return overruled && (how === "strict" || how === "rule" || how === "no-ui") ? `${said} The user's ${overruled} is set to allow. This command is still blocked.` : said;
+}
+
+function blockedFor(decision: Decision, how: Parameters<typeof blocked>[1], note?: string): string {
   const base = `This call was blocked. ${BECAUSE[decision.reason]}`;
   if (how === "cancelled") return `${base} The user cancelled the question.${NO_WORKAROUND}`;
   if (how === "unshown") return `${base} The question to the user could not be shown.${NO_WORKAROUND}`;

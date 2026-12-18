@@ -11,13 +11,13 @@ import { addRow, MOST_ROWS, putAway, whereIs, withOthers } from "../layout-edit.
 import { MODULES, OTHERS } from "../modules/index.ts";
 import { THINKING_LEVELS } from "../modules/types.ts";
 import { isModuleColor, PALETTE_NAMES } from "../palettes.ts";
-import { changes, isPresetName, isProfileName, restore, startCustom, tidy, use } from "../presets.ts";
+import { FILL_COLORS, type FillColor, fillColorOf, fillColorSet, isSliderValue } from "../fill-color.ts";
+import { changes, isPresetName, isProfileName, restore, startCustom, startOf, tidy, use } from "../presets.ts";
 import { CUSTOM, DEFAULTS, type Row, type Sameness, type Settings } from "../settings.ts";
-import { DEFAULT_ENDS, DEFAULT_JOINS, type Ends, ENDS, FILLS, type Fill, JOINS, JOIN_SKINS, type Skin } from "../skins.ts";
+import { BLOCK_FILLS, DEFAULT_END, DEFAULT_FILL, DEFAULT_JOIN, type End, END_SIDES, type EndSide, ENDS, FILLS, type Fill, type Join, JOINS } from "../skins.ts";
 import { PAGE_THEME_CHOICES, type PageThemeChoice } from "./themes.ts";
 
 type Document = Record<string, unknown>;
-export const SKINS: readonly Skin[] = JOIN_SKINS;
 export const PADDINGS = [0, 1, 2] as const;
 
 /** One step the page asks for. Anything else is refused before it touches the document. */
@@ -36,7 +36,6 @@ export type Action =
   | { readonly type: "lines"; readonly id: string; readonly warn: number | null; readonly error: number | null }
   | { readonly type: "level"; readonly id: string; readonly level: string; readonly effect: string | null }
   | { readonly type: "stateEffect"; readonly id: string; readonly name: string; readonly on: boolean | null }
-  | { readonly type: "skin"; readonly skin: string }
   | { readonly type: "palette"; readonly palette: string }
   | { readonly type: "switch"; readonly name: string; readonly on: boolean }
   | { readonly type: "rowGap"; readonly on: boolean }
@@ -44,8 +43,10 @@ export type Action =
   | { readonly type: "use"; readonly name: string }
   | { readonly type: "restore" }
   | { readonly type: "fill"; readonly fill: Fill | null }
-  | { readonly type: "join"; readonly skin: Skin; readonly join: string }
-  | { readonly type: "ends"; readonly ends: Ends }
+  | { readonly type: "join"; readonly join: Join }
+  | { readonly type: "ends"; readonly side: EndSide; readonly end: End }
+  /** The blocks' color, and the fill it was picked under with it: one change, so one Undo. */
+  | { readonly type: "fillColor"; readonly fill: Fill; readonly set: Partial<FillColor> }
   | { readonly type: "block"; readonly id: string; readonly block: Fill | null }
   /** The page's own colors: outside every preset, so Restore defaults and another preset keep it. */
   | { readonly type: "pageTheme"; readonly theme: PageThemeChoice }
@@ -74,6 +75,12 @@ export const rowKey = (row: Row): string => createHash("sha256").update(JSON.str
 const aimedKey = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{16}$/.test(value);
 const percentOrNull = (value: unknown): value is number | null => value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100);
 
+const FILL_COLOR_KEYS: Readonly<Record<keyof FillColor, (value: unknown) => boolean>> = {
+  color: (value) => (FILL_COLORS as readonly unknown[]).includes(value), saturation: isSliderValue, lightness: isSliderValue,
+};
+const fillColorPart = (value: unknown): value is Partial<FillColor> =>
+  isObject(value) && Object.keys(value).length > 0 && Object.entries(value).every(([key, one]) => Object.hasOwn(FILL_COLOR_KEYS, key) && FILL_COLOR_KEYS[key as keyof FillColor](one));
+
 /** The action, if the page sent one this file knows; nothing else is taken. */
 export function readAction(value: unknown): Action | undefined {
   if (!isObject(value) || typeof value.type !== "string") return undefined;
@@ -93,7 +100,6 @@ export function readAction(value: unknown): Action | undefined {
     case "lines": return text(v.id) && percentOrNull(v.warn) && percentOrNull(v.error) ? { type: "lines", id: v.id, warn: v.warn, error: v.error } : undefined;
     case "level": return text(v.id) && (THINKING_LEVELS as readonly unknown[]).includes(v.level) && (v.effect === null || (EFFECT_CHOICES as readonly unknown[]).includes(v.effect)) ? { type: "level", id: v.id, level: v.level as string, effect: v.effect as string | null } : undefined;
     case "stateEffect": return text(v.id) && typeof v.name === "string" && (MODULES.get(v.id)?.stateEffects as readonly string[] | undefined)?.includes(v.name) && (v.on === null || yesNo(v.on)) ? { type: "stateEffect", id: v.id, name: v.name, on: v.on } : undefined;
-    case "skin": return (SKINS as readonly unknown[]).includes(v.skin) ? { type: "skin", skin: v.skin as string } : undefined;
     case "palette": return (PALETTE_NAMES as readonly unknown[]).includes(v.palette) ? { type: "palette", palette: v.palette as string } : undefined;
     case "switch": return (EFFECT_NAMES as readonly unknown[]).includes(v.name) && yesNo(v.on) ? { type: "switch", name: v.name as string, on: v.on } : undefined;
     case "rowGap": return yesNo(v.on) ? { type: "rowGap", on: v.on } : undefined;
@@ -101,8 +107,9 @@ export function readAction(value: unknown): Action | undefined {
     case "use": return text(v.name) && isProfileName(v.name) ? { type: "use", name: v.name } : undefined;
     case "restore": return { type: "restore" };
     case "fill": return fillOrNull(v.fill) ? { type: "fill", fill: v.fill } : undefined;
-    case "join": return (JOIN_SKINS as readonly unknown[]).includes(v.skin) && (JOINS[v.skin as Skin] as readonly unknown[]).includes(v.join) ? { type: "join", skin: v.skin as Skin, join: v.join as string } : undefined;
-    case "ends": return (ENDS as readonly unknown[]).includes(v.ends) ? { type: "ends", ends: v.ends as Ends } : undefined;
+    case "join": return (JOINS as readonly unknown[]).includes(v.join) ? { type: "join", join: v.join as Join } : undefined;
+    case "ends": return (END_SIDES as readonly unknown[]).includes(v.side) && (ENDS as readonly unknown[]).includes(v.end) ? { type: "ends", side: v.side as EndSide, end: v.end as End } : undefined;
+    case "fillColor": return (BLOCK_FILLS as readonly unknown[]).includes(v.fill) && fillColorPart(v.set) ? { type: "fillColor", fill: v.fill as Fill, set: { ...v.set } } : undefined;
     case "block": return text(v.id) && fillOrNull(v.block) ? { type: "block", id: v.id, block: v.block } : undefined;
     case "sampleData": return yesNo(v.on) ? { type: "sampleData", on: v.on } : undefined;
     case "pageTheme": return (PAGE_THEME_CHOICES as readonly unknown[]).includes(v.theme) ? { type: "pageTheme", theme: v.theme as PageThemeChoice } : undefined;
@@ -131,6 +138,8 @@ export function changeFor(action: Change, settings: Settings): { readonly change
   const entry = (change: (one: Document) => void, same: Sameness = "settings") => ({ change: (document: Document) => { change(changes(document)); tidy(document); }, same });
   /** Every preset comes with no module looks of its own (a test holds them to it), so none left is written as none. */
   const putStyles = (one: Document, styles: Record<string, unknown>) => { if (Object.keys(styles).length) one.styles = styles; else delete one.styles; };
+  /** What the preset has by itself is not written; what it does not have is, no fill too (`DEFAULT_FILL`). */
+  const putFill = (one: Document, fill: Fill | typeof DEFAULT_FILL) => { if (fill === (startOf(settings.use, settings.from).fill ?? DEFAULT_FILL)) delete one.fill; else one.fill = fill; };
   const hidden = settings.hide;
   /**
    * A status text or another extension's item that no row names is drawn at `*`: taken out of the rows, it is hidden
@@ -206,7 +215,6 @@ export function changeFor(action: Change, settings: Settings): { readonly change
       delete styles[action.id];
       putStyles(one, styles);
     }, "file");
-    case "skin": return entry((one) => { one.skin = action.skin; });
     case "palette": return entry((one) => { one.palette = action.palette; });
     case "switch": return entry((one) => { one.effects = { ...(isObject(one.effects) ? one.effects : {}), [action.name]: action.on }; });
     case "rowGap": return entry((one) => { one.rowGap = action.on; });
@@ -218,15 +226,22 @@ export function changeFor(action: Change, settings: Settings): { readonly change
       return isProfileName(name) ? { change: (document) => use(document, name), same: "settings" } : { refused: "unknown" };
     }
     case "restore": return { change: (document) => restore(document, settings.use), same: "file" };
-    case "fill": return entry((one) => { if (action.fill) one.fill = action.fill; else delete one.fill; });
-    // A look's default is not written, and no empty `join` is left.
-    case "join": return entry((one) => {
-      const joins: Record<string, unknown> = { ...(isObject(one.join) ? one.join : {}), [action.skin]: action.join };
-      if (action.join === DEFAULT_JOINS[action.skin]) delete joins[action.skin];
-      if (Object.keys(joins).length) one.join = joins; else delete one.join;
+    case "fill": return entry((one) => putFill(one, action.fill ?? DEFAULT_FILL));
+    case "join": return entry((one) => { if (action.join === (startOf(settings.use, settings.from).join ?? DEFAULT_JOIN)) delete one.join; else one.join = action.join; });
+    // A default is not written, and no empty `ends` is left.
+    case "ends": return entry((one) => {
+      const ends: Record<string, unknown> = { ...(isObject(one.ends) ? one.ends : {}), [action.side]: action.end };
+      if (action.end === DEFAULT_END) delete ends[action.side];
+      if (Object.keys(ends).length) one.ends = ends; else delete one.ends;
     });
-    // The default is not written.
-    case "ends": return entry((one) => { if (action.ends === DEFAULT_ENDS) delete one.ends; else one.ends = action.ends; });
+    case "fillColor": return entry((one) => {
+      putFill(one, action.fill);
+      const was = fillColorOf(settings.fillColor);
+      // Another color starts as its set draws it: how far the last one was moved says nothing about it.
+      const start = action.set.color !== undefined && action.set.color !== was.color ? {} : was;
+      const next = fillColorSet({ ...start, ...action.set });
+      if (next) one.fillColor = next; else delete one.fillColor;
+    });
     case "block": return styled(action.id, (style) => { if (action.block) style.block = action.block; else delete style.block; });
     case "sampleData": return { change: (document) => { if (action.on === DEFAULTS.sampleData) delete document.sampleData; else document.sampleData = action.on; }, same: "settings" };
     case "pageTheme": return { change: (document) => { if (action.theme === DEFAULTS.pageTheme) delete document.pageTheme; else document.pageTheme = action.theme; }, same: "settings" };

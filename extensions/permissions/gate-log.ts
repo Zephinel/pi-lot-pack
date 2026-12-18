@@ -54,14 +54,18 @@ export function createGateLog(dependencies: Pick<GateDependencies, "rules" | "lo
   const now = (place: Place) => { const snapshot = rules.current(); return { time: new Date().toISOString(), session: place.session, project: place.project, rules: rulesVersion(snapshot) }; };
 
   function record(at: ReturnType<typeof now>, event: GateEvent, decision: Decision, outcome: "allow" | "deny", by: AuditEntry["by"], answer?: string, delegate?: unknown, waited?: number): void {
-    log.record({
+    const kept = log.record({
       ...at, call: event.toolCallId, tool: decision.facts.tool, outcome, waited,
       decision: decision.kind, reason: decision.reason, by, answer, summary: wholeSummary(event, decision.facts), ...linesOf(event),
       paths: decision.facts.paths.map((path) => `${path.access}:${path.resolved}`),
       ...(decision.suggestion ? { suggestion: decision.suggestion, offered: [decision.suggestion, ...(decision.more ?? [])] } : {}),
+      // Counted on the rule list: asked only where the user answered the question shown, which said so. A question not drawn
+      // yet, one answered for another call, or a call let through again after an approval has no time waited.
+      ...(by === "user" && waited !== undefined && decision.overruled?.length ? { overruled: [...decision.overruled] } : {}),
+      ...(outcome === "allow" && decision.kind === "allow" && decision.allowedBy?.length ? { allowedBy: [...decision.allowedBy] } : {}),
       ...(delegate === undefined ? {} : { delegate }), ...(dependencies.debug?.() ? { input: event.input } : {}),
     });
-    try { dependencies.onRecorded({ decision, outcome, by, answer, project: at.project }); } catch { /* a listener's failure is not ours */ }
+    try { dependencies.onRecorded({ decision, outcome, by, answer, project: at.project, ...(kept ? { kept } : {}) }); } catch { /* a listener's failure is not ours */ }
   }
 
   /** An answer's line, written at once, or once Approve for me's judgement (`judging`) is in, which the line keeps. */

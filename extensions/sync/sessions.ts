@@ -203,3 +203,58 @@ export function readAt(key: string, text: string): Read {
   const got = readSession(text);
   return got.ok && (got.session.id !== name.id || folderOf(got.session.cwd) !== name.folder) ? { ok: false, why: "name" } : got;
 }
+
+/** What a list of sessions shows of one: the folder Pi worked in, its name or else its first message from the user, and its latest time. */
+export interface Described {
+  readonly cwd?: string;
+  readonly title?: string;
+  /** In milliseconds. */
+  readonly time?: number;
+}
+
+/** The text of a message's content: a string, or its text parts. */
+const textOf = (content: unknown): string => (typeof content === "string"
+  ? content
+  : Array.isArray(content) ? content.flatMap((part) => (part && part.type === "text" && typeof part.text === "string" ? [part.text] : [])).join(" ") : "");
+
+/**
+ * A session file's text, read as Pi reads it for its own list of sessions: the latest name a `session_info` entry gave
+ * (an empty one clears it), else the first message from the user with text. A file that is not a session gives nothing.
+ */
+export function describeSession(text: string): Described {
+  let cwd: string | undefined;
+  let name: string | undefined;
+  let first: string | undefined;
+  let time = Number.NaN;
+  let header = false;
+  for (const line of text.split("\n")) {
+    let entry: Record<string, unknown>;
+    try { entry = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+    if (!entry || typeof entry !== "object") continue;
+    const at = timeOf(entry.timestamp);
+    if (!header) {
+      if (entry.type !== "session") return {};
+      header = true;
+      if (typeof entry.cwd === "string") cwd = entry.cwd;
+      time = at;
+      continue;
+    }
+    if (!Number.isNaN(at)) time = Number.isNaN(time) ? at : Math.max(time, at);
+    if (entry.type === "session_info") name = typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : undefined;
+    const message = entry.message as { role?: unknown; content?: unknown } | undefined;
+    if (first === undefined && entry.type === "message" && message?.role === "user") {
+      const said = textOf(message.content).replace(/\s+/g, " ").trim();
+      if (said) first = said;
+    }
+  }
+  const title = name ?? first;
+  return { ...(cwd !== undefined ? { cwd } : {}), ...(title !== undefined ? { title } : {}), ...(Number.isNaN(time) ? {} : { time }) };
+}
+
+/** The time a session's file name starts with, as Pi names it (`2026-12-01T00-00-00-000Z_<id>.jsonl`); none when it does not. */
+export function timeOfFile(file: string): number | undefined {
+  const found = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z_/.exec(file);
+  if (!found) return undefined;
+  const time = Date.parse(`${found[1]}T${found[2]}:${found[3]}:${found[4]}.${found[5]}Z`);
+  return Number.isNaN(time) ? undefined : time;
+}

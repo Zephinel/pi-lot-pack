@@ -27,6 +27,7 @@ Object.assign(process.env, { FAKE_LOG: log, FAKE_TABLE: table, FAKE_POINT: point
 const { readServers, readShares, userOn, isShare, findServers, listShares, connectShare } = await import("../servers.ts");
 const { default: extension } = await import("../index.ts");
 const { openSync } = await import("../pages.ts");
+const { syncAll } = await import("../service.ts");
 
 const mac = process.platform === "darwin";
 const LIST = [
@@ -210,7 +211,7 @@ async function opened() {
   extension({ on() {}, events: { on() {}, emit() {} }, registerCommand: (_name, options) => { command = options; } });
   const terminal = piScreen({ rows: 40, width: 110 });
   let closed = false;
-  const page = command.handler("", { mode: "tui", hasUI: true, ui: terminal.ui }).finally(() => { closed = true; });
+  const page = command.handler("", { mode: "tui", hasUI: true, cwd: "/work/project", ui: terminal.ui }).finally(() => { closed = true; });
   await settled();
   const shown = () => terminal.shown().map(strip);
   const go = async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } return shown(); };
@@ -339,7 +340,7 @@ test("/sync off a Mac: a server found on the network is a row that says where to
   try { initTheme(); } catch { /* already */ }
   const terminal = piScreen({ rows: 40, width: 110 });
   const find = async () => [{ name: "Nas", host: "Nas.local", address: "Nas.local", canConnect: false }];
-  const page = openSync({ mode: "tui", hasUI: true, ui: terminal.ui }, agentDir, () => new Date(0), find);
+  const page = openSync({ mode: "tui", hasUI: true, ui: terminal.ui }, agentDir, () => new Date(0), { run: (options) => syncAll(agentDir, options), handled: () => false }, find);
   await settled();
   const go = async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } return terminal.shown().map(strip); };
   await go(DOWN, DOWN, ENTER);

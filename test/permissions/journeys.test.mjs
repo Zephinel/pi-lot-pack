@@ -912,7 +912,7 @@ test("the tools list shows an allow given to an earlier shape of the tool as ask
   pi.tools = [...BUILTINS, deploy({ target: { type: "string" }, force: { type: "boolean" } })];
   pi.fire("turn_start");
   const [list] = await pi.page("tools");
-  assert.deepEqual(list.options, ["deploy   asks again because the tool changed", "Back"]);
+  assert.deepEqual(list.options, ["deploy   not set · asks again because the tool changed", "Back"]);
   assert.equal(pi.permissions.rules.current().tools.length, 1, "the earlier choice is kept");
   assert.ok((await pi.page(""))[0].options.includes("Tools from extensions: 1 tool · 0 set · 1 not set"), "the main page counts it as not set, as its list says");
   blockedWith(await pi.call("deploy", { target: "x" }), /cancelled/);
@@ -921,7 +921,7 @@ test("the tools list shows an allow given to an earlier shape of the tool as ask
   // The same name from another source is another tool: the list says so too.
   pi.tools = [...BUILTINS, { ...deploy({ target: { type: "string" }, force: { type: "boolean" } }), sourceInfo: { source: "npm:other-pack", path: "/y" } }];
   pi.fire("turn_start");
-  assert.deepEqual((await pi.page("tools"))[0].options, ["deploy   asks again because the tool changed", "Back"]);
+  assert.deepEqual((await pi.page("tools"))[0].options, ["deploy   not set · asks again because the tool changed", "Back"]);
   blockedWith(await pi.call("deploy", { target: "x" }), /cancelled/);
 });
 
@@ -961,6 +961,59 @@ test("a question that an earlier answer already settled is not shown", async () 
   ]);
   assert.deepEqual(results, [undefined, undefined]);
   assert.equal(pi.ui.selects.length, 1, "the read is covered by the answer to the write");
+});
+
+test("several commands pasted at once change nothing: no folder named after all of them, and no first one taken alone", async () => {
+  const { access, mkdir, writeFile } = await import("node:fs/promises");
+  const box = await machine();
+  const [one, two, three] = ["one", "two", "three"].map((name) => join(box.root, "work", name));
+  for (const path of [one, two, three]) await mkdir(path, { recursive: true });
+  const pi = await startPi(box, { hasUI: false, mode: "print" });
+  const kept = () => JSON.stringify(pi.permissions.rules.current().entries);
+  await pi.command(`trust ${one}`);
+  const before = kept();
+  const level = pi.permissions.rules.current().rules.level;
+  const file = join(box.root, "rules.json");
+  // Pi gives everything after the first command's name as its arguments, the other lines included.
+  for (const typed of [
+    `trust ${one}\n/permissions trust ${two}\n/permissions trust ${three}`, `trust ${two}\r\n/permissions trust ${three}`, `trust\n/permissions trust ${two}`,
+    `trust "${two}\n${three}"`, `trust ${two}\r${three}`, `trust ${two}\0`, `trust ${two}\x1b[0m`,
+    `untrust ${one}\n/permissions untrust ${two}`, `export ${file}\n/permissions export ${file}`, `import ${file}\n/permissions forget`,
+    "level pass --yes\n/permissions level strict", "forget\n/permissions log",
+  ]) {
+    assert.match(await pi.command(typed), /on one line.*Nothing changed/, JSON.stringify(typed));
+    assert.equal(kept(), before, JSON.stringify(typed));
+  }
+  assert.equal(pi.permissions.rules.current().rules.level, level);
+  await assert.rejects(access(file), "nothing was exported");
+  // A line break after the one command is not a second line.
+  assert.ok((await pi.command(`trust ${two}\n`)).includes(`files in ${two} without asking`));
+  // A rules file written with such a folder, as an older version could save it, is refused whole and names it on one line.
+  await writeFile(file, JSON.stringify({ kind: "pi-permissions", version: 1, level: "balanced", rules: { directories: [{ path: "~/one\n/permissions trust ~/three", access: "read-and-change" }], commands: [], tools: [] } }));
+  const held = kept();
+  const said = await pi.command(`import ${file} --yes`);
+  assert.match(said, /could not be imported.*not a valid value.*Nothing changed/s);
+  assert.ok(said.includes("\\n/permissions trust"), said);
+  assert.equal(kept(), held);
+});
+
+test("a folder path with a line break is not added, as the page adds one too, and one saved before can be removed", async () => {
+  const { trustDirectory } = await import("../../extensions/permissions/commands.ts");
+  const box = await machine();
+  const pi = await startPi(box, { hasUI: false, mode: "print" });
+  const { rules } = pi.permissions;
+  const bad = `${box.outside}\n/permissions trust ${box.project}`;
+  const before = rules.current().rules.directories.length;
+  const said = await trustDirectory({ cwd: box.project, hasUI: false, ui: { notify() {} } }, { rules, home: box.home, temporary: () => [] }, bad, "read-and-change");
+  assert.match(said, /was not added because its path has a line break/);
+  assert.doesNotMatch(said, /\n/);
+  assert.equal(rules.current().rules.directories.length, before);
+  // Saved by an older version: it does not stop the settings from being read, and its row can take it away.
+  const rule = { type: "directory", path: bad, access: "read-and-change" };
+  assert.equal((await rules.apply({ kind: "add", scope: "global", rule })).saved, true);
+  assert.equal(rules.current().paused, undefined);
+  assert.equal((await rules.apply({ kind: "remove", scope: "global", rule })).saved, true);
+  assert.equal(rules.current().rules.directories.length, before);
 });
 
 test("a path with spaces, and completion that keeps what was typed", async () => {

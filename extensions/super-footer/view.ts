@@ -9,8 +9,9 @@ import { type Color, colorToRgb, type Component, foregroundAnsi, indexedColor, m
 import { APART, CLEAR, contrast, distance, fromOklch, luminance, MOVING_LEAST, onFill, READABLE, readable, type Rgb, toOklch } from "./contrast.ts";
 
 import { type Effects, effectNow, type Ink, inks, MOVING, type Moment } from "./effects.ts";
-import { layoutRow, type RowItems, type Tools } from "./layout.ts";
+import { type JointOwners, layoutRow, type RowItems, type Tools } from "./layout.ts";
 import type { BlockForm, Part, Shade, Tone } from "./modules/types.ts";
+import { type FillColor, fillColorOf, tuned } from "./fill-color.ts";
 import { BETWEEN, colorRole, type Hex, isHex, isPiRole, isRule, type ModuleColor, type PiColor, type PiRole, type MeaningRole, type PaletteName, PAINT_HUES, type Paint, type Role, roleOf, RULES, type Scheme, SCHEMES, SLOTS, isToned, type Toned, tonedOf } from "./palettes.ts";
 
 /** How the footer is colored now: the settings, whether Pi works, and whether color is allowed at all. */
@@ -22,6 +23,8 @@ export interface Look {
   readonly plain: boolean;
   /** A blank line between two rows (settings `rowGap`). */
   readonly rowGap: boolean;
+  /** The color of the blocks' fill (settings `fillColor`): here, the one they share. */
+  readonly fillColor?: Partial<FillColor>;
 }
 
 export interface FooterSource {
@@ -34,8 +37,10 @@ export interface FooterSource {
   onDrawn?(drawn: Drawn): void;
   /** Each item's text wrapped in marks that take no columns (the browser page). */
   mark?(id: string, text: string): string;
-  /** Each part of an item that is not text (its ends, arrows, brackets, the context bar's cells) wrapped likewise, so it is not read as text. */
+  /** Each part of an item that is not text (its ends, arrows, the context bar's cells) wrapped likewise, so it is not read as text. */
   markEdge?(text: string): string;
+  /** What stands where two items meet wrapped likewise, with the items whose colors are its letters and its fill. */
+  markJoint?(owners: JointOwners, text: string): string;
 }
 
 const MARK = "…";
@@ -163,7 +168,7 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
     // The directory has a color of its own in a rule; in a scheme it is gray, as other neutral pills are.
     const NEUTRAL_ROLES = new Set<Role>(scheme ? ["neutral", "path"] : ["neutral"]);
     /** A role's ANSI color; orange and pink, which no slot has, halfway between the slots beside them. */
-    const slot = (as: Exclude<Role, "spectrum" | Hex | PiRole | Toned>, bright: 0 | 1): Color => {
+    const slot = (as: Exclude<Role, "spectrum" | "shared" | Hex | PiRole | Toned>, bright: 0 | 1): Color => {
       const pair = BETWEEN[as as Paint];
       if (!pair) return parseColor(scheme![SLOTS[as][bright]]);
       return mixColors(parseColor(scheme![SLOTS[pair[0]][bright]]), parseColor(scheme![SLOTS[pair[1]][bright]]), 0.5, "oklch");
@@ -192,7 +197,7 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
      * rainbow's deep block is not gray: it is there for its letters' colors.
      */
     const grayIn = (as: Role, form: BlockForm): boolean =>
-      NEUTRAL_ROLES.has(as) || (isToned(as) && tonedOf(as)[0] === "gray")
+      NEUTRAL_ROLES.has(as) || (as === "shared" && grayIn(sharedRole, form)) || (isToned(as) && tonedOf(as)[0] === "gray")
       || (rule !== undefined && Object.hasOwn(rule.hues, as) && strongFor(as) < 0.1)
       || ((isHex(as) || isPiRole(as)) && toOklch(colorToRgb(ownColor(as)!)).c <= GRAY);
     /**
@@ -214,7 +219,18 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
       }
       return known;
     };
+    const shared = fillColorOf(look.fillColor);
+    const sharedRole: Role = shared.color === "own" ? "neutral" : colorRole(shared.color);
     const penOf = (as: Role, form: BlockForm, bright: 0 | 1): { fill: Color; text: Color; bold: boolean } => {
+      // The one color the blocks share, never bold for it. On a full block moved, black or white letters by where it is now.
+      if (as === "shared") {
+        const rest = fillOf("muted", sharedRole, 0, form);
+        const moved = tuned(colorToRgb(rest), shared);
+        const own = pen(sharedRole, form, 0).text;
+        if (distance(moved, colorToRgb(rest)) === 0) return { fill: rest, text: own, bold: false };
+        const fill = toColor(moved);
+        return { fill, text: tinted(form) ? own : onSolid(fill), bold: false };
+      }
       if (as === "spectrum") {
         // A rainbow's block: a tint is the model's own; a full one is deep, so the rainbow letters keep their colors.
         if (tinted(form)) return pen("model", form, bright);
@@ -307,6 +323,16 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
     /** A fill worked out (`fillOf`). */
     const fillAnew = (tone: Tone, role: Role | undefined, shade?: Shade, form: BlockForm = "capsule"): Color => {
       const as = blockRole(tone, role, form);
+      // The user moved this color where it stands, toward the background too: it is not moved off it again. Its shades are
+      // steps in light only, as it is one color: a small one away from the background, or toward it, then a large one.
+      if (as === "shared") {
+        const { fill } = pen(as, form, 0);
+        if (!shade) return fill;
+        const own = toOklch(colorToRgb(fill));
+        const toward = shade % 2 ? away : -away;
+        const size = (shade <= 2 ? 1.1 : 2) * APART;
+        return drawnStep(own, size, (more) => lch(between(own.l + toward * (size + more)), own.c, own.h));
+      }
       // A tint stays a tint: a full step would be a middle lightness, where its letters lose their hue.
       if (shade && tinted(form)) {
         const own = toOklch(colorToRgb(clearOfGround(pen(as, form, 0).fill, away)));
@@ -398,7 +424,7 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
       return toColor(contrast(fore, at) >= contrast(back, at) ? fore : back);
     }
     const texts = new Map<string, Color>();
-    /** Text with no fill (the plain and bracket looks): the role's hue, the neutral ones in the text colors. */
+    /** Text with no fill (no block): the role's hue, the neutral ones in the text colors. */
     const textOf = (tone: Tone, role: Role | undefined): Color => {
       const key = `${tone}|${role ?? ""}`;
       let known = texts.get(key);
@@ -410,7 +436,7 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
         const { l, c, h } = toOklch(colorToRgb(textOf("text", colorRole(toned[0]))));
         // Letters near black or white: a tone goes as far as there is room, never past its color.
         known = lch(toned[1] === "deep" ? l - Math.min(0.12, l / 2) : l + Math.min(0.1, (1 - l) / 2), c, h);
-      } else if (NEUTRAL_ROLES.has(as) || as === "spectrum") {
+      } else if (NEUTRAL_ROLES.has(as) || as === "spectrum" || as === "shared") {
         known = scheme
           ? parseColor(tone === "dim" || tone === "muted" ? scheme.white : scheme.foreground)
           : lch(dark ? (tone === "text" ? 0.88 : 0.72) : tone === "text" ? 0.3 : 0.45, 0.01, rule!.neutralHue);
@@ -492,7 +518,7 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
   let cachedColors: { key: string; colors: Theme["colors"]; value: ReturnType<typeof colors> } | undefined;
   const colorsFor = (look: Look): ReturnType<typeof colors> => {
     const themeColors = theme.colors;
-    const colorKey = `${version}|${theme.appearance}|${theme.getColorMode()}|${look.palette}`;
+    const colorKey = `${version}|${theme.appearance}|${theme.getColorMode()}|${look.palette}|${JSON.stringify(look.fillColor)}`;
     if (cachedColors?.key !== colorKey || cachedColors.colors !== themeColors) cachedColors = { key: colorKey, colors: themeColors, value: colors(look) };
     return cachedColors.value;
   };
@@ -517,7 +543,7 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
         // The pill's own colors for its look: its fill, its letters, bold or not.
         const own = pen(blockRole(ink.fill, ink.role, form), form, ink.shade === 1 ? 1 : 0);
         let under = fillOf(ink.fill, ink.role, ink.shade, form);
-        // A pill in one gray with others: its letters are as on its own pill, then moved to read on the gray (below).
+        // A pill in one color with others: its letters are as on its own pill, then moved to read on that color (below).
         let fg = ink.letterRole ? pen(ink.letterRole, form, 0).text : own.text;
         let bold = own.bold;
         // A state (success, warning, error) in a pill of another color: in a dark capsule its letters take its color, as
@@ -568,6 +594,7 @@ export function createFooterView(theme: Theme, source: FooterSource, onDispose?:
     return {
       ...(source.mark ? { mark: source.mark } : {}),
       ...(source.markEdge ? { markEdge: source.markEdge } : {}),
+      ...(source.markJoint ? { markJoint: source.markJoint } : {}),
       // As the terminal draws the two fills: in 256 colors, two fills apart can round to near or to one color.
       apart: (a, aShade, b, bShade) => distance(drawnFill(a.fill!, a.role, aShade, a.form ?? "capsule"), drawnFill(b.fill!, b.role, bShade, b.form ?? "capsule")),
       letters: (part, shade) => letters(part.fill!, part.role, shade, part.form ?? "capsule"),

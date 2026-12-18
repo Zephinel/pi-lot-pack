@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 
-import { canonicalText, folderOf, keyOf, mergeSessions, readAt, readSession, sessionKey } from "../sessions.ts";
+import { canonicalText, describeSession, folderOf, keyOf, mergeSessions, readAt, readSession, sessionKey, timeOfFile } from "../sessions.ts";
 import { temporarySync } from "../../../test/support/temporary.mjs";
 
 const at = (second) => Date.UTC(2026, 11, 1, 0, 0, second);
@@ -266,4 +266,29 @@ test("a key a target lists is a session's only in Pi's own shape, one folder dee
   // Nor one of a session of another working folder.
   assert.deepEqual(readAt(keyOf("--work-other--", file), text(a1)), { ok: false, why: "name" });
   assert.equal(readAt(keyOf(folder, file), text(a1).slice(0, -1)).why, "unfinished");
+});
+
+test("what the list of sessions shows of one is what Pi's own list shows: its name, else its first message from the user, and its folder", async () => {
+  const dir = temporarySync("pi-listed-");
+  const pi = SessionManager.create("/work/project", dir);
+  pi.appendMessage({ role: "assistant", content: [{ type: "text", text: "not this" }], timestamp: at(1) });
+  pi.appendMessage({ role: "user", content: [{ type: "text", text: "  first\nmessage " }], timestamp: at(2) });
+  pi.appendMessage({ role: "user", content: "second", timestamp: at(3) });
+  const file = pi.getSessionFile();
+  const ofPi = async () => (await SessionManager.list("/work/project", dir)).find((one) => one.path === file);
+  const shown = (text) => text.replace(/\s+/g, " ").trim();
+  let described = describeSession(readFileSync(file, "utf8"));
+  assert.deepEqual([described.cwd, described.title], ["/work/project", shown((await ofPi()).firstMessage)]);
+  pi.appendSessionInfo("named");
+  described = describeSession(readFileSync(file, "utf8"));
+  assert.deepEqual([described.title, described.title], [(await ofPi()).name, "named"]);
+  // A name cleared: the first message again.
+  pi.appendSessionInfo("");
+  assert.equal(describeSession(readFileSync(file, "utf8")).title, shown((await ofPi()).firstMessage));
+  assert.equal(describeSession('{"type":"message"}\n').title, undefined, "not a session");
+});
+
+test("the time a session's file name starts with, as Pi names it", () => {
+  assert.equal(timeOfFile("2026-12-01T10-20-30-400Z_01a2c0de-0000-7000-8000-000000000001.jsonl"), Date.UTC(2026, 11, 1, 10, 20, 30, 400));
+  assert.equal(timeOfFile("notes.jsonl"), undefined);
 });

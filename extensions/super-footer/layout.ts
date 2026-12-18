@@ -55,11 +55,20 @@ export interface Tools {
   /** Each item's drawn text, wrapped so its place on the line can be found again (the browser page); none in the terminal. */
   mark?(id: string, text: string): string;
   /**
-   * A part that is not text (`edge` or `frame`: a pill's ends, an arrow, a bracket; `track`: the context bar's cells),
+   * A part that is not text (`edge` or `frame`: a pill's ends, an arrow; `track`: the context bar's cells),
    * wrapped likewise, so that what reads the text does not take it for text (the page's contrast was measured on a pill's end).
    */
   markEdge?(text: string): string;
+  /**
+   * What stands where two items meet, wrapped likewise with the items whose colors it is in: `ink` its letters' (a
+   * joint's shape), `ground` its fill's. It is neither item's, so what fades an item (the page's sample) fades each color with the item it
+   * comes from.
+   */
+  markJoint?(owners: JointOwners, text: string): string;
 }
+
+/** The items whose colors a joint is in (`markJoint`). */
+export interface JointOwners { readonly ink: string; readonly ground: string }
 
 /** Columns between the left and the right side. */
 export const GAP = 2;
@@ -74,16 +83,16 @@ const HIDDEN = 3;
 const formAt = (forms: Forms, level: number): readonly Part[] =>
   level === FULL ? forms.full : level === SHORT ? forms.short ?? forms.full : forms.min ?? forms.short ?? forms.full;
 
-/** What stands between two items as drawn: a text, a joint's shape or line; the facing ends taken off; its columns, net. */
+/** What stands between two items as drawn: a text or a joint's shape; the facing ends taken off; its columns, net. */
 interface Meet {
-  readonly kind: "text" | "shape" | "line";
+  readonly kind: "text" | "shape";
   readonly text: string;
   readonly dropLast: boolean;
   readonly dropFirst: boolean;
   readonly columns: number;
 }
 
-/** Text with nothing around it: no block, no brackets, no ends. */
+/** Text with nothing around it: no block, no ends. */
 const bare = (parts: readonly Part[]): boolean => !parts.some((piece) => piece.fill || piece.edge || piece.frame);
 
 /**
@@ -111,14 +120,13 @@ export function layoutRow(row: RowItems, width: number, tools: Tools, hiddenIds?
     if (bare(a) && bare(b)) return { kind: "text", text: link.bare[side], dropLast: false, dropFirst: false, columns: tools.width(link.bare[side]) };
     const last = a.at(-1)!;
     const first = b[0]!;
-    // One gray joins only the pills it made gray: a pill in a color the user chose keeps its ends.
-    const joins = link.joint && (last.fill || last.cap === "end") && (first.fill || first.cap === "start") && (link.joint.kind !== "line" || (last.letterRole !== undefined && first.letterRole !== undefined));
+    const joins = link.joint && (last.fill || last.cap === "end") && (first.fill || first.cap === "start");
     if (link.joint && joins) {
       const dropLast = last.cap === "end";
       const dropFirst = first.cap === "start";
       const text = link.joint[side];
       const dropped = (dropLast ? tools.width(last.text) : 0) + (dropFirst ? tools.width(first.text) : 0);
-      return { kind: link.joint.kind, text, dropLast, dropFirst, columns: tools.width(text) - dropped };
+      return { kind: "shape", text, dropLast, dropFirst, columns: tools.width(text) - dropped };
     }
     const text = link.sign[side];
     return { kind: "text", text, dropLast: false, dropFirst: false, columns: tools.width(text) };
@@ -137,7 +145,7 @@ export function layoutRow(row: RowItems, width: number, tools: Tools, hiddenIds?
   // hid the footer's own modules as more extensions set a status); below, they share what the row leaves.
   const kept = items.filter((item) => item.keep);
   const hasAny = (side: readonly Item[]) => shown(side).length > 0 || (side === countedSide && morePart() !== undefined);
-  // `KEEP` columns of text: a pill's ends, padding and brackets come on top (in a capsule at 100
+  // `KEEP` columns of text: a pill's ends, and padding come on top (in a capsule at 100
   // columns, `permissions: sandbo…` read the same whatever the sandbox did).
   const dressing = (item: Item) => (level.get(item) === HIDDEN ? 0 : columns(formAt(item.forms, level.get(item)!).filter((piece) => piece.edge || piece.frame)));
   const needed = () => {
@@ -228,21 +236,21 @@ export function layoutRow(row: RowItems, width: number, tools: Tools, hiddenIds?
     const pieces = fitted.get(item)!.filter((piece) => piece.fill && !piece.edge);
     return pieces.length ? [{ item, first: pieces[0]!, last: pieces.at(-1)! }] : [];
   };
-  const sides = [row.left, row.right].map((sideItems) => inView(sideItems).flatMap(pillsOf));
+  const sides = [row.left, row.right].map(inView);
   // Two pills that touch and look alike: the second takes a shade that tells it apart, measured on the colors drawing
   // will use, so two roles whose colors happen to be close are told apart too.
   const apart = tools.apart ?? ((a: Part, aShade: Shade, b: Part, bShade: Shade) => (roleOf(a.fill!, a.role) === roleOf(b.fill!, b.role) && aShade === bShade ? 0 : 1));
   const shades = new Map<Item, Shade>();
   const shadeOf = (item: Item): Shade => shades.get(item) ?? 0;
-  const where = new Map<Item, { pills: Pill[]; at: number }>();
-  for (const pills of sides) {
+  for (const shownItems of sides) {
+    const pills = shownItems.flatMap(pillsOf);
     pills.forEach((one, at) => {
       let shade: Shade = 0;
       const before = pills[at - 1];
-      // A pill in one gray by choice (`one-color`) stays that gray: a line parts it from the next gray pill, and a pill in
-      // a color the user chose keeps its own ends.
-      const oneGray = one.first.letterRole !== undefined;
-      if (before && !oneGray && apart(before.last, shadeOf(before.item), one.first, 0) < APART) {
+      // The color that blocks share changes only where two touch: with a space, a sign or a text between them, each is as chosen.
+      const touching = link.joint !== undefined && before !== undefined && shownItems.indexOf(one.item) - shownItems.indexOf(before.item) === 1;
+      const parted = !touching && (one.first.letterRole ?? before?.last.letterRole) !== undefined;
+      if (before && !parted && apart(before.last, shadeOf(before.item), one.first, 0) < APART) {
         const far = (choice: Shade) => apart(before.last, shadeOf(before.item), one.first, choice);
         // Of the shades far enough, those that leave the most letters a color; of them the first that keeps them,
         // else the first in the order more chroma, a small step in light, the opposite hue; failing all, the farthest.
@@ -253,7 +261,6 @@ export function layoutRow(row: RowItems, width: number, tools: Tools, hiddenIds?
         shade = (best.find((one) => one.kept) ?? best[0])?.choice ?? tries.reduce((best, choice) => (far(choice) > far(best) ? choice : best));
       }
       shades.set(one.item, shade);
-      where.set(one.item, { pills, at });
     });
   }
   // With the pill's effect: a joint's ground is that pill, and breathes with it (a block stayed bright).
@@ -261,30 +268,28 @@ export function layoutRow(row: RowItems, width: number, tools: Tools, hiddenIds?
   const paintPiece = (item: Item, piece: Part) => {
     const shade = piece.fill || piece.edge ? shadeOf(item) : 0;
     const painted = tools.paint(shade ? { ...piece, shade } : piece);
-    // The context bar's cells are a shape, not letters, as ends and brackets are.
+    // The context bar's cells are a shape, not letters, as ends are.
     return tools.markEdge && (piece.edge || piece.frame || piece.track) ? tools.markEdge(painted) : painted;
   };
   /**
    * What stands between two items: spaces as they are; a sign, dim; a joint's shape in one pill's color on the other's,
-   * the first pill's on the left side and the next one's on the right, as an arrow points; a line on the first
-   * pill, in the letters of its gray.
+   * the first pill's on the left side and the next one's on the right, as an arrow points. A shape that is the same
+   * character on both sides (honeycomb, which has no mirror, and the shapes two columns wide) is the first pill's on the
+   * right side too: else its part in the next pill's cells would be lost in their color.
    */
   const paintMeet = (one: Meet, a: Item, b: Item, side: "left" | "right"): string => {
     if (!one.text) return "";
     if (one.kind === "text") return one.text.trim() ? paintPiece(a, { ...part(one.text, "dim"), frame: true }) : one.text;
     const aParts = fitted.get(a)!;
     const bParts = fitted.get(b)!;
-    if (one.kind === "line") {
-      const { letterRole: _letterRole, ...on } = pillsOf(a)[0]!.last;
-      // Only a breath, which fades the block it stands on: a light or a rainbow is in the letters, not in the line.
-      return paintPiece(a, { text: one.text, tone: "muted", fill: on.fill!, frame: true, ...(on.form ? { form: on.form } : {}), ...(on.role ? { role: on.role } : {}), ...(on.effect === "breath" ? { effect: on.effect, ...(on.chosen ? { chosen: true as const } : {}) } : {}) });
-    }
-    const [owner, end, onto, under] = side === "left" ? [a, aParts.at(-1)!, b, pillsOf(b)[0]!.first] : [b, bParts[0]!, a, pillsOf(a)[0]!.last];
+    const mirrored = link.joint !== undefined && link.joint.left !== link.joint.right;
+    const [owner, end, onto, under] = side === "left" || !mirrored ? [a, aParts.at(-1)!, b, pillsOf(b)[0]!.first] : [b, bParts[0]!, a, pillsOf(a)[0]!.last];
     // The shape in its block's color: the block's own end, or, where the block ends flat, its last or first cell taken
     // as one, in the block's color and not its letters'.
     const { cap: _cap, track: _track, offTrack: _offTrack, frame: _frame, ...shape } = end;
     const asEdge: Part = end.edge ? shape : { ...shape, tone: end.fill!, edge: true };
-    return paintPiece(owner, { ...asEdge, text: one.text, under: colorOf(under, shadeOf(onto)) });
+    const joint = paintPiece(owner, { ...asEdge, text: one.text, under: colorOf(under, shadeOf(onto)) });
+    return tools.markJoint ? tools.markJoint({ ink: owner.id, ground: onto.id }, joint) : joint;
   };
   const side = (items: readonly Item[]) => {
     const mark = tools.mark;

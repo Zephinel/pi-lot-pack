@@ -42,7 +42,7 @@ What the page says about each adapter, the protocol an extension can use itself,
 ![The /notifier settings page](images/settings.png)
 
 - `/notifier` (with a UI): opens the settings page in the terminal. It switches all notifications, connects other extensions, sends a test desktop notification, sets each event's sound, desktop notification and terminal bell, says whether they play while the Pi window is in front, and imports sounds of your own. Above the switch, it says what does not work now and how to fix it. Every row: [the settings page](../../docs/notifier/reference.md#the-settings-page).
-- `/notifier` (without a UI) or `/notifier status`: says whether notifications are on (`"Notifications are enabled."` / `"Notifications are disabled."`).
+- `/notifier` (without a UI) or `/notifier status`: says whether notifications are on (`Notifications are on.` / `Notifications are off.`).
 - `/notifier enable` (alias `on`), `/notifier disable` (alias `off`), `/notifier toggle`: change `enabled` at the top of the settings file, and nothing about single events and channels.
 
 ## Settings file

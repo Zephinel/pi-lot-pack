@@ -742,3 +742,137 @@ test("in Pi's own dialog, which has no such mark, the words keep their dots", as
   void list;
   assert.ok(pi.ui.selects.some((dialog) => dialog.options.includes("Add a folder…")));
 });
+
+// Which tools still ask was found only by reading the whole list.
+const STATES = ["Not set", "Allow", "Ask", "Deny"];
+const sixTools = { items: ["ant", "bee", "cat", "dog", "eel", "fox"], stateOf: ["Not set", "Not set", "Allow", "Allow", "Allow", "Ask"] };
+const rowsIn = (screen, items = sixTools.items) => items.filter((item) => new RegExp(`(→| ) (\\[.\\] )?${item}\\b`).test(screen));
+test("filter: f shows the items in one state, then in the next, then all; a line says how many are in each, and leaves out a state that has none", () => {
+  let kept = "none yet";
+  const { view, screen } = open("Tools", sixTools.items, [], { search: true, states: STATES, stateOf: sixTools.stateOf, onState: (state) => { kept = state; } });
+  assert.match(screen(), /\n +All \(6\)  Not set \(2\)  Allow \(3\)  Ask \(1\)  type f to filter *\n *\n/, screen());
+  assert.deepEqual(rowsIn(screen()), sixTools.items);
+  for (const [state, rows] of [["Not set", ["ant", "bee"]], ["Allow", ["cat", "dog", "eel"]], ["Ask", ["fox"]], [undefined, sixTools.items]]) {
+    view.handleInput("f");
+    assert.deepEqual(rowsIn(screen()), rows, screen());
+    assert.equal(kept, state);
+    assert.match(screen(), /All \(6\)  Not set \(2\)/, "the counts are of the whole list");
+  }
+});
+
+test("filter: the state shown stands out; on a narrow screen only it is said", () => {
+  let view;
+  const marked = { fg: (color, text) => `<${color}>${text}</>`, bold: (text) => text };
+  void showList({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows: 24 } }, marked, {}, resolve); }) }, "Tools", sixTools.items, [], { states: STATES, stateOf: sixTools.stateOf, state: "Allow" });
+  assert.match(view.render(400).join("\n"), /<muted>Not set \(2\)<\/>  <accent>Allow \(3\)<\/>  <muted>Ask/);
+  const narrow = open("Tools", sixTools.items, [], { states: STATES, stateOf: sixTools.stateOf, state: "Allow" });
+  const lines = narrow.view.render(40).map(strip);
+  assert.ok(lines.some((line) => /^ Allow \(3\)  type f to filter$/.test(line.trimEnd())), lines.join("\n"));
+  assert.ok(lines.every((line) => line.length <= 40));
+  const whole = " All (6)  Not set (2)  Allow (3)  Ask (1)  type f to filter";
+  const at = (width) => narrow.view.render(width).map(strip).find((line) => line.includes("to filter")).trimEnd();
+  assert.equal(at(whole.length), whole, "a line that just fits is said whole");
+  assert.equal(at(whole.length - 1), " Allow (3)  type f to filter");
+});
+
+test("filter: with a search, both hold; f is a letter there; what they hide of the ticked rows is said", () => {
+  const { view, screen } = open("Tools", sixTools.items, [], { search: true, states: STATES, stateOf: sixTools.stateOf, batch: (chosen) => [{ label: `Change selected (${chosen.length})…` }] });
+  view.handleInput(" ");
+  for (const key of ["f", "f"]) view.handleInput(key);
+  assert.match(screen(), /Change selected \(1\)… \(1 hidden by the filter\)|Change selected \(1\) \(1 hidden by the filter\)/, screen());
+  view.handleInput("/");
+  assert.doesNotMatch(screen(), /to filter/, "the key is not offered where it types");
+  view.handleInput("e");
+  assert.deepEqual(rowsIn(screen()), ["eel"], "bee holds an e too, and is not set");
+  assert.match(screen(), /hidden by the search and the filter/);
+  view.handleInput("f");
+  assert.match(screen(), /No matching items/);
+  view.handleInput("\x1b");
+  assert.deepEqual(rowsIn(screen()), ["cat", "dog", "eel"], "closing the search leaves the filter");
+});
+
+test("filter: the last item to leave the state shown brings all of them back, also in a list kept up to date", () => {
+  let update;
+  let stateOf = sixTools.stateOf;
+  let kept;
+  const { view, screen } = open("Tools", sixTools.items, [], { states: STATES, stateOf, state: "Ask", onState: (state) => { kept = { state }; }, live: { items: () => sixTools.items, stateOf: () => stateOf, on: (told) => { update = told; return () => undefined; } } });
+  assert.deepEqual(rowsIn(screen()), ["fox"]);
+  stateOf = ["Ask", ...stateOf.slice(1)];
+  update();
+  assert.deepEqual(rowsIn(screen()), ["ant", "fox"]);
+  stateOf = stateOf.map((state) => (state === "Ask" ? "Deny" : state));
+  update();
+  assert.deepEqual(rowsIn(screen()), sixTools.items);
+  assert.deepEqual(kept, { state: undefined }, "and it does not come back by itself");
+  view.handleInput("f");
+  assert.deepEqual(rowsIn(screen()), ["bee"]);
+});
+
+test("filter: a list whose items are all in one state, or that has no states, offers none, and f does nothing", () => {
+  for (const options of [{ states: STATES, stateOf: sixTools.items.map(() => "Allow") }, {}]) {
+    const { view, screen } = open("Tools", sixTools.items, [], options);
+    const before = screen();
+    assert.doesNotMatch(before, /filter|All \(/);
+    view.handleInput("f");
+    assert.equal(screen(), before);
+  }
+});
+
+test("the tools' page: its filter counts as the main page does, a tool that changed as not set, and it stays after a tool is set", async () => {
+  const box = await machine();
+  await trusting(box);
+  const tool = (name, properties = {}) => ({ name, description: name, parameters: { type: "object", properties }, sourceInfo: { source: `npm:${name}-pack`, path: "/x" } });
+  const shape = (properties) => [tool("ant", properties), tool("bee"), tool("cat"), tool("dog")];
+  const pi = await startPi(box, { mode: "tui", tools: shape({}) });
+  await pi.toolPage("ant", "Allow");
+  await pi.toolPage("cat", "Allow");
+  await pi.toolPage("dog", "Deny");
+  pi.tools = shape({ force: { type: "boolean" } });
+  pi.fire("turn_start");
+  assert.ok((await pi.page(""))[0].options.includes("Tools from extensions: 4 tools · 2 set · 2 not set"));
+  const screens = [];
+  // Each view drawn gets the next keys; its screen is kept after them.
+  const keys = [["f", "\r"], ["\x1b[B", "\r"], ["f", "f"]];
+  pi.ui.custom = Object.assign((factory) => new Promise((resolve) => {
+    const view = factory({ requestRender() {}, terminal: { rows: 40 } }, plain, {}, resolve);
+    const screen = () => view.render(120).map(strip).join("\n");
+    screens.push(screen());
+    const mine = keys.shift();
+    if (!mine) return void view.handleInput("\x1b");
+    for (const key of mine) { if (key === "\r") screens.push(screen()); view.handleInput(key); }
+    if (!mine.includes("\r")) { screens.push(screen()); view.handleInput("\x1b"); }
+  }), { lists: true });
+  await pi.command("tools");
+  pi.ui.custom = undefined;
+  const names = ["ant", "bee", "cat", "dog"];
+  assert.match(screens[0], /All \(4\)  Not set \(2\)  Allow \(1\)  Deny \(1\)/, screens[0]);
+  assert.deepEqual(rowsIn(screens[1], names), ["ant", "bee"], screens[1]);
+  assert.match(screens[1], /→ \[ \] ant +not set · asks again because the tool changed/);
+  assert.match(screens[2], /Now: not set · asks again because the tool changed/, "the tool's own page says the same");
+  const back = screens.find((screen, at) => at > 3 && screen.includes("to filter"));
+  assert.match(back, /All \(4\)  Not set \(1\)  Allow \(2\)  Deny \(1\)/, back);
+  assert.deepEqual(rowsIn(back, names), ["bee"], "the filter is kept, and the tool just allowed has left it");
+  assert.deepEqual(rowsIn(screens.at(-1), names), ["dog"], screens.at(-1));
+});
+
+test("filter: a page kept up to date moves a row to its new state while the list is open", async () => {
+  const { dialogs } = await import("../../extensions/shared/dialog.ts");
+  let update;
+  let view;
+  let state = "Not set";
+  const context = { mode: "tui", ui: { notify() {}, select: async () => undefined, custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows: 40 } }, plain, {}, resolve); }) } };
+  const closed = dialogs(context, { fresh: async () => undefined, seen: () => undefined }).list(
+    () => ({ title: "Tools", filter: STATES, items: [{ id: "ant", label: "ant", state, act() {} }, { id: "bee", label: "bee", state: "Not set", act() {} }, { id: "cat", label: "cat", state: "Allow", act() {} }] }),
+    { live: (told) => { update = told; return () => undefined; } },
+  );
+  const screen = () => view.render(80).map(strip).join("\n");
+  await until(() => view !== undefined && update !== undefined);
+  view.handleInput("f");
+  assert.deepEqual(rowsIn(screen(), ["ant", "bee", "cat"]), ["ant", "bee"]);
+  state = "Allow";
+  update();
+  await until(() => /Allow \(2\)/.test(screen()));
+  assert.deepEqual(rowsIn(screen(), ["ant", "bee", "cat"]), ["bee"], screen());
+  view.handleInput("\x1b");
+  await closed;
+});

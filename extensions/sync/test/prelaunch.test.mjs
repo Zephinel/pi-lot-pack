@@ -66,7 +66,7 @@ test("the fetch prints nothing where no location syncs sessions", async () => {
 test("nothing is fetched or installed when Pi keeps its session elsewhere or in none, as Pi reads its arguments and settings", async () => {
   const { root, project, b } = await world();
   // What a pass inside Pi staged: an install would put it in.
-  await syncSessions({ agentDir: b.dir, targetId: "home", backend: gitDriver.create({ url: join(root, "remote.git"), branch: "main" }, { folder: join(b.dir, "work") }), message: "sessions", stage: true });
+  await syncSessions({ choice: true, agentDir: b.dir, targetId: "home", backend: gitDriver.create({ url: join(root, "remote.git"), branch: "main" }, { folder: join(b.dir, "work") }), message: "sessions", stage: true });
   const nothing = async (args, env = {}, what = args.join(" ")) => {
     assert.deepEqual(await step(["fetch", "--", ...args], { cwd: project, agentDir: b.dir, env }), { code: 0, printed: [] }, what);
     assert.deepEqual(await step(["apply", "--", ...args], { cwd: project, agentDir: b.dir, env }), { code: 0, printed: [] }, what);

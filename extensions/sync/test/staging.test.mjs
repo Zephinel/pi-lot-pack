@@ -59,7 +59,7 @@ function world(repositories = ["home"]) {
         return Object.fromEntries(readdirSync(sessions, { recursive: true }).map(String).filter((name) => statSync(join(sessions, name)).isFile()).map((name) => [name, readFileSync(join(sessions, name), "utf8")]));
       },
       /** The pass of one location, as a pass inside Pi runs it (`stage`) or as the fetch before Pi starts does. */
-      pass: (id = only[0], extra = {}) => syncSessions({ agentDir: dir, targetId: id, backend: counted(gitDriver.create({ url: urls[id], branch: "main" }, { folder: join(dir, "work", id) }), self.gets), message: "sessions", ...extra }),
+      pass: (id = only[0], extra = {}) => syncSessions({ choice: true, agentDir: dir, targetId: id, backend: counted(gitDriver.create({ url: urls[id], branch: "main" }, { folder: join(dir, "work", id) }), self.gets), message: "sessions", ...extra }),
       gets: { count: 0 },
       push: () => pushSessions(dir, [FOLDER], { message: "sessions" }),
       fetch: () => fetchSessions(dir, [FOLDER], { message: "sessions" }),

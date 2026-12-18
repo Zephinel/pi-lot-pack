@@ -232,6 +232,65 @@ test("a bad settings file is told once and the last good settings stay; a fixed 
   pi.done();
 });
 
+test("the sync extension is told at load and on its hello that the footer reads its settings file again itself", () => {
+  const events = bus();
+  const told = [];
+  events.on("sync:handles", (data) => told.push(data));
+  const pi = harness({ events });
+  const handles = { v: 1, source: "super-footer", paths: ["pi-lot-pack/super-footer.json"] };
+  assert.deepEqual(told, [handles], "once at load, before any session");
+  events.emit("sync:hello", { v: 1 });
+  assert.deepEqual(told, [handles, handles]);
+  pi.done();
+});
+
+test("a sync that changed the settings file draws the new settings at once; one that changed other files reads nothing", () => {
+  const pi = harness();
+  pi.writeSettings(settingsText({ hide: ["git.branch"] }));
+  pi.emit("session_start", { reason: "startup" });
+  assert.doesNotMatch(pi.record.footer.render(120)[0], /main/);
+
+  pi.writeSettings(settingsText({ rows: [{ left: ["git.branch"], right: [] }] }));
+  for (const other of [{ v: 1, paths: ["settings.json", "pi-lot-pack/notifier.json"] }, { v: 2, paths: ["pi-lot-pack/super-footer.json"] }, { v: 1, paths: "pi-lot-pack/super-footer.json" }, null]) {
+    const before = pi.record.renders;
+    pi.events.emit("sync:changed", other);
+    assert.equal(pi.record.renders, before, JSON.stringify(other));
+    assert.doesNotMatch(pi.record.footer.render(120)[0], /main/, `not read again: ${JSON.stringify(other)}`);
+  }
+
+  const before = pi.record.renders;
+  pi.events.emit("sync:changed", { v: 1, paths: ["settings.json", "pi-lot-pack/super-footer.json"] });
+  assert.ok(pi.record.renders > before, "the footer is drawn again");
+  assert.deepEqual(pi.record.footer.render(120).map((line) => line.replace(/\x1b\[[0-9;]*m/g, "")), ["main"]);
+
+  // A bad file is told as a message's read tells it, and the last good settings stay.
+  pi.writeSettings("{ broken");
+  pi.events.emit("sync:changed", { v: 1, paths: ["pi-lot-pack/super-footer.json"] });
+  const file = join(pi.agentDir, "pi-lot-pack", "super-footer.json");
+  assert.deepEqual(pi.notices, [[words.notices.badSettings(file, words.settings.notJson, true), "warning"]]);
+  assert.deepEqual(pi.record.footer.render(120).map((line) => line.replace(/\x1b\[[0-9;]*m/g, "")), ["main"]);
+  pi.done();
+});
+
+test("a sync's change after the session ended, or outside the terminal view, is read when the next session starts", () => {
+  const pi = harness();
+  pi.emit("session_start", { reason: "startup" });
+  pi.emit("session_shutdown", { reason: "quit" });
+  pi.writeSettings("{ broken");
+  pi.events.emit("sync:changed", { v: 1, paths: ["pi-lot-pack/super-footer.json"] });
+  assert.deepEqual(pi.notices, [], "nothing said to a session that ended");
+  pi.emit("session_start", { reason: "startup" });
+  const file = join(pi.agentDir, "pi-lot-pack", "super-footer.json");
+  assert.deepEqual(pi.notices, [[words.notices.badSettings(file, words.settings.notJson, true), "warning"]], "said by the next session");
+  pi.done();
+  const rpc = harness({ mode: "rpc" });
+  rpc.emit("session_start", { reason: "startup" });
+  rpc.writeSettings("{ broken");
+  rpc.events.emit("sync:changed", { v: 1, paths: ["pi-lot-pack/super-footer.json"] });
+  assert.deepEqual(rpc.notices, []);
+  rpc.done();
+});
+
 test("another extension that sets its own footer is told once per Pi process, without a name; /reload and a session switch are not", async () => {
   const other = () => ({ render: () => ["another footer"] });
   delete globalThis[TOLD_REPLACED];
@@ -759,7 +818,7 @@ test("a trusted folder inside an untrusted repository is not trusted: the reposi
 
 test("NO_COLOR draws text only; a color set of the footer's own draws its colors; 256 colors draw no true color", () => {
   // A solid block is the scheme's own color (a block join's own, on a dark terminal, is a deep tint of it).
-  const settings = settingsText({ palette: "tokyo-night", join: { plain: "arrow" }, fill: "solid", effects: "full" });
+  const settings = settingsText({ palette: "tokyo-night", join: "arrow", fill: "solid", effects: "full" });
   const before = process.env.NO_COLOR;
   try {
     process.env.NO_COLOR = "1";

@@ -16,7 +16,9 @@ export const words = {
     keys: {
       navigate: "move", select: "choose", open: "open", back: "back", firstPage: "first page", close: "close", tick: "select", toggle: "turn on or off", remove: "remove", play: "play", next: "next", type: "type to search", press: "type", search: "to search", toActions: "go to actions", toOne: (row: string) => `go to ${row}`, toList: "back to list",
       position: (at: number, total: number) => `${at} of ${total}`,
-      closeSearch: "close search", noMatch: "No matching items", hiddenBySearch: (count: number) => ` (${count} hidden by the search)`,
+      closeSearch: "close search", noMatch: "No matching items", hidden: (count: number, search: boolean, filter: boolean) => ` (${count} hidden by the ${search && filter ? "search and the filter" : filter ? "filter" : "search"})`,
+      /** The items in one state, or all of them, above a list that can show only those; then the key for the next. */
+      all: "All", inState: (state: string, count: number) => `${state} (${count})`, filter: "to filter",
       // A page of text longer than the screen.
       scroll: "scroll", lines: (first: number, last: number, total: number) => `Lines ${first}–${last} of ${total}`,
     },

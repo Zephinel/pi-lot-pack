@@ -42,7 +42,7 @@ export interface ListOptions {
   keys?: readonly string[];
   /**
    * `/` opens a search: typing then narrows the list to the items that contain what was typed, and Esc closes it.
-   * Until then the letters are keys of their own (`j`, `k`, `b`, `d`, `p`).
+   * Until then the letters are keys of their own (`j`, `k`, `b`, `d`, `f`, `p`).
    */
   search?: boolean;
   /**
@@ -71,7 +71,7 @@ export interface ListOptions {
    * to draw it again and returns the way to stop; `items` gives the items as they are now, in the same order.
    */
   live?: {
-    items(): readonly string[]; keys?(): readonly string[]; actions?(): readonly string[];
+    items(): readonly string[]; keys?(): readonly string[]; actions?(): readonly string[]; stateOf?(): readonly (string | undefined)[];
     /** Lines about what just happened, drawn above the keys, such as how a look ended. */
     status?(): readonly string[];
     on(update: () => void): () => void;
@@ -96,6 +96,16 @@ export interface ListOptions {
   /** What is typed in the search, and where it is kept: the page draws the list again after each choice, and the search stays. */
   filter?: string;
   onFilter?: (filter: string) => void;
+  /**
+   * The states an item can be in, in the order to offer them, and the state of each item: `f` shows only the items in one
+   * of them, then in the next. A line above the list says how many are in each. States that no item is in are left out,
+   * and with fewer than two left there is nothing to choose between.
+   */
+  states?: readonly string[];
+  stateOf?: readonly (string | undefined)[];
+  /** The state shown, and where it is kept, as for the search. */
+  state?: string;
+  onState?: (state: string | undefined) => void;
   /** For each item, whether the key for removing it works. Picked, it gives `{ remove }`. */
   removable?: readonly (boolean | undefined)[];
   /** For each item, whether Enter does nothing on it (a row that can only be removed): Enter is not said for it. */
@@ -161,6 +171,8 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
   let items = initial;
   /** Each item's key, as `items` changes. */
   let itemKeys = options.keys ?? initial.map((_, index) => String(index));
+  /** Each item's state, as `items` changes. */
+  let itemStates = options.stateOf ?? [];
   /** The actions drawn, each with its place in `actions`. */
   // A live list may give its actions again too, as many and in the same order, such as one that counts.
   let actions = initialActions;
@@ -182,6 +194,7 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
       const key = was && "item" in was ? itemKeys[was.item] : undefined;
       items = options.live!.items();
       itemKeys = options.live!.keys?.() ?? items.map((_, index) => String(index));
+      itemStates = options.live!.stateOf?.() ?? itemStates;
       const now = options.live!.actions?.();
       if (now?.length === actions.length) { actions = now; doable = drawn(); }
       narrow(key); draw(); tui.requestRender();
@@ -202,8 +215,17 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
     if (filter) input.setValue(filter);
     /** What is typed goes to the search, once `/` opened it; a search kept from before is open. */
     let searching = Boolean(options.search) && filter !== "";
+    /** The states to choose between: those that some item is in. */
+    const states = () => { const used = (options.states ?? []).filter((one) => itemStates.includes(one)); return used.length > 1 ? used : []; };
+    /** Only the items in this state are shown; none, all of them. */
+    let state = options.state;
+    /** Once no item is left in the state shown, all of them are: the list never looks empty because of it. */
+    const matching = () => {
+      if (state !== undefined && !states().includes(state)) { state = undefined; options.onState?.(undefined); }
+      return items.flatMap((label, index) => (label.toLowerCase().includes(filter.toLowerCase()) && (state === undefined || itemStates[index] === state) ? [index] : []));
+    };
     /** The items shown, by their place in `items`. */
-    let shown = items.flatMap((label, index) => (label.toLowerCase().includes(filter.toLowerCase()) ? [index] : []));
+    let shown = matching();
     let selected = 0;
     let top = 0;
     /** The item the cursor left for the actions, to come back to. */
@@ -267,6 +289,20 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
       },
       invalidate: () => undefined,
     };
+    /**
+     * How many items are in each state, the one shown standing out, and the key that shows the next. While a search is
+     * open `f` is a letter, so the key is not said. Where they do not fit on the line, only the one shown is said.
+     */
+    const stateLine = (width: number): string[] => {
+      const used = states();
+      if (!used.length) return [];
+      const all = [undefined, ...used].map((one) => {
+        const said = keys.inState(one ?? keys.all, one === undefined ? items.length : itemStates.filter((other) => other === one).length);
+        return { said: one === state ? color("accent", bold(said)) : color("muted", said), on: one === state };
+      });
+      const line = (parts: typeof all) => ` ${[...parts.map((part) => part.said), ...(searching ? [] : [`${color("muted", keys.press)} ${rawKeyHint("f", keys.filter)}`])].join("  ")}`;
+      return [visibleWidth(line(all)) <= width ? line(all) : truncateToWidth(line(all.filter((part) => part.on)), width)];
+    };
     const lists = [new Container(), new Container()];
     const status = new Container();
     const hint = keyLine();
@@ -322,7 +358,8 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
         // A label of several lines, such as a here-document, is shown on one; the label itself is kept.
         const plain = pair ? setting(pair, width) : label.replace(/\s*[\r\n]+\s*/g, " ⏎ ").replace(opens ? /…$/ : /$^/, "");
         const flat = item !== undefined && !chosen && options.style ? options.style(plain, color) : plain;
-        const marked = box === undefined ? flat : `${box ? "[x]" : "[ ]"} ${flat}`;
+        // A setting among items that can be ticked has no box, only its room: its value stays in the column of the others'.
+        const marked = box === undefined ? (batching && item !== undefined && options.switches?.[item] ? `    ${flat}` : flat) : `${box ? "[x]" : "[ ]"} ${flat}`;
         const shown = chosen ? color("accent", `→ ${marked}`) : `  ${color(dim ? "dim" : "text", marked)}`;
         // One line each, cut short to the screen as Pi's lists do; the title and its text still wrap.
         const line = truncateToWidth(shown, Math.max(1, width - (opens ? 5 : 2)));
@@ -343,12 +380,12 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
       lists[0]!.clear();
       shown.slice(top, top + visible).forEach((index, place) => {
         const group = options.groups?.[index];
-        if (group && groupsShown.on && !filter) {
+        if (group && groupsShown.on && !filter && state === undefined) {
           if (groupsShown.gaps && place > 0) lists[0]!.addChild({ render: () => [""], invalidate: () => undefined });
           lists[0]!.addChild(new Text(color("dim", group), 1, 0));
         }
         const toggle = options.toggles?.[index];
-        lists[0]!.addChild(line(items[index]!, top + place === selected, toggle !== undefined ? toggle : batching ? isTicked(index) : undefined, index, undefined, leadsOn({ item: index })));
+        lists[0]!.addChild(line(items[index]!, top + place === selected, toggle !== undefined ? toggle : batching && !options.switches?.[index] ? isTicked(index) : undefined, index, undefined, leadsOn({ item: index })));
       });
       if (filter && !shown.length) lists[0]!.addChild(new Text(color("dim", `  ${keys.noMatch}`), 1, 0));
       // Where the cursor is in a long list: drawn by itself at the right, above the actions, not as a row.
@@ -388,7 +425,7 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
       lists[1]!.clear();
       after.forEach((row, place) => {
         const hidden = "batch" in row ? chosen().filter((index) => !shown.includes(index)).length : 0;
-        lists[1]!.addChild(line(`${labelOf(row)}${hidden ? keys.hiddenBySearch(hidden) : ""}`, shown.length + place === selected, undefined, undefined, "batch" in row && why(row.batch) !== undefined, leadsOn(row)));
+        lists[1]!.addChild(line(`${labelOf(row)}${hidden ? keys.hidden(hidden, filter !== "", state !== undefined) : ""}`, shown.length + place === selected, undefined, undefined, "batch" in row && why(row.batch) !== undefined, leadsOn(row)));
       });
     };
     // Where the cursor starts: on the row opened last, by what it is where the page says, else by its place.
@@ -402,7 +439,7 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
     const narrow = (key?: string) => {
       const keep = selected >= 0 ? rows()[selected] : undefined;
       const at = selected;
-      shown = items.flatMap((label, index) => (label.toLowerCase().includes(filter.toLowerCase()) ? [index] : []));
+      shown = matching();
       // The cursor stays on the row it was on, an item, an action or an action for the ticked ones, when it is still
       // there (drawn again by its page, it went back to the first item).
       const same = (row: Row) => (keep && "item" in keep ? "item" in row && (key !== undefined ? itemKeys[row.item] === key : row.item === keep.item) : keep && "action" in keep ? "action" in row && row.action === keep.action : keep && "batch" in keep ? "batch" in row && row.batch === keep.batch : false);
@@ -438,7 +475,9 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
           tight = dense;
           draw();
           input.focused = view.focused;
-          const field = options.search && (items.length || filter) ? (filter ? input.render(width - 1).map((line) => ` ${line}`) : [searching ? ` ${color("muted", "> ")}${view.focused ? CURSOR_MARKER : ""}` : ` ${color("muted", keys.press)} ${rawKeyHint("/", keys.search)}`]).concat(dense ? [] : [""]) : [];
+          const field = options.search && (items.length || filter) ? (filter ? input.render(width - 1).map((line) => ` ${line}`) : [searching ? ` ${color("muted", "> ")}${view.focused ? CURSOR_MARKER : ""}` : ` ${color("muted", keys.press)} ${rawKeyHint("/", keys.search)}`]) : [];
+          const over = [...field, ...stateLine(width)];
+          if (over.length && !dense) over.push("");
           const listed = lists[0]!.render(width);
           const where = cursorAt === undefined ? undefined : color("muted", cursorAt);
           // The line between the items and the actions holds it; with no actions it has a line of its own.
@@ -447,7 +486,7 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
           const said = [...told, ...(told.length ? [""] : [])];
           toldMost = Math.max(toldMost, said.length);
           footKeys = hint.render(width);
-          return [...(!dense && (listed.length || field.length || lists[1]!.render(width).length) ? [""] : []), ...field, ...listed, ...about.render(width), ...gap, ...lists[1]!.render(width), ...(dense ? [] : [""]), ...said, ...Array(toldMost - said.length).fill(""), ...hint.render(width), ...(dense ? [] : [""]), ...border];
+          return [...(!dense && (listed.length || over.length || lists[1]!.render(width).length) ? [""] : []), ...over, ...listed, ...about.render(width), ...gap, ...lists[1]!.render(width), ...(dense ? [] : [""]), ...said, ...Array(toldMost - said.length).fill(""), ...hint.render(width), ...(dense ? [] : [""]), ...border];
         };
         let foot: string[] = [];
         // A list in groups is a page of settings, shown whole where the screen has room; a long list scrolls.
@@ -549,6 +588,11 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
           return;
         } else if (!searching && typed === "/" && options.search && items.length) {
           searching = true;
+        } else if (!searching && typed === "f" && states().length) {
+          const order = [undefined, ...states()];
+          state = order[(order.indexOf(state) + 1) % order.length];
+          options.onState?.(state);
+          narrow();
         } else if (!searching && typed === "b") {
           return done(undefined);
         } else if (typed === "d" && !searching && selected >= 0) {

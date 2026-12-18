@@ -42,8 +42,11 @@
 :root[data-light] { color-scheme: light; --tint: 15%; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-/* On the root, so that it stays where it is while the page scrolls. */
-html {
+/*
+ * On the root, so that it stays where it is while the page scrolls; the same on the footer held under the bar, so
+ * that what scrolls under it is covered by the page itself.
+ */
+html, :root.held .stage {
   background:
     radial-gradient(circle at 0 0, color-mix(in srgb, var(--mint) var(--tint), transparent) 0 180px, transparent 181px),
     radial-gradient(circle at 100% 0, color-mix(in srgb, var(--yellow) var(--tint), transparent) 0 190px, transparent 191px),
@@ -54,10 +57,10 @@ html {
 }
 body { color: var(--text); font: 14px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
 [hidden] { display: none !important; }
-h2 { font: 800 17px/1.35 var(--mono); margin: 0; }
-h3 { font: 800 14px/1.35 var(--mono); margin: 0; }
-.help { color: var(--muted); font-size: 12.5px; margin: 4px 0 0; }
-.meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
+h2 { font: 800 19px/1.35 var(--mono); margin: 0; }
+h3 { font: 800 15px/1.35 var(--mono); margin: 0; }
+/* What a part of the page does: plain text under its title, as wide as what it says. */
+.help { color: var(--muted); font: 600 12px/1.55 var(--mono); margin: 4px 0 0; }
 
 .app { min-height: 100%; display: flex; flex-direction: column; }
 /*
@@ -82,14 +85,13 @@ input { caret-color: var(--accent); }
 .problem { margin: 14px 28px 0; padding: 10px 14px; border-radius: var(--radius); border: 2px solid var(--line); background: var(--danger); color: var(--on-danger); font-size: 13px; font-weight: 600; }
 
 /*
- * The footer across the whole window, as wide as the terminal's is; under it Not shown and the settings, with Style
- * or a module's choices beside them on a wide window, below on a narrow one. In the middle of what the window has below
+ * The footer across the whole window, as wide as the terminal's is; under it the module library, with Style and
+ * Effects or a module's choices beside it on a wide window, below on a narrow one. In the middle of what the window has below
  * the bar, when they are shorter than it (a gap at the foot).
  */
-.columns { display: flex; flex-direction: column; gap: 26px; padding: 22px 34px 34px 28px; width: 100%; margin: auto; }
+.columns { --columns-top: 22px; --columns-gap: 26px; --columns-foot: 34px; display: flex; flex-direction: column; gap: var(--columns-gap); padding: var(--columns-top) 34px var(--columns-foot) 28px; width: 100%; margin: auto; }
 .main { min-width: 0; display: flex; flex-direction: column; gap: 26px; }
 .card { background: var(--card); border: 3px solid var(--line); border-radius: 20px; box-shadow: 7px 8px 0 var(--shade); }
-.settings { padding: 16px 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px 24px; }
 /*
  * Beside the footer, never taller than the left column nor than the window (the panel ran past the
  * column and left a gap under it): the cell is as tall as the left column, what the panel holds does not make it taller,
@@ -101,10 +103,23 @@ input { caret-color: var(--accent); }
   .stage { grid-column: 1 / -1; }
   .side-cell { position: relative; }
   .side-track { position: absolute; inset: 0; }
-  .side { position: sticky; top: 92px; max-height: min(100%, calc(100vh - 116px)); display: flex; flex-direction: column; }
+  /* No taller than the room down to where the columns end, so that the foot of the page does not push it up. */
+  .side { --side-top: calc(var(--bar, 0px) + 25px); position: sticky; top: var(--side-top); max-height: min(100%, calc(100vh - var(--side-top) - var(--columns-foot))); display: flex; flex-direction: column; }
   .side-scroll { min-height: 0; overflow: auto; }
+  /*
+   * With the footer held, the page itself does not scroll: the bar and the footer stay, and under them the library and
+   * the side panel reach down to the window's foot, each in a frame that stays where it is, its list scrolling in it.
+   * In a window too short to hold the footer, the page scrolls as before.
+   */
+  :root.held, :root.held body { height: 100%; overflow: hidden; }
+  :root.held .app { height: 100%; }
+  :root.held .columns { flex: 1; min-height: 0; margin: 0; grid-template-rows: auto minmax(0, 1fr); }
+  :root.held .main { min-height: 0; }
+  :root.held .tray { height: 100%; display: flex; flex-direction: column; }
+  :root.held .tray .groups { flex: 1; min-height: 0; overflow: auto; margin: 0 -12px -12px; padding: 4px 12px 14px; }
+  :root.held .side { position: static; height: 100%; max-height: none; }
 }
-@media (max-width: 900px) { .columns { padding: 16px; } .bar { flex-wrap: wrap; padding: 12px 16px; } }
+@media (max-width: 900px) { .columns { --columns-top: 16px; padding: 16px; } .bar { flex-wrap: wrap; padding: 12px 16px; } }
 
 /* Buttons and choices. */
 .button { appearance: none; border: 2px solid var(--line); background: var(--card); color: var(--text); font: 700 12.5px/1.45 var(--mono); padding: 7px 13px; border-radius: 12px; box-shadow: 0 3px 0 var(--line); cursor: pointer; transition: transform 0.25s var(--spring), box-shadow 0.25s var(--spring), background 0.15s, opacity 0.15s; }
@@ -140,11 +155,28 @@ input { caret-color: var(--accent); }
 .switch[aria-checked="true"]:active .track::after { transform: translateX(14px); }
 
 /* The screen: Pi as the terminal shows it. */
-.stage { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+/*
+ * Room above the footer and under its buttons, taken back from the layout: held, what scrolls under it leaves them
+ * clear, and the bar does not touch the footer. Above, all the room up to the bar: the stage starts where it is held,
+ * so that it does not move before it is held.
+ */
+.stage { min-width: 0; display: flex; flex-direction: column; gap: 14px; padding: var(--columns-top) 0 14px; margin: calc(-1 * var(--columns-top)) 0 -14px; }
+/* The footer, its title and its buttons held under the bar while the page scrolls. Measured by the page. */
+:root.held .stage { position: sticky; top: var(--bar); z-index: 4; }
+/*
+ * What the keyboard or a drag brings into view stops below the bar; held, what is under the footer stops below it too
+ * (the footer's own modules are in view already, and the page stays where it is for them).
+ */
+html { scroll-padding-top: var(--bar, 0px); }
+/* On a narrow window the library and the side panel are in the page's flow; on a wide one each scrolls in its frame. */
+@media not (min-width: 1100px) { :root.held .main *, :root.held .side-cell * { scroll-margin-top: calc(var(--held) - var(--bar) + 14px); } }
 .screen + .row-tools { margin-top: 10px; }
 .stage-head { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 16px; }
-.stage-head .meta { margin-left: auto; }
-.stage-head .switch { width: auto; margin: 0; }
+/* Show sample data over the terminal's width, both at the right. */
+.stage-head-end { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.stage-head-end .help { margin: 0; white-space: nowrap; }
+/* Its track's edge level with the text under it: the switch's own room is on its hover only. */
+.stage-head .switch { width: auto; margin: 0 -8px 0 0; }
 .screen { position: relative; width: 100%; background: var(--ground); border: 4px solid var(--line); border-radius: 22px; padding-top: 36px; font: calc(var(--font) * var(--scale, 1))/1.5 var(--mono); color: var(--pi-text); overflow: hidden; box-shadow: 9px 10px 0 var(--shade); }
 .screen::before { content: ""; position: absolute; top: 13px; left: 17px; width: 52px; height: 12px; background: radial-gradient(circle at 6px 6px, var(--coral) 5.5px, transparent 6px), radial-gradient(circle at 25px 6px, var(--yellow) 5.5px, transparent 6px), radial-gradient(circle at 44px 6px, var(--mint) 5.5px, transparent 6px); }
 /* Only the footer scrolls sideways when the window is too narrow for its smallest letters: the frame and its dots stay. */
@@ -160,58 +192,51 @@ input { caret-color: var(--accent); }
 #input-top.plain + .input-text { padding-top: 6px; }
 #above:not(:empty) { margin-top: 4px; }
 .rows { display: flex; flex-direction: column; }
-/* As wide as the terminal's columns: a window too narrow for the smallest letters scrolls them sideways. */
-#above, #below, .input { min-width: calc(var(--columns, 0) * var(--cell)); }
-.rows.gap .row + .row { margin-top: 1.5em; }
-.row { position: relative; min-height: 1.5em; white-space: pre; border-radius: 4px; transition: background 0.15s; }
-.row .line { display: block; overflow: hidden; height: 1.5em; }
-/* Each run fills its whole line, as a terminal cell does, so pills and their ends stand level. */
-.run { display: inline-block; height: 1.5em; line-height: 1.5em; vertical-align: top; overflow: hidden; }
-.glyph { display: inline-block; position: relative; width: var(--cell); height: 1.5em; vertical-align: top; }
-.glyph::before { content: ""; position: absolute; inset: 0 -0.6px; background: var(--shape); }
-.glyph.round-left::before { border-radius: 100% 0 0 100% / 50% 0 0 50%; }
-.glyph.round-right::before { border-radius: 0 100% 100% 0 / 0 50% 50% 0; }
-.glyph.thin-left::before, .glyph.thin-right::before { inset: 0; background: none; border: 1px solid var(--shape); }
-.glyph.thin-left::before { border-right: 0; border-radius: 100% 0 0 100% / 50% 0 0 50%; }
-.glyph.thin-right::before { border-left: 0; border-radius: 0 100% 100% 0 / 0 50% 50% 0; }
-.glyph.arrow-right::before { clip-path: polygon(0 0, 100% 50%, 0 100%); }
-.glyph.arrow-left::before { clip-path: polygon(100% 0, 0 50%, 100% 100%); }
-.glyph.slant-up::before { clip-path: polygon(0 0, 100% 0, 0 100%); }
-.glyph.slant-down::before { clip-path: polygon(0 0, 100% 100%, 0 100%); }
-.glyph.flame::before { clip-path: polygon(0 0, 55% 0, 85% 14%, 50% 34%, 100% 56%, 64% 76%, 90% 100%, 0 100%); }
-.glyph.pixel::before { clip-path: polygon(0 0, 50% 0, 50% 25%, 100% 25%, 100% 50%, 75% 50%, 75% 75%, 50% 75%, 50% 100%, 0 100%); }
-.glyph.wave::before { clip-path: polygon(0 0, 70% 0, 100% 20%, 60% 40%, 95% 60%, 55% 80%, 80% 100%, 0 100%); }
-.glyph.honeycomb::before { clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); }
-.glyph.mirror::before { transform: scaleX(-1); }
-/* Edge to edge, not over the next cell: two shades laid over each other would show a line between them. */
-.glyph.shade::before { inset: 0; opacity: var(--part); }
-.glyph.block.part::before { right: auto; width: calc(var(--part) * 100% + 0.6px); }
+/*
+ * As wide as the terminal's columns, in the middle of the screen when the window is wider than the terminal (the
+ * screen's left margin is 22px wider than its right, for each row's remove button); a window too narrow for the
+ * smallest letters scrolls them sideways.
+ */
+#above, #below, .input { width: calc(var(--columns, 0) * var(--cell)); margin-left: max(0px, (100% - var(--columns, 0) * var(--cell)) / 2 - 11px); }
+.rows.gap .row + .row { margin-top: var(--row-height, 1.5em); }
+.row { position: relative; min-height: var(--row-height, 1.5em); white-space: pre; border-radius: 4px; transition: background 0.15s; }
+/*
+ * Each drawing of runs (a row, a tile's sample, a choice's, a chip's, the module dragged) is a canvas, drawn by
+ * `cells.js` under the boxes of its runs: those are only for the pointer, the focus and a screen reader, their text
+ * unseen. The canvas reaches a cell past the drawing on every side, for a round end that stands out of its cell.
+ */
+.row .line, .tile .drawn, .cell .drawn, .chip .runs { position: relative; isolation: isolate; }
+.drag { isolation: isolate; }
+.row .line { display: block; height: var(--row-height, 1.5em); }
+.chip .runs { display: inline-block; }
+canvas.footer-cells { position: absolute; z-index: -1; pointer-events: none; }
+/* Each run its columns wide and a whole line high, as a terminal cell is. */
+.run { display: inline-block; height: var(--row-height, 1.5em); line-height: var(--row-height, 1.5em); vertical-align: top; overflow: clip; color: transparent; }
 .row.target { background: color-mix(in oklab, var(--pi-accent) 12%, transparent); }
-.row.empty .line::before { content: ""; display: block; height: 1.5em; border: 1px dashed var(--border); border-radius: 4px; }
+.row.empty .line::before { content: ""; display: block; height: var(--row-height, 1.5em); border: 1px dashed var(--border); border-radius: 4px; }
 /* In the screen's left margin, level with its row: clear of the rows above and below. */
 .row-remove { position: absolute; left: -28px; top: 50%; width: 20px; height: 20px; transform: translateY(-50%); display: grid; place-items: center; appearance: none; border: 2px solid var(--line); background: var(--card); color: var(--muted); font: 14px/1 var(--sans); padding: 0; border-radius: 7px; cursor: pointer; opacity: 0; transition: opacity 0.15s, color 0.15s, border-color 0.15s; }
 .row-remove:hover { opacity: 1; }
 .row.pointed .row-remove, .row-remove:focus-visible { opacity: 1; }
 .row-remove:hover { color: var(--danger-ink); border-color: var(--danger-ink); }
-/* A module's frame: inside the line, which clips what stands above or below it, and clear of the text at the sides. */
+/* A module's frame: inside the line, clear of the text at the sides. */
 /* A module is dragged, by a finger too, once it has held still (page.js): a swipe from it still scrolls the page. Its
    text is not selected and no menu opens on a long press. */
 .mod { position: relative; display: inline-block; vertical-align: top; cursor: grab; outline: none; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .mod::after { content: ""; position: absolute; inset: 1px -2px; border: 1px solid transparent; border-radius: 3px; pointer-events: none; transition: border-color 0.15s; }
-/* Drawn from the sample, not what the terminal shows: dashed, as a ghost chip is. Pointing and opening color it after. */
-.mod.sample::after { border-style: dashed; border-color: var(--pi-muted); }
 .chip:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
 .mod:focus-visible::after { border: 2px solid var(--pi-accent); }
 .mod.pointed::after { border-color: color-mix(in oklab, var(--pi-accent) 70%, transparent); }
-.mod.picked { opacity: 0.25; }
+/* The module dragged: its frame as faint as it is drawn (page.js draws it at a quarter). */
+.mod.picked::after { opacity: 0.25; }
 .mod.open::after { border-color: var(--pi-accent); }
-.caret { position: absolute; width: 2px; height: 1.5em; background: var(--pi-accent); border-radius: 1px; box-shadow: 0 0 8px var(--pi-accent); pointer-events: none; }
+.caret { position: absolute; width: 2px; height: var(--row-height, 1.5em); background: var(--pi-accent); border-radius: 1px; box-shadow: 0 0 8px var(--pi-accent); pointer-events: none; }
 
 .row-tools { display: flex; gap: 8px; flex-wrap: wrap; }
 .tray { padding: 18px 20px 22px; transition: background 0.15s, border-color 0.15s; }
 .tray.target { background: color-mix(in oklab, var(--accent) 8%, var(--card)); border-color: var(--accent); }
-.tray-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.tray > .help { margin: 6px 0 12px; }
+.tray-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.tray-head > .help { flex-basis: 100%; margin: -6px 0 2px; }
 .count { min-width: 28px; height: 24px; padding: 0 8px; display: inline-grid; place-items: center; border-radius: 999px; background: var(--yellow); border: 2px solid var(--line); font: 800 12px/1 var(--mono); color: var(--ink); }
 .search { margin-left: auto; width: 220px; max-width: 100%; font-family: var(--sans); }
 .groups { display: flex; flex-direction: column; gap: 14px; }
@@ -222,21 +247,21 @@ input { caret-color: var(--accent); }
 .group[data-group="model"] .group-name { background: var(--violet); }
 .group[data-group="context"] .group-name { background: var(--coral); }
 .chips { display: flex; flex-wrap: wrap; gap: 10px; font: var(--font)/1.5 var(--mono); }
-.drag { --cell: 0.6em; }
 .chip { display: inline-flex; align-items: center; white-space: pre; cursor: grab; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; border-radius: 9px; padding: 2px 9px; min-height: calc(1.5em + 4px); box-sizing: border-box; background: var(--ground); outline: 2px solid var(--line); transition: outline-color 0.15s, box-shadow 0.2s var(--spring); }
 .chip:hover { outline-color: var(--accent); box-shadow: 0 5px 0 var(--accent); }
 /* The chip gives the same room on both sides; the name keeps its own only from what is drawn before it. */
 .chip .name { font: 11px/1 var(--sans); color: var(--pi-muted); padding-left: 6px; }
 .chip .name:first-child { padding-left: 0; }
 .chip .star { font-family: var(--mono); }
-/* Not drawn now: a dashed line as bright as the sample's; only what is inside is dimmed, so the line stays clear. */
-.chip.ghost { outline: 2px dashed var(--muted); }
-.chip.ghost:hover { outline-color: var(--accent); }
-.chip.ghost > * { opacity: 0.6; }
+/* In a row already: faded, its shape kept; it can still be dragged, to move it. */
+/* Faded whole, its ground too: on a dark ground, faded letters alone look much like a chip that is not in use. */
+.chip.used { opacity: 0.42; }
+.chip.used:hover, .chip.used:focus-visible { opacity: 0.75; }
 
 .drag { position: fixed; z-index: 50; pointer-events: none; white-space: pre; font: var(--font)/1.5 var(--mono); transform: translate(-50%, -60%) rotate(-4deg); filter: drop-shadow(4px 6px 0 color-mix(in srgb, var(--line) 45%, transparent)); }
 
-/* The side panel: Style. */
+/* The side panel: Style or Effects, chosen at its top, out of what scrolls. */
+.side-tabs { flex: none; margin: 18px 18px 6px; }
 /*
  * The panel's frame is rounded; what scrolls in it is square and clear of the corners (6px in, then 12px of padding:
  * 18px in all). A scroll area with rounded corners cuts what it holds to their curve, and the browser made the page
@@ -244,16 +269,16 @@ input { caret-color: var(--accent); }
  */
 .side-scroll { margin: 6px; }
 .panel { padding: 12px; display: flex; flex-direction: column; gap: 24px; }
-.field .label { font: 800 14px/1.35 var(--mono); margin-bottom: 9px; }
-/* A look or a color set, drawn by Pi in a sample row. */
+.field .label { font: 800 15.5px/1.35 var(--mono); margin-bottom: 9px; }
+/* What a choice does, under its name, above the choices. */
+.field > .label + .help { margin: -5px 0 10px; }
+/* A choice drawn by Pi in a sample row. */
 /* Two a row at the least, more as the panel widens. */
 .tiles, .palettes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(180px, calc(50% - 6px)), 1fr)); gap: 11px; }
-/* The joins of a look: those between texts, then those of blocks. */
-.join-groups { display: grid; gap: 18px; }
 .tile { appearance: none; display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 6px 6px 8px; min-width: 0; border: 2px solid var(--line); background: var(--card); color: var(--text); font: 12.5px/1.45 var(--sans); border-radius: 14px; box-shadow: 0 3px 0 var(--line); cursor: pointer; text-align: left; transition: transform 0.25s var(--spring), box-shadow 0.25s var(--spring), background 0.15s; }
 .tile:hover { background: var(--hover); }
 .tile[aria-checked="true"] { border-color: var(--accent); background: var(--hover); box-shadow: 0 3px 0 var(--accent), 0 0 0 1px var(--accent) inset; }
-.tile .drawn { display: block; padding: 7px 6px; border-radius: 7px; background: var(--ground); font: 11px/1.5 var(--mono); white-space: pre; overflow: hidden; --cell: 0.6em; }
+.tile .drawn { display: block; padding: 7px 6px; border-radius: 7px; background: var(--ground); font: 11px/1.5 var(--mono); white-space: pre; overflow: clip; }
 .tile-name { padding: 0 4px; font: 700 12.5px/1.45 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile-sub { padding: 0 4px; margin-top: -4px; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
@@ -261,11 +286,80 @@ input { caret-color: var(--accent); }
 .moods .seg { border: 2px solid var(--line); border-radius: 999px; padding: 3px 11px; font-size: 12px; }
 .moods .seg[aria-checked="false"] { background: var(--card); }
 
+/*
+ * A part that folds away (`drawer.js`): its row goes from nothing to what it holds. Plain ease, as a spring would pull it
+ * past its height and show what is under it. The room at its sides is for shadows and the focus, which it would cut.
+ */
+.fold { display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows 0.26s ease-out, opacity 0.18s ease-out, margin 0.26s ease-out, visibility 0s 0.26s; }
+.fold.open { grid-template-rows: 1fr; opacity: 1; visibility: visible; transition-delay: 0s; }
+.fold-body { min-width: 0; min-height: 0; overflow: hidden; margin: 0 -6px; padding: 0 6px; }
+/* A tile's drawer, under the tile's row across the whole grid. */
+.tile-cell { position: relative; display: grid; min-width: 0; }
+.tile-cell .tile-name { padding-right: 34px; }
+/*
+ * The tiles after it fill the row its tile is in, so it leaves no hole there. Each child has the room under it in place
+ * of the grid's gap, as a gap would stand on both sides of a folded drawer too.
+ */
+.tiles:has(> .drawer) { grid-auto-flow: dense; row-gap: 0; margin-bottom: -11px; }
+.tiles:has(> .drawer) > * { margin-bottom: 11px; }
+.tiles > .drawer { grid-column: 1 / -1; margin-bottom: 0; }
+.tiles > .drawer.open { margin-bottom: 11px; }
+.drawer-toggle { appearance: none; position: absolute; right: 6px; bottom: 6px; width: 28px; height: 22px; display: grid; place-items: center; padding: 0; border: 2px solid var(--line); border-radius: 9px; background: var(--yellow); color: var(--ink); box-shadow: 0 2px 0 var(--line); cursor: pointer; transition: transform 0.25s var(--spring), box-shadow 0.25s var(--spring), background 0.15s; }
+.drawer-toggle:hover { background: color-mix(in srgb, var(--yellow) 80%, #fff); }
+.drawer-toggle:active { transform: translateY(2px) scale(1.04, 0.92); box-shadow: 0 0 0 var(--line); transition-duration: 0.06s; }
+.drawer-toggle:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.drawer-toggle[aria-expanded="true"] { background: var(--mint); }
+.chevron { width: 7px; height: 7px; border: solid currentColor; border-width: 0 2.5px 2.5px 0; transform: translateY(-2px) rotate(45deg); transition: transform 0.35s var(--spring); }
+.drawer-toggle[aria-expanded="true"] .chevron { transform: translateY(2px) rotate(225deg); }
+.drawer-card { margin-bottom: 5px; padding: 12px 14px 15px; border: 2px solid var(--line); border-radius: 16px; background: var(--field); box-shadow: 0 4px 0 var(--line); }
+.drawer-card > .sublabel { margin: 0 0 8px; font: 700 12.5px/1.45 var(--mono); color: var(--text); }
+/* Four fills, two and two: the two with a drawer side by side. */
+#fills { grid-template-columns: 1fr 1fr; }
+/* The two groups of joins. */
+#joins > .sublabel { margin: 4px 0 6px; font: 700 12.5px/1.45 var(--mono); color: var(--text); }
+#joins > .tiles + .sublabel { margin-top: 16px; }
+#joins > .help { margin-bottom: 10px; }
+.drawer-card > .button { margin-top: 12px; }
+.swatch-picks { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 4px; }
+.swatch-pick { appearance: none; position: relative; overflow: hidden; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 2px solid var(--line); border-radius: 12px; box-shadow: 0 3px 0 var(--line); cursor: pointer; transition: transform 0.25s var(--spring), box-shadow 0.25s var(--spring), background 0.15s; }
+/* The lower right half, from corner to corner: a square turned, its edge on the diagonal. */
+.swatch-half { position: absolute; top: 50%; left: 50%; width: 46px; height: 46px; transform-origin: 0 0; transform: rotate(45deg) translateY(-50%); }
+.swatch-dot { position: relative; width: 10px; height: 10px; border-radius: 50%; transition: transform 0.25s var(--spring); }
+.swatch-pick[aria-checked="true"] .swatch-dot { transform: scale(1.3); }
+.swatch-pick:hover { transform: translateY(-2px); box-shadow: 0 5px 0 var(--line); }
+.swatch-pick:active { transform: translateY(3px) scale(1.04, 0.92); box-shadow: 0 0 0 var(--line); transition-duration: 0.06s; }
+.swatch-pick:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+/* The one chosen: a ring in the accent, clear of its color, as that can be any; over the half in another color too. */
+.swatch-pick[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 3px 0 var(--accent); }
+.swatch-pick[aria-checked="true"]::after { content: ""; position: absolute; inset: 0; border-radius: 10px; box-shadow: 0 0 0 2px var(--field) inset; }
+.drawer.open .swatch-pick { animation: pop 0.35s var(--spring) backwards; animation-delay: calc(var(--at) * 20ms); }
+.slider.open .fold-body { padding-top: 12px; padding-bottom: 4px; }
+.slider-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; font: 700 12.5px/1.45 var(--mono); }
+.slider-value { color: var(--muted); font-variant-numeric: tabular-nums; }
+/* The thumb's middle goes from end to end of the bar; the track has the room for it on both sides. */
+.slider-track { position: relative; height: 28px; padding: 7px 11px; border-radius: 12px; cursor: pointer; touch-action: pan-y; outline: none; }
+.slider-bar { position: relative; height: 14px; border: 2px solid var(--line); border-radius: 7px; background: var(--line); }
+/* The bands at its ends are round themselves: cutting thin bands round is a drawing the page does nowhere else. */
+.bands { --round: 5px; position: absolute; inset: 0; display: flex; }
+.bands > span { flex: 1; }
+.bands > :is(:first-child, :last-child) { flex: 0 0 calc(var(--round) + 1px); }
+.bands > :first-child { border-radius: var(--round) 0 0 var(--round); }
+.bands > :last-child { border-radius: 0 var(--round) var(--round) 0; }
+.bands.down { flex-direction: column; }
+.bands.down > :first-child { border-radius: var(--round) var(--round) 0 0; }
+.bands.down > :last-child { border-radius: 0 0 var(--round) var(--round); }
+.slider-zero { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--line); }
+.slider-thumb { position: absolute; top: 3px; left: calc(11px + (100% - 22px) * var(--part, 0)); width: 22px; height: 22px; margin-left: -11px; border: 2px solid var(--line); border-radius: 9px; background: #fff; box-shadow: 0 2px 0 var(--line); pointer-events: none; transition: transform 0.25s var(--spring), left 0.2s ease-out; }
+.slider-track:hover .slider-thumb { transform: scale(1.08); }
+/* Held, it is under the pointer at once. */
+.slider-track.held .slider-thumb { transform: scale(1.18, 1.1); transition: transform 0.25s var(--spring); }
+.slider-track:focus-visible { outline: 3px solid var(--accent); outline-offset: 0; }
+
 /* The module's own choices, in the side panel in place of Style. */
 .inspector { padding: 12px; display: flex; flex-direction: column; gap: 16px; animation: rise 0.16s ease-out; }
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
 .note { margin: 0; font-size: 12.5px; color: var(--accent-ink); }
-.inspector-head h3 { font-size: 16px; }
+.inspector-head h3 { font-size: 17px; }
 .inspector-head + .help { margin-top: -10px; }
 /* Back to Style: at the top of the module's choices, where Style was. */
 .back { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px 5px 8px; color: var(--muted); }
@@ -276,13 +370,15 @@ input { caret-color: var(--accent); }
 .cell.wide { grid-column: 1 / -1; }
 .contrast { font: 600 14px var(--mono); color: var(--text); }
 .cell { appearance: none; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 6px 8px; border: 2px solid var(--line); background: var(--ground); color: var(--pi-muted); border-radius: 10px; cursor: pointer; font: 11px var(--sans); text-align: left; overflow: hidden; transition: transform 0.25s var(--spring); }
-.cell .drawn { font: 11px/1.5 var(--mono); white-space: pre; max-width: 100%; overflow: hidden; --cell: 0.6em; }
+.cell .drawn { font: 11px/1.5 var(--mono); white-space: pre; max-width: 100%; overflow: visible; }
 .cell:hover { border-color: var(--accent); }
 .cell[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--pi-accent) inset; color: var(--pi-text); }
 .picker { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding: 10px; border: 2px solid var(--line); border-radius: 14px; }
-.sv { position: relative; height: 110px; border: 2px solid var(--line); border-radius: 10px; cursor: crosshair; touch-action: none; }
-.sv .knob, .hue .knob { position: absolute; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.4); transform: translate(-50%, -50%); pointer-events: none; }
-.hue { position: relative; height: 12px; border-radius: 6px; background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); cursor: pointer; touch-action: none; }
+.sv { position: relative; height: 110px; border: 2px solid var(--line); border-radius: 10px; background: var(--line); cursor: crosshair; touch-action: none; }
+.sv .knob, .hue .knob { position: absolute; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 2px 0 1px rgba(0, 0, 0, 0.35); transform: translate(-50%, -50%); pointer-events: none; }
+.hue { position: relative; height: 12px; border-radius: 6px; cursor: pointer; touch-action: none; }
+.sv .bands { --round: 8px; }
+.hue .bands { --round: 6px; }
 .hue .knob { top: 50%; }
 .hex-row { display: flex; align-items: center; gap: 8px; }
 .swatch { width: 28px; height: 28px; border-radius: 10px; border: 2px solid var(--line); flex: none; }

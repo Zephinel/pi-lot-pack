@@ -49,7 +49,7 @@ export const SINGLES = [
   },
   {
     name: "pi-lot-pack-super-footer",
-    description: "Replaces Pi's footer with configurable rows, four looks, seventeen palettes, moving effects and a live browser settings page.",
+    description: "Replaces Pi's footer with configurable rows, many ways for modules to meet, seventeen palettes, moving effects and a live browser settings page.",
     folders: ["extensions/super-footer", "extensions/shared"],
     extensions: ["./extensions/super-footer/index.ts"],
     skills: ["./extensions/super-footer/skills"],

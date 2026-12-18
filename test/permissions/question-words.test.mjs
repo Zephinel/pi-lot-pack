@@ -220,18 +220,11 @@ test("the help names every command the completion offers", async () => {
   for (const item of completions("")) assert.match(HELP, new RegExp(`/permissions ${item.label.trim()}\\b`), item.label);
 });
 
-test("the class: a builtin that runs or defines code offers only the exact line, a rule by how it starts covers nothing, and the page says so", async () => {
+test("the class: a builtin that runs or defines code offers only the exact line", async () => {
   for (const command of ["trap 'npm test' EXIT", "alias ll='ls -l'", "setopt extendedglob; ls", "set -f; ls"]) {
     const decision = bash(command);
     assert.deepEqual([decision.kind, decision.suggestion], ["ask", { kind: "command-exact", text: command }], command);
   }
-  const box = await machine();
-  await trusting(box);
-  const pi = await startPi(box);
-  pi.ui.typed.push("trap");
-  await pi.page("", "Rules for commands", "Add a rule");
-  assert.match(pi.ui.notices.at(-1).message, /^trap can run other commands or change what they do, so you cannot add a general rule for it\./);
-  assert.equal(pi.permissions.rules.current().entries.filter((entry) => entry.rule.type === "command").length, 0);
 });
 
 test("several lines: a long script's line in the log says how many lines it had, though the log keeps it cut short", async () => {

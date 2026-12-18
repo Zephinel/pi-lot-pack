@@ -8,11 +8,14 @@ import type { SessionProblem } from "./session-run.ts";
 export type Failure = SyncErrorCode | "type" | "options" | "list";
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? `1 ${one}` : `${count} ${many}`);
+const changedHere = (changed: number, reload: number) =>
+  `${plural(changed, "file", "files")} changed on this computer.${reload ? ` Run /reload to use ${reload < changed ? `${reload} of them` : changed === 1 ? "it" : "them"}.` : ""}`;
 /** A name read from a file or a location, as text: control and direction characters are written as escapes, so that it cannot style the screen or start a line. */
 const named = (name: string) => name.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (one) => (one === "\n" ? "\\n" : `\\u${one.charCodeAt(0).toString(16).padStart(4, "0")}`));
 /** A size in bytes, as the user reads it. */
 const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 const list = (items: readonly string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+const addedTo = (labels: readonly string[]) => `This session now syncs with ${list(labels)}.`;
 
 /** Why a Pi session, or the sessions of a folder, did not sync: after `because`. */
 const sessionWhy: Record<SessionProblem["why"], string> = {
@@ -68,6 +71,8 @@ export const words = {
   commandHelp: "Sync Pi's settings and files with your other computers",
   /** /sync now, in the list of completions. */
   nowHelp: "Sync with every location now, without opening the page",
+  /** /sync session and its key, in the list of completions and of keys. */
+  sessionHelp: "Sync this Pi session now, and keep syncing it",
   commitMessage: "Sync from Pi",
   title: "Sync",
   on: "on",
@@ -248,9 +253,11 @@ export const words = {
     /** The row and the page that ask whether Pi's sessions sync with a location, and the shell's pi that takes them before Pi starts. */
     sessions: {
       label: "Pi sessions",
-      help: "When this is on, pi -c on another computer continues the project's latest session.",
+      help: "Which Pi sessions sync with this location. pi -c on another computer then continues a project's latest session.",
+      /** The row's value: all sessions, some, or none. */
+      all: "all", some: "some", none: "none",
       title: (label: string) => `Sync Pi's sessions with ${label}?`,
-      none: "This computer has no Pi sessions yet.",
+      noneHere: "This computer has no Pi sessions yet.",
       here: (count: number, bytes: number) => `This computer has ${plural(count, "Pi session", "Pi sessions")} (${size(bytes)} in all).`,
       largest: (bytes: number, cwd: string | undefined) => (cwd === undefined ? `The largest is ${size(bytes)}.` : `The largest is ${size(bytes)}, from ${named(cwd)}.`),
       where: (label: string) => `They are copied to ${label}, and from there to each computer that syncs sessions with ${label}.`,
@@ -269,6 +276,37 @@ export const words = {
       copied: "The lines are copied to the clipboard.",
       notCopied: "The lines could not be copied. Select them on this page instead.",
       notSaved: (file: string) => `Pi's sessions do not sync because the sync settings were not saved. Make sure that ${file} is writable.`,
+      /** The list of sessions that chooses which sync: projects, then a project's sessions. */
+      pick: {
+        title: (label: string) => `Pi sessions with ${label}`,
+        loading: "Reading the Pi sessions…",
+        empty: (label: string) => `There are no Pi sessions on this computer or on ${label} yet. New ones sync while All Pi sessions is on.`,
+        unread: (label: string, code: SyncErrorCode) => `Only the sessions on this computer are listed, so you can choose all sessions or none. To choose some, open this list again when ${label} can be read. ${failure(label, code)}`,
+        all: { label: "All Pi sessions", help: "When this is on, the sessions of every project sync, also of projects that you start later." },
+        projectAll: { label: "All sessions of this project", help: "When this is on, every session of this project syncs, also the sessions that you start later." },
+        value: (chosen: number, of: number) => (chosen === 0 ? "none" : `${chosen} of ${of}`),
+        /** A project that cannot be changed now, with how much of it syncs. */
+        read: (project: string, value: string) => `${project}: ${value}`,
+        thisProject: " (this project)",
+        thisSession: " (this session)",
+        noMessages: "(no messages)",
+        /** A project's folder or a session's title, read from a file: it cannot style the screen. */
+        shown: (text: string) => named(text),
+        /** When a session was last written, in this computer's time. */
+        when: (time: number | undefined) => {
+          if (time === undefined) return "";
+          const at = new Date(time);
+          const two = (n: number) => String(n).padStart(2, "0");
+          return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
+        },
+        project: (count: number, here: number, there: number, label: string) => `${plural(count, "session", "sessions")}: ${here} on this computer, ${there} on ${label}.`,
+        both: (label: string) => `On this computer and on ${label}.`,
+        onlyHere: (label: string) => `Only on this computer. When it is chosen, it is copied to ${label}.`,
+        onlyThere: (label: string) => `Only on ${label}. When it is chosen, this computer gets it the next time Pi starts from your shell.`,
+        syncAll: (count: number) => `Sync all sessions of ${plural(count, "project", "projects")}`,
+        syncNone: (count: number) => `Sync no sessions of ${plural(count, "project", "projects")}`,
+        stop: { label: "Stop syncing Pi sessions", help: "This computer stops syncing Pi's sessions with this location. The sessions on the location stay there." },
+      },
       off: (label: string, files: readonly string[]) => `Pi's sessions no longer sync with ${label}. The sessions already on ${label} stay there.${files.length ? ` The lines were removed from ${list(files)}.` : ""}`,
     },
     addPath: {
@@ -322,7 +360,10 @@ export const words = {
     working: "Syncing…",
     previewing: "Reading both sides…",
     stopKey: "stop",
-    done: (changed: number, others = false) => `${others ? "Synced with the other locations." : "Synced."} ${changed ? `${plural(changed, "file", "files")} changed on this computer. Run /reload to use ${changed === 1 ? "it" : "them"}.` : "Nothing changed on this computer."}`,
+    /** `reload`: how many of the files changed need /reload; the others are read again by the extension they belong to. */
+    done: (changed: number, reload: number, others = false) => `${others ? "Synced with the other locations." : "Synced."} ${changed ? changedHere(changed, reload) : "Nothing changed on this computer."}`,
+    /** What changed here when no location synced to the end: a round before a question did. */
+    changedHere: (changed: number, reload: number) => changedHere(changed, reload),
     failed: failure,
     busy: "Another Pi window is syncing now. Try again when it is done.",
     stopped: "The sync was stopped. What was written before it stopped stays.",
@@ -382,6 +423,17 @@ export const words = {
     putAllBack: (label: string, count = 2) => `Restore ${count === 1 ? "it" : "them"} on ${label}`,
     removeAllThere: (label: string, count = 2) => `Remove ${count === 1 ? "it" : "them"} on ${label}`,
     restoreAllHere: (count = 2) => (count === 1 ? "Restore it on this computer" : "Restore them on this computer"),
+  },
+
+  /** /sync session: this Pi session is added to the sessions that sync with each location that syncs Pi sessions, then sent. `added`: the locations it was added to, none when it already synced with each. */
+  session: {
+    notSaved: "This session is not saved, so it cannot sync.",
+    elsewhere: "This session is saved outside Pi's sessions folder, so it cannot sync.",
+    off: "No location syncs Pi sessions. Open a location in /sync and turn on Pi sessions.",
+    sent: (added: readonly string[]) => (added.length ? `${addedTo(added)} It was sent.` : "This session was sent."),
+    nextTurn: (added: readonly string[]) => `${added.length ? `${addedTo(added)} It` : "This session"} is sent after the next turn.`,
+    busy: (added: readonly string[]) => `${added.length ? `${addedTo(added)} ` : ""}Another Pi window is syncing now. This session is sent when it is done.`,
+    failed: (added: readonly string[]) => `${added.length ? `${addedTo(added)} ` : ""}This session was not sent to every location. Run /sync now to see why.`,
   },
 
   status: {

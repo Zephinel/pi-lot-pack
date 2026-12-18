@@ -14,7 +14,7 @@ import { settingsText } from "./settings-text.mjs";
 import { DEFAULTS } from "../settings.ts";
 import { createFooterView, rainbowOn, RULE_GROUND } from "../view.ts";
 import { effectsOf } from "./settings-text.mjs";
-import { LOOKS } from "./looks.mjs";
+import { bothEnds, LOOKS } from "./looks.mjs";
 
 const { loadThemeFromPath } = await import(join(import.meta.dirname, "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js"));
 const THEMES = join(import.meta.dirname, "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme");
@@ -97,7 +97,7 @@ const BY_ROLE = { path: "cwd", vcs: "git.branch", model: "model", money: "cost",
 /** One module's letters and block in a set, alone in its row. */
 function draw(file, palette, id, over = {}, mode = "truecolor") {
   const theme = loadThemeFromPath(join(THEMES, file), mode);
-  const settings = { ...DEFAULTS, rows: [{ left: [id], right: [] }], skin: "plain", fill: "solid", ends: "flat", glyphs: "nerd", palette, effects: effectsOf("off"), ...over };
+  const settings = { ...DEFAULTS, rows: [{ left: [id], right: [] }], fill: "solid", ends: bothEnds("flat"), glyphs: "nerd", palette, effects: effectsOf("off"), ...over };
   const view = createFooterView(theme, { rows: () => compose(snapshot({ statuses: [] }), settings, words, []), fallback: () => "F", look: () => ({ palette, effects: effectsOf("off"), busy: false, plain: false, rowGap: true }) });
   return cells(view.render(80)[0]).find((cell) => cell.ch.trim());
 }
@@ -199,7 +199,7 @@ test("solarized is its author's xresources, but for four bright accents", () => 
 /** Every block of a footer drawn in full: the module it belongs to and its background. */
 function blocksOf(file, palette, over, mode = "truecolor", data = snapshot({ statuses: [] }), effects = effectsOf("off")) {
   const theme = loadThemeFromPath(join(THEMES, file), mode);
-  const settings = { ...DEFAULTS, rows: [{ left: ["cwd", "git.branch", "session", "model", "cost", "cache", "context", "speed", "activity"], right: [] }], skin: "plain", glyphs: "unicode", palette, effects, ...over };
+  const settings = { ...DEFAULTS, rows: [{ left: ["cwd", "git.branch", "session", "model", "cost", "cache", "context", "speed", "activity"], right: [] }], glyphs: "unicode", palette, effects, ...over };
   const marks = [];
   const view = createFooterView(theme, { rows: () => compose(data, settings, words, []), fallback: () => "F", look: () => ({ palette, effects, busy: false, plain: false, rowGap: true }), mark: (id, text) => { marks.push(id); return `\u0001${text}\u0002`; } });
   const out = [];
@@ -230,7 +230,7 @@ test("a gray block stays gray in every set: in 256 colors a plain gray, and next
     }
     // In truecolor a scheme's gray keeps its hue, and a tint of gray told apart from its neighbour changes in light only
     // (a full block's other shade is the scheme's bright gray).
-    if (!(over.fill === "soft" || (over.join?.plain === "apart" && file === "dark.json"))) continue;
+    if (!(over.fill === "soft" || (over.join === "round" && file === "dark.json"))) continue;
     const alone = (id) => blocksOf(file, palette, { ...over, ...GRAY_ROW, rows: [{ left: [id], right: [] }] })[0].bg;
     for (const block of blocksOf(file, palette, { ...over, ...GRAY_ROW })) if (grays.has(block.id)) {
       assert.ok(oklch(block.bg).c <= oklch(alone(block.id)).c + 0.012, `${file} ${JSON.stringify(over)} ${palette} ${block.id}: ${block.bg} beside grays, ${alone(block.id)} alone`);
@@ -244,7 +244,7 @@ test("grays that touch are told apart, by 0.09 at least, and clear of the backgr
     const back = [1, 3, 5].map((at) => Number.parseInt(ground.slice(at, at + 2), 16));
     for (const order of [GRAY_ORDER, [...GRAY_ORDER].reverse()]) {
       const theme = loadThemeFromPath(join(THEMES, file), mode);
-      const settings = { ...DEFAULTS, ...GRAY_ROW, rows: [{ left: order, right: [] }], skin: "plain", glyphs: "nerd", palette, effects: effectsOf("off"), ...over };
+      const settings = { ...DEFAULTS, ...GRAY_ROW, rows: [{ left: order, right: [] }], glyphs: "nerd", palette, effects: effectsOf("off"), ...over };
       const view = createFooterView(theme, { rows: () => compose(snapshot({ statuses: [] }), settings, words, []), fallback: () => "F", look: () => ({ palette, effects: effectsOf("off"), busy: false, plain: false, rowGap: true }) });
       for (const line of view.render(220)) {
         const along = fills(line);
@@ -305,7 +305,7 @@ test("a rainbow's tint beside one like it steps in light before it turns to the 
 function rainbowLetters(file, palette, over, mode, left, frame, name = "abcdefghijklmnopqrstuvwxyzabcdefghij", id = "session", segments = []) {
   const theme = loadThemeFromPath(join(THEMES, file), mode);
   const effects = effectsOf(frame === undefined ? "calm" : "full");
-  const settings = { ...DEFAULTS, rows: [{ left, right: [] }], skin: "plain", glyphs: "nerd", palette, effects, ...over };
+  const settings = { ...DEFAULTS, rows: [{ left, right: [] }], glyphs: "nerd", palette, effects, ...over };
   const data = snapshot({ statuses: [], sessionName: name });
   const marks = [];
   const view = createFooterView(theme, { rows: () => compose(data, settings, words, segments), fallback: () => "F", look: () => ({ palette, effects, busy: frame !== undefined, plain: false, rowGap: true }), mark: (id, text) => { marks.push(id); return `\u0001${text}\u0002`; } }, undefined, () => (frame ?? 0) * 80);
@@ -367,7 +367,7 @@ test("a footer's fills follow its color set from one drawing to the next", () =>
   const theme = loadThemeFromPath(join(THEMES, "dark.json"), "truecolor");
   /** A footer whose color set is what `paletteOf` says at each drawing. */
   const footer = (paletteOf) => createFooterView(theme, {
-    rows: () => compose(snapshot({ statuses: [] }), { ...DEFAULTS, rows: [{ left: ["cwd", "git.branch", "model"], right: [] }], skin: "plain", fill: "soft", glyphs: "nerd", palette: paletteOf(), effects: effectsOf("off") }, words, []),
+    rows: () => compose(snapshot({ statuses: [] }), { ...DEFAULTS, rows: [{ left: ["cwd", "git.branch", "model"], right: [] }], fill: "soft", glyphs: "nerd", palette: paletteOf(), effects: effectsOf("off") }, words, []),
     fallback: () => "F", look: () => ({ palette: paletteOf(), effects: effectsOf("off"), busy: false, plain: false, rowGap: true }),
   });
   const draw = (palette) => footer(() => palette);

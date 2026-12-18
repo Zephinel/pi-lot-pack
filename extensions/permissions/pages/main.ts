@@ -4,11 +4,12 @@
  */
 import type { Offered } from "../../../src/permissions/rules/model.ts";
 import type { AuditEntry, AuditLog } from "../../../src/permissions/audit-log.ts";
+import type { RuleCount } from "../../../src/permissions/allowed-counts.ts";
 import type { ToolIdentity } from "../../../src/permissions/catalog.ts";
 import type { Investigation } from "../../../src/investigation/store.ts";
 import type { RuleDecision } from "../../../src/permissions/evaluate/types.ts";
 import { neverAssignable } from "../../../src/permissions/evaluate/variables.ts";
-import { runsCode } from "../../../src/permissions/evaluate/programs.ts";
+import { allowChangesNothing, typedPrefix } from "../../../src/permissions/evaluate/commands.ts";
 import { ruleKey, ruleOf, stillFor, type StoredToolRule } from "../../../src/permissions/rules/model.ts";
 import { mergeToolRules, toolRuleApplies, type Change, type RuleEntry, type RuleInput, type RulesStore, type Scope, type Seen as RulesSeen } from "../../../src/permissions/rules/store.ts";
 import { LEVEL_CHOICES, text } from "../copy.ts";
@@ -48,6 +49,8 @@ export interface PageDependencies {
   assignable?: { reset(name: string): void };
   /** The sandbox (16.1): its row opens its guide or its page. Absent, the page has no row for it. */
   sandbox?: SandboxControl;
+  /** How an allow rule fared in the log (`RuleEntry.id`). Absent, the rule list says nothing of it. */
+  ruleCount?: (id: string) => RuleCount;
 }
 
 /** What the pages read, as each store knows it when a page is shown: what is chosen there is saved from it. */
@@ -249,8 +252,19 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
 
   /** The decisions, as a question offers them, each with its words. */
   const decisionChoices = (act?: (decision: RuleDecision) => () => Promise<Acted>) => DECISIONS.map((decision) => ({ id: decision, label: page.decisionChoices[decision], ...(act ? { act: act(decision) } : {}) }));
-  /** Which decision, for a rule not made yet or for several: nothing is compared, as nothing of it is shown yet. */
-  const decide = async (title: string, withBack = true) => (await ui.ask(() => ({ title, items: decisionChoices(), actions: withBack ? [back] : [] }))) as RuleDecision | "back" | undefined;
+
+  /** Whether a rule for commands would do nothing as an allow (one for an exact line always does something). */
+  const idle = (rule: { prefix?: readonly string[] }) => rule.prefix !== undefined && allowChangesNothing(rule.prefix);
+  /** The decisions for such a rule: no Allow where it would do nothing, and the title says why. */
+  const choicesFor = (rule: { prefix?: readonly string[] }, act?: (decision: RuleDecision) => () => Promise<Acted>) => decisionChoices(act).filter((item) => item.id !== "allow" || !idle(rule));
+  const titleFor = (rule: { prefix?: readonly string[] }, title: string) => (idle(rule) ? `${title}\n\n${page.commands.cannotAllow}` : title);
+
+  /** How an allow rule fared in the log: none for another rule, or one the log does not name as overruled. */
+  const fared = (entry: RuleEntry) => (entry.rule.type === "command" && entry.rule.decision === "allow" && entry.id !== undefined ? dependencies.ruleCount?.(entry.id) : undefined);
+  /** An allow rule that, in the log, held only for commands Pi still asked about. */
+  const onlyAsked = (entry: RuleEntry) => { const count = fared(entry); return count !== undefined && count.asked > 0 && count.allowed === 0; };
+  /** On a rule's own page: what the log says of it, where it was overruled at least once. */
+  const faredLines = (entry: RuleEntry) => { const count = fared(entry); return count?.asked ? [page.commands.inLog(count.allowed, count.asked), ...(count.last ? [page.commands.lastAsked(count.last)] : [])] : []; };
 
   async function commands(): Promise<void> {
     // Its decisions, and apart below them, taking it away.
@@ -259,8 +273,8 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
       if (!entry || !removable(entry)) return undefined;
       const rule = entry.rule as Extract<RuleInput, { type: "command" }>;
       return {
-        title: describeCommand(rule),
-        items: decisionChoices((decision) => () => apply({ kind: "add", scope: entry.scope, rule: { ...rule, decision } }, seen)),
+        title: titleFor(rule, [describeCommand(rule), ...faredLines(entry)].join("\n\n")),
+        items: choicesFor(rule, (decision) => () => apply({ kind: "add", scope: entry.scope, rule: { ...rule, decision } }, seen)),
         actions: [{ id: "remove", label: page.remove, removes: true, act: () => apply({ kind: "remove", scope: entry.scope, rule }, seen) }, back],
       };
     });
@@ -268,20 +282,20 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
       title: page.commands.title,
       items: entries("command").map((entry) => {
         const rule = entry.rule as Extract<RuleInput, { type: "command" }>;
-        return ruleRow(entry, page.commands.line(rule, DECISION[rule.decision], WHERE[entry.scope]), command);
+        const shownDecision = rule.decision !== "allow" ? DECISION[rule.decision] : idle(rule) ? page.commands.noEffect(DECISION.allow) : onlyAsked(entry) ? page.commands.stillAsked(DECISION.allow) : DECISION.allow;
+        return ruleRow(entry, page.commands.line(rule, shownDecision, WHERE[entry.scope]), command);
       }),
       actions: [
         { id: "add", label: page.commands.add, opens: true, act: async () => {
           const typed = (await context.ui.input?.(page.commands.addInput))?.trim();
           if (!typed) return;
-          // A rule by how a command starts covers nothing for a builtin that runs code: said, instead of a rule that does nothing.
-          const words = typed.split(/\s+/);
-          if (runsCode(words[0]!, words.slice(1))) return void context.ui.notify(page.commands.runsCode(words[0]!), "warning");
+          const prefix = typedPrefix(typed);
+          if (!prefix) return void context.ui.notify(page.commands.notOneCommand(typed), "warning");
           // One question: which decision, for this project unless the row above them says otherwise.
           for (let where: "project" | "global" = "project"; ;) {
-            const picked = await ui.ask(() => ({ title: page.commands.startingWith(typed), items: decisionChoices(), actions: [{ id: "where", label: where === "project" ? page.commands.inProject : page.commands.everywhere }] }));
+            const picked = await ui.ask(() => ({ title: titleFor({ prefix }, page.commands.startingWith(prefix.join(" "))), items: choicesFor({ prefix }), actions: [{ id: "where", label: where === "project" ? page.commands.inProject : page.commands.everywhere }] }));
             if (picked === "where") { where = where === "project" ? "global" : "project"; continue; }
-            if (picked) await addRule({ kind: "add", scope: where, rule: { type: "command", prefix: typed.split(/\s+/), decision: picked as RuleDecision } });
+            if (picked) await addRule({ kind: "add", scope: where, rule: { type: "command", prefix, decision: picked as RuleDecision } });
             return;
           }
         } },
@@ -291,11 +305,16 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
         // Several rules at once: taken away, or each changed to the same decision, chosen on a page of its own.
         removeAll(seen, shown),
         { id: "change", label: (rows) => page.batch.change(ours(rows)), unusable: noneOurs, act: async (rows) => {
-          const named = changeable(rows, shown).map((entry) => describeCommand(entry.rule as Extract<RuleInput, { type: "command" }>));
-          const decision = await decide(page.batch.changeTitle(named), false);
-          if (!decision || decision === "back") return [];
           // What is written is each rule as the list showed it, with the decision chosen.
-          const changes = changeable(rows, shown).map((entry) => ({ kind: "add" as const, scope: entry.scope, rule: { ...entry.rule as Extract<RuleInput, { type: "command" }>, decision } }));
+          const chosen = changeable(rows, shown).map((entry) => ({ scope: entry.scope, rule: entry.rule as Extract<RuleInput, { type: "command" }> }));
+          // Where an allow would do nothing for any of them, it is not a choice; for some, they stay as they are.
+          const none = chosen[0] && chosen.every(({ rule }) => idle(rule)) ? chosen[0].rule : {};
+          const decision = await ui.ask(() => ({ title: titleFor(none, page.batch.changeTitle(chosen.map(({ rule }) => describeCommand(rule)))), items: choicesFor(none) })) as RuleDecision | undefined;
+          if (!decision) return [];
+          const able = decision === "allow" ? chosen.filter(({ rule }) => !idle(rule)) : chosen;
+          if (able.length < chosen.length) context.ui.notify(page.commands.notAllowed(chosen.length - able.length), "warning");
+          if (!able.length) return [];
+          const changes = able.map(({ scope, rule }) => ({ kind: "add" as const, scope, rule: { ...rule, decision } }));
           return (await apply(changes, seen)) === "changed" ? "changed" : rows.map((row) => row.id);
         } },
       ],
@@ -497,7 +516,9 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
       // A finished look is said by what it suggests, until that is accepted or dropped.
       return now.state.get(name) !== "running" && found ? words.suggests(found.recommend, found.outdated) : words.state[now.state.get(name) as keyof typeof words.state] ?? "";
     };
-    const row = (name: string, now: Looks): Option => ({ id: `name:${name}`, label: page.tools.line(name.padEnd(width()), `${shownValue(name)}${stateOf(name, now)}`), opens: true, description: failedOf(name, now), act: async () => { await toolPage(name); } });
+    /** What the filter and the counts on the main page know a tool by: one that asks again as it changed is not set. */
+    const stateFor = (name: string) => page.tools.choice(undecided(name) ? page.toolDefault : value(name));
+    const row = (name: string, now: Looks): Option => ({ id: `name:${name}`, state: stateFor(name), label: page.tools.line(name.padEnd(width()), `${shownValue(name)}${stateOf(name, now)}`), opens: true, description: failedOf(name, now), act: async () => { await toolPage(name); } });
     const namesOf = (rows: readonly Option[]) => rows.map((row) => row.id.slice("name:".length));
     // Two things to do with the ticked tools, shown before any is ticked: change them, on a page of
     // the same choices a tool has alone, or have a model read their code, after one question for them all.
@@ -541,7 +562,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
     const notSetFirst = () => [...names().filter(undecided), ...names().filter((name) => !undecided(name))];
     await ui.list(async (seen) => {
       const now = await read();
-      return { title, items: notSetFirst().map((name) => row(name, now)), batch: several(now, seen), search: true, status: status() };
+      return { title, items: notSetFirst().map((name) => row(name, now)), batch: several(now, seen), search: true, filter: TOOL_VALUES.map(page.tools.choice), status: status() };
     }, { live });
   }
 
@@ -604,7 +625,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
     // The rule is the one the question offered, for the tool it was about. For a tool that is something else by now it would do nothing, so it is not offered.
     // An entry from the file keeps the rules the question offered that hold no argument of the call; the first is the one it suggested.
     // A line of several commands offers all of them at once, as its question did.
-    const offeredBy = (entry: AuditEntry) => ((entry.offered?.length ? entry.offered : entry.suggestion ? [entry.suggestion] : []) as Offered[]).filter((item) => stillFor(item, dependencies.identify));
+    const offeredBy = (entry: AuditEntry) => ((entry.offered?.length ? entry.offered : entry.suggestion ? [entry.suggestion] : []) as Offered[]).filter((item) => stillFor(item, dependencies.identify) && !(item.kind === "command" && idle(item)));
     const decision = (key: string) => ui.ask(async (seen) => {
       const found = keyed(await log.latest(30)).find((item) => item.key === key)?.entry;
       if (!found) return undefined;

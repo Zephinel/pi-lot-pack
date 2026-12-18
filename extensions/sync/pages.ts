@@ -18,7 +18,8 @@ import { showThinking } from "../shared/prompt-view.ts";
 import { pickPath } from "../shared/path-picker.ts";
 import { fromHome } from "../shared/paths.ts";
 import { hold } from "../shared/screen.ts";
-import { loadConfig, newTargetId, updateConfig, type PendingItem, type SyncConfig, type TargetConfig } from "./config.ts";
+import { chosen, loadConfig, newTargetId, updateConfig, type PendingItem, type SessionChoice, type SyncConfig, type TargetConfig } from "./config.ts";
+import { projectState, withAll, withProjects, withSession, type Listed } from "./choice.ts";
 import { words } from "./copy.ts";
 import { asSyncError, type Backend, type SyncErrorCode } from "./driver.ts";
 import { isBranchName } from "./drivers/git.ts";
@@ -31,8 +32,8 @@ import { backendFor, targetFolder } from "./registry.ts";
 import { connectShare, findServers, listShares, userOn, type Server } from "./servers.ts";
 import { report } from "./report.ts";
 import { removeFromManifest, fetchManifest, sameItem, type Answer } from "./run.ts";
-import { changeTarget, removeTarget, syncAll, type Outcome } from "./service.ts";
-import { sessionsHere, sessionsOffered } from "./session-run.ts";
+import { changeTarget, removeTarget, type Outcome, type Run } from "./service.ts";
+import { listSessions, sessionsHere, sessionsOffered, type ListedProject } from "./session-run.ts";
 import { launcherPath, refreshLauncher } from "./launcher.ts";
 import { piFunction, removeShell, setUpShell, settingsFileOf, shellOf } from "./shell.ts";
 import { runsAsCode, TEMPLATES, type Template } from "./templates.ts";
@@ -72,8 +73,14 @@ function cloudFolders(): { label: string; path: string }[] {
   ].filter((place) => isFolder(place.path));
 }
 
-/** Opens /sync. Resolves to the outcome of the last sync it ran, if it ran one. */
-export async function openSync(context: DialogContext, agentDir: string, now: () => Date, find: typeof findServers = findServers): Promise<readonly Outcome[] | undefined> {
+/** Where this Pi is: its project (Pi's folder name) and its session (`<folder>/<file>`), marked in the list of sessions. */
+export interface Current { readonly folder?: string; readonly session?: string }
+
+/**
+ * Opens /sync. Resolves to the outcome of the last sync it ran, if it ran one. It syncs only through `run`, which says
+ * what changed; `handled` tells which changed files need no /reload.
+ */
+export async function openSync(context: DialogContext, agentDir: string, now: () => Date, syncs: { readonly run: Run; readonly handled: (path: string) => boolean }, find: typeof findServers = findServers, current: Current = {}): Promise<readonly Outcome[] | undefined> {
   const screen = hold(context as never) as unknown as { context: DialogContext & { ui: UI }; end(): void };
   const { ui } = screen.context;
   const page = dialogs(screen.context, nothingKept);
@@ -135,10 +142,12 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
   /** Syncs, asks what waits, and syncs again with the answers. */
   const syncNow = async (only?: string): Promise<Acted> => {
     let answers: Map<string, Map<string, Answer>> | undefined;
-    // Items the first round put on a list: the round after the questions finds them there, and would not say so.
-    const addedBefore = new Map<string, number>();
+    // The round before the questions: what it did (files changed here, items put on a list) is done, and the round
+    // after them would not say so; when that round does not end, or fails, it is all there is.
+    let first: readonly Outcome[] | undefined;
     for (;;) {
-      const outcomes = await waitFor(words.sync.working, "", (signal) => syncAll(agentDir, { now: now(), message: words.commitMessage, signal, ...(only ? { only } : {}), ...(answers ? { answers } : {}) }));
+      const outcomes = await waitFor(words.sync.working, "", (signal) => syncs.run({ now: now(), message: words.commitMessage, signal, ...(only ? { only } : {}), ...(answers ? { answers } : {}) }));
+      if (outcomes === undefined || outcomes === "busy" || outcomes === "unusable") last = first ?? last;
       if (outcomes === undefined) { notify(words.sync.stopped, true); return; }
       if (outcomes === "busy") { notify(words.sync.busy, true); return; }
       if (outcomes === "unusable") { notify(words.sync.unusable(settingsPath(agentDir)), true); return; }
@@ -147,15 +156,21 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
         const asked = await askAll(outcomes);
         if (asked.size) {
           answers = asked;
-          for (const outcome of outcomes) if (outcome.result?.added) addedBefore.set(outcome.id, outcome.result.added);
+          first = outcomes;
           continue;
         }
       }
-      last = outcomes;
-      const said = report(outcomes.map((outcome) => {
-        const before = addedBefore.get(outcome.id);
-        return before && outcome.result ? { ...outcome, result: { ...outcome.result, added: before + (outcome.result.added ?? 0) } } : outcome;
-      }));
+      const before = new Map((first ?? []).map((outcome) => [outcome.id, outcome.result]));
+      const whole = outcomes.map((outcome): Outcome => {
+        const earlier = before.get(outcome.id);
+        if (!earlier) return outcome;
+        // The round after the questions did nothing with this location: the first round's result is what happened.
+        if (!outcome.result) return { ...outcome, result: earlier };
+        const added = (earlier.added ?? 0) + (outcome.result.added ?? 0);
+        return { ...outcome, result: { ...outcome.result, ...(added ? { added } : {}), changedHere: [...earlier.changedHere, ...outcome.result.changedHere] } };
+      });
+      last = whole;
+      const said = report(whole, syncs.handled);
       notify(said.text, said.warning);
       return;
     }
@@ -164,7 +179,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
   /** What a sync would change, as a page of text. */
   /** Resolves to `quit` when Esc on what it shows goes back to the first page. */
   const preview = async (only?: string): Promise<Acted | "quit"> => {
-    const outcomes = await waitFor(words.sync.previewing, "", (signal) => syncAll(agentDir, { now: now(), message: words.commitMessage, signal, preview: true, ...(only ? { only } : {}) }));
+    const outcomes = await waitFor(words.sync.previewing, "", (signal) => syncs.run({ now: now(), message: words.commitMessage, signal, preview: true, ...(only ? { only } : {}) }));
     if (outcomes === undefined) return;
     if (outcomes === "busy") { notify(words.sync.busy, true); return; }
     if (outcomes === "unusable") { notify(words.sync.unusable(settingsPath(agentDir)), true); return; }
@@ -329,23 +344,24 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
    * Turns sessions on with the location `id`, and puts the shell's pi into the user's shell settings: where it cannot,
    * the lines are shown for the user to add.
    */
-  const sessionsOn = async (id: string, label: string): Promise<void> => {
+  const sessionsOn = async (id: string, label: string): Promise<boolean> => {
     const s = words.location.sessions;
     const saved = updateConfig(agentDir, (config) => {
       const target = config.targets[id];
       return target ? { ...config, targets: { ...config.targets, [id]: { ...target, sessions: true as const } } } : config;
     });
-    if (saved !== "saved") { notify(s.notSaved(settingsPath(agentDir)), true); return; }
+    if (saved !== "saved") { notify(s.notSaved(settingsPath(agentDir)), true); return false; }
     await refreshLauncher(agentDir);
     // Not stopped by Esc: what it writes, it checks and takes away itself.
     const setting = setUpShell(launcherPath(agentDir), process.env);
     await waitFor(s.settingUp, label, () => setting);
     const done = await setting;
-    if (done.done === "set" || done.done === "already") { notify(s.on(label)); return; }
+    if (done.done === "set" || done.done === "already") { notify(s.on(label)); return true; }
     notify(s.onWithout(label));
     const shell = shellOf(process.env);
     const file = shell.kind === "other" ? "" : settingsFileOf(shell, process.env);
     await linesPage(done.done === "taken" ? s.taken(file) : done.done === "not-found" ? s.notFound(file) : done.done === "unwritable" ? s.unwritable(done.file) : s.otherShell(shell.kind === "other" ? shell.name : shell.kind));
+    return true;
   };
 
   /** Turns sessions off with the location `id`; with no location left that syncs them, the shell's pi goes. */
@@ -368,7 +384,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     const shell = shellOf(process.env);
     const file = shell.kind === "other" ? undefined : settingsFileOf(shell, process.env);
     const said = [
-      here.count ? s.here(here.count, here.bytes) : s.none,
+      here.count ? s.here(here.count, here.bytes) : s.noneHere,
       ...(here.largest && here.count > 1 ? [s.largest(here.largest.bytes, here.largest.cwd)] : []),
       s.where(label),
       s.secrets(label),
@@ -378,8 +394,94 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     await page.list(() => ({
       title: s.title(label),
       items: said.map((line, at) => ({ id: `line:${at}`, label: line })),
-      actions: [{ id: "turn-on", label: s.turnOn.label, description: s.turnOn.help(file), act: async (): Promise<Acted> => { await sessionsOn(id, label); return "leave"; } }],
+      actions: [{ id: "turn-on", label: s.turnOn.label, description: s.turnOn.help(file), act: async (): Promise<Acted> => { if (await sessionsOn(id, label)) await pickPage(id); return "leave"; } }],
     }));
+  };
+
+  /** Saves a change to which sessions sync with the location `id`, while they sync; whether it was saved. */
+  const choose = (id: string, change: (choice: SessionChoice) => SessionChoice): boolean => {
+    const saved = updateConfig(agentDir, (config) => {
+      const target = config.targets[id];
+      return target?.sessions ? { ...config, targets: { ...config.targets, [id]: { ...target, sessions: change(target.sessions) } } } : config;
+    });
+    if (saved !== "saved") notify(words.notSaved(settingsPath(agentDir)), true);
+    return saved === "saved";
+  };
+  /** What the choice is now; none when sessions do not sync with the location any more. */
+  const choiceOf = (id: string): SessionChoice | undefined => loadConfig(agentDir).config.targets[id]?.sessions;
+  const projectName = (project: ListedProject) => `${words.location.sessions.pick.shown(project.cwd ? fromHome(project.cwd, homedir()) : project.folder)}${project.folder === current.folder ? words.location.sessions.pick.thisProject : ""}`;
+
+  /**
+   * The list that chooses which sessions sync with the location `id`: all of them, then each project, read from this
+   * computer and the location when it opens. A project opens its own sessions; several can be chosen at once. A change
+   * to some projects or sessions needs the whole list: when the location could not be read, only all or none can be
+   * chosen.
+   */
+  const pickPage = async (id: string): Promise<void> => {
+    const p = words.location.sessions.pick;
+    const first = loadConfig(agentDir).config.targets[id];
+    if (!first?.sessions) return;
+    const read = await waitFor(p.loading, first.label, (signal) => withBackend(id, first, (backend) => listSessions(agentDir, backend, signal).catch((error: unknown) => asSyncError(error).code)));
+    if (read === undefined) return;
+    if (typeof read === "string") { notify(words.sync.failed(first.label, read), true); return; }
+    const listed: Listed = new Map(read.projects.map((project) => [project.folder, project.sessions.map((one) => one.path)]));
+    const projectsOf = (rows: readonly Option[]) => rows.flatMap((row) => (row.id.startsWith("project:") ? [row.id.slice("project:".length)] : []));
+    await page.list(() => {
+      const choice = choiceOf(id);
+      if (!choice) return { title: p.title(first.label), items: [{ id: "removed", label: words.removed }] };
+      // Said above the keys: a row in this list can be ticked.
+      const notes = [...(read.error ? [p.unread(first.label, read.error)] : []), ...(read.projects.length ? [] : [p.empty(first.label)])];
+      const whole = !read.error;
+      const rows = read.projects.map((project): Option => {
+        const state = projectState(choice, project.folder, listed);
+        const value = state === "all" ? words.location.sessions.all : p.value(state, project.sessions.length);
+        return {
+          // A row that cannot be chosen is text: its value is said in it.
+          id: `project:${project.folder}`, label: whole ? projectName(project) : p.read(projectName(project), value), value,
+          description: p.project(project.sessions.length, project.sessions.filter((one) => one.here).length, project.sessions.filter((one) => one.there).length, first.label),
+          ...(whole ? { opens: true, act: () => projectPage(id, first.label, project, listed) } : {}),
+        };
+      });
+      const batch = (on: boolean) => ({
+        id: on ? "sync-all" : "sync-none",
+        label: (picked: readonly Option[]) => (on ? p.syncAll : p.syncNone)(projectsOf(picked).length),
+        act: async (picked: readonly Option[]) => (choose(id, (now) => withProjects(now, projectsOf(picked), on, listed)) ? picked.map((row) => row.id) : []),
+      });
+      return {
+        title: p.title(first.label),
+        ...(notes.length ? { status: notes } : {}),
+        items: [
+          { id: "all", onOff: true, label: p.all.label, value: onOff(choice === true), description: p.all.help, act: () => { choose(id, () => withAll(choice !== true)); } },
+          ...rows,
+        ],
+        ...(whole ? { batch: [batch(true), batch(false)] } : {}),
+        search: true,
+        actions: [{ id: "stop", removes: true, label: p.stop.label, description: p.stop.help, act: async (): Promise<Acted> => { await sessionsOff(id, first.label); return "leave"; } }],
+      };
+    });
+  };
+
+  /** A project's sessions in the list: all of them, then each one, the latest first. */
+  const projectPage = async (id: string, label: string, project: ListedProject, listed: Listed): Promise<void> => {
+    const p = words.location.sessions.pick;
+    await page.list(() => {
+      const choice = choiceOf(id);
+      if (!choice) return { title: projectName(project), items: [{ id: "removed", label: words.removed }] };
+      const whole = projectState(choice, project.folder, listed) === "all";
+      return {
+        title: projectName(project),
+        items: [
+          { id: "project-all", onOff: true, label: p.projectAll.label, value: onOff(whole), description: p.projectAll.help, act: () => { choose(id, (now) => withProjects(now, [project.folder], !whole, listed)); } },
+          ...project.sessions.map((one): Option => ({
+            id: `session:${one.path}`, toggle: chosen(choice, one.path),
+            label: `${p.when(one.time)}  ${p.shown(one.title ?? p.noMessages)}${one.path === current.session ? p.thisSession : ""}`,
+            description: one.here && one.there ? p.both(label) : one.here ? p.onlyHere(label) : p.onlyThere(label),
+            act: () => { choose(id, (now) => withSession(now, one.path, !chosen(now, one.path), listed)); },
+          })),
+        ],
+        search: true,
+      };
+    });
   };
 
   /**
@@ -455,9 +557,9 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
         },
       }));
       const sessions: Option[] = offered ? [{
-        id: "sessions", onOff: true, label: words.location.sessions.label, value: onOff(Boolean(target.sessions)), description: words.location.sessions.help,
-        ...(target.sessions ? {} : { opens: true }),
-        act: () => (target.sessions ? sessionsOff(id, target.label) : sessionsPage(id, target.label)),
+        id: "sessions", label: words.location.sessions.label, opens: true, description: words.location.sessions.help,
+        value: target.sessions === undefined ? words.off : target.sessions === true ? words.location.sessions.all : target.sessions.folders.length || target.sessions.files.length ? words.location.sessions.some : words.location.sessions.none,
+        act: () => (target.sessions ? pickPage(id) : sessionsPage(id, target.label)),
       }] : [];
       // Also when the list could not be read now (no network): what is added waits for a sync anyway.
       const canEdit = !list.manifest?.unusable;

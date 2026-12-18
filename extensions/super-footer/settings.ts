@@ -8,7 +8,8 @@ import { EFFECT_CHOICES, EFFECT_NAMES, type Effects } from "./effects.ts";
 import { COLORS, isModuleColor, PALETTE_NAMES, type PaletteName, PI_COLORS, COLOR_TONES } from "./palettes.ts";
 import { parseFormat } from "./format.ts";
 import { ERROR, WARN } from "./modules/context.ts";
-import { DEFAULT_ENDS, DEFAULT_JOINS, type Ends, ENDS, type Fill, FILLS, type Glyphs, JOINS, JOIN_SKINS, type Joins, type Skin } from "./skins.ts";
+import { FILL_COLORS, type FillColor, fillColorSet, isSliderValue, SLIDER_MOST, SLIDERS } from "./fill-color.ts";
+import { DEFAULT_END, DEFAULT_FILL, DEFAULT_JOIN, END_SIDES, type Ends, ENDS, type Fill, FILLS, type Glyphs, type Join, JOINS } from "./skins.ts";
 import { customStarted, isPresetName, type ModuleStyle, PRESET_NAMES, PRESETS, PROFILE_KEYS, PROFILE_NAMES, startOf, type PresetName, type Profile, type ProfileName } from "./presets.ts";
 import { THINKING_LEVELS, type Tone } from "./modules/types.ts";
 import { PAGE_THEME_CHOICES, type PageThemeChoice } from "./web/themes.ts";
@@ -45,7 +46,6 @@ export interface Settings extends Profile {
   readonly sampleData: boolean;
 }
 
-const SKINS: readonly Skin[] = ["plain", "bracket"];
 export type GlyphChoice = "auto" | Glyphs;
 const GLYPHS: readonly GlyphChoice[] = ["auto", "nerd", "unicode"];
 
@@ -65,8 +65,9 @@ const KEYS = new Set(["use", "presets", "custom", "glyphs", "pageTheme", "sample
 /** As many rows as Pi's own footer has. */
 const MAX_ROWS = 3;
 
-/** The file, in the package's own folder of Pi's agent folder. */
-export const settingsPath = (agentDir: string): string => join(agentDir, PACKAGE_FOLDER, "super-footer.json");
+/** The file, relative to Pi's agent folder: in the package's own folder. */
+export const SETTINGS_FILE = `${PACKAGE_FOLDER}/super-footer.json`;
+export const settingsPath = (agentDir: string): string => join(agentDir, SETTINGS_FILE);
 
 export type Parsed =
   | { readonly ok: true; readonly settings: Settings; readonly unknown: readonly string[] }
@@ -188,17 +189,16 @@ function readProfile(document: Record<string, unknown>, start: Profile, known: (
     priority = value as Record<string, number>;
   }
 
-  const choose = <T extends string>(key: "skin" | "fill" | "palette" | "ends", choices: readonly T[], fallback: T): T | string => {
+  const choose = <T extends string>(key: "fill" | "palette" | "join", choices: readonly T[], fallback: T): T | string => {
     const value = document[key];
     if (value === undefined) return fallback;
     return typeof value === "string" && (choices as readonly string[]).includes(value) ? (value as T) : `!${words.settings.choice(key, choices)}`;
   };
-  const skin = choose("skin", SKINS, start.skin);
   const palette = choose("palette", PALETTE_NAMES, start.palette);
-  const fill = choose("fill", FILLS, start.fill ?? "");
+  const fill = choose("fill", [...FILLS, DEFAULT_FILL], start.fill ?? DEFAULT_FILL);
   // The default written by hand is as not set, as the page writes it.
-  const ends = choose("ends", ENDS, start.ends ?? DEFAULT_ENDS);
-  const wrongChoice = [skin, palette, fill, ends].find((value) => value.startsWith("!"));
+  const join = choose("join", JOINS, start.join ?? DEFAULT_JOIN);
+  const wrongChoice = [palette, fill, join].find((value) => value.startsWith("!"));
   if (wrongChoice) return wrongChoice.slice(1);
 
   const rowGap = given(document.rowGap, start.rowGap);
@@ -213,15 +213,21 @@ function readProfile(document: Record<string, unknown>, start: Profile, known: (
   }
   const padding = given(document.padding, start.padding);
   if (padding !== 0 && padding !== 1 && padding !== 2) return words.settings.padding;
-  // Each look's join on its own: one look's choice is kept while another look is in use.
-  let join = start.join;
-  if (document.join !== undefined) {
-    const value = document.join;
-    const right = isObject(value) && Object.entries(value).every(([skin, one]) => (JOIN_SKINS as readonly string[]).includes(skin) && (JOINS[skin as keyof typeof JOINS] as readonly unknown[]).includes(one));
-    if (!right) return words.settings.join(JOINS);
-    // A look's default written by hand is as not set, as the page writes it: a click on it then changes nothing.
-    const chosen = Object.entries(value as Record<string, string>).filter(([skin, one]) => DEFAULT_JOINS[skin as keyof typeof DEFAULT_JOINS] !== one);
-    join = Object.fromEntries(chosen) as Joins;
+  // Each end on its own: one not named is the preset's. The default written by hand is as not set, as the page writes it.
+  let ends = start.ends;
+  if (document.ends !== undefined) {
+    const value = document.ends;
+    if (!isObject(value) || !Object.entries(value).every(([side, end]) => (END_SIDES as readonly string[]).includes(side) && (ENDS as readonly unknown[]).includes(end))) return words.settings.ends(END_SIDES, ENDS);
+    ends = Object.fromEntries(Object.entries({ ...start.ends, ...value }).filter(([, end]) => end !== DEFAULT_END)) as Partial<Ends>;
+  }
+
+  // What is not named is the preset's; a default written by hand is as not set.
+  let fillColor = start.fillColor;
+  if (document.fillColor !== undefined) {
+    const value = document.fillColor;
+    const right: Record<string, (one: unknown) => boolean> = { color: (one) => (FILL_COLORS as readonly unknown[]).includes(one), ...Object.fromEntries(SLIDERS.map((name) => [name, isSliderValue])) };
+    if (!isObject(value) || !Object.entries(value).every(([key, one]) => Object.hasOwn(right, key) && right[key]!(one))) return words.settings.fillColor(FILL_COLORS, SLIDERS, SLIDER_MOST);
+    fillColor = fillColorSet({ ...start.fillColor, ...(value as Partial<FillColor>) });
   }
 
   // A module's own settings: each entry whole, its keys and values known, a format read now so a wrong
@@ -242,7 +248,7 @@ function readProfile(document: Record<string, unknown>, start: Profile, known: (
     styles = read;
   }
 
-  return { rows, hide, priority, skin: skin as Skin, ...(fill ? { fill: fill as Fill } : {}), palette: palette as PaletteName, effects, rowGap, padding, ...(join && Object.keys(join).length ? { join } : {}), ...(ends !== DEFAULT_ENDS ? { ends: ends as Ends } : {}), styles };
+  return { rows, hide, priority, ...(fill !== DEFAULT_FILL ? { fill: fill as Fill } : {}), ...(fillColor ? { fillColor } : {}), palette: palette as PaletteName, effects, rowGap, padding, ...(join !== DEFAULT_JOIN ? { join: join as Join } : {}), ...(ends && Object.keys(ends).length ? { ends } : {}), styles };
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

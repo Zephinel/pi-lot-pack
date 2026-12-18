@@ -8,7 +8,7 @@ import { basename, dirname, resolve } from "node:path";
 
 import type { AuditLog } from "../../src/permissions/audit-log.ts";
 import type { Level } from "../../src/permissions/evaluate/types.ts";
-import { directoryRisk } from "../../src/permissions/rules/directories.ts";
+import { directoryRisk, hasControl } from "../../src/permissions/rules/directories.ts";
 import type { RulesStore } from "../../src/permissions/rules/store.ts";
 import { notSavedOf } from "../../src/permissions/storage/document.ts";
 import type { Layout } from "../../src/permissions/storage/layout.ts";
@@ -61,6 +61,7 @@ async function confirm(context: CommandContext, title: string, body: string): Pr
 }
 
 export async function trustDirectory(context: CommandContext, dependencies: Pick<CommandDependencies, "rules" | "home" | "temporary">, typed: string, access: "read-and-change" | "read-only"): Promise<string> {
+  if (hasControl(typed)) return text.trust.notOneLine;
   const path = resolvePath(context.cwd, typed, dependencies.home);
   const risk = directoryRisk(path, dependencies.home, dependencies.temporary());
   if (risk === "refuse") return text.trust.tooBroad(path);
@@ -93,6 +94,8 @@ export async function runCommand(input: string, context: CommandContext, depende
   const { rules, log, home } = dependencies;
   const say = (message: string, type: "info" | "warning" | "error" = "info") => context.ui.notify(message, type);
   const status = () => statusText(rules.current(), log.summary(), dependencies.sessionFolders?.allowed());
+  // Pi gives everything after the command's name, also the lines below it: several commands pasted at once would be read as one.
+  if (hasControl(input.trim())) return say(text.command.notOneLine, "warning");
   const words = input.trim().split(/\s+/).filter(Boolean);
   const command = words.shift() ?? "";
   const flags = new Set(words.filter((word) => word.startsWith("--")));

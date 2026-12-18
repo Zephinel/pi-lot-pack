@@ -55,6 +55,8 @@ export interface CommandRule {
   decision: RuleDecision;
   /** A directory, resolved: running a script that really is in it is decided by this rule. */
   scripts?: string;
+  /** Which saved rule this is, for the log and the rule list: from where it is saved and what it says, as a hash. */
+  id?: string;
 }
 
 export interface ToolRule {
@@ -211,6 +213,13 @@ interface DecisionCore {
   delegable: boolean;
   /** For `ask`: the reasons of the other parts of the line a question is also about, when one answer settles them all. */
   also?: Reason[];
+  /**
+   * Not `allow`: the user's allow rules (`CommandRule.id`) that matched the command this decision is about and did not let
+   * it through. Only where which command it is about is certain, and no ask or deny rule of the user's matched it.
+   */
+  overruled?: readonly string[];
+  /** `allow`: the user's allow rules (`CommandRule.id`) that matched a command of the line. */
+  allowedBy?: readonly string[];
 }
 
 /** A decision whose question may be answered for good: what an answer could remember. */

@@ -102,7 +102,7 @@ export function createAsker(load: () => Promise<PromptView> = () => import("../s
       }
     }
     const remember = [...(request.remember?.length ? ["", request.rememberTitle ?? "", ...request.remember.map((line) => `  - ${line}`)] : []), ...(request.scripts ? ["", request.scripts.title, ...request.scripts.lines.map((line) => `  - ${line}`)] : [])];
-    const heading = [request.title, "", request.whole ?? request.summary, "", ...(request.warning ? [request.warning] : []), ...(request.said ? [request.said] : []), `${request.why}  (${request.place ?? request.cwd})`, ...(request.habit ? [request.habit] : []), ...remember].join("\n");
+    const heading = [request.title, "", request.whole ?? request.summary, "", ...(request.warning ? [request.warning] : []), ...(request.said ? [request.said] : []), `${request.why}  (${request.place ?? request.cwd})`, ...(request.overruled ? [request.overruled] : []), ...(request.habit ? [request.habit] : []), ...remember].join("\n");
     // Where no key but Enter answers, what the terminal UI has on keys are the last options.
     const extra = [...(ui.input && request.options.some((option) => option.choice === "once") ? [text.prompt.noteOption] : []), text.prompt.sayWhyOption, ...(request.options.some((option) => option.choice === "deny-stop") ? [] : [text.prompt.stopOption])];
     for (;;) {

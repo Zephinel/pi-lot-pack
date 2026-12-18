@@ -20,7 +20,7 @@ Extensions emit events of their own on Pi's event bus, `pi.events`. An **adapter
 - **To connect an extension**, open `Connect your extensions` on the `/notifier` page. It lists the extensions this session loaded that have no adapter; `Another extension…` takes one by its name, or by the path of its folder or file, typed or dragged into the terminal. Then choose:
   - `Put the command for Pi in the editor`: the command `/skill:notifier`, with the extension's name, code folder and adapter file, goes in the editor when the page closes. When you wrote text there, the text is kept and the command is copied instead.
   - `Copy a prompt for another agent`: a prompt with the same and the skill's path is copied, for Claude Code or Codex. When it cannot be copied, it goes in the editor.
-  - `Mark this extension as not needed`: it moves out of the list.
+  - `Mark this extension as not needed`: it moves out of the list, under `Not needed`. Choose it there to move it back to `Not connected`.
 
   The agent reads the extension's code and documentation, proposes an adapter, and saves it once you agree. The extension is not changed.
 - **What the page says**: the main page's row counts the extensions not connected, the adapters waiting for `/reload` and the files that cannot be used. An adapter saved in your folder is read after `/reload`; until then it is listed under `Waiting for /reload`. A file that is not an adapter is listed under `Cannot be used`, with why, and its extension stays not connected; a file of yours that takes the place of an adapter that comes with the pack says so. An adapter whose extension was not found in this session (no extension with a command or a tool has its name, and none of its events was heard) is listed under `Extension not found`, and the events it would send say `its extension was not found`. An extension of the pack installed alone, named after its package, counts as the one its adapter is for. When an adapter of yours has another name than the extension it is for, choose `Use your adapter …` on that extension; this is kept on this computer.
@@ -36,10 +36,10 @@ Extensions emit events of their own on Pi's event bus, `pi.events`. An **adapter
 
 - `All notifications` switches everything.
 - `Connect your extensions` connects other extensions (see [Events of other extensions](#events-of-other-extensions)).
-- `Desktop notifications` sends a test notification and asks whether you saw it. In Ghostty or Rex, it first offers, once on this computer for each, to send notifications through that terminal; not when they already go through one of the two, as both show the same sequence. In Rex, Rex shows no notification from the tab you are looking at, so the test is sent after 5 seconds, for you to go to another tab or app; Esc stops it. When you did not see it, it says where to allow them (in Rex: Settings → Notifications → Terminal notifications). With all notifications off, this row and the one above still work.
+- `Desktop notifications` sends a test notification and asks whether you saw it (`Send it again` sends another). In Ghostty or Rex, it first offers, once on this computer for each, to send notifications through that terminal; not when they already go through one of the two, as both show the same sequence. In Rex, Rex shows no notification from the tab you are looking at, so the test is sent after 5 seconds, for you to go to another tab or app; Esc stops it. When you did not see it, it says where to allow them (in Rex: Settings → Notifications → Terminal notifications). With all notifications off, this row and the one above still work.
 - Each event's row names its sound when the sound is on, and `p` plays it (an extension's row only when all its events play the same sound); so does `p` on `Sound to play`. Each event's page switches `Sound`, `Desktop notification` and `Terminal bell`. `Sound to play` chooses one of the 28 sounds that come with the notifier, or one you imported, each played as you choose it; `p` plays the sound under the cursor without choosing it. Each sound shows the events that play it, and choosing one that another event plays asks first.
 - `When Pi is in front`: whether a sound plays (on by default) and whether a desktop notification is shown (off by default) while the Pi window is in front. Only Ghostty says when another app is in front, so this works in Ghostty only; in other terminals they are never held back. Rex says it for its tabs and panes only, not for other apps.
-- `Import a sound…` copies a file of yours (on macOS any sound file, elsewhere a WAV file; at most 5 seconds and 20 MB) and makes it as loud as the others. You choose the file by going through your folders, starting in Downloads, or type its path; `Your sounds` plays and removes them.
+- `Import a sound…` copies a file of yours (on macOS any sound file, elsewhere a WAV file; at most 5 seconds and 20 MB) and makes it as loud as the others, under a name you choose. You choose the file by going through your folders, starting in Downloads, or type its path; `Your sounds` plays and removes them.
 
 ## Troubleshooting
 
@@ -52,7 +52,7 @@ Extensions emit events of their own on Pi's event bus, `pi.events`. An **adapter
 
 - An extension with neither a command nor a tool is not listed under `Connect your extensions`. `Another extension…` takes it by name or path.
 - Two extensions whose names are the same once made into an adapter's name (`@a/pi-todo` and `@b/pi-todo`, or two names alike in their first 32 characters) are listed once.
-- A path typed in `Another extension…` is read as a path when it starts with `/`, `~` or `.`, or is quoted. A Windows path such as `C:\x` is read as a name.
+- A path typed in `Another extension…` is read as a path when it starts with `/`, `~` or `.`, quoted or not. A Windows path such as `C:\x` is read as a name.
 - When the clipboard does not work and the editor holds your text, the prompt for another agent is shown in a notice, to copy by hand.
 - `notifier-local.json` is not in the sync extension's templates. A sync item of your own that holds the whole `pi-lot-pack` folder takes it to the other computer.
 

@@ -5,6 +5,7 @@
  */
 import type { Level } from "../../src/permissions/evaluate/types.ts";
 import type { RuleInput } from "../../src/permissions/rules/store.ts";
+import { fromHome } from "../shared/paths.ts";
 
 const list = (items: readonly string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
@@ -16,6 +17,9 @@ export const ruleLine = (rule: RuleInput): string => (rule.type === "directory" 
   : rule.type === "command" ? (`command ${rule.exact !== undefined ? `exactly \`${rule.exact}\`` : `\`${(rule.prefix ?? []).join(" ")}\``}: ${DECIDED[rule.decision]}`)
   : rule.type === "tool" ? `tool ${rule.tool}: ${DECIDED[rule.decision]}`
   : rule.type === "secret" ? `never open: ${rule.pattern}` : rule.type === "exception" ? `open anyway: ${rule.pattern}` : `file ${rule.path}`);
+/** A rule for commands by what it covers, the same on every page: "rule for commands starting with "git push"". */
+export const ruleFor = (rule: { prefix?: readonly string[]; exact?: string; scripts?: string }, home?: string) => (rule.exact !== undefined ? `rule for the command "${rule.exact}"`
+  : rule.scripts !== undefined ? `rule for scripts in ${fromHome(rule.scripts, home)}` : `rule for commands starting with "${(rule.prefix ?? []).join(" ")}"`);
 export const describeCommand = (rule: { prefix?: readonly string[]; exact?: string; scripts?: string }) => (rule.exact !== undefined ? `exactly: ${rule.exact}`
   : rule.scripts !== undefined ? `scripts in ${rule.scripts}` : (rule.prefix ?? []).join(" "));
 
@@ -49,8 +53,8 @@ export const rulesText = {
     exception: (pattern: string) => `Pi can open ${pattern}, even though it looks like a file with passwords or keys`,
     command: (rule: { prefix?: readonly string[]; exact?: string }) => `\`${describeCommand(rule)}\` runs without asking`,
     tool: (tool: string) => `the tool ${tool} runs without asking`,
-    freed: { unrefused: "is no longer denied", unasked: "now runs without asking", asked: "now asks you each time, instead of being denied" },
-    commandFreed: (rule: { prefix?: readonly string[]; exact?: string }, how: "unrefused" | "unasked" | "asked") => `\`${describeCommand(rule)}\` ${rulesText.transfer.freed[how]}`,
+    freed: { unrefused: "is no longer denied", unasked: "now runs without asking", asked: "now asks you each time, instead of being denied", unruled: "no longer has an ask rule" },
+    commandFreed: (rule: { prefix?: readonly string[]; exact?: string }, how: "unrefused" | "unasked" | "asked" | "unruled") => `\`${describeCommand(rule)}\` ${rulesText.transfer.freed[how]}`,
     toolFreed: (tool: string, how: "unrefused" | "unasked" | "asked") => `the tool ${tool} ${rulesText.transfer.freed[how]}`,
     unprotected: (pattern: string) => `Pi can now open ${pattern}`,
     unrefused: (path: string) => `${path} is no longer blocked`,

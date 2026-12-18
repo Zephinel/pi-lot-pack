@@ -10,7 +10,8 @@ import { join } from "node:path";
 import type { Layout } from "../../src/permissions/storage/layout.ts";
 
 import type { Level } from "../../src/permissions/evaluate/types.ts";
-import { tooBroad } from "../../src/permissions/rules/directories.ts";
+import { allowChangesNothing } from "../../src/permissions/evaluate/commands.ts";
+import { hasControl, tooBroad } from "../../src/permissions/rules/directories.ts";
 import { edit, emptyBucket, isRecord, readBucket, ruleKey, type Bucket, type Change, type ChangeResult, type RuleInput } from "../../src/permissions/rules/model.ts";
 import type { RulesStore, Seen, Snapshot } from "../../src/permissions/rules/store.ts";
 import type { Problem } from "../../src/permissions/storage/shapes.ts";
@@ -62,7 +63,9 @@ export function planImport(snapshot: Snapshot, content: string, home: string, re
   const read = readBucket(data.rules, file, ["rules"]);
   // A file of rules holds no `files`, `level` or `usedAt` of its own.
   const stray = ["files", "level", "usedAt"].filter((key) => (data.rules as Record<string, unknown>)[key] !== undefined).map((key) => ({ file, at: ["rules", key], why: "unknown" as const, then: "left-out" as const }));
-  if (read.problems.length || stray.length) return { unreadable: [...read.problems, ...stray] };
+  // A folder's path with a line break is several pasted lines that were saved as one, not a folder.
+  const broken = (data.rules.directories as unknown[]).flatMap((item, index) => (isRecord(item) && typeof item.path === "string" && hasControl(item.path) ? [{ file, at: ["rules", "directories", index], field: "path", value: item.path, why: "wrong" as const, then: "left-out" as const }] : []));
+  if (read.problems.length || stray.length || broken.length) return { unreadable: [...read.problems, ...stray, ...broken] };
   // A directory is judged, stored and shown as what it really is.
   const named = rulesOf(read.bucket).map((rule) => (rule.type === "directory" ? { ...rule, path: resolve(rule.path) } : rule));
   const tooWide = (rule: RuleInput) => rule.type === "directory" && tooBroad(rule.path, home);
@@ -85,6 +88,8 @@ export function planImport(snapshot: Snapshot, content: string, home: string, re
   const before = saved;
   const after = [...saved.filter((rule) => !remove.includes(rule) && !add.some((other) => ruleKey(other) === ruleKey(rule))), ...add];
   const page = text.transfer;
+  /** An allow rule for these commands does nothing, so without a rule, or with that one, they still do not run freely. */
+  const idle = (rule: RuleInput) => rule.type === "command" && rule.prefix !== undefined && allowChangesNothing(rule.prefix);
   const strict = (rule: RuleInput) => (rule.type === "command" || rule.type === "tool" ? STRENGTH[rule.decision] : 0);
   // A directory is judged by what holds for it in the end, as a call into it is judged: every rule of the settings
   // file and of the saved decisions that is for it or for a directory around it. Refused wins, then read and
@@ -111,6 +116,7 @@ export function planImport(snapshot: Snapshot, content: string, home: string, re
       // Refused, asked about, allowed: a step that way is looser, and so is a tool rule that changes anything but its answer.
       const was = old.length ? Math.max(...old.map(strict)) : STRENGTH.ask;
       const step = strict(rule) < was;
+      if (rule.type === "command" && rule.decision === "allow" && idle(rule)) return !old.length || !step ? [] : [page.commandFreed(rule, was === STRENGTH.deny ? "unrefused" : "unruled")];
       if (rule.type === "command") return !step ? [] : rule.decision === "allow" ? [page.command(rule)] : [page.commandFreed(rule, "asked")];
       const otherwiseSame = old.some((other) => same({ ...other, decision: rule.decision } as RuleInput, rule));
       if (!old.length) return step ? [page.tool(rule.tool)] : [];
@@ -119,7 +125,7 @@ export function planImport(snapshot: Snapshot, content: string, home: string, re
     // What goes away and leaves nothing of its name behind.
     ...remove.filter((rule) => !after.some((other) => ruleKey(other) === ruleKey(rule))).flatMap((rule) => (rule.type === "secret" ? [page.unprotected(rule.pattern)]
 
-      : (rule.type === "command" || rule.type === "tool") && rule.decision !== "allow" ? [rule.type === "tool" ? page.toolFreed(rule.tool, rule.decision === "deny" ? "unrefused" : "unasked") : page.commandFreed(rule, rule.decision === "deny" ? "unrefused" : "unasked")] : [])),
+      : (rule.type === "command" || rule.type === "tool") && rule.decision !== "allow" ? [rule.type === "tool" ? page.toolFreed(rule.tool, rule.decision === "deny" ? "unrefused" : "unasked") : page.commandFreed(rule, rule.decision === "deny" ? "unrefused" : idle(rule) ? "unruled" : "unasked")] : [])),
     ...(LEVELS.indexOf(level) > LEVELS.indexOf(snapshot.savedLevel) ? page.level(snapshot.savedLevel, level) : []),
   ];
   const changes: Change[] = [

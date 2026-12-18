@@ -38,3 +38,25 @@ export function allowedCounts(entries: readonly AuditEntry[], identify: Identify
   }
   return counts;
 }
+
+/** For one allow rule (`CommandRule.id`), from the log: calls it let through, calls the user was still asked about although it held, and the last of those. */
+export interface RuleCount { allowed: number; asked: number; last?: string; /** When the last one was decided. */ lastTime?: string }
+
+/** The ids a log entry names in one of its fields: a field written by hand or by an older version counts nothing. */
+const idsIn = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+
+/** `entries` oldest first: for each allow rule the log names, how it fared (`RuleCount`). */
+export function ruleCounts(entries: readonly AuditEntry[]): Map<string, RuleCount> {
+  const counts = new Map<string, RuleCount>();
+  const of = (id: string) => { const known = counts.get(id) ?? { allowed: 0, asked: 0 }; counts.set(id, known); return known; };
+  for (const entry of entries) {
+    if (entry.outcome === "allow" && entry.decision === "allow") for (const id of new Set(idsIn(entry.allowedBy))) of(id).allowed++;
+    if (entry.by === "user") for (const id of new Set(idsIn(entry.overruled))) {
+      const count = of(id);
+      count.asked++;
+      // The latest decided: an entry can be written after a later one.
+      if (typeof entry.summary === "string" && entry.summary && !(count.lastTime !== undefined && count.lastTime > entry.time)) { count.last = entry.summary; count.lastTime = entry.time; }
+    }
+  }
+  return counts;
+}

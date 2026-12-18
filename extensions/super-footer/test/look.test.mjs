@@ -9,7 +9,7 @@ import { effectNow, inks, oneMoving, still } from "../effects.ts";
 import { layoutRow } from "../layout.ts";
 import { readMessage } from "../protocol.ts";
 import { DEFAULTS, parseSettings } from "../settings.ts";
-import { dressForms, linkOf } from "../skins.ts";
+import { dressForms, JOINS, linkOf } from "../skins.ts";
 import { effectsOf, inBalanced, settingsText } from "./settings-text.mjs";
 
 const moment = (level, motion, frame = 0) => ({ on: effectsOf(level), motion, frame });
@@ -74,38 +74,37 @@ test("the rainbow of a thinking level flows faster the deeper the level: high, x
   assert.deepEqual(rest("high").slice(0, 3), inks({ text: "thinking high", tone: "muted", effect: "rainbow" }, moment("full", false)).map((ink) => ink.hue).slice(0, 3));
 });
 
-test("the looks wrap each item; pills and arrows use Nerd Font ends only when asked", () => {
+test("each item as it is dressed; pills and arrows use Nerd Font ends only when asked", () => {
   const forms = { full: [{ text: "main", tone: "accent" }] };
   const text = (parts) => parts.map((piece) => piece.text).join("");
-  assert.equal(text(dressForms(forms, "plain", "unicode").full), "main");
-  assert.equal(text(dressForms(forms, "bracket", "unicode").full), "[main]");
-  const flat = dressForms(forms, "plain", "unicode", "left", 1, false, "capsule", "apart").full;
+  assert.equal(text(dressForms(forms, { glyphs: "unicode" }).full), "main");
+  const flat = dressForms(forms, { glyphs: "unicode", side: "left", join: "space" }, false, "capsule").full;
   assert.equal(text(flat), " main ");
   assert.ok(flat.every((piece) => piece.fill === "accent" && !piece.edge));
-  const round = dressForms(forms, "plain", "nerd", "left", 1, false, "capsule", "apart").full;
+  const round = dressForms(forms, { glyphs: "nerd", side: "left", join: "space" }, false, "capsule").full;
   assert.deepEqual([round[0].edge, round.at(-1).edge, text(round)], [true, true, " main "]);
   // Arrow: the text, then its arrow, the end of the block toward the middle; the right side mirrors.
-  const left = dressForms(forms, "plain", "nerd", "left", 1, false, "powerline", "arrow", "arrow").full;
+  const left = dressForms(forms, { glyphs: "nerd", side: "left", join: "arrow", ends: { outer: "flat", inner: "arrow" } }, false, "powerline").full;
   assert.deepEqual([left.at(-1).edge, left.at(-1).cap, text(left)], [true, "end", " main \ue0b0"]);
-  const right = dressForms(forms, "plain", "nerd", "right", 1, false, "powerline", "arrow", "arrow").full;
+  const right = dressForms(forms, { glyphs: "nerd", side: "right", join: "arrow", ends: { outer: "flat", inner: "arrow" } }, false, "powerline").full;
   assert.deepEqual([right[0].edge, right[0].cap, text(right)], [true, "start", "\ue0b2 main "]);
-  // One column between blocks and brackets, two between bare texts (fill.test.mjs); two arrows join at one.
-  assert.deepEqual([undefined, "space", "apart", "arrow"].map((join) => linkOf("unicode", join).sign.left), [" ", " ", " ", " "]);
-  assert.deepEqual([undefined, "space", "apart", "arrow"].map((join) => linkOf("unicode", join).bare.left), ["  ", "  ", "  ", "  "]);
-  assert.deepEqual(linkOf("nerd", "arrow").joint, { kind: "shape", left: "\ue0b0", right: "\ue0b2" });
+  // One column between blocks, two between bare texts (fill.test.mjs); two arrows join at one.
+  assert.deepEqual([undefined, "space", "arrow"].map((join) => linkOf("unicode", join).sign.left), [" ", " ", " "]);
+  assert.deepEqual([undefined, "space", "arrow"].map((join) => linkOf("unicode", join).bare.left), ["  ", "  ", "  "]);
+  assert.deepEqual(linkOf("nerd", "arrow").joint, { left: "\ue0b0", right: "\ue0b2" });
 });
 
 test("looks, color sets, effects and glyphs are read from the settings; a wrong value says which values there are", () => {
-  const parsed = parseSettings(settingsText({ skin: "bracket", palette: "nord", effects: "full", glyphs: "nerd" }), words);
-  assert.deepEqual([parsed.settings.skin, parsed.settings.palette, parsed.settings.effects, parsed.settings.glyphs], ["bracket", "nord", effectsOf("full"), "nerd"]);
-  assert.deepEqual([DEFAULTS.skin, DEFAULTS.palette, DEFAULTS.effects, DEFAULTS.glyphs, DEFAULTS.rowGap, DEFAULTS.padding], ["plain", "studio", { ...effectsOf("calm"), border: true }, "auto", true, 1]);
+  const parsed = parseSettings(settingsText({ join: "round", palette: "nord", effects: "full", glyphs: "nerd" }), words);
+  assert.deepEqual([parsed.settings.join, parsed.settings.palette, parsed.settings.effects, parsed.settings.glyphs], ["round", "nord", effectsOf("full"), "nerd"]);
+  assert.deepEqual([DEFAULTS.join, DEFAULTS.palette, DEFAULTS.effects, DEFAULTS.glyphs, DEFAULTS.rowGap, DEFAULTS.padding], [undefined, "studio", { ...effectsOf("calm"), border: true }, "auto", true, 1]);
   // One effect named: the others are the preset's.
   assert.deepEqual(parseSettings(JSON.stringify({ presets: { balanced: { effects: { shimmer: true } } } }), words).settings.effects, { ...DEFAULTS.effects, shimmer: true });
   assert.deepEqual(parseSettings(JSON.stringify({ presets: { balanced: { effects: { glow: true } } } }), words), { ok: false, why: inBalanced(words.settings.effects(["rainbow", "flow", "shimmer", "breath", "border"])) });
   assert.deepEqual([parseSettings(settingsText({ rowGap: false, padding: 2 }), words).settings.rowGap, parseSettings(settingsText({ padding: 0 }), words).settings.padding], [false, 0]);
   assert.deepEqual(parseSettings(settingsText({ padding: 3 }), words), { ok: false, why: inBalanced(words.settings.padding) });
   assert.deepEqual(parseSettings(settingsText({ rowGap: "yes" }), words), { ok: false, why: inBalanced(words.settings.rowGap) });
-  assert.deepEqual(parseSettings(settingsText({ skin: "neon" }), words), { ok: false, why: inBalanced(words.settings.choice("skin", ["plain", "bracket"])) });
+  assert.deepEqual(parseSettings(settingsText({ join: "neon" }), words), { ok: false, why: inBalanced(words.settings.choice("join", JOINS)) });
   assert.equal(parseSettings(JSON.stringify({ presets: { balanced: { effects: true } } }), words).ok, false);
 });
 
@@ -121,11 +120,11 @@ test("in every look, whatever the width, a row fits", () => {
     context: { percent: 81, tokens: 160_000, window: 200_000 }, usage: { input: 9000, output: 800, cacheRead: 5000, cacheWrite: 100, cost: 2.5 }, cacheHit: 80, subscription: false,
     git: { ahead: 1, behind: 0, staged: 1, modified: 2, untracked: 0, conflicts: 0 }, activity: { tools: [["bash", 2]] }, busy: true, statuses: [{ key: "permissions", text: "permissions: sandbox paused" }],
   };
-  for (const [skin, join] of [["plain"], ["bracket"], ["plain", "apart"], ["plain", "arrow"], ["plain", "merged"]]) {
+  for (const join of [undefined, "line", "space", "arrow", "flat"]) {
     for (const glyphs of ["unicode", "nerd"]) {
-      const rows = compose(snapshot, { ...DEFAULTS, skin, glyphs, ...(join ? { join: { plain: join } } : {}), rows: [...DEFAULTS.rows, { left: ["context.bar"], right: [] }] }, words);
+      const rows = compose(snapshot, { ...DEFAULTS, glyphs, ...(join ? { join } : {}), rows: [...DEFAULTS.rows, { left: ["context.bar"], right: [] }] }, words);
       for (let width = 8; width <= 160; width += 3) {
-        for (const row of rows) assert.ok(visibleWidth(layoutRow(row, width, tools)) <= width, `${skin} ${join} ${glyphs} ${width}`);
+        for (const row of rows) assert.ok(visibleWidth(layoutRow(row, width, tools)) <= width, `${join} ${glyphs} ${width}`);
       }
     }
   }
@@ -160,14 +159,14 @@ test("the context bar fills in eighths of a cell, on its track", async () => {
   assert.ok(bar(23).every((piece) => piece.track));
 });
 
-test("a cut keeps what the look adds: a bracket closes and the cut mark shows", async () => {
+test("a cut keeps what is added around the text: an outline closes and the cut mark shows", async () => {
   const { layoutRow } = await import("../layout.ts");
   const { dressForms } = await import("../skins.ts");
   const { truncateToWidth, visibleWidth } = await import("@earendil-works/pi-tui");
   const tools = { width: visibleWidth, cut: (text, columns) => truncateToWidth(text, columns, "…"), paint: (piece) => piece.text };
-  const forms = dressForms({ full: [{ text: "permissions: ask before edits", tone: "muted" }] }, "bracket", "unicode");
+  const forms = dressForms({ full: [{ text: "permissions: ask before edits", tone: "muted" }] }, { glyphs: "nerd", join: "round" });
   const line = layoutRow({ left: [{ id: "status.permissions", priority: 1, forms, keep: true }], right: [] }, 17, tools);
-  assert.match(line, /^\[.*…\]$/, line);
+  assert.match(line, /^\ue0b7.*…\ue0b5$/, line);
   assert.equal(visibleWidth(line), 17);
 });
 
@@ -176,7 +175,7 @@ test("a pill left with no room for its text is not drawn: no empty pill", async 
   const { dressForms } = await import("../skins.ts");
   const { truncateToWidth, visibleWidth } = await import("@earendil-works/pi-tui");
   const tools = { width: visibleWidth, cut: (text, columns) => truncateToWidth(text, columns, "…"), paint: (piece) => (piece.fill ? `<${piece.text}>` : piece.text) };
-  const pill = (id, priority, text) => ({ id, priority, keep: true, forms: dressForms({ full: [{ text, tone: "muted" }] }, "plain", "unicode", "left", 1, false, "capsule", "apart") });
+  const pill = (id, priority, text) => ({ id, priority, keep: true, forms: dressForms({ full: [{ text, tone: "muted" }] }, { glyphs: "unicode", side: "left", join: "space" }, false, "capsule") });
   const first = pill("status.permissions", 1, "permissions: ask");
   // 18 columns for the first pill and a separator, then the second has room for its padding, or for one more column.
   for (const width of [22, 23]) {

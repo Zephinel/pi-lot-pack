@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The pictures in the READMEs, drawn by the extensions' real views with sample data, in Pi's own dark theme, then
+// The pictures in the READMEs, drawn by the extensions' real views with sample data, in Pi's own light theme, then
 // shot by a headless Chrome. A maintainer's tool, not part of `npm run check`: run it after a change to what a picture
 // shows, and look at the pictures before committing them.
 //
@@ -17,6 +17,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { BACKGROUND, FOREGROUND, runsOfLine } from "./readme-runs.mjs";
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const THEMES = join(root, "node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme");
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -27,8 +29,8 @@ const PICTURES = {
   "permissions-page": { file: "extensions/permissions/images/main-page.png", title: "/permissions", draw: drawPermissionsPage },
   "super-footer-presets": { file: "extensions/super-footer/images/presets.webp", title: "Super Footer: the four presets, while Pi works", draw: drawPresets },
   // Its first frame is also the picture of the super-footer package in Pi's package gallery, which shows a still.
-  "super-footer-looks": { file: "extensions/super-footer/images/looks.webp", title: "Super Footer: plain, bracket, pills, arrows", draw: drawLooks, still: "extensions/super-footer/images/gallery.png" },
-  "super-footer-effects": { file: "extensions/super-footer/images/effects.webp", title: "Super Footer: flow, shimmer, breath", draw: drawEffects },
+  "super-footer-looks": { file: "extensions/super-footer/images/looks.webp", title: "Super Footer: signs and blocks, joins, ends and fills, in eight color sets", draw: drawLooks, still: "extensions/super-footer/images/gallery.png" },
+  "super-footer-effects": { file: "extensions/super-footer/images/effects.webp", title: "Super Footer: flow, shimmer, breath, moving border", draw: drawEffects },
   "super-footer-web": { file: "extensions/super-footer/images/web.webp", page: servePage, play: playPage },
   "notifier-page": { file: "extensions/notifier/images/settings.png", title: "/notifier", draw: drawNotifierPage },
 };
@@ -64,7 +66,7 @@ async function drawPermissionsPage() {
 
 async function permissionsPi() {
   const { initTheme } = await import("@earendil-works/pi-coding-agent");
-  try { initTheme("dark"); } catch { /* already */ }
+  try { initTheme("light"); } catch { /* already */ }
   const { machine, startPi, trusting } = await import("../test/permissions/support/fake-pi.mjs");
   const { piScreen } = await import("../test/permissions/support/pi-screen.mjs");
   const { mkdir, writeFile } = await import("node:fs/promises");
@@ -86,19 +88,36 @@ async function drawPresets() {
   return clip(PRESET_NAMES.map((name) => ({ label: name, settings: settingsOf({ use: name }) })), 75);
 }
 
-/** The two looks and plain with pills and with arrows (arrow joins and arrow ends), on the balanced preset's rows, with every effect on. */
+/**
+ * A few of the looks, each with another color set, on the balanced preset's rows: spaces or a sign between texts,
+ * and blocks with each kind of fill, join and end. Not every combination: one of each kind.
+ */
 async function drawLooks() {
   const { clip, settingsOf, ALL } = await footer();
-  const looks = [["plain", { skin: "plain" }], ["bracket", { skin: "bracket" }], ["plain, pills", { skin: "plain", join: { plain: "apart" } }], ["plain, arrows", { skin: "plain", join: { plain: "arrow" }, ends: "arrow" }]];
-  return clip(looks.map(([label, look]) => ({ label, settings: settingsOf({ use: "balanced", ...look, effects: ALL }), last: 3 })), 75);
+  const looks = [
+    ["plain, studio", "studio", {}],
+    ["plain, a line between, catppuccin", "catppuccin", { join: "line" }],
+    ["plain, a dot between, tokyo-night", "tokyo-night", { join: "dot" }],
+    ["separate blocks, round ends, soft fill, rose-pine", "rose-pine", { fill: "soft" }],
+    ["powerline: arrows, solid fill, gruvbox", "gruvbox", { join: "arrow", ends: { outer: "flat", inner: "arrow" }, fill: "solid" }],
+    ["slanted, solid fill, dracula", "dracula", { join: "slant", ends: { outer: "slant-up", inner: "slant-up" }, fill: "solid" }],
+    ["flames, fading ends, kanagawa", "kanagawa", { join: "flame", ends: { outer: "fade", inner: "fade" } }],
+    ["one blue, flat edges, slanted ends, nord", "nord", { join: "flat", fill: "soft", fillColor: { color: "blue", saturation: 60 }, ends: { outer: "slant-up", inner: "slant-down" } }],
+  ];
+  // Without the light over a running tool: it goes round in a time of each look's own, which no short clip of eight
+  // fits. The clip of the effects shows it.
+  return clip(looks.map(([label, palette, look]) => ({ label, settings: settingsOf({ use: "balanced", ...look, palette, effects: { ...ALL, shimmer: false } }), last: 3 })), 75);
 }
 
-/** Each moving effect by what Pi does, on the dashboard preset: twelve seconds, so the breath's 2.4 s come round too. */
+/**
+ * Each moving effect by what Pi does, on the dashboard preset, with the line under the input box flowing: twelve
+ * seconds, so the breath's 2.4 s and the line's 6 s come round too.
+ */
 async function drawEffects() {
   const { clip, settingsOf } = await footer();
   const settings = settingsOf({ use: "dashboard" });
   return clip([
-    { label: "a tool running, or Pi writing: a light passes over it; the thinking level flows", settings, snapshot: { activity: { tools: [["bash", 2]] } } },
+    { label: "a tool running, or Pi writing: a light passes over it; the thinking level and the line under the input box flow", settings, snapshot: { activity: { tools: [["bash", 2]] } } },
     { label: "waiting for the model: it breathes", settings, snapshot: { activity: { phase: "waiting", tools: [] } } },
     { label: "compacting: so does the context", settings, snapshot: { activity: { phase: "compacting", tools: [] } } },
   ], 150);
@@ -106,11 +125,12 @@ async function drawEffects() {
 
 async function footer() {
   const { loadThemeFromPath } = await import(join(THEMES, "theme.js"));
-  const theme = loadThemeFromPath(join(THEMES, "dark.json"), "truecolor");
+  const theme = loadThemeFromPath(join(THEMES, "light.json"), "truecolor");
   const { SAMPLE } = await import("../extensions/super-footer/preview.ts");
   const { compose } = await import("../extensions/super-footer/compose.ts");
   const { createFooterView, FRAME } = await import("../extensions/super-footer/view.ts");
-  const { truncateToWidth } = await import("@earendil-works/pi-tui");
+  const { styleText, truncateToWidth } = await import("@earendil-works/pi-tui");
+  const { borderColors } = await import("../extensions/super-footer/editor-line.ts");
   const { DEFAULTS } = await import("../extensions/super-footer/settings.ts");
   const { PRESETS, PRESET_NAMES } = await import("../extensions/super-footer/presets.ts");
   const { words } = await import("../extensions/super-footer/copy.ts");
@@ -128,13 +148,16 @@ async function footer() {
       const view = createFooterView(theme, {
         rows: () => rows,
         fallback: () => "",
-        look: () => ({ palette: settings.palette, effects: settings.effects, busy: true, plain: false, rowGap: settings.rowGap }),
+        look: () => ({ palette: settings.palette, fillColor: settings.fillColor, effects: settings.effects, busy: true, plain: false, rowGap: settings.rowGap }),
       }, undefined, () => at);
       return () => view.render(WIDTH);
     };
     const [above, below] = [part(true), part(false)];
-    const input = theme.fg("dim", truncateToWidth(`─ ${words.menu.layout.input} ${"─".repeat(WIDTH)}`, WIDTH, ""));
-    return () => { const lines = [...above(), input, ...below()]; return last ? lines.slice(-last) : lines; };
+    // The input box's line: with the border effect, flowing as the terminal draws it while Pi works.
+    const input = settings.effects.border
+      ? () => borderColors(WIDTH, at / FRAME, true).map((fg) => styleText("━", { fg }, "truecolor")).join("")
+      : () => theme.fg("dim", truncateToWidth(`─ ${words.menu.layout.input} ${"─".repeat(WIDTH)}`, WIDTH, ""));
+    return () => { const lines = [...above(), input(), ...below()]; return last ? lines.slice(-last) : lines; };
   };
   /** `length` frames of every group at once, from the first moment where the frame after the last is the first again. */
   const clip = (groups, length) => {
@@ -144,7 +167,10 @@ async function footer() {
     for (let frame = 0; frame < length * 3; frame++) { at = frame * FRAME; moments.push(views.map((draw) => draw())); }
     const same = (a, b) => JSON.stringify(moments[a]) === JSON.stringify(moments[b]);
     const start = [...Array(length * 2).keys()].find((from) => same(from, from + length));
-    if (start === undefined) throw new Error(`no ${length}-frame loop for ${groups.map((group) => group.label).join(", ")}`);
+    if (start === undefined) {
+      const loops = (index) => [...Array(length * 2).keys()].some((from) => JSON.stringify(moments[from][index]) === JSON.stringify(moments[from + length][index]));
+      throw new Error(`no ${length}-frame loop for ${groups.filter((_, index) => !loops(index)).map((group) => group.label).join("; ")}`);
+    }
     const frames = moments.slice(start, start + length).map((lines) => groups.map((group, index) => ({ label: group.label, lines: lines[index] })));
     return { frames, delay: FRAME, width: WIDTH };
   };
@@ -154,7 +180,7 @@ async function footer() {
 /** /notifier's settings page. */
 async function drawNotifierPage() {
   const { initTheme } = await import("@earendil-works/pi-coding-agent");
-  try { initTheme("dark"); } catch { /* already */ }
+  try { initTheme("light"); } catch { /* already */ }
   const { piScreen } = await import("../test/permissions/support/pi-screen.mjs");
   const { default: extension } = await import("../extensions/notifier/index.ts");
   let command;
@@ -180,7 +206,7 @@ async function drawNotifierPage() {
  */
 async function servePage(folder) {
   const { loadThemeFromPath } = await import(join(THEMES, "theme.js"));
-  const theme = loadThemeFromPath(join(THEMES, "dark.json"), "truecolor");
+  const theme = loadThemeFromPath(join(THEMES, "light.json"), "truecolor");
   const { startWebServer } = await import("../extensions/super-footer/web/server.ts");
   const { frameNow, stateOf, variantsNow } = await import("../extensions/super-footer/web/state.ts");
   const { createSettingsStore } = await import("../extensions/super-footer/settings.ts");
@@ -215,8 +241,10 @@ async function servePage(folder) {
 
 /**
  * What the clip of the settings page shows, done with the mouse as a person would: the dashboard preset, which moves;
- * another way modules meet (the dashboard's own is pills apart), then another way blocks end, and another color set; a
- * module dragged from Not shown into a row.
+ * another way modules meet (the dashboard's own is soft blocks with a space between), then the soft fill's color opened, one
+ * picked and its saturation dragged, then another way blocks end, and another color set; a
+ * module dragged into a row from the foot of the module library, its list scrolled down to it in its frame while the
+ * footer stays where it is; then the side panel's Effects.
  */
 async function playPage(page) {
   await page.rest(1500);
@@ -224,137 +252,88 @@ async function playPage(page) {
   await page.rest(2500);
   await page.click("#joins .tile-name", "Arrow");
   await page.rest(2200);
-  await page.click("#ends .tile-name", "Arrow");
+  await page.click("#fills .drawer-toggle");
+  await page.rest(1400);
+  await page.click('.swatch-pick[aria-label="purple"]');
+  await page.rest(1500);
+  await page.drag('.slider-track[aria-label="Saturation"] .slider-thumb', '.slider-track[aria-label="Saturation"]', 0.85);
+  await page.rest(1500);
+  await page.click("#fills .drawer-toggle");
+  await page.rest(1200);
+  await page.click("#ends-inner .tile-name", "Arrow");
   await page.rest(2200);
   await page.click(".tile-name", "mist");
   await page.rest(2200);
-  await page.drag('#tray .chip[data-id="time"]', "#below .row", 0.62);
-  await page.rest(3000);
+  // The library's list scrolled down to its foot, in its frame: the footer stays where it is for the drop.
+  await page.scroll({ x: 380, y: 700 }, 480);
+  await page.rest(1200);
+  await page.drag('#tray .chip[data-id="compactions"]', "#below .row", 0.62);
+  await page.rest(2500);
+  await page.click("#side-tabs .seg", "Effects");
+  await page.rest(2500);
 }
 
 // --- From terminal lines to a picture -------------------------------------------------------------------------------
 
-const BACKGROUND = "#15171c";
-const FOREGROUND = "#d0d4da";
-const PALETTE_16 = ["#15171c", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#d0d4da", "#5c6370", "#ef8891", "#b5e08f", "#f0d197", "#80c3f5", "#d79ae8", "#7ccdd8", "#ffffff"];
-
-function color256(n) {
-  if (n < 16) return PALETTE_16[n];
-  if (n < 232) { const v = [0, 95, 135, 175, 215, 255]; n -= 16; return `rgb(${v[Math.floor(n / 36)]},${v[Math.floor(n / 6) % 6]},${v[n % 6]})`; }
-  const g = 8 + (n - 232) * 10;
-  return `rgb(${g},${g},${g})`;
-}
-
 const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/**
- * The Nerd Font characters of pill ends and powerline arrows, drawn as shapes one cell wide and one line high, as the
- * browser settings page draws them: in a browser the font's character stands higher and lower than the pill's fill,
- * where a terminal fits it to the cell.
- */
-const SHAPES = { "\ue0b6": "round-left", "\ue0b4": "round-right", "\ue0b0": "arrow-right", "\ue0b2": "arrow-left", "\ue0b7": "thin-left", "\ue0b5": "thin-right" };
-/** The context bar's blocks, a full cell and one filled 1/8 to 7/8 from the left, as the page draws them. */
-const BLOCKS = { "\u2588": 8, "\u2589": 7, "\u258a": 6, "\u258b": 5, "\u258c": 4, "\u258d": 3, "\u258e": 2, "\u258f": 1 };
-const shapeHtml = (char, color) => {
-  if (SHAPES[char]) return `<span class="glyph ${SHAPES[char]}" style="--shape:${color}"></span>`;
-  const eighths = BLOCKS[char];
-  return eighths === 8 ? `<span class="glyph block" style="--shape:${color}"></span>` : `<span class="glyph block part" style="--shape:${color};--part:${eighths / 8}"></span>`;
-};
+/** The Super Footer settings page's drawing of cells, put in each picture whole: a picture draws a line as the page does. */
+const CELLS = readFileSync(join(root, "extensions/super-footer/web/page/cells.js"), "utf8");
 
 /**
- * A run of text in one style: a whole line high, as a terminal cell is, with its pill ends and arrows as shapes.
- * `nextFilled`: the run after it has a fill too.
+ * Each group's label, and a box for each of its lines with the line's text in it, unseen: the canvas drawn in the box
+ * shows the line, the text only brings in the font. `linesOf` gives the lines' runs in the same order.
  */
-function runHtml(text, style, nextFilled) {
-  const css = [style.fg && `color:${style.fg}`, style.bg && `background:${style.bg}`, style.bold && "font-weight:bold", style.dim && "opacity:.6", style.italic && "font-style:italic", style.underline && "text-decoration:underline"].filter(Boolean);
-  // Two fills side by side meet at a fraction of a pixel: each reaches one pixel into the next, which is drawn over it.
-  // Only into a fill: before an end or an arrow on the ground, the pixel would stand above and below its point.
-  if (style.bg && nextFilled) css.push(`box-shadow:1px 0 0 0 ${style.bg}`);
-  const inner = [...text].map((char) => (SHAPES[char] || BLOCKS[char] ? shapeHtml(char, style.fg ?? FOREGROUND) : escape(char))).join("");
-  return css.length || inner.includes("glyph") ? `<span class="run" style="${css.join(";")}">${inner}</span>` : inner;
-}
+const blocksOf = (groups) => groups.map(({ label, lines }) => `${label ? `<div class="label">${escape(label)}</div>` : ""}<pre>${lines.map((line) => `<div class="ln">${escape(runsOfLine(line).map((run) => run.text).join(""))}</div>`).join("")}</pre>`).join("");
+const linesOf = (groups) => groups.flatMap(({ lines }) => lines.map(runsOfLine));
 
-/** One line of SGR-colored text as HTML spans; other escapes (links, cursor marks) are dropped. */
-export function lineToHtml(line) {
-  let style = {};
-  const runs = [];
-  const parts = line.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b_[^\x07]*\x07/g, "").split(/(\x1b\[[0-9;]*m)/);
-  for (const part of parts) {
-    const sgr = /^\x1b\[([0-9;]*)m$/.exec(part);
-    if (!sgr) {
-      if (part) runs.push([part.replace(/\x1b\[[0-9;]*[A-Za-z]/g, ""), { ...style }]);
-      continue;
-    }
-    const codes = (sgr[1] || "0").split(";").map(Number);
-    for (let i = 0; i < codes.length; i++) {
-      const code = codes[i];
-      if (code === 0) style = {};
-      else if (code === 1) style.bold = true;
-      else if (code === 2) style.dim = true;
-      else if (code === 3) style.italic = true;
-      else if (code === 4) style.underline = true;
-      else if (code === 7) [style.fg, style.bg] = [style.bg ?? BACKGROUND, style.fg ?? FOREGROUND];
-      else if (code === 22) { style.bold = false; style.dim = false; }
-      else if (code === 23) style.italic = false;
-      else if (code === 24) style.underline = false;
-      else if (code === 39) delete style.fg;
-      else if (code === 49) delete style.bg;
-      else if (code >= 30 && code <= 37) style.fg = PALETTE_16[code - 30];
-      else if (code >= 90 && code <= 97) style.fg = PALETTE_16[code - 82];
-      else if (code >= 40 && code <= 47) style.bg = PALETTE_16[code - 40];
-      else if (code >= 100 && code <= 107) style.bg = PALETTE_16[code - 92];
-      else if (code === 38 || code === 48) {
-        const key = code === 38 ? "fg" : "bg";
-        if (codes[i + 1] === 2) { style[key] = `rgb(${codes[i + 2]},${codes[i + 3]},${codes[i + 4]})`; i += 4; }
-        else if (codes[i + 1] === 5) { style[key] = color256(codes[i + 2]); i += 2; }
-      }
-    }
-  }
-  return runs.map(([text, one], at) => runHtml(text, one, Boolean(runs[at + 1]?.[1].bg))).join("");
-}
-
-const blocksOf = (groups) => groups.map(({ label, lines }) => `${label ? `<div class="label">${escape(label)}</div>` : ""}<pre>${lines.map(lineToHtml).join("\n")}</pre>`).join("");
-
-function page({ title, groups, width }) {
-  const blocks = blocksOf(groups);
+function page({ title }) {
   return `<!doctype html><meta charset="utf-8"><style>
   @font-face { font-family: Term; font-weight: normal; src: local("MapleMono-NF-CN-Regular"), local("MapleMono-NF-Regular"); }
   @font-face { font-family: Term; font-weight: bold; src: local("MapleMono-NF-CN-Bold"), local("MapleMono-NF-Bold"); }
   html, body { margin: 0; background: transparent; }
   #shot { display: inline-block; padding: 18px; }
-  .window { background: ${BACKGROUND}; border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.35); overflow: hidden; border: 1px solid #2a2e36; }
-  .bar { height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: #1d2027; border-bottom: 1px solid #2a2e36; font: 12px -apple-system, sans-serif; color: #8a909a; }
+  .window { background: ${BACKGROUND}; border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.14); overflow: hidden; border: 1px solid #d9dce1; }
+  .bar { height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: #f1f2f4; border-bottom: 1px solid #d9dce1; font: 12px -apple-system, sans-serif; color: #6b717c; }
   .dot { width: 12px; height: 12px; border-radius: 50%; } .bar .t { margin-left: 10px; }
   .body { padding: 10px 14px 14px; }
-  pre { margin: 0; font: 13px/1.35 Term, Menlo, monospace; color: ${FOREGROUND}; width: ${width}ch; white-space: pre; }
-  .run { display: inline-block; height: 1.35em; line-height: 1.35em; vertical-align: top; }
-  .glyph { display: inline-block; position: relative; width: 1ch; height: 1.35em; vertical-align: top; }
-  .glyph::before { content: ""; position: absolute; inset: 0 -0.6px; background: var(--shape); }
-  .glyph.round-left::before { border-radius: 100% 0 0 100% / 50% 0 0 50%; }
-  .glyph.round-right::before { border-radius: 0 100% 100% 0 / 0 50% 50% 0; }
-  .glyph.thin-left::before, .glyph.thin-right::before { inset: 0; background: none; border: 1px solid var(--shape); }
-  .glyph.thin-left::before { border-right: 0; border-radius: 100% 0 0 100% / 50% 0 0 50%; }
-  .glyph.thin-right::before { border-left: 0; border-radius: 0 100% 100% 0 / 0 50% 50% 0; }
-  .glyph.arrow-right::before { clip-path: polygon(0 0, 100% 50%, 0 100%); }
-  .glyph.arrow-left::before { clip-path: polygon(100% 0, 0 50%, 100% 100%); }
-  .glyph.block.part::before { right: auto; width: calc(var(--part) * 100% + 0.6px); }
-  .label { font: 600 11px -apple-system, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: #6f7682; margin: 12px 0 6px; }
+  pre { margin: 0; font: 13px/1.35 Term, Menlo, monospace; color: transparent; width: calc(var(--columns) * var(--cell)); white-space: pre; }
+  .ln { position: relative; isolation: isolate; height: var(--row-height); }
+  canvas.footer-cells { position: absolute; z-index: -1; pointer-events: none; }
+  .label { font: 600 11px -apple-system, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: #7a808b; margin: 12px 0 6px; }
   .label:first-child { margin-top: 2px; }
-  </style><div id="shot"><div class="window"><div class="bar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><span class="t">${escape(title)}</span></div><div class="body">${blocks}</div></div></div>`;
+  </style><script>${CELLS}</script><script>
+  /** Each line's runs drawn in its box, in cells measured as the settings page measures them; done once all is drawn. */
+  window.paintAll = async (lines, columns) => {
+    const pres = [...document.querySelectorAll("pre")];
+    if (pres.length) { const font = getComputedStyle(pres[0]); await Promise.all(["", "bold "].map((weight) => document.fonts.load(weight + font.fontSize + " " + font.fontFamily))); }
+    await document.fonts.ready;
+    for (const pre of pres) {
+      const cells = FooterCells.quantize(pre);
+      pre.style.setProperty("--cell", cells.cell + "px");
+      pre.style.setProperty("--row-height", cells.line + "px");
+      pre.style.setProperty("--columns", String(columns));
+    }
+    [...document.querySelectorAll("pre .ln")].forEach((box, at) => FooterCells.paint(box, lines[at], { alpha: lines[at].map((run) => (run.dim ? 0.6 : 1)), ground: ${JSON.stringify(BACKGROUND)}, color: ${JSON.stringify(FOREGROUND)} }));
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  };
+  </script><div id="shot"><div class="window"><div class="bar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><span class="t">${escape(title)}</span></div><div class="body"></div></div></div>`;
 }
 
-const STEP = 40;
+/** The clip of the page: 30 frames a second of the page's own time, at the window's size (drawn at twice it). */
+const FPS = 30;
+const CLIP = { width: 1440, height: 960 };
 /**
- * Chrome's screencast gives about 19 frames a second at twice the size: the page is recorded two times slower than it
- * runs (its footer's clock, its CSS animations, the mouse), then played at its own pace.
+ * Chrome's screencast gives too few frames a second for that: the page is recorded SLOW times slower than it runs (its
+ * footer's clock, its CSS animations, the mouse), then played at its own pace.
  */
-const SLOW = 2;
+const SLOW = 3;
 /** The footer's clock on the recorded page. */
 let pageNow = () => Date.now();
 const POINTER = `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="28" viewBox="0 0 22 28"><path d="M2 2 L2 22 L7.5 17 L11 25.5 L14.5 24 L11 15.8 L18.5 15.8 Z" fill="white" stroke="black" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 
 /**
- * Records the page while `play` works it, slowed down by SLOW, with Chrome's screencast; then one frame every 40 ms of
+ * Records the page while `play` works it, slowed down by SLOW, with Chrome's screencast; then FPS frames a second of
  * the page's own time (the footer moves every 80), with a pointer drawn where the mouse is, since a frame has none.
  */
 async function record(send, socket, play, folder, file) {
@@ -382,12 +361,41 @@ async function record(send, socket, play, folder, file) {
     mouse = { x: to.x, y: to.y };
   };
   const centre = (box, across = 0.5) => ({ x: box.x + box.width * across, y: box.y + box.height / 2 });
+  /**
+   * The pointer goes round the choices on its way, as each it crosses is shown in the preview for a moment. It leaves
+   * the choice it is on (up out of a tile, down out of a preset) for the gap beside the side panel before the panel
+   * scrolls to the next one, which would bring another choice under a pointer standing still; to a tile it comes along
+   * that gap and the gap above the tile's row, where the page keeps what it shows.
+   */
+  const along = async (legs) => {
+    for (const leg of legs) {
+      const far = Math.hypot(leg.x - mouse.x, leg.y - mouse.y);
+      if (far >= 1) await move(leg, Math.max(3, Math.round(far / 40)));
+    }
+  };
+  const measure = async (expression) => (await send("Runtime.evaluate", { returnByValue: true, expression })).result.value;
+  const gutter = () => measure(`document.querySelector(".side").getBoundingClientRect().left - 14`);
+  const leave = async () => {
+    const out = await measure(`(() => {
+      const on = document.elementFromPoint(${mouse.x}, ${mouse.y})?.closest(".tile, .seg");
+      if (!on) return null;
+      const box = on.getBoundingClientRect();
+      return on.matches(".seg") ? box.bottom + 6 : box.top - 5;
+    })()`);
+    if (out !== null) await along([{ x: mouse.x, y: out }, { x: await gutter(), y: out }]);
+  };
+  const approach = async (to) => {
+    const above = await measure(`document.elementFromPoint(${to.x}, ${to.y})?.closest(".tile")?.getBoundingClientRect().top - 5`);
+    if (typeof above === "number" && !Number.isNaN(above)) { const x = await gutter(); await along([{ x, y: mouse.y }, { x, y: above }, { x: to.x, y: above }]); }
+  };
   // Pointing at a preset or a look shows it in the preview, which can move what is under it: the target is found again
   // once the mouse is there, and followed until it stays.
   const reach = async (selector, text, across) => {
+    await leave();
     for (let tries = 0; tries < 4; tries++) {
       const at = centre(await page.find(selector, text), across);
       if (Math.abs(at.x - mouse.x) < 2 && Math.abs(at.y - mouse.y) < 2) return at;
+      if (tries === 0) await approach(at);
       await move(at);
       await wait(200 * SLOW);
     }
@@ -413,6 +421,15 @@ async function record(send, socket, play, folder, file) {
       await wait(90 * SLOW);
       await mouseEvent({ type: "mouseReleased", ...at, button: "left", buttons: 0, clickCount: 1 });
     },
+    /** The mouse to `at` and its wheel turned a few notches down: what is under it scrolls, as a person's would. */
+    async scroll(at, by, notches = 6) {
+      await leave();
+      await move(at);
+      for (let notch = 0; notch < notches; notch++) {
+        await mouseEvent({ type: "mouseWheel", x: mouse.x, y: mouse.y, deltaX: 0, deltaY: by / notches });
+        await wait(60 * SLOW);
+      }
+    },
     async drag(selector, toSelector, across) {
       const at = await reach(selector);
       await mouseEvent({ type: "mousePressed", ...at, button: "left", buttons: 1, clickCount: 1 });
@@ -434,29 +451,39 @@ async function record(send, socket, play, folder, file) {
     taken.push({ at: (message.params.metadata.timestamp * 1000 - started) / SLOW, data: message.params.data });
     send("Page.screencastFrameAck", { sessionId: message.params.sessionId }).catch(() => {});
   });
-  await send("Page.startScreencast", { format: "png", everyNthFrame: 1 });
+  // PNG at the window's size, made by Chrome from the page drawn at twice it: far quicker to take than one twice as
+  // large, so enough frames come; exact, so what stands still is the same in every frame.
+  await send("Page.startScreencast", { format: "png", maxWidth: CLIP.width, maxHeight: CLIP.height, everyNthFrame: 1 });
   await wait(300 * SLOW);
   await play(page);
   await send("Page.stopScreencast");
   pageNow = () => Date.now();
   await send("Animation.setPlaybackRate", { playbackRate: 1 });
-  // One frame every 40 ms of the page's time: the last shot taken by then.
+  // FPS frames a second of the page's time: the last shot taken by then.
   const paths = [];
   let next = 0;
-  for (let at = taken[0].at; at <= taken.at(-1).at; at += STEP) {
+  for (let index = 0, at = taken[0].at; at <= taken.at(-1).at; index++, at = taken[0].at + (index * 1000) / FPS) {
     while (next + 1 < taken.length && taken[next + 1].at <= at) next++;
     paths.push(join(shots, `${String(paths.length).padStart(4, "0")}.png`));
     writeFileSync(paths.at(-1), Buffer.from(taken[next].data, "base64"));
   }
-  encode(paths, STEP, join(root, file));
-  console.log(`${file}  ${paths.length} frames of ${STEP} ms, from ${taken.length} taken`);
+  encodeClip(paths, join(root, file));
+  const seconds = (taken.at(-1).at - taken[0].at) / 1000;
+  console.log(`${file}  ${CLIP.width} x ${CLIP.height}, ${paths.length} frames at ${FPS} fps, from ${taken.length} taken (${(taken.length / seconds).toFixed(1)} a second)`);
 }
 
 /**
+ * The page's clip, lossless: what stands still is the same in every frame, where a lossy one is drawn a little
+ * differently from frame to frame and seems to flicker. Each frame lasts its share of the second in whole milliseconds
+ * (33, 33, 34), and a frame that changes nothing only makes the one before it last longer.
+ */
+function encodeClip(frames, file) {
+  const ms = (index) => Math.round((index * 1000) / FPS);
+  execFileSync("img2webp", ["-loop", "0", "-min_size", "-lossless", ...frames.flatMap((frame, index) => ["-d", String(ms(index + 1) - ms(index)), frame]), "-o", file], { stdio: "ignore" });
+}
+/**
  * Puts a clip's frames together as a lossless animated WebP: it keeps every color of the rainbow and each frame's own
- * time, where a GIF has 256 colors a frame and was seven to ten times the size. Lossless for the browser page too: a
- * lossy frame leaves blocks along what moves (the dragged module's path), and the page's flat colors make the lossless
- * clip the smaller one (2.3 MB against 3.2 MB at quality 82).
+ * time, where a GIF has 256 colors a frame and was seven to ten times the size.
  */
 function encode(frames, delay, file) {
   execFileSync("img2webp", ["-loop", "0", "-min_size", "-lossless", "-d", String(delay), ...frames, "-o", file], { stdio: "ignore" });
@@ -485,7 +512,8 @@ async function shoot(pages, folder) {
     });
     await send("Page.enable");
     await send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } });
-    for (const { html, url, file, frames, delay, play, still } of pages) {
+    for (const { html, serve, file, frames, width, delay, play, still } of pages) {
+      const url = serve ? await serve() : undefined;
       const source = join(folder, "page.html");
       if (html) writeFileSync(source, html);
       await send("Emulation.setDeviceMetricsOverride", { width: url ? 1440 : 1800, height: url ? 960 : 1400, deviceScaleFactor: 0, mobile: false });
@@ -496,25 +524,34 @@ async function shoot(pages, folder) {
         await record(send, socket, play, folder, file);
         continue;
       }
-      const { result } = await send("Runtime.evaluate", { expression: url ? "JSON.stringify({x:0,y:0,width:innerWidth,height:innerHeight})" : "JSON.stringify(document.getElementById('shot').getBoundingClientRect())", returnByValue: true });
-      const box = JSON.parse(result.value);
-      const clip = { x: box.x, y: box.y, width: Math.ceil(box.width), height: Math.ceil(box.height), scale: 1 };
-      mkdirSync(dirname(join(root, file)), { recursive: true });
-      if (!frames) {
-        const { data } = await send("Page.captureScreenshot", { format: "png", clip });
+      if (url) {
+        const { data } = await send("Page.captureScreenshot", { format: "png" });
         writeFileSync(join(root, file), Buffer.from(data, "base64"));
-        console.log(`${file}  ${clip.width} x ${clip.height} (shot at 2x)`);
         continue;
       }
-      // Each frame in the same window, only its lines changed, so nothing but the effects moves.
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      // Each frame in the same window, only its lines changed and drawn, so nothing but the effects moves.
       const shots = join(folder, "frames", file.replace(/\W/g, "-"));
       mkdirSync(shots, { recursive: true });
       const paths = [];
-      for (const [index, blocks] of frames.entries()) {
-        await send("Runtime.evaluate", { expression: `document.querySelector(".body").innerHTML = ${JSON.stringify(blocks)}` });
+      let clip;
+      for (const [index, frame] of frames.entries()) {
+        await send("Runtime.evaluate", { expression: `document.querySelector(".body").innerHTML = ${JSON.stringify(frame.html)}` });
+        const painted = await send("Runtime.evaluate", { expression: `paintAll(${JSON.stringify(frame.lines)}, ${width})`, awaitPromise: true });
+        if (painted.exceptionDetails) throw new Error(`not drawn: ${painted.exceptionDetails.exception?.description ?? painted.exceptionDetails.text}`);
+        if (!clip) {
+          const { result } = await send("Runtime.evaluate", { expression: "JSON.stringify(document.getElementById('shot').getBoundingClientRect())", returnByValue: true });
+          const box = JSON.parse(result.value);
+          clip = { x: box.x, y: box.y, width: Math.ceil(box.width), height: Math.ceil(box.height), scale: 1 };
+        }
         const { data } = await send("Page.captureScreenshot", { format: "png", clip });
         paths.push(join(shots, `${String(index).padStart(4, "0")}.png`));
         writeFileSync(paths.at(-1), Buffer.from(data, "base64"));
+      }
+      if (!delay) {
+        copyFileSync(paths[0], join(root, file));
+        console.log(`${file}  ${clip.width} x ${clip.height} (shot at 2x)`);
+        continue;
       }
       encode(paths, delay, join(root, file));
       if (still) copyFileSync(paths[0], join(root, still));
@@ -551,9 +588,9 @@ try {
       if (args.includes("--text")) continue;
       const own = join(folder, name);
       mkdirSync(own, { recursive: true });
-      const served = await PICTURES[name].page(own);
-      servers.push(served);
-      pages.push({ file: PICTURES[name].file, url: served.url, play: PICTURES[name].play });
+      // Served when its turn to be shot comes: a page server closes itself after a while with no page open.
+      const serve = async () => { const served = await PICTURES[name].page(own); servers.push(served); return served.url; };
+      pages.push({ file: PICTURES[name].file, serve, play: PICTURES[name].play });
       continue;
     }
     const home = join(folder, name);
@@ -566,7 +603,8 @@ try {
       for (const { label, lines } of groups) { if (label) console.log(`-- ${label}`); for (const line of lines) console.log(plain(line)); }
       continue;
     }
-    pages.push({ file: PICTURES[name].file, html: page({ title: PICTURES[name].title, groups, width: drawn.width }), frames: drawn.frames?.map(blocksOf), delay: drawn.delay, still: PICTURES[name].still });
+    const frames = (drawn.frames ?? [drawn.groups]).map((one) => ({ html: blocksOf(one), lines: linesOf(one) }));
+    pages.push({ file: PICTURES[name].file, html: page({ title: PICTURES[name].title }), frames, width: drawn.width, delay: drawn.delay, still: PICTURES[name].still });
   }
   if (pages.length) await shoot(pages, folder);
   for (const served of servers) await served.close();

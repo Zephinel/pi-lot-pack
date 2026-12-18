@@ -308,8 +308,12 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     lookOffer: (tool) => lookHints.has(tool),
     habit: (suggestion, project) => habits.habit(suggestion, project),
     onLook: async (context, tool) => { const { startLook } = await import("./pages/investigation.ts"); await startLook(context as unknown as PageContext, lookDependencies, tool); },
-    onRecorded: ({ decision, outcome, by, answer, project }) => {
-      if (by === "user" && answer === "once" && outcome === "allow") habits.allowedOnce(decision, project);
+    onRecorded: ({ decision, outcome, by, answer, project, kept }) => {
+      // Counted by the id of the entry, which a reading of the log finds again: a decision's entry always has one.
+      const id = kept?.id;
+      if (id === undefined) return;
+      if (by === "user" && answer === "once" && outcome === "allow") habits.allowedOnce(decision, project, id);
+      habits.recorded({ ...kept!, id });
     },
     asking: (what) => pi.events.emit(EVENTS.question, { v: 1, ...what }),
     onReplaced: (context) => (context as ExtensionContext).ui?.notify(text.page.answerReplaced, "info"),
@@ -475,6 +479,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     toolNames: () => pi.getAllTools().filter((tool) => !catalog.identify(tool.name)?.builtin && tool.name !== LOADOUT_TOOL && !(tool.name === APPROVAL_TOOL && approval.own())).map((tool) => tool.name),
     identify: (name: string) => catalog.identify(name),
     look: lookDependencies,
+    ruleCount: (id: string) => habits.ruleCount(id),
   });
 
   /**

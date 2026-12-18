@@ -359,9 +359,9 @@ test("a module's own flow keeps its own pace; the level's flow keeps the level's
     const piece = compose({ ...SAMPLE, thinking: level }, settings, words)[0].left[0].forms.full.find((part) => part.effect);
     return inks(piece, { on: settings.effects, motion: true, frame })[0].hue;
   };
-  const own = { ...DEFAULTS, skin: "plain", rows: [{ left: ["thinking"], right: [] }], styles: { thinking: { effect: "flow" } } };
+  const own = { ...DEFAULTS, rows: [{ left: ["thinking"], right: [] }], styles: { thinking: { effect: "flow" } } };
   for (const level of ["high", "xhigh", "max"]) assert.equal(hueAt(own, level, 75), hueAt(own, level, 0), `${level}: once round in 75 frames`);
-  const byLevel = { ...DEFAULTS, skin: "plain", rows: [{ left: ["thinking"], right: [] }] };
+  const byLevel = { ...DEFAULTS, rows: [{ left: ["thinking"], right: [] }] };
   const levelFlow = compose({ ...SAMPLE, thinking: "high" }, byLevel, words)[0].left[0].forms.full.find((part) => part.effect);
   assert.equal(levelFlow.effect, "flow");
   assert.equal(levelFlow.pace, 0.5, "the level's flow at high: half the speed, 12 seconds");

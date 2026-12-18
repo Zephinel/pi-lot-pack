@@ -42,6 +42,8 @@ export interface Option {
   group?: string;
   /** Taking it away without a page of its own, from what the list read: the key for it in the terminal. */
   remove?: (seen: never) => Promise<Acted> | Acted;
+  /** The state it is in, one of the page's `filter`. */
+  state?: string;
   /** Something to hear, such as a sound, without choosing it: its key plays it, and the page stays as it is. */
   play?: () => void;
 }
@@ -67,6 +69,8 @@ export interface Shown {
   batch?: readonly Batch[];
   /** `/` opens a search: typing then narrows the list. */
   search?: boolean;
+  /** The states its items can be in, in the order to offer them: `f` shows only the items in one, then in the next. */
+  filter?: readonly string[];
   /** How an item is drawn, with the theme's colors. */
   style?: ListOptions["style"];
   /** Lines about what just happened, drawn above the keys. */
@@ -112,8 +116,8 @@ interface Options {
   back?: string;
   /** The first list, or a question: Esc closes it rather than going back to the first list. Set here, not by a page. */
   root?: true;
-  /** What is typed in a list's search, kept between showings. */
-  search?: { text: string };
+  /** What is typed in a list's search, and the state it shows only, kept between showings. */
+  search?: { text: string; state?: string };
 }
 
 /** A setting's row in two columns: its name, given by the page, and what follows it; a row that does not start so stays as it is. */
@@ -225,6 +229,7 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
       const live = options.live && {
         items: () => labels().slice(0, listedOf(current.shown).length),
         keys: () => listedOf(current.shown).map((item) => item.id),
+        stateOf: () => listedOf(current.shown).map((item) => item.state),
         actions: () => labels().slice(listedOf(current.shown).length),
         status: () => current.shown.status ?? [],
         on: options.live,
@@ -234,6 +239,7 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
         ticked, keys: listed.map((item) => item.id), columns: listed.map((item) => item.column ?? (item.value !== undefined && item.value !== "" ? [item.label, item.value] as const : undefined)), descriptions: listed.map((item) => item.description),
         ...(options.back ? { back: options.back } : {}), ...(options.list && !options.root ? { inside: true } : {}),
         toggles: listed.map((item) => item.toggle), switches: listed.map((item) => item.onOff), groups: listed.map((item) => item.group), opens: listed.map((item) => item.opens), actionOpens: [...(shown.actions ?? []), ...ending].map((item) => item.opens), actionToggles: [...(shown.actions ?? []), ...ending].map((item) => item.toggle), actionDescriptions: [...(shown.actions ?? []), ...ending].map((item) => item.description), ...(shown.helpFirst ? { helpFirst: true } : {}), ...(shown.search && options.search ? { filter: options.search.text, onFilter: (filter: string) => { options.search!.text = filter; } } : {}), removable: listed.map((item) => item.remove !== undefined), ...(options.list ? { idle: listed.map((item) => !item.act && item.remove !== undefined) } : {}),
+        ...(shown.filter ? { states: shown.filter, stateOf: listed.map((item) => item.state), ...(options.search?.state !== undefined ? { state: options.search.state } : {}), onState: (state: string | undefined) => { if (options.search) options.search.state = state; } } : {}),
         ...(shown.search ? { search: true } : {}), ...(shown.style ? { style: shown.style } : {}), ...(selected ? { selected } : {}), ...(shown.header ? { header: shown.header } : {}),
         ...(batch ? { batch: (chosen: readonly number[]) => choices(chosen.flatMap((index) => { const row = listedOf(current.shown)[index]; return row ? [row] : []; }), inView(current.shown) ?? inView(shown)) } : {}),
         ...(live ? { live } : shown.status?.length ? { live: { items: () => all.slice(0, listed.length), actions: () => all.slice(listed.length), status: () => shown.status ?? [], on: () => () => undefined } } : {}),
@@ -259,15 +265,17 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
     if (at === -1) return undefined;
     if (at < listed.length) return { option: listed[at]! };
     if (!several.length || at !== listed.length) { const option = actions[at - listed.length - several.length]; return option && option !== BACK ? { option } : undefined; }
+    // A setting is switched, not ticked, as in the list view.
+    const tickable = listed.filter((item) => !item.onOff);
     for (;;) {
-      const rows = listed.filter((item) => ticked.has(item.id));
-      const boxes = listed.map((item) => `${ticked.has(item.id) ? "[x]" : "[ ]"} ${item.label}`);
+      const rows = tickable.filter((item) => ticked.has(item.id));
+      const boxes = tickable.map((item) => `${ticked.has(item.id) ? "[x]" : "[ ]"} ${item.label}`);
       // Only what can be used for them: Pi's dialog has no dimmed option.
       const doable = rows.length ? batch!.flatMap((one, place) => (choices(rows)[place]!.unusable === undefined ? [{ one, label: choices(rows)[place]!.label }] : [])) : [];
       const options = distinct([...boxes, ...doable.map((choice) => choice.label), words.page.back]);
       const picked = options.indexOf((await on.ui.select(words.page.batch.title, options, signal)) ?? "");
       if (picked === -1 || picked === options.length - 1) return undefined;
-      if (picked < boxes.length) { const id = listed[picked]!.id; if (ticked.has(id)) ticked.delete(id); else ticked.add(id); continue; }
+      if (picked < boxes.length) { const id = tickable[picked]!.id; if (ticked.has(id)) ticked.delete(id); else ticked.add(id); continue; }
       return { batch: doable[picked - boxes.length]!.one, rows };
     }
   }
@@ -345,7 +353,7 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
     /** After what a row did: back at the first list, its showing goes on; inside it, this list closes too. */
     const goesBack = () => { if (!open.unwinding) return false; if (options.root) { open.unwinding = false; return false; } return true; };
     const ticked = new Set<string>();
-    const search = { text: "" };
+    const search: { text: string; state?: string } = { text: "" };
     let last: string | undefined;
     for (;;) {
       const current = { shown: (await read(render, true))! };

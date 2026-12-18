@@ -13,7 +13,8 @@ import { OTHERS } from "./modules/index.ts";
 import type { ModuleOptions } from "./modules/types.ts";
 import type { ModuleColor, PaletteName } from "./palettes.ts";
 import type { Row } from "./settings.ts";
-import type { Ends, Fill, Joins, Skin } from "./skins.ts";
+import type { FillColor } from "./fill-color.ts";
+import type { Ends, Fill, Join } from "./skins.ts";
 
 export const PRESET_NAMES = ["minimal", "balanced", "detailed", "dashboard"] as const;
 export type PresetName = (typeof PRESET_NAMES)[number];
@@ -42,9 +43,7 @@ export interface Profile {
   readonly rows: readonly Row[];
   readonly hide: readonly string[];
   readonly priority: Readonly<Record<string, number>>;
-  /** The look, its colors, its effects. */
-  readonly skin: Skin;
-  /** What stands behind the items' text; not set: as the look draws it. */
+  /** What stands behind the items' text; not set: as the join draws it. */
   readonly fill?: Fill;
   readonly palette: PaletteName;
   readonly effects: Effects;
@@ -52,16 +51,18 @@ export interface Profile {
   readonly rowGap: boolean;
   /** Spaces on each side of a pill's text, 0 to 2. */
   readonly padding: number;
-  /** How items meet in each look that has a choice; a look not named, as it was drawn before. */
-  readonly join?: Joins;
-  /** How a block ends where it does not join the next one; not set: round. */
-  readonly ends?: Ends;
+  /** How two items meet; not set: a space. */
+  readonly join?: Join;
+  /** How a block ends where it does not join the next one, toward the screen's edge and toward its middle; one not set: round. */
+  readonly ends?: Partial<Ends>;
+  /** The color of the blocks' fill: each block's own, or one they share; what is not set is the default. */
+  readonly fillColor?: Partial<FillColor>;
   /** Modules with an effect or a color of their own, by id. */
   readonly styles: Readonly<Record<string, ModuleStyle>>;
 }
 
 /** The keys a preset's entry in the file may hold; Custom's may hold `from` too. */
-export const PROFILE_KEYS: readonly (keyof Profile)[] = ["rows", "hide", "priority", "skin", "fill", "palette", "effects", "rowGap", "padding", "join", "ends", "styles"];
+export const PROFILE_KEYS: readonly (keyof Profile)[] = ["rows", "hide", "priority", "fill", "palette", "effects", "rowGap", "padding", "fillColor", "join", "ends", "styles"];
 
 /** What every preset shares: the user's own colors, tuned on the color bench, and room between rows. */
 const BASE = { hide: [], priority: {}, palette: "studio", rowGap: true, padding: 1, styles: {} } as const;
@@ -70,7 +71,7 @@ const QUIET: Effects = { ...NO_EFFECTS, rainbow: true, border: true };
 
 /** Every preset has `*`: the status texts of other extensions have their place; and the speed. */
 export const PRESETS: Readonly<Record<PresetName, Profile>> = {
-  minimal: { ...BASE, rows: [{ left: ["cwd", "git.branch"], right: [OTHERS, "speed", "context", "model"] }], skin: "plain", effects: NO_EFFECTS },
+  minimal: { ...BASE, rows: [{ left: ["cwd", "git.branch"], right: [OTHERS, "speed", "context", "model"] }], effects: NO_EFFECTS },
   // The defaults: two rows, as Pi's own footer has. Plain, Pi's colors, still effects, no
   // Nerd Font: what reads well in any terminal.
   balanced: {
@@ -79,7 +80,6 @@ export const PRESETS: Readonly<Record<PresetName, Profile>> = {
       { left: ["cwd", "git.branch", "git.status", "session"], right: ["activity", "model", "thinking"] },
       { left: ["context", "tokens", "cache", "cost", "speed"], right: [OTHERS] },
     ],
-    skin: "plain",
     effects: QUIET,
   },
   // Balanced and more: the lines changed, the pull request, the context bar and what is left before compaction, the
@@ -92,8 +92,7 @@ export const PRESETS: Readonly<Record<PresetName, Profile>> = {
       { left: ["model", "thinking", "session"], right: ["speed"] },
       { left: ["context.bar", "context", "context.left", "tokens", "cache", "cost", "cost.rate"], right: [OTHERS] },
     ],
-    skin: "plain",
-    join: { plain: "apart" },
+    fill: "soft",
     effects: { ...QUIET, flow: true },
   },
   // Three rows, one above the input box, everything, every effect.
@@ -104,8 +103,7 @@ export const PRESETS: Readonly<Record<PresetName, Profile>> = {
       { left: ["model", "thinking", "provider", "session"], right: ["speed", "turn"] },
       { left: ["context.bar", "context", "context.left", "tokens", "cache"], right: ["cost", "cost.rate", OTHERS] },
     ],
-    skin: "plain",
-    join: { plain: "apart" },
+    fill: "soft",
     effects: { rainbow: true, flow: true, shimmer: true, breath: true, border: true },
   },
 };
