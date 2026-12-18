@@ -28,6 +28,11 @@ export interface Pusher {
   /** The sessions of `folder` changed. */
   mark(folder: string): void;
   /**
+   * Marks `folder` and gives what the push that takes it did: a push that starts after this call, so it sends the
+   * session as it is now. `busy` at once while a later try waits; that try takes it.
+   */
+  send(folder: string): Promise<Pushed>;
+  /**
    * Pushes what is marked, and the folders whose last push failed, once, and tries nothing again afterwards: for Pi
    * quitting. Waits at most until `deadline`; then the push is aborted, no other starts, and `flush` returns.
    */
@@ -50,6 +55,8 @@ export function createPusher(options: PusherOptions): Pusher {
   let late = false;
   /** The folders whose last push failed, until a push takes them. */
   const failed = new Set<string>();
+  /** Who waits for the next push of a folder (`send`). */
+  const waiters = new Map<string, ((pushed: Pushed) => void)[]>();
   let state: PushState | undefined;
   const listeners = new Set<() => void>();
   const ended = (now: PushState): void => {
@@ -61,10 +68,15 @@ export function createPusher(options: PusherOptions): Pusher {
     while (marked.size && !late) {
       const folders = [...marked];
       marked.clear();
+      // Only those who waited before this push started: one who comes during it waits for the next.
+      const waiting = folders.flatMap((folder) => { const some = waiters.get(folder) ?? []; waiters.delete(folder); return some; });
       controller = new AbortController();
       const pushed = await options.push(folders, controller.signal).catch((): Pushed => "failed");
+      for (const done of waiting) done(pushed);
       if (pushed === "busy") {
         for (const folder of folders) marked.add(folder);
+        // Each send waits for a later try now, as one made while it waits does.
+        for (const [folder, some] of waiters) { waiters.delete(folder); for (const done of some) done("busy"); }
         if (!quitting) retry = options.later(() => { retry = undefined; start(); });
         ended("waiting");
         return;
@@ -77,16 +89,28 @@ export function createPusher(options: PusherOptions): Pusher {
       ended(failed.size ? "failed" : "pushed");
     }
   };
-  // One push at a time; while a retry waits, a new mark waits with it.
+  // One push at a time; while a retry waits, a new mark waits with it. A mark made after the last round of a push but
+  // before it was over, as by one whose send that round answered, starts the next: none is left waiting for a later mark.
   const start = (): void => {
     if (running || retry) return;
-    running = run().finally(() => { running = undefined; });
+    running = run().finally(() => {
+      running = undefined;
+      if (marked.size && !late && !quitting) start();
+    });
   };
 
   return {
     mark(folder) {
       marked.add(folder);
       start();
+    },
+    send(folder) {
+      if (retry) { marked.add(folder); return Promise.resolve("busy"); }
+      return new Promise<Pushed>((done) => {
+        waiters.set(folder, [...(waiters.get(folder) ?? []), done]);
+        marked.add(folder);
+        start();
+      });
     },
     async flush(deadline) {
       quitting = true;
@@ -125,7 +149,8 @@ export const retryAfter = (ms: number) => (run: () => void): (() => void) => {
 /** A deadline `ms` after, for `flush`, that keeps no process alive. */
 export const deadlineAfter = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms).unref(); });
 
-const PUSHER = Symbol.for("pi-lot-pack.sync.session-pusher");
+/** With the shape of `Pusher` in its name: a Pi that loads a newer version of this file on /reload makes a pusher of its own. */
+const PUSHER = Symbol.for("pi-lot-pack.sync.session-pusher.v2");
 
 /** The pusher of this Pi process, made with `options` the first time. */
 export function processPusher(options: PusherOptions): Pusher {

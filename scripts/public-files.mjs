@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 export const PUBLIC_DOCS = [
   "docs/configuration.md",
   "docs/permissions/limits.md",
+  "docs/permissions/settings-page.md",
   "docs/super-footer/looks.md",
   "docs/super-footer/settings-page.md",
   "docs/notifier/settings.md",
@@ -36,6 +37,8 @@ export const KEPT_BACK = [
   // The one-off move of the maintainer's own machines from their earlier sync tool.
   "scripts/migrate-from-old-sync.mjs",
   "test/migrate-from-old-sync.test.mjs",
+  // The one-off conversion of Super Footer's settings on the maintainer's own machines; its tests are in the file above.
+  "scripts/migrate-super-footer.mjs",
   // Starts a new extension in the maintainer's own layout of repositories.
   "scripts/add_new_extension.sh",
   "test/add-new-extension-script.test.mjs",

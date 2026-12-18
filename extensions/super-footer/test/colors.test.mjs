@@ -19,7 +19,7 @@ import { LOOKS } from "./looks.mjs";
 /** Blocks joined at arrows, solid: how the arrows were first drawn. */
 const ARROW = { ...LOOKS.arrow, fill: "solid" };
 /** The settings of a way to draw, by its name in these tests. */
-const AS = (name) => ({ plain: LOOKS.plain, bracket: LOOKS.bracket, pill: LOOKS.pill, arrow: ARROW })[name];
+const AS = (name) => ({ plain: LOOKS.plain, pill: LOOKS.pill, arrow: ARROW })[name];
 
 const { loadThemeFromPath } = await import(join(import.meta.dirname, "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js"));
 const THEMES = join(import.meta.dirname, "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme");
@@ -128,7 +128,7 @@ function draws() {
       }
     }
     // Fill and the module's own block: every look, one fill and fills side by side.
-    const LOOKS = ["plain", "bracket", "pill", "arrow"];
+    const LOOKS = ["plain", "pill", "arrow"];
     const blocks = ["text", "soft", "solid"];
     for (const palette of PALETTE_NAMES) for (const skin of LOOKS) for (const [kind, over] of [["soft", { fill: "soft" }], ["solid", { fill: "solid" }], ["text", { fill: "text" }],
       ["mixed", { fill: "soft", styles: Object.fromEntries(ids.map((id, at) => [id, { block: blocks[at % 3] }])) }],
@@ -150,7 +150,7 @@ const DRAWN = draws();
 /** In 256 colors: the terminal draws the nearest of them, and each check is of what it draws. */
 const DRAWN_256 = [["dark", "dark.json"], ["light", "light.json"]].flatMap(([themeName, file]) => {
   const theme = loadThemeFromPath(join(THEMES, file), "256color");
-  return PALETTE_NAMES.flatMap((palette) => [["pill"], ["arrow"], ["plain"], ["plain", "soft"], ["bracket", "soft"], ["pill", "soft"], ["arrow", "soft"], ["plain", "solid"], ["pill", "solid"]].flatMap(([skin, fill]) => ["unicode", "nerd"].flatMap((glyphs) => [["usual", snapshot()], ["alarm", alarm]].map(([sample, data]) => {
+  return PALETTE_NAMES.flatMap((palette) => [["pill"], ["arrow"], ["plain"], ["plain", "soft"], ["pill", "soft"], ["arrow", "soft"], ["plain", "solid"], ["pill", "solid"]].flatMap(([skin, fill]) => ["unicode", "nerd"].flatMap((glyphs) => [["usual", snapshot()], ["alarm", alarm]].map(([sample, data]) => {
     const settings = { ...DEFAULTS, rows: ROWS, ...AS(skin), glyphs, palette, ...(fill ? { fill } : {}) };
     const view = createFooterView(theme, { rows: () => compose(data, settings, words, []), fallback: () => "FALLBACK", look: () => ({ palette, effects: effectsOf("calm"), busy: false, plain: false, rowGap: true }) });
     return { name: `${themeName} 256 colors ${palette} ${skin}${fill ? ` ${fill}` : ""} ${glyphs} ${sample}`, lines: view.render(140), theme: themeName, palette };
@@ -404,7 +404,7 @@ test("soft and solid are two fills, told apart, and text has none", () => {
   for (const file of ["dark.json", "light.json"]) {
     const theme = loadThemeFromPath(join(THEMES, file), "truecolor");
     const blockOf = (palette, fill) => {
-      const settings = { ...DEFAULTS, rows: [{ left: ["model"], right: [] }], skin: "plain", glyphs: "nerd", palette, fill };
+      const settings = { ...DEFAULTS, rows: [{ left: ["model"], right: [] }], glyphs: "nerd", palette, fill };
       const view = createFooterView(theme, { rows: () => compose(snapshot(), settings, words, []), fallback: () => "F", look: () => ({ palette, effects: effectsOf("off"), busy: false, plain: false, rowGap: true }) });
       return cells(view.render(60)[0]).find((cell) => cell.ch === "o")?.bg;
     };
@@ -419,7 +419,7 @@ test("soft and solid are two fills, told apart, and text has none", () => {
 /** One module's letters and block, as drawn. */
 function drawnOf(file, palette, over, { effects = "off", busy = false, at = 0, data = snapshot(), mode = "truecolor" } = {}) {
   const theme = loadThemeFromPath(join(THEMES, file), mode);
-  const settings = { ...DEFAULTS, rows: [{ left: ["model"], right: [] }], skin: "plain", glyphs: "nerd", palette, effects: effectsOf(effects), ...over };
+  const settings = { ...DEFAULTS, rows: [{ left: ["model"], right: [] }], glyphs: "nerd", palette, effects: effectsOf(effects), ...over };
   const view = createFooterView(theme, { rows: () => compose(data, settings, words, []), fallback: () => "F", look: () => ({ palette, effects: effectsOf(effects), busy, plain: false, rowGap: true }) }, undefined, () => at);
   view.render(60);
   return cells(view.render(60)[0]).filter((cell) => cell.bg && cell.ch.trim());
@@ -460,7 +460,7 @@ const CONTEXT = { rows: [{ left: ["context"], right: [] }], styles: { context: {
 
 test("the context bar takes the user's letter color as chosen, in a block too, as the rest of the module does", () => {
   const data = { ...snapshot({ context: { percent: 45, tokens: 90_000, window: 200_000 } }), statuses: [] };
-  for (const file of ["dark.json", "light.json"]) for (const mode of ["truecolor", "256color"]) for (const over of [{ ...LOOKS.pill }, { ...ARROW }, { skin: "plain", fill: "soft" }, { skin: "plain", fill: "solid" }]) {
+  for (const file of ["dark.json", "light.json"]) for (const mode of ["truecolor", "256color"]) for (const over of [{ ...LOOKS.pill }, { ...ARROW }, { fill: "soft" }, { fill: "solid" }]) {
     const drawn = drawnOf(file, "studio", { rows: [{ left: ["context.bar"], right: [] }], styles: { "context.bar": { text: "#ff8800" } }, ...over }, { data, mode });
     const name = `${file} ${mode} ${JSON.stringify(over)}`;
     const digits = drawn.filter((cell) => /\d/.test(cell.ch));
@@ -489,7 +489,7 @@ test("in a full block the bar's filled cells are the block's own color a step aw
   const data = snapshot({ context: { percent: 47, tokens: 94_000, window: 200_000 } });
   let checked = 0;
   for (const file of ["dark.json", "light.json"]) for (const palette of PALETTE_NAMES) {
-    const drawn = drawnOf(file, palette, { rows: [{ left: ["context.bar"], right: [] }], skin: "plain", fill: "solid" }, { data });
+    const drawn = drawnOf(file, palette, { rows: [{ left: ["context.bar"], right: [] }], fill: "solid" }, { data });
     const block = drawn.find((cell) => BAR_BLOCKS.has(cell.ch))?.bg;
     const filled = drawn.filter((cell) => BAR_BLOCKS.has(cell.ch));
     const letter = drawn.find((cell) => /[0-9%]/.test(cell.ch));
@@ -507,7 +507,7 @@ test("in a full block the bar's filled cells are the block's own color a step aw
 
 test("a light over the bar makes its cells stand out more, never less: in a block, at every frame of the sweep", () => {
   const data = { ...snapshot({ context: { percent: 23, tokens: 46_000, window: 200_000 } }), busy: true, statuses: [] };
-  for (const file of ["dark.json", "light.json"]) for (const palette of ["studio", "github"]) for (const over of [{ ...LOOKS.pill }, { ...ARROW }, { skin: "plain", fill: "solid" }, { skin: "plain", fill: "soft" }, { skin: "plain" }]) {
+  for (const file of ["dark.json", "light.json"]) for (const palette of ["studio", "github"]) for (const over of [{ ...LOOKS.pill }, { ...ARROW }, { fill: "solid" }, { fill: "soft" }, {}]) {
     const name = `${file} ${palette} ${JSON.stringify(over)}`;
     for (let frame = 0; frame < 30; frame += 1) {
       const drawn = drawnOf(file, palette, { rows: [{ left: ["context.bar"], right: [] }], styles: { "context.bar": { effect: "shimmer" } }, ...over }, { data, busy: true, at: frame * 80, effects: "full" });
@@ -522,7 +522,7 @@ test("a light over the bar makes its cells stand out more, never less: in a bloc
 test("the context bar with no pill takes the user's letter color, as the rest of the module does, on its track", () => {
   const data = { ...snapshot({ context: { percent: 45, tokens: 90_000, window: 200_000 } }), statuses: [] };
   const BLOCK = /[█▉▊▋▌▍▎▏]/;
-  for (const file of ["dark.json", "light.json"]) for (const mode of ["truecolor", "256color"]) for (const over of [{ skin: "plain" }, { skin: "bracket" }, { ...LOOKS.pill, fill: "text" }]) {
+  for (const file of ["dark.json", "light.json"]) for (const mode of ["truecolor", "256color"]) for (const over of [{}, { ...LOOKS.pill, fill: "text" }]) {
     const name = `${file} ${mode} ${JSON.stringify(over)}`;
     const bar = (styles) => drawnOf(file, "studio", { rows: [{ left: ["context.bar"], right: [] }], styles, ...over }, { data, mode }).filter((cell) => BLOCK.test(cell.ch));
     const own = bar({ "context.bar": { text: "#ff8800" } });
@@ -535,7 +535,7 @@ test("the context bar with no pill takes the user's letter color, as the rest of
 test("in 256 colors the bar's track is one of the terminal's grays, not a tinted color of the cube", () => {
   for (const file of ["dark.json", "light.json"]) for (const palette of PALETTE_NAMES) {
     const theme = loadThemeFromPath(join(THEMES, file), "256color");
-    const settings = { ...DEFAULTS, rows: [{ left: ["context.bar"], right: [] }], skin: "plain", palette };
+    const settings = { ...DEFAULTS, rows: [{ left: ["context.bar"], right: [] }], palette };
     const data = { ...snapshot({ context: { percent: 23, tokens: 1, window: 200_000 } }), statuses: [] };
     const line = createFooterView(theme, { rows: () => compose(data, settings, words, []), fallback: () => "F", look: () => ({ palette, effects: effectsOf("off"), busy: false, plain: false, rowGap: false }) }).render(80)[0];
     const grounds = new Set([...line.matchAll(/48;5;(\d+)/g)].map((found) => Number(found[1])));
@@ -546,7 +546,7 @@ test("in 256 colors the bar's track is one of the terminal's grays, not a tinted
 test("with no color at all (NO_COLOR) the bar's empty cells still show, as the track is not drawn", () => {
   const theme = loadThemeFromPath(join(THEMES, "dark.json"), "truecolor");
   const line = (percent) => {
-    const settings = { ...DEFAULTS, rows: [{ left: ["context.bar"], right: [] }], skin: "plain" };
+    const settings = { ...DEFAULTS, rows: [{ left: ["context.bar"], right: [] }] };
     const data = { ...snapshot({ context: { percent, tokens: 1, window: 200_000 } }), statuses: [] };
     return createFooterView(theme, { rows: () => compose(data, settings, words, []), fallback: () => "F", look: () => ({ palette: "studio", effects: effectsOf("off"), busy: false, plain: true, rowGap: false }) }).render(80)[0].trimEnd();
   };
@@ -556,14 +556,14 @@ test("with no color at all (NO_COLOR) the bar's empty cells still show, as the t
 });
 
 test("a rainbow's block: deep where it is full; on a soft one the tint stays, with letters that read and have their hues", () => {
-  for (const file of ["dark.json", "light.json"]) for (const mode of ["truecolor", "256color"]) for (const palette of PALETTE_NAMES) for (const skin of ["plain", "bracket", "pill", "arrow"]) for (const fill of [undefined, "soft", "solid"]) {
+  for (const file of ["dark.json", "light.json"]) for (const mode of ["truecolor", "256color"]) for (const palette of PALETTE_NAMES) for (const skin of ["plain", "pill", "arrow"]) for (const fill of [undefined, "soft", "solid"]) {
     for (const [what, over, data] of [["thinking", THINKING, snapshot()], ["state", CONTEXT, alarm], ["no state", CONTEXT, snapshot()]]) {
       const drawn = drawnOf(file, palette, { ...over, ...AS(skin), ...(fill ? { fill } : {}) }, { effects: "calm", mode, data: { ...data, statuses: [] } });
       const name = `${file} ${mode} ${palette} ${skin} ${fill} ${what}`;
       const letters = drawn.filter((cell) => /[a-z0-9]/i.test(cell.ch));
-      if (!letters.length) { assert.ok(fill === undefined && (skin === "plain" || skin === "bracket"), name); continue; }
+      if (!letters.length) { assert.ok(fill === undefined && skin === "plain", name); continue; }
       for (const cell of letters) assert.ok(contrast(cell.fg, cell.bg) >= 4.5, `${name}: "${cell.ch}" at ${contrast(cell.fg, cell.bg).toFixed(2)}`);
-      const full = fill === "solid" || (fill === undefined && skin !== "plain" && skin !== "bracket" && (skin === "arrow" || file === "light.json"));
+      const full = fill === "solid" || (fill === undefined && skin !== "plain" && (skin === "arrow" || file === "light.json"));
       // Full: deep, the same whatever the state, so the letters keep their colors. A light soft block: as pale as the others.
       if (full) for (const cell of letters) assert.ok(lightness(cell.bg) <= (mode === "256color" ? 0.5 : 0.45) && (mode === "256color" || chroma(cell.bg) <= 0.06), `${name}: block ${cell.bg}`);
       if (fill === "soft" && file === "light.json") for (const cell of letters) assert.ok(lightness(cell.bg) >= 0.75, `${name}: block ${cell.bg}`);
@@ -578,9 +578,6 @@ test("a state's color is the block's with a rainbow only where the block is soft
     const block = (fill, data) => drawnOf(file, palette, { ...CONTEXT, fill }, { effects: "calm", data })[0].bg;
     assert.deepEqual(block("solid", alarm), block("solid", snapshot()), `${file} ${palette}: solid`);
     assert.notDeepEqual(block("soft", alarm), block("soft", snapshot()), `${file} ${palette}: soft`);
-    // What is on it without the rainbow, such as the brackets, is the block's too.
-    const bracket = (data) => drawnOf(file, palette, { ...CONTEXT, fill: "solid", skin: "bracket" }, { effects: "calm", data }).find((cell) => cell.ch === "[");
-    assert.deepEqual(bracket(alarm).fg, bracket(snapshot()).fg, `${file} ${palette}: the bracket`);
   }
 });
 
@@ -614,7 +611,7 @@ test("a row of tints stays a row of tints: few blocks step to a middle lightness
   for (const [file, look] of [["dark.json", { fill: "soft" }], ["dark.json", { ...LOOKS.pill, glyphs: "unicode" }], ["light.json", { fill: "soft" }]]) {
     const theme = loadThemeFromPath(join(THEMES, file), "truecolor");
     const blocksOf = (palette, ids, data) => {
-      const settings = { ...DEFAULTS, rows: [{ left: ids, right: [] }], skin: "plain", palette, effects: effectsOf("off"), ...look };
+      const settings = { ...DEFAULTS, rows: [{ left: ids, right: [] }], palette, effects: effectsOf("off"), ...look };
       const view = createFooterView(theme, { rows: () => compose(data, settings, words, []), fallback: () => "F", look: () => ({ palette, effects: effectsOf("off"), busy: false, plain: false, rowGap: true }) });
       const blocks = [];
       let last;

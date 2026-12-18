@@ -19,12 +19,12 @@ import { createGitStatus, FILTER_ARGS, filterOverrides, GIT_ARGS, GIT_MAX_BUFFER
 import { type Watch, watchGit } from "./git-watch.ts";
 import { homeRelative } from "./modules/cwd.ts";
 import { isPresetName, PRESET_NAMES, use } from "./presets.ts";
-import { createSegments, HELLO, SEGMENT, VERSION } from "./protocol.ts";
+import { createSegments, HELLO, SEGMENT, SYNC_CHANGED, SYNC_HANDLES, SYNC_HELLO, SYNC_SOURCE, SYNC_VERSION, syncChanged, VERSION } from "./protocol.ts";
 import type { Phase, Snapshot, Status } from "./modules/types.ts";
 import { readConfigFingerprint, readRepo, repositoryFiles } from "./repo.ts";
-import { isBlockJoin } from "./skins.ts";
+import { isConnected } from "./skins.ts";
 import { nerdFontLikely } from "./glyphs.ts";
-import { createSettingsStore, type Observation, placedIn, type Sameness, type Settings, settingsPath, withGlyphs } from "./settings.ts";
+import { createSettingsStore, type Observation, placedIn, type Sameness, SETTINGS_FILE, type Settings, settingsPath, withGlyphs } from "./settings.ts";
 import { isNearest, type Place, placeOf } from "./nearest.ts";
 import { compactAt, createUsageCache, readSnapshot, statusesOf } from "./state.ts";
 import { lineSlot, type LineLook } from "./editor-line.ts";
@@ -123,6 +123,8 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
   /** The browser page's server while it is open, and the session it belongs to. */
   let web: WebServer | undefined;
   let active = false;
+  /** The session shown, while the footer is in it: where a sync's change of the settings is read. */
+  let shownCtx: ExtensionContext | undefined;
   /** The user asked the skill for a change in this turn. */
   let skillTurn = false;
   let changedInTurn = false;
@@ -237,6 +239,18 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
   });
   // Subscribed at load, before any session starts: an extension that answers a hello is heard.
   pi.events.on(SEGMENT, (data) => segments.receive(data));
+  // A sync that changed the settings file: read it again in the session shown, as a message does. Nothing is watched;
+  // what is not this file is not read.
+  const handles = () => pi.events.emit(SYNC_HANDLES, { v: SYNC_VERSION, source: SYNC_SOURCE, paths: [SETTINGS_FILE] });
+  pi.events.on(SYNC_HELLO, handles);
+  handles();
+  pi.events.on(SYNC_CHANGED, (data) => {
+    try {
+      if (shownCtx && syncChanged(data, SETTINGS_FILE)) refresh(shownCtx);
+    } catch {
+      // A session that ended meanwhile: the next one reads the file when it starts.
+    }
+  });
 
   /**
    * Read the settings file again; the footer redraws only when what it uses changed. During a turn
@@ -320,13 +334,11 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     const together = settings.rows.filter((row) => row.above).length > 1 || settings.rows.filter((row) => !row.above).length > 1;
     if (!together) return settings;
     const { fill: _fill, join, ...rest } = settings;
-    // A join of blocks gives way too: plain's own spaces stand there instead.
-    const { plain, ...joins } = join ?? {};
-    const texts = isBlockJoin(plain) ? joins : join;
-    return { ...rest, skin: "plain" as const, ...(texts ? { join: texts } : {}), styles: Object.fromEntries(Object.entries(settings.styles).map(([id, { block: _block, ...style }]) => [id, style])) };
+    // A join of blocks gives way too: the default's spaces stand there instead.
+    return { ...rest, ...(join && !isConnected(join) ? { join } : {}), styles: Object.fromEntries(Object.entries(settings.styles).map(([id, { block: _block, ...style }]) => [id, style])) };
   };
   const look = () => ({
-    palette: store.current.palette, effects: store.current.effects, busy: working(), plain: Boolean(process.env.NO_COLOR),
+    palette: store.current.palette, effects: store.current.effects, fillColor: store.current.fillColor, busy: working(), plain: Boolean(process.env.NO_COLOR),
     rowGap: store.current.rowGap && whole(),
   });
   pi.on("ui_prompt_start", () => { if (ownPage || covered) return; covered = true; redraw?.(); });
@@ -421,6 +433,7 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     movedBack = [];
     line?.end();
     line = active ? lineSlot(ctx.ui, { look: lineLook, wanted: () => active && store.current.effects.border, later, cancel, now, moves: MOVES, within: MOVES_WITHIN }) : undefined;
+    shownCtx = active ? ctx : undefined;
     if (!active) return;
     cwd = ctx.cwd;
     projectTrusted = () => ctx.isProjectTrusted();
@@ -637,6 +650,7 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
 
   pi.on("session_shutdown", () => {
     active = false;
+    shownCtx = undefined;
     // Pi took the footer away for /reload: not another extension.
     taken = false;
     endTimers();

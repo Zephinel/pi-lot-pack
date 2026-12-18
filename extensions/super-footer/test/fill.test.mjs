@@ -11,7 +11,7 @@ import { layoutRow } from "../layout.ts";
 import { PALETTE_NAMES } from "../palettes.ts";
 import { DEFAULTS, parseSettings } from "../settings.ts";
 import { paletteSwatches } from "../web/render.ts";
-import { LOOKS } from "./looks.mjs";
+import { bothEnds, LOOKS } from "./looks.mjs";
 import { effectsOf, inBalanced, settingsText } from "./settings-text.mjs";
 
 const snapshot = {
@@ -26,10 +26,9 @@ const draw = (over, id = "git.branch") => rowsOf(over).flatMap((row) => [...row.
 const text = (parts) => parts.map((piece) => piece.text).join("");
 const filled = (parts) => parts.filter((piece) => !piece.edge).every((piece) => piece.fill) && parts.some((piece) => piece.fill);
 
-test("each look in each fill: what stands around the text, and whether it has a block", () => {
+test("each way to draw in each fill: what stands around the text, and whether it has a block", () => {
   const cases = [
     ["plain", undefined, "main", false], ["plain", "text", "main", false], ["plain", "soft", "\ue0b6 main \ue0b4", true], ["plain", "solid", "\ue0b6 main \ue0b4", true],
-    ["bracket", undefined, "[main]", false], ["bracket", "text", "[main]", false], ["bracket", "soft", "\ue0b6 [main] \ue0b4", true], ["bracket", "solid", "\ue0b6 [main] \ue0b4", true],
     ["pill", undefined, "\ue0b6 main \ue0b4", true], ["pill", "text", "\ue0b7main\ue0b5", false], ["pill", "soft", "\ue0b6 main \ue0b4", true], ["pill", "solid", "\ue0b6 main \ue0b4", true],
     ["arrow", undefined, " main \ue0b0", true], ["arrow", "text", "main", false], ["arrow", "soft", " main \ue0b0", true], ["arrow", "solid", " main \ue0b0", true],
   ];
@@ -40,13 +39,13 @@ test("each look in each fill: what stands around the text, and whether it has a 
   }
   assert.equal(text(draw({ ...LOOKS.pill, fill: "text", glyphs: "unicode" })), "main", "no Nerd Font: no ends");
   // A block's ends are its own setting, whatever the join and the look; no block, no ends.
-  assert.equal(text(draw({ skin: "plain", fill: "soft", ends: "flat" })), " main ");
-  assert.equal(text(draw({ skin: "bracket", fill: "solid", ends: "flat" })), " [main] ");
-  assert.equal(text(draw({ skin: "plain", ends: "arrow" })), "main", "no block: no ends");
-  assert.equal(text(draw({ ...LOOKS.pill, ends: "arrow" })), " main \ue0b0");
-  assert.equal(text(draw({ ...LOOKS.pill, fill: "text", ends: "arrow" })), "main", "an outline is round ends only");
-  assert.equal(text(draw({ skin: "plain", fill: "soft", ends: "flat", padding: 0 })), "main");
-  assert.equal(text(draw({ skin: "plain", fill: "soft", ends: "flat", padding: 2 })), "  main  ");
+  assert.equal(text(draw({ fill: "soft", ends: bothEnds("flat") })), " main ");
+  assert.equal(text(draw({ ends: { outer: "flat", inner: "arrow" } })), "main", "no block: no ends");
+  assert.equal(text(draw({ ...LOOKS.pill, ends: { outer: "flat", inner: "arrow" } })), " main \ue0b0");
+  assert.equal(text(draw({ ...LOOKS.pill, fill: "text", ends: { outer: "flat", inner: "arrow" } })), "main", "an outline is round ends only");
+  for (const ends of [{ outer: "flat" }, { inner: "fade" }]) assert.equal(text(draw({ ...LOOKS.pill, fill: "text", ends })), "main", "and both of them: no half an outline");
+  assert.equal(text(draw({ fill: "soft", ends: bothEnds("flat"), padding: 0 })), "main");
+  assert.equal(text(draw({ fill: "soft", ends: bothEnds("flat"), padding: 2 })), "  main  ");
 });
 
 test("soft and solid are drawn the same way in every look and join; a join of blocks gives a block where no fill is set", () => {
@@ -68,14 +67,14 @@ test("a module's own block wins over the footer's, and only for it", () => {
     assert.equal(filled(draw({ ...look, fill: "soft", styles }, "model")), false, name);
     assert.equal(draw({ ...look, fill: "soft", styles }, "cwd").find((piece) => piece.fill).form, "soft", name);
   }
-  assert.equal(filled(draw({ skin: "plain", styles })), true, "a block in a footer without them");
+  assert.equal(filled(draw({ styles })), true, "a block in a footer without them");
 });
 
 test("a module's color is its block's: drawn wherever it has one, never without", () => {
   const styles = { "git.branch": { color: "red" } };
   for (const [name, look] of Object.entries(LOOKS)) assert.equal(draw({ ...look, fill: "soft", styles })[0].role, "red", name);
   for (const [name, look] of Object.entries(LOOKS)) assert.notEqual(draw({ ...look, fill: "text", styles })[0].role, "red", name);
-  assert.equal(draw({ skin: "plain", styles: { "git.branch": { color: "red", block: "soft" } } })[0].role, "red");
+  assert.equal(draw({ styles: { "git.branch": { color: "red", block: "soft" } } })[0].role, "red");
 });
 
 test("a rainbow stands on a deep block where there is one, and has none where there is none", () => {
@@ -101,27 +100,26 @@ test("with the rainbow not drawn, its block is the module's own: the footer's sw
   }
 });
 
-test("between two items: two columns between bare texts, one beside a block, brackets or ends, an arrow between two blocks", () => {
+test("between two items: two columns between bare texts, one beside a block or ends, an arrow between two blocks", () => {
   const plain = (over, width = 200) => layoutRow(rowsOf(over)[0], width, { width: visibleWidth, cut: (one) => one, paint: (piece) => piece.text }).trimEnd();
   // The left side: `~/app`'s text, main and m1, with what each has around it.
   const drawn = (over) => plain({ ...over, rows: [{ left: ["git.branch", "model", "cwd"], right: [] }] });
-  const cwd = text(draw({ skin: "plain" }, "cwd")); const model = text(draw({ skin: "plain" }, "model"));
-  assert.equal(drawn({ skin: "plain" }), `main  ${model}  ${cwd}`);
-  assert.equal(drawn({ skin: "plain", fill: "text" }), `main  ${model}  ${cwd}`);
+  const cwd = text(draw({}, "cwd")); const model = text(draw({}, "model"));
+  assert.equal(drawn({}), `main  ${model}  ${cwd}`);
+  assert.equal(drawn({ fill: "text" }), `main  ${model}  ${cwd}`);
   assert.equal(drawn({ ...LOOKS.pill, fill: "text", glyphs: "unicode" }), `main  ${model}  ${cwd}`, "with no Nerd Font a pill without a block is as plain");
   assert.equal(drawn({ ...LOOKS.pill, fill: "text" }), `\ue0b7main\ue0b5 \ue0b7${model}\ue0b5 \ue0b7${cwd}\ue0b5`);
-  assert.equal(drawn({ skin: "bracket" }), `[main] [${model}] [${cwd}]`);
   // A block at the screen's edge keeps one column clear there.
-  for (const fill of ["soft", "solid"]) assert.equal(drawn({ skin: "plain", fill, ends: "flat" }), `  main   ${model}   ${cwd}`, fill);
+  for (const fill of ["soft", "solid"]) assert.equal(drawn({ fill, ends: bothEnds("flat") }), `  main   ${model}   ${cwd}`, fill);
   // Blocks apart (no joint between them): each has its own two ends.
-  assert.equal(drawn({ skin: "plain", fill: "soft" }), `\ue0b6 main \ue0b4 \ue0b6 ${model} \ue0b4 \ue0b6 ${cwd} \ue0b4`);
-  assert.equal(drawn({ skin: "plain", fill: "soft", ends: "fade" }), `░▒▓ main ▓▒░ ░▒▓ ${model} ▓▒░ ░▒▓ ${cwd} ▓▒░`);
+  assert.equal(drawn({ fill: "soft" }), `\ue0b6 main \ue0b4 \ue0b6 ${model} \ue0b4 \ue0b6 ${cwd} \ue0b4`);
+  assert.equal(drawn({ fill: "soft", ends: bothEnds("fade") }), `░▒▓ main ▓▒░ ░▒▓ ${model} ▓▒░ ░▒▓ ${cwd} ▓▒░`);
   assert.equal(drawn(LOOKS.arrow), `  main \ue0b0 ${model} \ue0b0 ${cwd} \ue0b0`);
   assert.equal(drawn({ ...LOOKS.arrow, fill: "text" }), `main  ${model}  ${cwd}`);
   // One footer, items of both kinds: each two that meet.
   const none = { block: "text" };
-  assert.equal(drawn({ skin: "plain", fill: "soft", ends: "flat", padding: 0, styles: { "git.branch": none, model: none } }), `main  ${model} ${cwd}`);
-  assert.equal(drawn({ skin: "plain", ends: "flat", padding: 0, styles: { "git.branch": { block: "soft" }, model: { block: "soft" } } }), ` main ${model} ${cwd}`);
+  assert.equal(drawn({ fill: "soft", ends: bothEnds("flat"), padding: 0, styles: { "git.branch": none, model: none } }), `main  ${model} ${cwd}`);
+  assert.equal(drawn({ ends: bothEnds("flat"), padding: 0, styles: { "git.branch": { block: "soft" }, model: { block: "soft" } } }), ` main ${model} ${cwd}`);
 });
 
 test("a row with items of both kinds is never wider than its width", () => {
@@ -147,7 +145,7 @@ test("fill and block are read from the settings; a wrong one makes the file unus
     assert.deepEqual(parsed.unknown, []);
   }
   assert.equal(parseSettings(settingsText({}), words).settings.fill, undefined, "not set: as the look draws it");
-  assert.deepEqual(parseSettings(settingsText({ fill: "faint" }), words), { ok: false, why: inBalanced(words.settings.choice("fill", ["text", "soft", "solid"])) });
+  assert.deepEqual(parseSettings(settingsText({ fill: "faint" }), words), { ok: false, why: inBalanced(words.settings.choice("fill", ["text", "soft", "solid", "default"])) });
   for (const block of ["faint", null, true]) assert.equal(parseSettings(settingsText({ styles: { cwd: { block } } }), words).ok, false, String(block));
   // Another extension's text and the user's own modules are drawn as every module is.
   assert.equal(parseSettings(settingsText({ styles: { "status.caveman": { block: "soft" } } }), words).ok, true);

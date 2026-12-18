@@ -3,7 +3,7 @@
  * arguments.
  */
 import { DEFAULT_ASSIGNABLE, neverAssignable, transparentAssignment } from "./variables.ts";
-import { analyzeCommand, changesShell, gitOptions, matchCommandRules, PATH_STATE, runnerOf, rawTextIsDangerous, scriptAtStart, scriptOf, suggestPrefix, unknownRunner, unwrapLayers, type CommandAnalysis } from "./commands.ts";
+import { allowIds, analyzeCommand, changesShell, gitOptions, matchCommandRules, matchingRules, PATH_STATE, strongestRule, runnerOf, rawTextIsDangerous, scriptAtStart, scriptOf, suggestPrefix, unknownRunner, unwrapLayers, type CommandAnalysis } from "./commands.ts";
 import { absolutize, writtenPath, expandHome, globBase, isSecret, looksLikePath, onlyBaseline, onlyShared, pathFact, protection, resolveAbsolute, resolvePath, zoned, zoneOf } from "./paths.ts";
 import { markWords, parseShell, unmark, type ParsedShell, type SimpleCommand } from "./shell.ts";
 import { passingViewsOf, refusedBelow, searchPlan, searchRules } from "./search.ts";
@@ -24,6 +24,18 @@ function decide(_rules: Rules, facts: Facts, kind: DecisionKind, reason: Reason,
   return { kind, reason, detail, facts, suggestion: kind === "ask" ? suggestion : undefined, delegable: kind === "ask" && DELEGABLE.has(reason) };
 }
 
+/** The decision, naming the user's allow rules that held for the command it is about and did not let it through. */
+function overruling(decision: Decision, ids: readonly string[]): Decision {
+  const all = [...new Set([...(decision.overruled ?? []), ...ids])];
+  return all.length ? { ...decision, overruled: all } : decision;
+}
+
+/** The allow, naming the user's allow rules that held for a command of it. */
+function allowing(decision: Decision, ids: readonly string[]): Decision {
+  const all = [...new Set([...(decision.allowedBy ?? []), ...ids])];
+  return all.length ? { ...decision, allowedBy: all } : decision;
+}
+
 /**
  * Strict never prompts: the question left once the whole call is judged becomes a refusal, with its reason. Only here:
  * a question turned into a refusal earlier could not be told from a real one where a runner's command is judged (an exact
@@ -32,7 +44,7 @@ function decide(_rules: Rules, facts: Facts, kind: DecisionKind, reason: Reason,
 function strictly(rules: Rules, decision: Decision): Decision {
   if (rules.level !== "strict" || (decision.kind !== "ask" && decision.kind !== "confirm")) return decision;
   const { unlisted: _unlisted, ...facts } = decision.facts;
-  return { kind: "deny", reason: decision.reason, detail: decision.detail, facts, suggestion: undefined, delegable: false };
+  return { kind: "deny", reason: decision.reason, detail: decision.detail, facts, suggestion: undefined, delegable: false, ...(decision.overruled ? { overruled: decision.overruled } : {}) };
 }
 
 const dirname = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
@@ -122,6 +134,8 @@ interface RunnerCall {
   moved: boolean;
   /** Found by `unknownRunner`, not on the list of runners: only what the command inside adds beyond an unknown program counts. */
   unknown?: true;
+  /** The ids of the user's allow rules that hold for the runner's own command (`Analysed.allows`). */
+  allows: readonly string[];
 }
 /** One need per directory, for changing if any part needs that; the rest once each. */
 function combineNeeds(needs: readonly Suggestion[]): Suggestion[] {
@@ -152,6 +166,8 @@ function configQuestion(rules: Rules, facts: Facts, config: PathFact, env: Envir
   const decision = decide(rules, facts, "ask", "protected-config", `protected configuration: ${config.resolved}`);
   return facts.paths.some((path) => path.container) ? onceOnly(decision) : decision;
 }
+/** Reasons that say a rule of the user's asks or refuses. */
+const USER_RULE_REASONS: ReadonlySet<Reason> = new Set(["user-ask-rule", "user-deny-rule", "deny-rule-guess"]);
 /** Questions that say less than a guessed refusal inside a runner does: it takes their place. */
 const GIVES_WAY: ReadonlySet<Decision["reason"]> = new Set(["no-command-rule", "outside-directories", "readonly-directory"]);
 /** The decision, remembering `needs` in place of what it offered; one answered once only has nothing to remember. */
@@ -179,17 +195,20 @@ function judgeWithRunners(command: string, rules: Rules, env: Environment, offer
  */
 interface Part { readonly facts: Facts; readonly kind?: Decision["kind"] }
 
-function judgeParts(command: string, rules: Rules, env: Environment, offered: Suggestion[], parsed?: ParsedShell, moved = false, allowedExactly = false): { decision: Decision; parts: Part[] } {
+function judgeParts(command: string, rules: Rules, env: Environment, offered: Suggestion[], parsed?: ParsedShell, moved = false, allowedExactly?: readonly string[]): { decision: Decision; parts: Part[] } {
   const runners: RunnerCall[] = [];
   let decision = judgeShell(command, rules, env, offered, runners, parsed, moved);
   // Inside a runner of a line the user allowed exactly, what that allow settles is settled here too; the text is not
   // matched again.
-  if (allowedExactly && settledByExactAllow(decision)) decision = decide(rules, decision.facts, "allow", "user-allow-rule", "an exact rule allows the line this runs in");
+  if (allowedExactly && settledByExactAllow(decision)) decision = allowing(decide(rules, decision.facts, "allow", "user-allow-rule", "an exact rule allows the line this runs in"), allowedExactly);
   // What the whole call does, whichever part's decision is chosen (`Part`).
   const parts: Part[] = [{ facts: decision.facts }];
   // An exact rule for the whole line is the user's word for it, also for what its runners run, as far as
   // `settledByExactAllow` goes. It names a line as written, never a runner's command.
-  const exactly = allowedExactly || parsed === undefined && decision.kind === "allow" && rules.commands.some((rule) => rule.exact !== undefined && rule.decision === "allow" && rule.exact.trim() === command.trim());
+  const exactRules = rules.commands.filter((rule) => rule.exact !== undefined && rule.decision === "allow" && rule.exact.trim() === command.trim());
+  const exactly = allowedExactly ?? (parsed === undefined && decision.kind === "allow" && exactRules.length ? allowIds(exactRules) : undefined);
+  // The user's allow rules that held for the runners' lines and what they ran, when the line is let through.
+  const allowedBy = [...(decision.allowedBy ?? [])];
   for (const run of runners) {
     // A rule the user saved for the runner's line (`rtk curl`, as the question offered) holds for what it runs (`curl`);
     // one for the runner alone (`rtk`) does not.
@@ -204,7 +223,13 @@ function judgeParts(command: string, rules: Rules, env: Environment, offered: Su
     // it all the same, as it does every question (`strictly`).
     const guessed = run.unknown && judged.kind === "deny";
     const byRule = judged.reason === "user-deny-rule" && !judged.facts.paths.some((path) => path.zone === "refused");
-    const inner = guessed ? onceOnly({ ...judged, kind: "ask", reason: byRule ? "deny-rule-guess" : "secret-guess", delegable: false }) : judged;
+    const asked = guessed ? onceOnly({ ...judged, kind: "ask", reason: byRule ? "deny-rule-guess" : "secret-guess", delegable: false }) : judged;
+    // Under an unknown program what it runs is a guess: a rule for that does not count as having let it through.
+    if (asked.kind === "allow" && !run.unknown) allowedBy.push(...(asked.allowedBy ?? []));
+    // Where the question comes from what the runner runs, the allow rules that held for it: those for what it runs (only
+    // when that is certain, not under an unknown program), for the runner's own command, and an exact rule of the line.
+    const { overruled: _overruled, ...unblamed } = asked;
+    const inner = overruling(unblamed as Decision, [...(run.unknown ? [] : asked.overruled ?? []), ...run.allows, ...(exactly ?? [])]);
     // What is remembered names the runner too (`rtk git push`), or is the whole line.
     const named = combineNeeds([inner.suggestion, ...(inner.more ?? [])].filter((item): item is Suggestion => item !== undefined)
       .map((item): Suggestion => (item.kind === "command" ? { kind: "command", prefix: [...run.runner, ...item.prefix] } : item.kind === "command-exact" ? { kind: "command-exact", text: command } : item)));
@@ -227,6 +252,7 @@ function judgeParts(command: string, rules: Rules, env: Environment, offered: Su
     if (decision.kind === "ask" && (decision.once || (inner.once && inner.kind === "ask"))) decision = onceOnly(decision);
   }
   const kept = parts.filter((part) => part.kind === undefined || part.kind === decision.kind && decision.kind !== "allow");
+  if (decision.kind === "allow") decision = allowing(decision, allowedBy);
   return { decision: { ...decision, facts: wholeCall(decision.facts, kept.map((part) => part.facts)) }, parts: kept };
 }
 
@@ -267,7 +293,11 @@ function allPaths(given: readonly PathFact[]): PathFact[] {
 }
 
 /** What one command of a line is judged by, once the whole line is read. */
-interface Analysed { scratchScript: boolean; analysis: CommandAnalysis; paths: PathFact[]; words: string[]; redirected: readonly string[]; cwdTrusted: boolean; opaque?: string; rule?: "allow" | "ask" | "deny"; heredoc?: boolean; settings?: string[] }
+interface Analysed {
+  scratchScript: boolean; analysis: CommandAnalysis; paths: PathFact[]; words: string[]; redirected: readonly string[]; cwdTrusted: boolean; opaque?: string; rule?: "allow" | "ask" | "deny"; heredoc?: boolean; settings?: string[];
+  /** The ids of the user's allow rules that hold for this command; none where an ask or deny rule of theirs does too. */
+  allows: readonly string[];
+}
 
 /** A command line as it is read, command by command: what the steps of `judgeShell` share. */
 interface ShellLine {
@@ -349,7 +379,8 @@ function offer(line: ShellLine, suggestion: Suggestion): void {
 function judgeShell(command: string, rules: Rules, env: Environment, offered: Suggestion[], runners: RunnerCall[] = [], given?: ParsedShell, moved = false): Decision {
   const parsed = given ?? parseShell(command);
   // An exact rule names a line as written; a runner's command (`given`) is never one.
-  const exactRule = given ? undefined : matchCommandRules(rules.commands.filter((rule) => rule.exact !== undefined), [], command);
+  const exactRules = given ? [] : matchingRules(rules.commands.filter((rule) => rule.exact !== undefined), [], command);
+  const exactRule = strongestRule(exactRules.map((rule) => rule.decision));
   const line: ShellLine = {
     command, rules, env, given, offered, runners, facts: { tool: "bash", paths: [], commands: [], network: false },
     cwds: [env.cwd], spelledCwds: new Map(), previous: ";", complex: parsed.complex, unlisted: new Set(), otherwiseOpaque: false,
@@ -359,7 +390,7 @@ function judgeShell(command: string, rules: Rules, env: Environment, offered: Su
   for (const written of parsed.commands) readCommand(line, written);
   // A runner's command inherits what the line is.
   for (const run of runners) run.moved = line.unsettled;
-  return fixedProtections(line, exactRule) ?? covered(line);
+  return fixedProtections(line, exactRule, allowIds(exactRules)) ?? covered(line);
 }
 
 /** Reads one command of the line into its facts and what it is judged by, then follows what it leaves for the next. */
@@ -392,21 +423,24 @@ function readCommand(line: ShellLine, written: SimpleCommand): void {
   // A folder Pi may change counts, and the built-in read-only baseline; in a read-only folder the user set, or a folder
   // shared with other programs, an unknown command is asked about at relaxed too.
   const cwdTrusted = cwds.every((cwd) => { const at = resolveAbsolute(cwd, env); const zone = zoneOf(at, "read", rules, env); return (zone === "trusted" && !onlyShared(at, rules, env)) || (zone === "readonly" && onlyBaseline(at, rules, env)); });
-  const rank = { allow: 0, ask: 1, deny: 2 } as const;
-  const strongest = (decisions: readonly (RuleDecision | undefined)[]) => decisions.reduce<RuleDecision | undefined>((found, next) => (next !== undefined && (found === undefined || rank[next] > rank[found]) ? next : found), undefined);
+  const strongest = strongestRule;
   // A rule holds on the command as written and on what each wrapper taken off leaves; the most careful wins.
   const prefixRules = rules.commands.filter((item) => item.prefix !== undefined);
   // `git -C . push` is also `git push` to the rules: a deny holds, and a saved answer settles it.
   const git = simple.kinds[0] === "plain" ? gitOptions(simple.words) : undefined;
   const kept = git && !git.hides && git.keep.length > 1 ? git.keep.map((index) => simple.words[index]!) : undefined;
   const ruled = kept ? [...layers, { words: kept, text: kept.join(" ") }] : layers;
-  const byPrefix = strongest(ruled.filter((layer) => layer.words.length).map((layer) => matchCommandRules(prefixRules, layer.words, layer.text)));
+  const matched = ruled.filter((layer) => layer.words.length).flatMap((layer) => matchingRules(prefixRules, layer.words, layer.text));
+  const byPrefix = strongest(matched.map((item) => item.decision));
   // A script is decided by a rule for the directory it really is in, links followed.
   const script = line.cwdUnknown ? undefined : scriptOf(simple);
   const scriptAt = script === undefined ? [] : cwds.map((cwd) => resolveAbsolute(resolvePath(unmark(script).text, cwd, env), env));
   if (scriptAt.length === 1) facts.script ??= scriptAt[0];
   // Of the directory rules that hold, the most careful wins, whatever their order.
-  const byScripts = script === undefined ? undefined : strongest(rules.commands.filter((item) => item.scripts !== undefined && scriptAt.every((path) => path.startsWith(`${item.scripts}/`))).map((item) => item.decision));
+  const scriptRules = script === undefined ? [] : rules.commands.filter((item) => item.scripts !== undefined && scriptAt.every((path) => path.startsWith(`${item.scripts}/`)));
+  const byScripts = script === undefined ? undefined : strongest(scriptRules.map((item) => item.decision));
+  // The user's allow rules that hold for this command, where no ask or deny rule of theirs does.
+  const allows = strongest([byPrefix, byScripts]) === "allow" ? allowIds([...matched, ...scriptRules]) : [];
   // A runner is never taken off: the command inside only makes the judgement stricter (scope table 4),
   // by being network, dangerous (found in the analysis), or caught by an ask or deny rule.
   // A runner: the command inside is judged as a line of its own once this line is judged.
@@ -424,7 +458,7 @@ function readCommand(line: ShellLine, written: SimpleCommand): void {
         reading.analysis = { ...reading.analysis, embedded: reading.analysis.embedded.filter((raw) => run.runner.some((word) => word.includes(unmark(raw).text))) };
       }
       line.runners.push({
-        words: simple.words, runner: run.runner, cwd: cwds[0]!, moved: false, ...(unknown ? { unknown: true as const } : {}),
+        words: simple.words, runner: run.runner, cwd: cwds[0]!, moved: false, allows, ...(unknown ? { unknown: true as const } : {}),
         inner: { words, kinds: simple.kinds.slice(simple.words.length - words.length), assignments: [], values: [], redirects: simple.redirects.filter((redirect) => !redirect.write), piped: simple.piped, ...(simple.heredoc ? { heredoc: true } : {}), next: ";", text: words.join(" ") },
       });
     }
@@ -450,7 +484,7 @@ function readCommand(line: ShellLine, written: SimpleCommand): void {
   // A script in a temporary folder is anyone's and short-lived: what is remembered of it stays the whole line.
   const head = scriptAtStart(simple.words)?.at(-1);
   const scratchScript = head !== undefined && (line.cwdUnknown || cwds.some((cwd) => temporary.some((directory) => resolveAbsolute(resolvePath(head, cwd, env), env).startsWith(directory))));
-  line.analyses.push({ scratchScript, analysis: scratch ? { ...analysis, kind: "file" } : analysis, paths, words: simple.words, redirected: simple.redirects.map((redirect) => redirect.target), cwdTrusted, opaque, rule, ...(written.heredoc ? { heredoc: true } : {}), ...(bySettings ? { settings: bySettings } : {}) });
+  line.analyses.push({ scratchScript, analysis: scratch ? { ...analysis, kind: "file" } : analysis, paths, words: simple.words, redirected: simple.redirects.map((redirect) => redirect.target), cwdTrusted, opaque, rule, allows, ...(written.heredoc ? { heredoc: true } : {}), ...(bySettings ? { settings: bySettings } : {}) });
   facts.paths.push(...paths);
   if (simple.words.length) facts.commands.push({ words: simple.words, text: simple.text });
   if (analysis.kind === "network") facts.network = true;
@@ -606,12 +640,15 @@ function followShell(line: ShellLine, written: SimpleCommand, reading: CommandRe
 }
 
 /** The fixed protections, which come before anything a rule can say, then the line's own rules and what it cannot be followed in. `undefined` when each command is to be covered on its own. */
-function fixedProtections(line: ShellLine, exactRule: RuleDecision | undefined): Decision | undefined {
+function fixedProtections(line: ShellLine, exactRule: RuleDecision | undefined, exactAllows: readonly string[]): Decision | undefined {
   const { command, rules, facts, analyses, complex, unlisted } = line;
+  // The command a path belongs to; an exact allow names the whole line, so it holds for every command of it.
+  const owner = (path: PathFact) => analyses.find((item) => item.paths.includes(path));
+  const blame = (decision: Decision, item: Analysed | undefined): Decision => overruling(decision, [...(item?.allows ?? []), ...(exactRule === "allow" ? exactAllows : [])]);
   const unsure = (path: PathFact) => line.unsettled && !line.absolute.has(path);
   const stop = stops(facts.paths.filter((path) => !unsure(path)), "command");
   stop.guess ??= facts.paths.find((path) => unsure(path) && (path.zone === "secret" || path.zone === "refused"));
-  if (stop.secret) return decide(rules, facts, "deny", "secret-path", `protected secret: ${stop.secret.resolved}`);
+  if (stop.secret) return blame(decide(rules, facts, "deny", "secret-path", `protected secret: ${stop.secret.resolved}`), owner(stop.secret));
   if (stop.refused) return decide(rules, facts, "deny", "user-deny-rule", `a refused directory: ${stop.refused.resolved}`);
   if (exactRule === "deny" || analyses.some((item) => item.rule === "deny")) return decide(rules, facts, "deny", "user-deny-rule", "a deny rule matches this command");
 
@@ -620,22 +657,22 @@ function fixedProtections(line: ShellLine, exactRule: RuleDecision | undefined):
   // Asked about only because of names outside the whitelist: the question may offer to add them (2.1).
   if (unlisted.size && !complex && !line.otherwiseOpaque) facts.unlisted = [...unlisted].sort();
   const risky = analyses.find((item) => item.analysis.kind === "dangerous");
-  if (risky) return decide(rules, facts, "confirm", "dangerous-command", risky.words.join(" "));
+  if (risky) return blame(decide(rules, facts, "confirm", "dangerous-command", risky.words.join(" ")), risky);
   // Dangerous text is looked for where the line is not followed: all of it when it could not be read, else only the
   // parts not followed. A part judged on its own (a removal in a temporary directory) is not counted twice.
   const unfollowed = complex ?? analyses.find((item) => item.opaque)?.opaque;
   // A heredoc's text is not among the words: where a part not followed has one, the whole line is looked at.
   const unread = complex || analyses.some((item) => item.opaque && item.heredoc) ? command : analyses.filter((item) => item.opaque).map((item) => item.words.join(" ")).join(" ; ");
-  if (unfollowed && rawTextIsDangerous(unread)) return decide(rules, facts, "confirm", "dangerous-command", `dangerous text in a complex command (${unfollowed})`);
+  if (unfollowed && rawTextIsDangerous(unread)) return blame(decide(rules, facts, "confirm", "dangerous-command", `dangerous text in a complex command (${unfollowed})`), undefined);
   const config = facts.paths.find((path) => path.zone === "config");
-  if (config) return configQuestion(rules, facts, config, line.env);
+  if (config) return blame(configQuestion(rules, facts, config, line.env), owner(config));
   if (exactRule === "ask" || analyses.some((item) => item.rule === "ask")) return decide(rules, facts, "ask", "user-ask-rule", "an ask rule matches this command");
   // An exact rule does not let through a protected file the line may read: that is asked about each time.
-  if (exactRule === "allow" && !(stop.guess && unsure(stop.guess))) return decide(rules, facts, "allow", "user-allow-rule", "an exact rule allows this command line");
+  if (exactRule === "allow" && !(stop.guess && unsure(stop.guess))) return allowing(decide(rules, facts, "allow", "user-allow-rule", "an exact rule allows this command line"), [...exactAllows, ...analyses.flatMap((item) => item.allows)]);
   // A guess is asked about, and the whole line can be allowed like any line that is not followed.
   // A protected file the line may read is asked about each time: nothing is offered to remember.
-  if (stop.guess && unsure(stop.guess)) return onceOnly(decide(rules, facts, "ask", "secret-guess", `may name something in a refused directory: ${stop.guess.resolved}`));
-  if (stop.guess) return decide(rules, facts, "ask", "secret-guess", `may name something in a refused directory: ${stop.guess.resolved}`, { kind: "command-exact", text: command });
+  if (stop.guess && unsure(stop.guess)) return blame(onceOnly(decide(rules, facts, "ask", "secret-guess", `may name something in a refused directory: ${stop.guess.resolved}`)), owner(stop.guess));
+  if (stop.guess) return blame(decide(rules, facts, "ask", "secret-guess", `may name something in a refused directory: ${stop.guess.resolved}`, { kind: "command-exact", text: command }), owner(stop.guess));
   if (complex) return decide(rules, facts, "ask", "complex-shell", complex, { kind: "command-exact", text: command });
   return undefined;
 }
@@ -645,17 +682,19 @@ function covered(line: ShellLine): Decision {
   const { command, rules, env, facts, analyses } = line;
   let allowReason: Reason = "readonly-command";
   let pending: Decision | undefined;
-  const postpone = (decision: Decision) => { pending ??= decision; };
+  // Each question names the allow rules that held for its own command.
+  let item: Analysed;
+  const postpone = (decision: Decision) => { pending ??= overruling(decision, item.allows); };
   // Everything this line still needs, so that one answer can settle the whole line (see `Decision.more`).
   const needed: Suggestion[] = [];
   let whole: Decision | undefined;
-  for (const item of analyses) {
+  for (item of analyses) {
     const { analysis, paths, words } = item;
     const gap = uncovered(paths);
     // What we cannot see through is covered only by an exact rule, never by a prefix.
     if (item.opaque) {
       if (!whole && item.settings) facts.settings = item.settings;
-      postpone(whole ??= decide(rules, facts, "ask", "complex-shell", `${item.opaque}: ${words.join(" ")}`, { kind: "command-exact", text: command }));
+      postpone(whole ??= overruling(decide(rules, facts, "ask", "complex-shell", `${item.opaque}: ${words.join(" ")}`, { kind: "command-exact", text: command }), item.allows));
       continue;
     }
     needed.push(...paths.filter((path) => isUncovered(path) && !(path.removes && path.shared)).map((path) => directoryFor(path, rules, env)).filter((item) => item !== undefined));
@@ -678,11 +717,11 @@ function covered(line: ShellLine): Decision {
     const shells = new Set(item.redirected.filter((target) => !named.has(target)));
     const simpleEnough = rules.level === "relaxed" && !gap && item.cwdTrusted && !mentionsSecret && !paths.some((path) => !shells.has(path.raw) && onlyShared(path.resolved, rules, env));
     if (simpleEnough) { allowReason = "relaxed-simple-command"; continue; }
-    if (mentionsSecret) { postpone(whole ??= decide(rules, facts, "ask", "complex-shell", "a protected path is mentioned inside an argument", { kind: "command-exact", text: command })); continue; }
+    if (mentionsSecret) { postpone(whole ??= overruling(decide(rules, facts, "ask", "complex-shell", "a protected path is mentioned inside an argument", { kind: "command-exact", text: command }), item.allows)); continue; }
     if (rules.level !== "relaxed" || !item.cwdTrusted) needed.push(prefix);
     postpone(gap && rules.level === "relaxed" ? pathQuestion(rules, facts, gap, env) : decide(rules, facts, "ask", "no-command-rule", words.join(" "), prefix));
   }
-  if (!pending) return decide(rules, facts, "allow", allowReason, command);
+  if (!pending) return allowing(decide(rules, facts, "allow", allowReason, command), analyses.flatMap((each) => each.allows));
   // A part that is not followed is covered by the whole line only, and the whole line covers the rest.
   if (whole) return whole;
   return rememberingAll(pending, needed);
@@ -843,5 +882,8 @@ export function evaluate(call: ToolCall, rules: Rules, env: Environment, info?: 
   if (offered.length && decision.kind === "ask" && decision.reason === "no-command-rule" && !decision.once) decision = { ...decision, alternatives: offered };
   // A line not followed may name, inside a program or a value, what only the user may decide about: not for the delegate.
   if (shell && decision.reason === "complex-shell" && namesProtected(input.command as string, rules, env)) decision = { ...decision, delegable: false, facts: { ...decision.facts, mentionsProtected: true } };
+  // Where the reason given is a rule of the user's, the allow rules that held are not named beside it: the two would
+  // read as a contradiction.
+  if (decision.overruled && USER_RULE_REASONS.has(decision.reason)) { const { overruled: _overruled, ...rest } = decision; decision = rest as Decision; }
   return strictly(rules, decision);
 }

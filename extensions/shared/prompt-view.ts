@@ -38,6 +38,8 @@ export interface PromptRequest<T extends string = string> {
   noteHelp?: string;
   /** What a no does, if not that the call does not run. */
   whyHelp?: string;
+  /** Shown after the reason, as it is: an allow rule of the user's held for the command, and the reason still asks. */
+  overruled?: string;
   habit?: string;
   remember?: string[];
   rememberTitle?: string;
@@ -130,6 +132,7 @@ function opened<T extends string>(ui: unknown, request: PromptRequest<T>, signal
     if (request.warning) { body.addChild(new Text(theme.fg("warning", request.warning), 1, 0)); body.addChild(new Spacer(1)); }
     if (request.said) body.addChild(new Text(request.said, 1, 0));
     body.addChild(new Text(theme.fg("muted", request.why), 1, 0));
+    if (request.overruled) body.addChild(new Text(theme.fg("muted", request.overruled), 1, 0));
     if (request.habit) body.addChild(new Text(theme.fg("dim", request.habit), 1, 0));
     if (request.remember?.length) {
       body.addChild(new Spacer(1));

@@ -41,11 +41,11 @@ export interface Part {
    * stilled for another moving effect. It still moves only while moving effects can move.
    */
   readonly chosen?: true;
-  /** Added by the look around a module's text: brackets and padding. A cut shortens the text, never these. */
+  /** Added around a module's text: padding, an outline, a sign. A cut shortens the text, never these. */
   readonly frame?: true;
   /** A background tinted from this color: an item with a block (`blockOf` in `skins.ts`). */
   readonly fill?: Tone;
-  /** Drawn in the tint of `tone` with no background: the round ends and arrows of those looks. */
+  /** Drawn in the tint of `tone` with no background: the round ends and arrows of those blocks. */
   readonly edge?: boolean;
   /** Which block this part belongs to: its colors and weight follow it. */
   readonly form?: BlockForm;
@@ -60,7 +60,7 @@ export interface Part {
   readonly role?: import("../palettes.ts").Role;
   /** A block's end, at its start or its end: where two blocks join, the ends that face each other go. */
   readonly cap?: "start" | "end";
-  /** A pill in one gray with others (`one-color`): the role its letters take their color from, as on its own pill. */
+  /** A pill in one color with others (`fillColor`): the role its letters take their color from, as on its own pill. */
   readonly letterRole?: import("../palettes.ts").Role;
   /** That pill's color, filled in when the row is laid out; none: the terminal's background. */
   /** The pill an end or arrow stands on, with that pill's effect: a breathing pill's color breathes under the arrow too. */
@@ -174,7 +174,7 @@ export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 /** A value a module's format may show: undefined when it is empty or 0 now, so a group around it is left out. */
 export type Value = (snapshot: Snapshot, words: Words, options: ModuleOptions) => readonly Part[] | undefined;
 
-/** Where the browser page lists a module among those not shown (by its group). */
+/** Where the browser page's module library lists a module (by its group). */
 export const MODULE_GROUPS = ["system", "git", "session", "model", "context"] as const;
 export type ModuleGroup = (typeof MODULE_GROUPS)[number];
 

@@ -2,7 +2,7 @@
 
 **Chooses which tools and commands Pi can use: normal, read only, chat only, or a tool set of your own, switched with `/toolset` or a shortcut.**
 
-[Install](#install) · [Commands](#commands) · [Read-only commands](#read-only-commands) · [With the permission extension](#with-the-permission-extension) · [Subagents](#subagents) · [Files](#files) · [Known limits](../../docs/permissions/limits.md#tool-sets)
+[Install](#install) · [Commands](#commands) · [The page](#the-page) · [Read-only commands](#read-only-commands) · [With the permission extension](#with-the-permission-extension) · [Subagents](#subagents) · [Files](#files) · [Known limits](../../docs/permissions/limits.md#tool-sets)
 
 A tool set only takes tools away. It allows nothing: any permission rules still decide about every call it lets through. A call to a tool outside the set, also one that another tool makes, is refused at once, and the model is told why. The model sees only the tools of the set, and each request tells it which set is in use.
 
@@ -18,16 +18,32 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 
 | Command | What it does |
 |---|---|
-| `/toolset [name]` | Switch, or open the page. `ctrl+alt+t` cycles through the sets, and a set can have its own shortcut. On the page, `d` removes a tool set you made. A new set starts empty or from a preset, and one based on a preset can restore it |
+| `/toolset [name]` | Switch, or open [the page](#the-page). `ctrl+alt+t` cycles through the sets, and a set can have its own shortcut |
 | `/toolset normal` | No limit |
-| `/toolset read-only` | The read tools you chose, and commands that only read. In the [permission extension](../permissions/README.md)'s sandbox, commands can also download from the internet unless the set turns that off |
+| `/toolset read-only` | `read`, `grep`, `find` and `ls`, and commands that only read. In the [permission extension](../permissions/README.md)'s sandbox, commands can also download from the internet unless the set turns that off |
 | `/toolset chat-only` | No tools |
 | `/toolset pure-pi` | Restarts as plain Pi in a new session: no extensions, skills or project files, and **no permission checks**. `/quit`, then `pi -c`, to return. Only in the terminal view; `ctrl+alt+t` never reaches it |
 | `pi --toolset <name>` | Start with a set. It applies to every session this Pi opens, also one that had another set, until you switch there |
 
-On a set's page, `Instructions for Pi` adds text that Pi reads while the set is in use, such as "Only describe changes. Do not make them."
+A set that limits tools or commands is shown on the status line. The set in use comes back when the session is resumed. After a set that uses `grep`, `find` or `ls`, those tools stay on in that session, also in `normal`. A new shortcut applies after `/reload`.
 
-The set in use is shown on the status line and comes back when the session is resumed. After a set that uses `grep`, `find` or `ls`, those tools stay on in that session, also in `normal`. A new shortcut applies after `/reload`.
+## The page
+
+`/toolset` lists the tool sets, with the one in use marked; choose one to switch to it. A preset says what it does while it is as it came. `New tool set…` makes one, empty or based on a preset, under a name of letters, numbers, `-` and `_`. `Change a tool set…` opens a set's own page. On the list, `d` removes a tool set you made.
+
+On a set's page:
+
+| Row | What it does |
+|---|---|
+| Each tool, grouped by where it comes from (Pi, then each extension) | A selected tool is in the set. Beside it, with the permission extension: what reading its code found, such as `only reads`, `makes changes, sends data to the network` or `code not read` |
+| `Commands Pi can run` | `all`, `read-only` or `none`; Enter goes to the next. See [read-only commands](#read-only-commands) |
+| `Internet for read-only commands` | With read-only commands, where the permission extension has its sandbox (macOS). When on, commands can download from the sandbox's list of sites, and Pi asks about other sites; uploads and git pushes are blocked. It works only while the sandbox is on |
+| `All tools` | Every tool, also tools added later. Commands have their own row |
+| `Read the code of a tool…` | With the permission extension: a model reads a tool's code and says whether it makes changes or sends data to the network |
+| `Shortcut` | A key combination, such as `ctrl+alt+r`, that switches to the set. It applies after `/reload` |
+| `Instructions for Pi` | Text that Pi reads while the set is in use, such as "Only describe changes. Do not make them." |
+| `Restore the preset`, or `Restore <preset>` for a set based on one | Removes your changes to the tools and commands. The shortcut and the instructions stay |
+| `Remove this tool set` | Only for a set you made. If it is in use, `normal` applies |
 
 ## Read-only commands
 

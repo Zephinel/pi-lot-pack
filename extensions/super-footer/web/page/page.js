@@ -40,7 +40,7 @@ events.addEventListener("state", (event) => {
 });
 /**
  * A frame of the footer as saved comes without `seq`, one of a change looked at with the `seq` of that look: the
- * saved one is kept, for Not shown and for when the look ends; one of another look is old, and dropped.
+ * saved one is kept, for the library and for when the look ends; one of another look is old, and dropped.
  */
 events.addEventListener("frame", (event) => {
   if (!S) return;
@@ -52,7 +52,7 @@ events.addEventListener("frame", (event) => {
     trayFollows();
     if (looking && looking.shown) return;
   } else {
-    if (!looking || frame.seq !== looking.seq) return;
+    if (!looking || frame.seq < looking.since || frame.seq > looking.seq) return;
     looking.shown = true;
   }
   S.frame = frame;
@@ -112,18 +112,27 @@ async function sendChange(body, said) {
  */
 // One place changes what is looked at: `setLook`. Each look has a number, `seq`, that Pi keeps
 // with it and sends back on its frames; a reply or a frame of an earlier look is old, whatever order they come in.
-let looking; // { key, seq, shown }
+let looking; // { key, seq, since, shown }
+// A slider being moved owns the look until its value is saved or taken back: the pointer passes over other choices on the
+// way, and leaves the window. Its looks follow each other closely, so a frame of any of them is shown (`since`), not only
+// of the last: else none would be while it moves.
+let lookHeld; // { next, waits, sent }
 let lookSeq = 0;
 let savedFrame; // The last frame of the footer as saved.
 /** The choices that can be looked at, by their action's key, and where they are: the presets, or the side panel. */
 const lookables = new Map();
-function setLook(next) {
+/**
+ * `kept`: with no look next, the footer stays as it is drawn until Pi's next frame of the saved settings, which Pi sends
+ * once the look ends.
+ */
+function setLook(next, kept = false) {
   const key = next ? JSON.stringify(next.action) : undefined;
   if ((looking && looking.key) === key) return;
   lookSeq += 1;
   const seq = lookSeq;
-  looking = next ? { key, seq, shown: false } : undefined;
-  if (!looking) showSaved();
+  const on = lookHeld && looking;
+  looking = next ? { key, seq, since: on ? looking.since : seq, shown: Boolean(on && looking.shown) } : undefined;
+  if (!looking && !kept) showSaved();
   fetch("preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ page: PAGE, action: next ? next.action : null, seq }) })
     .then((response) => response.json())
     .then((result) => {
@@ -142,9 +151,29 @@ function endLookHere() {
   looking = undefined;
   showSaved();
 }
+/** The look of a slider at `action`: the newest one, once each time the browser draws. */
+function holdLook(action) {
+  // Moved again while the value before waits for its answer: a look of its own, which that answer does not end.
+  if (!lookHeld) { lookHeld = {}; setLook(undefined, true); } else if (lookHeld.sent) lookHeld = {};
+  const held = lookHeld;
+  held.next = action;
+  if (held.waits) return;
+  held.waits = true;
+  requestAnimationFrame(() => { held.waits = false; if (lookHeld === held && held.next) setLook({ action: held.next }); });
+}
+/** The slider's look ends: `saved`, it stays drawn until Pi's frame of the new settings, as after a click. */
+function releaseLook(held, saved) {
+  if (!held || lookHeld !== held) return;
+  lookHeld = undefined;
+  setLook(undefined, saved);
+}
 function showSaved() { if (savedFrame && S) { S.frame = savedFrame; drawFrame(); } }
-/** After a list is drawn anew: a look at a choice no longer there ends. */
-function checkLook() { if (looking && !lookables.has(looking.key)) setLook(undefined); }
+/**
+ * After a list is drawn anew: a look at a choice no longer there ends. The footer stays as drawn until Pi's next frame
+ * of the saved settings: drawn anew for a new state, the frame of that state comes just after it, and the one the page
+ * has is from before it.
+ */
+function checkLook() { if (!lookHeld && looking && !lookables.has(looking.key)) setLook(undefined, true); }
 /** A choice that is looked at while the pointer is on it (`data-look`, read by one listener below), and saved with a click. */
 function lookable(node, action, checked, where = "panel") {
   const key = JSON.stringify(action);
@@ -156,23 +185,34 @@ function lookable(node, action, checked, where = "panel") {
   // already be on its way out, behind a change not answered yet. Pi answers that nothing changed when it is in use.
   node.onclick = async () => {
     const seq = looking && looking.key === key ? looking.seq : undefined;
-    await act(action);
-    // The look this click was on ends, not a later one.
-    if (seq !== undefined && looking && looking.seq === seq) setLook(undefined);
+    const saved = await act(action);
+    // The look this click was on ends, not a later one. Saved, it stays drawn until Pi's frame of the new settings
+    // comes: that frame comes on its own way, after the answer or before it, and the saved frame the page has until then
+    // is of the settings before the click, which would flash between the look and the same choice saved.
+    if (seq !== undefined && looking && looking.seq === seq) setLook(undefined, saved);
   };
   return node;
 }
 /** Forget the choices of one place before it is drawn anew. */
 function forgetLookables(where) { for (const [key, one] of lookables) if (one.where === where) lookables.delete(key); }
 // Where the pointer is decides the look, by the choice's key, not its node: a list drawn anew under a still pointer keeps
-// it; leaving the window or the page losing focus ends it.
-document.addEventListener("pointerover", (event) => {
+// it; leaving the window or the page losing focus ends it. Only a pointer that moves changes it: the page scrolled under a
+// still pointer brings other choices under it, which the person did not point at.
+let pointedFrom;
+function pointerMoved(event) {
+  const at = `${event.screenX},${event.screenY}`;
+  if (at === pointedFrom) return false;
+  pointedFrom = at;
+  return true;
+}
+function lookAtPointer(event) {
+  if (!pointerMoved(event) || lookHeld) return;
   const node = event.target && event.target.closest ? event.target.closest("[data-look]") : null;
   const one = node ? lookables.get(node.dataset.look) : undefined;
   // In the gap between two choices of the list the look is in (the list itself) it stays, so that the footer does not
   // flash back to the saved one on the way from one choice to the next. The choice in use, which has no look, another
   // list and anywhere else end it.
-  const list = !node && looking && event.target && event.target.matches && event.target.matches(".tiles, .segmented, .palettes") ? event.target : undefined;
+  const list = !node && looking && event.target && event.target.matches && event.target.matches(".tiles, .segmented, .palettes, .swatch-picks") ? event.target : undefined;
   const between = Boolean(list && [...list.querySelectorAll("[data-look]")].some((one) => one.dataset.look === looking.key));
   if (!between) setLook(one ? { action: one.action } : undefined);
   // Between the tiles the card keeps the theme looked at: the page does not flash back to the saved one on the way
@@ -181,9 +221,13 @@ document.addEventListener("pointerover", (event) => {
     const name = themeAt(event.target);
     if (name || !(event.target.closest && event.target.closest("#themes"))) lookAtTheme(name);
   }
-});
-document.documentElement.addEventListener("pointerleave", () => { setLook(undefined); if (S) lookAtTheme(undefined); });
-window.addEventListener("blur", () => { setLook(undefined); if (S) lookAtTheme(undefined); });
+}
+// Over: a choice reached by a touch, which comes with no move. Move: the pointer moved on after a scroll, over the choice
+// the scroll brought under it, where no over comes again.
+document.addEventListener("pointerover", lookAtPointer);
+document.addEventListener("pointermove", lookAtPointer);
+document.documentElement.addEventListener("pointerleave", () => { if (!lookHeld) setLook(undefined); if (S) lookAtTheme(undefined); });
+window.addEventListener("blur", () => { if (!lookHeld) setLook(undefined); if (S) lookAtTheme(undefined); });
 
 let savedTimer;
 function flashSaved() { const node = $("saved"); node.textContent = W.saved; node.classList.add("on"); clearTimeout(savedTimer); savedTimer = setTimeout(() => node.classList.remove("on"), 1200); }
@@ -204,68 +248,39 @@ function toast(text, undo) {
 
 /* ---------- Drawing runs ---------- */
 
-/** Runs as spans, the runs of one module in one span of its own (`.mod`). */
-/**
- * The Nerd Font characters of pill ends and arrows, drawn as shapes one cell wide and one line high: a
- * browser's font may not be the terminal's, and in another font they are wider or sit higher than the pill.
- */
-const SHAPES = {
-  "\ue0b6": "round-left", "\ue0b4": "round-right", "\ue0b0": "arrow-right", "\ue0b2": "arrow-left", "\ue0b7": "thin-left", "\ue0b5": "thin-right",
-  // Where two pills join (`linkOf` in `skins.ts`): each shape and its mirror, for the right side.
-  "\ue0bc": "slant-up", "\ue0be": "slant-up mirror", "\ue0b8": "slant-down", "\ue0ba": "slant-down mirror", "\ue0c0": "flame", "\ue0c2": "flame mirror",
-  "\ue0c4": "pixel", "\ue0c5": "pixel mirror", "\ue0c8": "wave", "\ue0ca": "wave mirror", "\ue0cc": "honeycomb",
-};
-/**
- * The context bar's blocks, a full cell and one filled 1/8 to 7/8 from the left, drawn as shapes too: in a font they
- * fall short of the cell and a hair of the track shows between two, where a terminal draws them edge to edge itself.
- */
-const BLOCKS = { "\u2588": 8, "\u2589": 7, "\u258a": 6, "\u258b": 5, "\u258c": 4, "\u258d": 3, "\u258e": 2, "\u258f": 1 };
-/**
- * The shades a fading end is made of, as the share of the cell its color covers: a whole cell, as a terminal draws it.
- * Only on the background, where a fading end stands: the context bar's empty cells on a block keep their dots.
- */
-const SHADES = { "\u2591": 0.25, "\u2592": 0.5, "\u2593": 0.75 };
-function runSpan(run) {
-  const span = el("span", "run");
-  // Exactly its columns wide: two colors meet on a cell's edge, never with a hair of the ground between them.
-  if (run.w) span.style.width = `calc(${run.w} * var(--cell))`;
-  let text = "";
-  const flush = () => { if (text) span.append(document.createTextNode(text)); text = ""; };
-  for (const char of run.text) {
-    const shape = SHAPES[char];
-    const eighths = BLOCKS[char];
-    const shade = run.bg ? undefined : SHADES[char];
-    if (!shape && !eighths && !shade) { text += char; continue; }
-    flush();
-    const cell = el("span", shape ? `glyph ${shape}` : shade ? "glyph shade" : eighths === 8 ? "glyph block" : "glyph block part");
-    if (eighths && eighths < 8) cell.style.setProperty("--part", String(eighths / 8));
-    if (shade) cell.style.setProperty("--part", String(shade));
-    cell.style.setProperty("--shape", run.fg || "currentColor");
-    span.append(cell);
-  }
-  flush();
-  return span;
-}
+const { paint, repaintAll, canvasOf } = FooterCells;
 
-function drawRuns(runs, into, marked) {
+/**
+ * Runs drawn on a canvas, as a terminal draws its cells (`cells.js`). Over it, a box for each run, exactly its columns
+ * wide and its text unseen: what the pointer is on, a drag, the focus and a screen reader go by these. The runs of one
+ * module are in a box of their own (`.mod`). `fade`: how opaque each run is drawn, and on what (`fadeOf`).
+ */
+function drawRuns(runs, into, marked, fade) {
+  const nodes = [];
   let group;
-  runs.forEach((run, at) => {
-    const span = runSpan(run);
-    if (run.fg) span.style.color = run.fg;
-    if (run.bg) span.style.backgroundColor = run.bg;
-    if (run.bold) span.style.fontWeight = "700";
-    // Two filled cells side by side meet at a fraction of a pixel, where the browser smooths each edge and a hair of
-    // the ground shows through: each fill reaches one pixel into the next, which is drawn over it.
-    if (run.bg && runs[at + 1] && runs[at + 1].bg) span.style.boxShadow = `1px 0 0 0 ${run.bg}`;
+  for (const run of runs) {
+    const span = el("span", "run", run.text);
+    if (run.w) span.style.width = `calc(${run.w} * var(--cell))`;
     if (marked && run.id) {
-      // A module drawn from the sample is outlined in dashes, as a chip placed but not drawn is: not what the terminal shows.
-      if (!group || group.dataset.id !== run.id) { group = el("span", S.sampled.includes(run.id) ? "mod sample" : "mod"); group.dataset.id = run.id; into.append(group); }
+      if (!group || group.dataset.id !== run.id) { group = el("span", S.sampled.includes(run.id) ? "mod sample" : "mod"); group.dataset.id = run.id; nodes.push(group); }
       group.append(span);
     } else {
       group = undefined;
-      into.append(span);
+      nodes.push(span);
     }
-  });
+  }
+  into.replaceChildren(canvasOf(into), ...nodes);
+  paint(into, runs, fade || {});
+}
+
+/**
+ * How opaque each run of a row is drawn: a module drawn from the sample at half, as it is not what the terminal shows;
+ * the one being dragged at a quarter; one that is both at both. Where two modules meet, each color as its module. On the
+ * screen's ground, its colors mixed with it.
+ */
+function fadeOf(runs) {
+  const strength = (id) => (id && S.sampled.includes(id) ? 0.5 : 1) * (dragging && id === dragging.id ? 0.25 : 1);
+  return { alpha: runs.map((run) => (run.joint ? { fg: strength(run.joint.ink), bg: strength(run.joint.ground) } : strength(run.id))), ground: groundNow() };
 }
 
 /* ---------- The whole page ---------- */
@@ -296,6 +311,8 @@ function render() {
   say($("width"), S.widthSaid);
   if (!unchanged($("sample-data"), [S.sampleData, W.sampleData, W.sampleDataHelp])) $("sample-data").replaceChildren(switchRow(W.sampleData, S.sampleData, (on) => act({ type: "sampleData", on }), W.sampleDataHelp));
   say($("input"), W.input);
+  // The screen's cells measured before its rows are drawn in them.
+  fitScreen();
   drawGround();
   drawBorder();
   drawRows();
@@ -305,25 +322,58 @@ function render() {
   drawPanel();
   drawSettings();
   if (open) { drawInspector(); loadVariants(open.id); }
+  // Measured again with the whole page drawn: what it holds now may have brought a scroll bar, the screen narrower. Its
+  // drawings are drawn again only if their cells changed.
   fitScreen();
+  holdScreen();
+}
+
+/*
+ * The footer, with its title and its buttons, stays in view under the bar while the page scrolls, so that a module
+ * dragged up from the library reaches it: scrolled away, it went under the bar, and the drop fell on the bar. Placed by
+ * what is measured, as the bar wraps on a narrow window and the footer grows with each row. Only while it takes no more than 3/5 of the window's height: in a shorter window the
+ * footer scrolls away as before.
+ */
+const HELD_AT_MOST = 3 / 5;
+let holding;
+function holdScreen() {
+  if (holding) return;
+  holding = new ResizeObserver(placeHeld);
+  holding.observe($("bar"));
+  holding.observe($("stage"));
+}
+function placeHeld() {
+  const root = document.documentElement;
+  const bar = $("bar").getBoundingClientRect().height;
+  // From the bar to the foot of the buttons: the room under them is the stage's own.
+  const held = bar + $("stage").getBoundingClientRect().height - parseFloat(getComputedStyle($("stage")).paddingBottom);
+  root.style.setProperty("--bar", `${bar}px`);
+  root.style.setProperty("--held", `${held}px`);
+  root.classList.toggle("held", held <= window.innerHeight * HELD_AT_MOST);
 }
 
 /** The screen stands on what the footer is drawn for: with a color set looked at, that set's own background. */
+const groundNow = () => ((S.frame && S.frame.surround) || S.surround).ground;
 function drawGround() {
-  const surround = (S.frame && S.frame.surround) || S.surround;
-  $("screen").style.setProperty("--ground", surround.ground);
+  $("screen").style.setProperty("--ground", groundNow());
 }
 
 /**
- * The side panel follows what is chosen (not two tabs, of which one would be empty with
- * nothing chosen): Style, or the chosen module's choices, with a way back to Style.
+ * The side panel follows what is chosen: Style or Effects, chosen at its top, or the chosen module's choices in their
+ * place, with a way back to Style. Which of the two is the page's own, not saved.
  */
+let sideTab = "style";
 let sideShows;
 function drawSide() {
-  $("panel").hidden = Boolean(open);
+  $("side-tabs").hidden = Boolean(open);
+  if (!unchanged($("side-tabs"), [sideTab, W.style, W.effects])) {
+    $("side-tabs").replaceChildren(...[["style", W.style], ["effects", W.effects]].map(([tab, label]) => segment(label, sideTab === tab, () => { sideTab = tab; drawSide(); })));
+  }
+  $("panel").hidden = Boolean(open) || sideTab !== "style";
+  $("settings").hidden = Boolean(open) || sideTab !== "effects";
   $("inspector").hidden = !open;
   // Something else shown starts at its top, not where the last one was scrolled to.
-  const shows = open ? `module ${open.id}` : "style";
+  const shows = open ? `module ${open.id}` : sideTab;
   if (shows !== sideShows) { sideShows = shows; $("side").scrollTop = 0; }
 }
 
@@ -354,8 +404,8 @@ function segment(label, checked, onPick) {
   return button;
 }
 
-/** A choice drawn by Pi as the footer would be with it, on `ground`: a look or a color set. */
-function tile(label, runs, checked, action, sub, ground) {
+/** A choice drawn by Pi as the footer would be with it, on `ground`: a join, an end or a color set. */
+function tile(label, runs, checked, action, sub, ground, where) {
   const button = el("button", "tile");
   button.type = "button";
   button.setAttribute("role", "radio");
@@ -365,7 +415,7 @@ function tile(label, runs, checked, action, sub, ground) {
   if (runs && runs.length) drawRuns(runs, drawn, false);
   button.append(drawn, el("span", "tile-name", label));
   if (sub) button.append(el("span", "tile-sub", sub));
-  return lookable(button, action, checked);
+  return lookable(button, action, checked, where);
 }
 
 function switchRow(label, on, onToggle, help) {
@@ -390,9 +440,18 @@ let rowsKey;
 // was drawn from. A state comes before its footer, and until that comes the rows drawn are the ones before it. What a
 // pointer is over and what is sent both come from here, and a drag keeps the one it started with.
 let drawnRows; // { rows, keys }
+/** The runs each row is drawn with now: a drag draws them again with the module it takes fainter. */
+const rowRuns = new WeakMap();
+/** The rows that hold the module `id`, drawn again as they are, each module as opaque as it is now. */
+function repaintRows(id) {
+  for (const box of document.querySelectorAll(".row")) {
+    const runs = rowRuns.get(box);
+    if (runs && runs.some((run) => run.id === id)) paint(box.querySelector(".line"), runs, fadeOf(runs));
+  }
+}
 const drawnNow = () => drawnRows || { rows: S.rows, keys: S.rowKeys };
 function drawRows() {
-  // A drag holds the rows and Not shown as they were, whatever a frame or a state brings: both follow when it ends.
+  // A drag holds the rows and the library as they were, whatever a frame or a state brings: both follow when it ends.
   if (dragging) return;
   const above = $("above");
   const below = $("below");
@@ -417,7 +476,7 @@ function drawRows() {
       box.dataset.row = String(index);
       if (looked) box.dataset.looked = "true";
       box.append(el("span", "line"));
-      // Every row can go when there is more than one; its modules go to Not shown.
+      // Every row can go when there is more than one; its modules go out of the footer.
       if (layout.length > 1 && !looked) {
         const remove = el("button", "row-remove", "×");
         remove.type = "button";
@@ -433,13 +492,14 @@ function drawRows() {
   for (const box of document.querySelectorAll(".row")) {
     const index = Number(box.dataset.row);
     const runs = S.frame.rows[index] || [];
-    // Which of them are drawn from the sample is part of it: their outline.
-    const drawn = JSON.stringify([runs, runs.filter((run) => S.sampled.includes(run.id)).map((run) => run.id)]);
+    // Which of them are drawn from the sample is part of it: they are faded, mixed with the ground they stand on.
+    const drawn = JSON.stringify([runs, runs.filter((run) => S.sampled.includes(run.id)).map((run) => run.id), groundNow()]);
     if (box.dataset.drawn === drawn) continue;
     box.dataset.drawn = drawn;
-    const line = el("span", "line");
-    drawRuns(runs, line, true);
-    box.replaceChild(line, box.querySelector(".line"));
+    // The line and its canvas stay: only the runs in it are made again.
+    const line = box.querySelector(".line");
+    rowRuns.set(box, runs);
+    drawRuns(runs, line, true, fadeOf(runs));
     box.classList.toggle("empty", !runs.some((run) => run.id));
     if (!looked) for (const node of line.querySelectorAll(".mod")) wireDrag(node, node.dataset.id);
     made = true;
@@ -477,9 +537,9 @@ function drawRowTools() {
   }
 }
 
-/** A module alone, in the look; a ghost is placed but not drawn now. */
-function chip(id, ghost) {
-  const node = el("span", ghost ? "chip ghost" : "chip");
+/** A module alone, in the look; one in a row already is drawn faded, and dragged to move it. */
+function chip(id, used) {
+  const node = el("span", used ? "chip used" : "chip");
   node.dataset.id = id;
   const runs = S.chips[id];
   // `*` in the footer's own letters: in the page's, an asterisk stands high above the words after it.
@@ -487,20 +547,25 @@ function chip(id, ghost) {
     const name = el("span", "name");
     name.append(el("span", "star", S.others), ` ${W.others}`);
     node.append(name);
-  } else if (runs && runs.length) { drawRuns(runs, node, false); node.append(el("span", "name", id)); }
+  } else if (runs && runs.length) {
+    const drawn = el("span", "runs");
+    drawRuns(runs, drawn, false);
+    node.append(drawn, el("span", "name", id));
+  }
   else node.append(el("span", "name", id));
   wireDrag(node, id);
   return node;
 }
 
-/** What is typed in Not shown's search: the page's own, not saved. */
+/** What is typed in the library's search: the page's own, not saved. */
 let query = "";
 let searchWired = false;
 
-/** Every module not drawn now, by its group, as the search finds them. */
+/** Every module, by its group, as the search finds them; those in a row faded. */
 function drawTray() {
-  say($("tray-title"), W.notShown);
-  say($("tray-help"), W.notShownHelp);
+  say($("tray-title"), W.library);
+  say($("tray-help"), W.libraryHelp);
+  $("tray-count").dataset.tip = W.libraryCountHelp;
   const search = $("search");
   search.placeholder = W.search;
   search.setAttribute("aria-label", W.search);
@@ -508,10 +573,10 @@ function drawTray() {
   drawChips();
 }
 /**
- * Between two states, the saved footer changes Not shown only by which modules it draws: a frame that draws the same
+ * Between two states, the saved footer changes the library only by which modules it draws: a frame that draws the same
  * ones (a moving effect's next step) leaves it as it is.
  */
-let trayDrawn; // The modules drawn when Not shown was last gone through: set there only.
+let trayDrawn; // The modules drawn when the library was last gone through: set there only.
 const drawnKey = () => JSON.stringify([...drawnIds()].sort());
 function trayFollows() {
   if (drawnKey() !== trayDrawn) drawChips();
@@ -520,15 +585,17 @@ function drawChips() {
   if (dragging) return;
   trayDrawn = drawnKey();
   const box = $("tray-chips");
-  // Every module not drawn now: not in a row, hidden, or with no room; and `*` while nothing is at it.
-  const all = S.modules.map((one) => ({ ...one, why: notDrawnWhy(one.id) })).filter((one) => one.why);
-  say($("tray-count"), String(all.length));
+  // Every module; in use: in a row, or drawn at `*`.
+  const placed = placedIds();
+  const drawn = drawnIds();
+  const all = S.modules.map((one) => ({ ...one, used: placed.has(one.id) || drawn.has(one.id) }));
+  say($("tray-count"), `${all.filter((one) => one.used).length}/${all.length}`);
   const wanted = query.trim().toLowerCase();
   const said = (one) => [one.id, one.help || "", W.groups[one.group] || ""].join(" ").toLowerCase();
   const found = wanted ? all.filter((one) => said(one).includes(wanted)) : all;
   // Drawn again only when what it holds changes: not with every frame of the footer. Only the chips it holds: another
   // module's text changing does not build it again.
-  const key = JSON.stringify([found.map((one) => [one.id, one.why, one.group]), found.map((one) => S.chips[one.id] ?? null), S.skin, all.length]);
+  const key = JSON.stringify([found.map((one) => [one.id, one.used, one.group]), found.map((one) => S.chips[one.id] ?? null), all.length]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   box.replaceChildren();
@@ -538,16 +605,15 @@ function drawChips() {
     const section = el("div", "group");
     section.dataset.group = group;
     const chips = el("div", "chips");
-    for (const one of members) chips.append(chip(one.id, one.why !== "notPlaced"));
+    for (const one of members) chips.append(chip(one.id, one.used));
     section.append(el("div", "group-name", W.groups[group]), chips);
     box.append(section);
   }
-  if (!all.length) box.append(el("span", "help", W.allShown));
-  else if (!found.length) box.append(el("span", "help", W.noMatch));
+  if (!found.length) box.append(el("span", "help", W.noMatch));
 }
 
 const placedIds = () => new Set(S.rows.flatMap((row) => [...row.left, ...row.right]));
-/** The footer as saved: Not shown is about the saved settings, a look changes only the footer. */
+/** The footer as saved: the library is about the saved settings, a look changes only the footer. */
 const savedRows = () => (savedFrame || S.frame).rows;
 const drawnIds = () => new Set(savedRows().flat().map((run) => run.id).filter(Boolean));
 /** A status text, or another extension's item: what `*` draws while no row names it. */
@@ -571,31 +637,28 @@ function notDrawnWhy(id) {
 let mood = "all";
 
 function drawPanel() {
-  if (unchanged($("panel"), [S.skin, S.fill, S.join, S.ends, S.styles, S.palette, S.samples, S.palettes, mood, S.choices, W])) return;
+  if (unchanged($("panel"), [S.fill, S.join, S.ends, S.fillColor, S.styles, S.palette, S.samples, S.palettes, mood, S.choices, W])) return;
   forgetLookables("panel");
-  say($("look-label"), W.look);
-  say($("look-help"), W.lookHelp);
-  $("skins").replaceChildren(...S.choices.skins.map((skin) => tile(skin, S.samples.skins[skin], S.skin === skin, { type: "skin", skin })));
   say($("fill-label"), W.fill);
   say($("fill-help"), W.fillHelp);
-  $("fills").replaceChildren(...[null, ...S.choices.fills].map((fill) => {
-    const label = fill === null ? W.asFooter : W.fillNames[fill];
-    const checked = (S.fill ?? null) === fill;
-    return lookable(segment(label, checked), { type: "fill", fill }, checked);
-  }));
-  // Each join as a tile: its name and a sample drawn in it, those between texts apart from those of blocks.
-  const joins = S.choices.joins[S.skin];
+  drawFills([null, ...S.choices.fills].map((fill) => [fill, tile(W.fillNames[fill ?? "default"], S.samples.fills[fill ?? "default"], (S.fill ?? null) === fill, { type: "fill", fill })]));
+  // Each join as a tile: its name and a sample drawn in it, under whether it keeps two modules separate or connects them.
   say($("join-label"), W.join);
-  say($("join-help"), W.joinHelp[S.skin]);
-  const joinTile = (join) => tile(W.joinNames[join], S.samples.joins[join], S.join === join, { type: "join", skin: S.skin, join });
-  const groups = [joins.filter((join) => !S.choices.blockJoins.includes(join)), joins.filter((join) => S.choices.blockJoins.includes(join))].filter((group) => group.length);
-  $("joins").replaceChildren(...groups.map((group) => { const grid = el("div", "tiles"); grid.append(...group.map(joinTile)); return grid; }));
+  say($("join-help"), W.joinHelp);
+  say($("connected-help"), W.connectedHelp);
+  $("joins").setAttribute("aria-label", W.join);
+  for (const [group, joins] of Object.entries(S.choices.joins)) {
+    say($(`${group}-label`), W.joinGroups[group]);
+    $(`joins-${group}`).replaceChildren(...joins.map((join) => tile(W.joinNames[join], S.samples.joins[join], S.join === join, { type: "join", join })));
+  }
   // Ends are only on blocks: with none in the footer there is nothing to choose.
   const blocks = hasBlock({}) || Object.values(S.styles).some((style) => style.block && style.block !== "text");
-  $("ends-field").hidden = !blocks;
-  say($("ends-label"), W.ends);
-  say($("ends-help"), W.endsHelp);
-  $("ends").replaceChildren(...(blocks ? S.choices.ends.map((ends) => tile(W.endNames[ends], S.samples.ends[ends], S.ends === ends, { type: "ends", ends })) : []));
+  for (const side of S.choices.endSides) {
+    $(`ends-${side}-field`).hidden = !blocks;
+    say($(`ends-${side}-label`), W.endsOf[side]);
+    say($(`ends-${side}-help`), W.endsHelp[side]);
+    $(`ends-${side}`).replaceChildren(...(blocks ? S.choices.ends.map((end) => tile(W.endNames[end], S.samples.ends[side][end], S.ends[side] === end, { type: "ends", side, end })) : []));
+  }
   say($("colors-label"), W.colors);
   say($("colors-help"), W.colorsHelp);
   $("moods").replaceChildren(...["all", ...S.choices.moods].map((one) => segment(one === "all" ? W.allMoods : W.moods[one], mood === one, () => { mood = one; drawPanel(); })));
@@ -604,7 +667,75 @@ function drawPanel() {
   checkLook();
 }
 
-/** Effects, the gap between rows and the space around the text: under Not shown. */
+let fillDrawers; // The drawer of each fill that is a block, and what is in it: made once.
+let fillTiles; // The fills' tiles as they stand in the grid.
+/** The fills' tiles. One with a drawer stays with it: only the tile in it is made anew, and the others. */
+function drawFills(tiles) {
+  if (!fillDrawers) {
+    fillDrawers = new Map(S.choices.blockFills.map((fill) => [fill, makeColorDrawer(fill)]));
+    // They set the same color, so one is open at a time.
+    for (const { drawer } of fillDrawers.values()) drawer.button.addEventListener("click", () => { for (const other of fillDrawers.values()) if (other.drawer !== drawer) other.drawer.show(false); });
+  }
+  const drawerOf = (fill) => fillDrawers.get(fill)?.drawer;
+  const nodes = tiles.map(([fill, node]) => {
+    const drawer = drawerOf(fill);
+    if (!drawer) return node;
+    drawer.tile(node, true, W.fillColor);
+    return drawer.cell;
+  });
+  const box = $("fills");
+  if (fillTiles) nodes.forEach((node, at) => { if (node !== fillTiles[at]) box.replaceChild(node, fillTiles[at]); });
+  else box.replaceChildren(...tiles.flatMap(([fill], at) => (drawerOf(fill) ? [nodes[at], drawerOf(fill).node] : [nodes[at]])));
+  fillTiles = nodes;
+  for (const one of fillDrawers.values()) one.draw();
+}
+/** The drawer of the blocks' color under `fill`. A pick there puts that fill in use too. */
+function makeColorDrawer(fill) {
+  const where = `fill-color-${fill}`;
+  const drawer = PageParts.drawer(where);
+  const action = (set) => ({ type: "fillColor", fill, set });
+  const colorLabel = el("div", "sublabel");
+  const picks = PageParts.swatches(S.choices.fillColors);
+  const sliders = S.choices.sliders.map((name) => [name, PageParts.slider({
+    onMove: (value) => holdLook(action({ [name]: value })),
+    onSave: async (value) => {
+      const held = lookHeld;
+      held.sent = true;
+      const saved = await act(action({ [name]: value }));
+      releaseLook(held, saved);
+      return saved;
+    },
+    onCancel: () => releaseLook(lookHeld, false),
+  })]);
+  const restore = el("button", "button");
+  restore.type = "button";
+  drawer.card.append(colorLabel, picks.node, ...sliders.map(([, one]) => one.node), restore);
+  return {
+    drawer,
+    draw() {
+      const words = W.fillColor;
+      const samples = S.samples.fillColors[fill];
+      const used = S.fill === fill;
+      forgetLookables(where);
+      const choice = (node, set, inUse) => { delete node.dataset.look; lookable(node, action(set), inUse && used, where); };
+      say(colorLabel, words.color);
+      picks.set({ label: words.color, labels: { ...W.colorNames, own: words.own }, colors: samples.colors, chosen: S.fillColor.color, wire: (pick, color, chosen) => choice(pick, { color }, chosen) });
+      for (const [name, one] of sliders) one.set({ label: words.sliders[name], ...samples.sliders[name] });
+      // Each block in its own color: there is nothing to move, and nothing to take back.
+      restore.hidden = S.fillColor.color === "own";
+      const moved = S.choices.sliders.some((name) => S.fillColor[name] !== 0);
+      say(restore, words.restore);
+      restore.dataset.tip = words.restoreHelp;
+      restore.classList.toggle("muted", !moved);
+      restore.setAttribute("aria-disabled", String(!moved));
+      delete restore.dataset.look;
+      restore.onclick = null;
+      if (moved) choice(restore, Object.fromEntries(S.choices.sliders.map((name) => [name, 0])), false);
+    },
+  };
+}
+
+/** Effects, the gap between rows and the space around the text: in the side panel, under Effects. */
 function drawSettings() {
   if (unchanged($("switches"), [S.effects, S.rowGap, S.padding, S.choices, W])) return;
   say($("effects-label"), W.effects);
@@ -818,33 +949,55 @@ function paletteOf(s, theme) {
 /**
  * The screen is the terminal's footer: drawn in the terminal's columns, so every module the terminal shows is
  * shown here too, its letters as large as the window lets them be and never larger than the page's own. Its letters are
- * never smaller than `SMALLEST`: a window too narrow for that scrolls the footer sideways.
+ * never smaller than `SMALLEST` pixels: a window too narrow for that scrolls the footer sideways. Measured as the cells
+ * are drawn (`quantize`): a cell a whole number of the screen's pixels wide, so the columns are as wide as drawn.
  */
-const SMALLEST = "10px";
+const SMALLEST = 10;
+let screenCells; // What the screen's cells were last measured as: when it changes, every drawing in it is drawn again.
 function fitScreen() {
   const screen = $("screen");
-  const cellAt = (size) => {
-    const probe = el("span", "", "MMMMMMMMMM");
-    probe.style.visibility = "hidden";
-    probe.style.position = "absolute";
-    probe.style.font = `${size}/1.5 var(--mono)`;
-    document.body.append(probe);
-    const width = probe.getBoundingClientRect().width / 10;
-    probe.remove();
-    return width;
-  };
-  const cell = cellAt("var(--font)");
-  document.documentElement.style.setProperty("--cell", `${cell.toFixed(3)}px`);
-  // One column more than the terminal's: the browser lays out a column a fraction wider than measured, and the last
-  // pill end must not be cut.
-  const fits = (screen.clientWidth - SIDES) / ((S.width + 1) * cell);
-  const scale = Math.min(1, Math.max(fits, cellAt(SMALLEST) / cell));
-  screen.style.setProperty("--cell", `${(cell * scale).toFixed(3)}px`);
-  screen.style.setProperty("--scale", scale.toFixed(4));
-  screen.style.setProperty("--columns", String(S.width + 1));
+  const columns = S.width;
+  const room = screen.clientWidth - SIDES;
+  let scale = 1;
+  screen.style.setProperty("--scale", String(scale));
+  let cells = FooterCells.quantize(screen);
+  const least = Math.min(1, SMALLEST / cells.size);
+  // A cell rounds to whole pixels, up as well as down: a smaller font is tried until the columns fit, or the letters are
+  // as small as they may be.
+  // Compared in the screen's whole pixels: a cell in CSS pixels is a fraction, a hair over in a computer's numbers.
+  for (let tries = 0; tries < 32 && columns * cells.cellDev > room * cells.dpr && scale > least; tries += 1) {
+    const most = Math.max(1, Math.floor((room * cells.dpr) / columns));
+    scale = Math.max(least, Math.min(scale * 0.999, (scale * (most + 0.45)) / (cells.advance * cells.dpr)));
+    screen.style.setProperty("--scale", String(scale));
+    cells = FooterCells.quantize(screen);
+  }
+  screen.style.setProperty("--cell", `${cells.cell}px`);
+  screen.style.setProperty("--row-height", `${cells.line}px`);
+  screen.style.setProperty("--columns", String(columns));
+  const measured = `${cells.dpr} ${cells.size} ${cells.cellDev} ${cells.lineDev}`;
+  if (measured !== screenCells) { screenCells = measured; repaintAll(); }
+}
+/**
+ * The cells measured again and every drawing drawn again with them: the window changed, or the screen's resolution
+ * (the window moved to another screen, the page zoomed), or the font came.
+ */
+function relayout() {
+  if (S) fitScreen();
+  repaintAll();
 }
 let resizing;
-window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (S) fitScreen(); if (themesOpen()) placeThemes(); }, 60); });
+window.addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (S) { relayout(); placeHeld(); } if (themesOpen()) placeThemes(); }, 60); });
+/** The screen's resolution as it is now, followed: it says only when it stops being this one. */
+let resolution;
+function followResolution() {
+  if (resolution) resolution.removeEventListener("change", resolutionChanged);
+  resolution = matchMedia(`(resolution: ${globalThis.devicePixelRatio || 1}dppx)`);
+  resolution.addEventListener("change", resolutionChanged);
+}
+function resolutionChanged() { followResolution(); relayout(); }
+followResolution();
+// The page's letters come in after it is first drawn: once they are there, the cells are measured in them.
+document.fonts.ready.then(relayout);
 
 /* ---------- Dragging ---------- */
 
@@ -924,13 +1077,19 @@ function beginDrag(node, id) {
   hideTip();
   const ghost = el("div", "drag");
   if (id === S.others) ghost.append(chip(id, false));
-  else drawRuns(S.chips[id] || [], ghost, false);
+  else if ((S.chips[id] || []).length) drawRuns(S.chips[id], ghost, false);
   if (!ghost.childNodes.length) ghost.textContent = id;
   document.body.append(ghost);
   for (const one of document.querySelectorAll(`.mod[data-id="${CSS.escape(id)}"]`)) one.classList.add("picked");
   node.classList.add("picked");
-  dragging = { id, ghost, target: undefined, caret: undefined, drawn: drawnNow() };
+  // From the library: dropped back on it, it stays as it was.
+  dragging = { id, ghost, target: undefined, caret: undefined, drawn: drawnNow(), fromTray: Boolean(node.closest && node.closest(".tray")) };
+  // In the footer, the module is drawn fainter where it was, until it is dropped.
+  repaintRows(id);
   document.body.style.cursor = "grabbing";
+  // A module taken from the library, in a window too short to hold the footer in view: the footer comes back into view,
+  // out from under the bar. One taken from the footer is in view already, and the page stays where it is.
+  if (!document.documentElement.classList.contains("held") && !$("screen").contains(node)) $("screen").scrollIntoView({ block: "nearest" });
 }
 
 /** Which side of a row a module stands on in the settings; a status text at `*` stands where `*` is. */
@@ -1008,7 +1167,7 @@ function clearTarget() {
 }
 
 function endDrag(dropped) {
-  const { id, ghost, target, stop, drawn } = dragging;
+  const { id, ghost, target, stop, drawn, fromTray } = dragging;
   // Ended here or by a state: the pointer's moves and release are no longer this drag's.
   if (stop) stop();
   clearTarget();
@@ -1016,13 +1175,16 @@ function endDrag(dropped) {
   dragging = undefined;
   document.body.style.cursor = "";
   for (const node of document.querySelectorAll(".picked")) node.classList.remove("picked");
-  // What came while it lasted: the rows and Not shown, from the last frame and state.
+  // What came while it lasted: the rows and the library, from the last frame and state; a row that did not change, as
+  // opaque as before the drag.
   drawFrame();
+  repaintRows(id);
   drawChips();
   if (!dropped || !target) return;
   if (!target.tray && S.frame.seq !== undefined) return;
   const placed = S.rows.some((row) => row.left.includes(id) || row.right.includes(id));
   if (target.tray) {
+    if (fromTray) return;
     if (placed) act({ type: "takeOut", id }, W.movedOut);
     // A status text or another extension's item at `*` is in no row: to have it not shown, it is hidden.
     else if (gathered(id) && !S.hide.includes(id)) act({ type: "show", id, shown: false }, W.movedOut);
@@ -1058,6 +1220,8 @@ async function loadVariants(id) {
 }
 
 function closeInspector() {
+  // A module's choices closed: back to Style, as their button says. With none open (a drag begins), the page shown stays.
+  if (open) sideTab = "style";
   open = undefined;
   inspectorKey = undefined;
   contrastNode = undefined;
@@ -1080,7 +1244,7 @@ let inspectorKey;
 function drawInspector() {
   const { id } = open;
   const box = $("inspector");
-  const key = JSON.stringify([id, S.styles[id], S.modules.find((one) => one.id === id), S.skin, S.fill, S.hide.includes(id), notDrawnWhy(id) === "notPlaced", S.choices, W, variants]);
+  const key = JSON.stringify([id, S.styles[id], S.modules.find((one) => one.id === id), S.fill, S.hide.includes(id), notDrawnWhy(id) === "notPlaced", S.choices, W, variants]);
   drawSide();
   if (key === inspectorKey) return;
   inspectorKey = key;
@@ -1135,18 +1299,19 @@ function drawInspector() {
 
 function field(label, help, body) {
   const box = el("div", "field");
-  box.append(el("div", "label", label), body);
+  box.append(el("div", "label", label));
   if (help) box.append(el("p", "help", help));
+  box.append(body);
   return box;
 }
 
 /**
  * Whether the module has a block now, as the footer decides it (`blockOf`): its own, else the footer's fill, else
- * the join's: a join of blocks gives one. With no style of its own: whether the footer gives blocks.
+ * the join's: one that connects blocks gives one. With no style of its own: whether the footer gives blocks.
  */
 const hasBlock = (style) => {
   const chosen = style.block ?? S.fill;
-  return chosen ? chosen !== "text" : S.choices.blockJoins.includes(S.join);
+  return chosen ? chosen !== "text" : S.choices.joins.connected.includes(S.join);
 };
 
 /** The module's block: the footer's, text only, a soft one or a solid one, each drawn by Pi. */
@@ -1157,7 +1322,7 @@ function blockCells(id, style) {
   return cells;
 }
 
-/** The lowest contrast of the open module's letters on what they stand on, in the footer as drawn now; its ends, arrows and brackets are not letters (`edge`). */
+/** The lowest contrast of the open module's letters on what they stand on, in the footer as drawn now; its ends and arrows are not letters (`edge`). */
 let contrastNode;
 function drawContrast() {
   if (!contrastNode || !open) return;
@@ -1308,10 +1473,16 @@ function picker(start, chosen, onPick) {
   let [h, s, v] = hsvOf(start);
   const sv = el("div", "sv");
   const svKnob = el("span", "knob");
-  sv.append(svKnob);
+  // In strips of solid colors, as in the drawer: white to the hue across, and over it nothing to black down.
+  const across = PageParts.strip();
+  const down = PageParts.strip("down", 75);
+  down.set(["transparent", "#000"]);
+  sv.append(across.node, down.node, svKnob);
   const hue = el("div", "hue");
   const hueKnob = el("span", "knob");
-  hue.append(hueKnob);
+  const hues = PageParts.strip();
+  hues.set(["#f00", "#ff0", "#0f0", "#0ff", "#00f", "#f0f", "#f00"]);
+  hue.append(hues.node, hueKnob);
   const row = el("div", "hex-row");
   const swatch = el("span", "swatch");
   const input = el("input", "hex");
@@ -1321,7 +1492,7 @@ function picker(start, chosen, onPick) {
   row.append(swatch, input);
   const paint = () => {
     const hex = hexOf(h, s, v);
-    sv.style.background = `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${h}, 100%, 50%))`;
+    across.set(["#fff", `hsl(${h}, 100%, 50%)`]);
     svKnob.style.left = `${s * 100}%`;
     svKnob.style.top = `${(1 - v) * 100}%`;
     hueKnob.style.left = `${(h / 360) * 100}%`;

@@ -4,17 +4,19 @@
  * and draws nothing itself, so what it shows is what the terminal shows.
  */
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { colorToRgb, visibleWidth } from "@earendil-works/pi-tui";
+import { colorToRgb, parseColor, visibleWidth } from "@earendil-works/pi-tui";
 
 import { compose } from "../compose.ts";
 import type { Words } from "../copy.ts";
 import type { Snapshot } from "../modules/types.ts";
+import type { JointOwners } from "../layout.ts";
 import { isRule, SCHEMES } from "../palettes.ts";
 import type { Segment } from "../protocol.ts";
 import type { Row, Settings } from "../settings.ts";
 import { borderColors } from "../editor-line.ts";
 import { createFooterView, FRAME, RULE_GROUND } from "../view.ts";
-import { blockOf, type Ends, ENDS, type Join, joinOf, JOINS, type Skin } from "../skins.ts";
+import { FILL_COLORS, type FillColor, fillColorOf, type Slider, SLIDERS, slidersFor, tuned } from "../fill-color.ts";
+import { BLOCK_FILLS, blockOf, DEFAULT_FILL, type End, ENDS, type EndSide, type Fill, FILLS, type Join, JOINS } from "../skins.ts";
 
 /** A piece of a line in one style; `id` is the module it belongs to, none between modules. */
 export interface Run {
@@ -25,9 +27,26 @@ export interface Run {
   readonly id?: string;
   /** The columns it takes: the page makes it exactly that many cells wide, so colors meet on a cell's edge. */
   readonly w: number;
-  /** Not text: a pill's end, an arrow, a bracket, the context bar's cells (`markEdge`). */
+  /** Its characters as the terminal counts them, each with its columns: the page draws each in its own cells. */
+  readonly clusters: readonly Cluster[];
+  /** Not text: a pill's end, an arrow, the context bar's cells (`markEdge`). */
   readonly edge?: true;
+  /** Where two modules meet (`markJoint`): the modules whose colors its letters (`ink`) and its fill (`ground`) are. */
+  readonly joint?: JointOwners;
 }
+
+/** One character as a reader sees it (a letter with its accents, an emoji of several code points) and its columns. */
+export interface Cluster {
+  readonly text: string;
+  readonly cells: number;
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/**
+ * A text's characters, each with the columns Pi counts for it: together as many as the whole text's. The page never
+ * splits a text itself, so where it draws a character is where the terminal does.
+ */
+export const clustersOf = (text: string): Cluster[] => [...graphemes.segment(text)].map(({ segment }) => ({ text: segment, cells: visibleWidth(segment) }));
 
 /** A mark that takes no columns: an OSC sequence Pi's width counts as nothing, never sent to a terminal. */
 const MARK = "\x1b]7777;sf;";
@@ -35,6 +54,10 @@ const BEL = "\x07";
 export const markItem = (id: string, text: string): string => `${MARK}${id}${BEL}${text}${MARK}${BEL}`;
 const EDGE = "\x1b]7777;sfe;";
 export const markEdge = (text: string): string => `${EDGE}1${BEL}${text}${EDGE}${BEL}`;
+const JOINT = "\x1b]7777;sfj;";
+/** The two ids apart by a character no id has. */
+const BETWEEN = "\x1f";
+export const markJoint = ({ ink, ground }: JointOwners, text: string): string => `${JOINT}${ink}${BETWEEN}${ground}${BEL}${text}${JOINT}${BEL}`;
 
 const hex = (r: number, g: number, b: number) => `#${[r, g, b].map((one) => Math.max(0, Math.min(255, Math.round(one))).toString(16).padStart(2, "0")).join("")}`;
 
@@ -46,9 +69,10 @@ export function runsOf(line: string): Run[] {
   let bold = false;
   let id: string | undefined;
   let edge = false;
+  let joint: Run["joint"];
   let text = "";
   const flush = () => {
-    if (text) runs.push({ text, ...(fg ? { fg } : {}), ...(bg ? { bg } : {}), ...(bold ? { bold: true as const } : {}), ...(id ? { id } : {}), w: visibleWidth(text), ...(edge ? { edge: true as const } : {}) });
+    if (text) runs.push({ text, ...(fg ? { fg } : {}), ...(bg ? { bg } : {}), ...(bold ? { bold: true as const } : {}), ...(id ? { id } : {}), w: visibleWidth(text), clusters: clustersOf(text), ...(edge ? { edge: true as const } : {}), ...(joint ? { joint } : {}) });
     text = "";
   };
   for (let at = 0; at < line.length;) {
@@ -85,6 +109,7 @@ export function runsOf(line: string): Run[] {
       at = end + (end === bell ? 1 : 2);
       if (body.startsWith(MARK)) { flush(); id = body.slice(MARK.length) || undefined; }
       else if (body.startsWith(EDGE)) { flush(); edge = body.slice(EDGE.length) === "1"; }
+      else if (body.startsWith(JOINT)) { flush(); const [ink, ground] = body.slice(JOINT.length).split(BETWEEN); joint = ink && ground ? { ink, ground } : undefined; }
       continue;
     }
     if (line[at] === "\x1b") { at += 1; continue; }
@@ -122,9 +147,10 @@ function draw(drawing: Drawing, settings: Settings, width: number): { lines: Run
     rows: () => rows,
     fallback: () => "",
     // Moving effects move while Pi works, as in the terminal: the demo and the sample are drawn working.
-    look: () => ({ palette: settings.palette, effects: settings.effects, busy: working(drawing.snapshot), plain: false, rowGap: false }),
+    look: () => ({ palette: settings.palette, effects: settings.effects, fillColor: settings.fillColor, busy: working(drawing.snapshot), plain: false, rowGap: false }),
     mark: markItem,
     markEdge,
+    markJoint,
   }, undefined, () => drawing.at);
   // A new view knows only after its first frame whether something moves; then it draws the frame of this moment.
   let drawn = view.render(width);
@@ -190,8 +216,8 @@ export function paletteSwatches(drawing: Drawing, palettes: readonly string[]): 
   if (known) return known;
   const ids = ["cwd", "git.branch", "model", "context", "cost"];
   const out = Object.fromEntries(palettes.map((palette) => {
-    const { fill: _fill, join: _join, ...own } = drawing.settings;
-    const settings = { ...own, palette: palette as Settings["palette"], skin: "plain" as const, join: { plain: "apart" as const }, glyphs: "unicode" as const, styles: {}, hide: [], rows: [{ left: ids, right: [] }] };
+    const { fill: _fill, fillColor: _fillColor, join: _join, ...own } = drawing.settings;
+    const settings = { ...own, palette: palette as Settings["palette"], fill: "soft" as const, glyphs: "unicode" as const, styles: {}, hide: [], rows: [{ left: ids, right: [] }] };
     const runs = draw({ ...drawing, at: 0 }, settings, 200).lines[0] ?? [];
     const fills = ids.map((id) => runs.find((run) => run.id === id && run.bg)?.bg).filter((fill): fill is string => Boolean(fill));
     return [palette, fills];
@@ -207,47 +233,82 @@ const JOIN_SAMPLE_IDS = ["git.branch", "cost"] as const;
 
 export interface Samples {
   readonly palettes: Readonly<Record<string, readonly Run[]>>;
-  readonly skins: Readonly<Record<Skin, readonly Run[]>>;
-  /** The current look's joins. */
-  readonly joins: Readonly<Partial<Record<Join, readonly Run[]>>>;
-  /** Each way a block ends, with the join as it is: joined blocks show them at the strip's two outer sides only. */
-  readonly ends: Readonly<Record<Ends, readonly Run[]>>;
+  readonly joins: Readonly<Record<Join, readonly Run[]>>;
+  /** Each fill, `default` being none set. */
+  readonly fills: Readonly<Record<Fill | typeof DEFAULT_FILL, readonly Run[]>>;
+  /** What the page draws the settings of the blocks' color with, for each fill that is a block. */
+  readonly fillColors: Readonly<Record<string, FillColorSamples>>;
+  /** Each way a block ends at one side, the other side and the join as they are: joined blocks show them at the strip's outer sides only. */
+  readonly ends: Readonly<Record<EndSide, Readonly<Record<End, readonly Run[]>>>>;
 }
+
+/** The colors of the blocks' color settings, under one fill. */
+export interface FillColorSamples {
+  /** Each color as a block and its letters would be in it: the one in use as its sliders have it, another at rest, as a pick sets it; `own`: the colors of two blocks, `half` being the second one's. */
+  readonly colors: Readonly<Record<string, { readonly fill: string; readonly half?: string; readonly ink: string }>>;
+  /** Where each slider can stand and stands, and its colors from one end to the other. */
+  readonly sliders: Readonly<Record<Slider, { readonly least: number; readonly most: number; readonly value: number; readonly colors: readonly string[] }>>;
+}
+/** The colors along a slider: enough for the browser to mix the ones between. */
+const SLIDER_COLORS = 9;
 
 /**
  * The settings an end's sample is drawn in: as they are when the footer gives blocks; when only a module's own block
  * does, the sample's modules take that block, as ends on no block would all look the same.
  */
 function endsShown(settings: Settings): Settings {
-  if (blockOf(joinOf(settings.skin, settings.join), settings.fill) !== "none") return settings;
+  if (blockOf(settings.join, settings.fill) !== "none") return settings;
   const own = Object.values(settings.styles).map((style) => style.block).find((block) => block && block !== "text");
   if (!own) return settings;
   return { ...settings, styles: { ...settings.styles, ...Object.fromEntries(JOIN_SAMPLE_IDS.map((id) => [id, { ...settings.styles[id], block: own }])) } };
+}
+
+function fillColorSamples(row: (settings: Settings, ids: readonly string[]) => readonly Run[], given: Settings, fill: Fill): FillColorSamples {
+  // No style: a module in a color of its own would not show the shared one, and an effect would move it.
+  const drawn = (fillColor: Partial<FillColor>, id: string = JOIN_SAMPLE_IDS[0]) => {
+    const run = row({ ...given, fill, styles: {}, fillColor }, JOIN_SAMPLE_IDS).find((one) => one.id === id && one.bg && one.text.trim());
+    return { fill: run?.bg ?? "#000000", ink: run?.fg ?? "#000000" };
+  };
+  const now = fillColorOf(given.fillColor);
+  const colors = Object.fromEntries(FILL_COLORS.map((color) => [color, drawn({ color })]));
+  const rest = colorToRgb(parseColor(colors[now.color]!.fill));
+  const hexOf = (one: FillColor) => { const { r, g, b } = tuned(rest, one); return hex(r, g, b); };
+  const ranges = slidersFor(rest, now);
+  const sliders = Object.fromEntries(SLIDERS.map((name) => {
+    const { least, most, value } = ranges[name];
+    return [name, { least, most, value, colors: Array.from({ length: SLIDER_COLORS }, (_, at) => hexOf({ ...now, [name]: Math.round(least + ((most - least) * at) / (SLIDER_COLORS - 1)) })) }];
+  })) as unknown as FillColorSamples["sliders"];
+  return { colors: { ...colors, [now.color]: drawn(now), own: { ...colors.own!, half: drawn({ color: "own" }, JOIN_SAMPLE_IDS[1]).fill } }, sliders };
 }
 
 /** The last samples drawn, and what they were drawn from: the state is made again every few frames. */
 let samplesSeen: { readonly theme: Theme; readonly snapshot: Snapshot; readonly key: string; readonly samples: Samples } | undefined;
 
 /**
- * One sample row in each color set and look, everything else as the settings are, for the cards that choose
+ * One sample row in each color set, everything else as the settings are, for the cards that choose
  * them: what the footer would draw, not colors picked for the page. Drawn again only when what they show
  * changed: the settings, the theme or the snapshot, which the caller keeps one for this (`state.ts`).
  */
-export function samplesOf(drawing: Drawing, palettes: readonly string[], skins: readonly Skin[]): Samples {
+export function samplesOf(drawing: Drawing, palettes: readonly string[]): Samples {
   const { rows: _rows, hide: _hide, ...shown } = drawing.settings;
-  const key = JSON.stringify([shown, palettes, skins]);
+  const key = JSON.stringify([shown, palettes]);
   if (samplesSeen?.theme === drawing.theme && samplesSeen.snapshot === drawing.snapshot && samplesSeen.key === key) return samplesSeen.samples;
   const row = (settings: Settings, ids: readonly string[] = SAMPLE_IDS) => trimmed(draw(drawing, { ...settings, rows: [{ left: [...ids], right: [] }], hide: [] }, 200).lines[0] ?? []);
-  const each = <T extends string>(names: readonly T[], change: (name: T) => Partial<Settings>): Record<T, readonly Run[]> => {
+  const each = <T extends string>(names: readonly T[], change: (name: T) => Partial<Settings>, ids?: readonly string[], from = drawing.settings): Record<T, readonly Run[]> => {
     const out = {} as Record<T, readonly Run[]>;
-    for (const name of names) out[name] = row({ ...drawing.settings, ...change(name) });
+    for (const name of names) out[name] = row({ ...from, ...change(name) }, ids);
     return out;
   };
+  const endsAt = (side: EndSide) => each(ENDS, (end) => ({ ends: { ...drawing.settings.ends, [side]: end } }), JOIN_SAMPLE_IDS, endsShown(drawing.settings));
   const samples = {
     palettes: each(palettes, (palette) => ({ palette: palette as Settings["palette"] })),
-    skins: each(skins, (skin) => ({ skin })),
-    joins: Object.fromEntries(JOINS[drawing.settings.skin].map((join) => [join, row({ ...drawing.settings, join: { ...drawing.settings.join, [drawing.settings.skin]: join } }, JOIN_SAMPLE_IDS)])),
-    ends: Object.fromEntries(ENDS.map((ends) => [ends, row({ ...endsShown(drawing.settings), ends }, JOIN_SAMPLE_IDS)])) as Readonly<Record<string, readonly Run[]>> as Readonly<Record<Ends, readonly Run[]>>,
+    joins: each(JOINS, (join) => ({ join }), JOIN_SAMPLE_IDS),
+    // The sample's modules have the fill shown, not a block of their own.
+    fills: each([DEFAULT_FILL, ...FILLS], (name) => ({ fill: name === DEFAULT_FILL ? undefined : name }), JOIN_SAMPLE_IDS, {
+      ...drawing.settings, styles: Object.fromEntries(JOIN_SAMPLE_IDS.map((id) => { const { block: _block, ...style } = drawing.settings.styles[id] ?? {}; return [id, style]; })),
+    }),
+    fillColors: Object.fromEntries(BLOCK_FILLS.map((fill) => [fill, fillColorSamples(row, drawing.settings, fill)])),
+    ends: { outer: endsAt("outer"), inner: endsAt("inner") },
   };
   samplesSeen = { theme: drawing.theme, snapshot: drawing.snapshot, key, samples };
   return samples;

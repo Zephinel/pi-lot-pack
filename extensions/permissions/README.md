@@ -2,7 +2,7 @@
 
 **Pi asks before a tool call that no rule covers, remembers your answer for the scope you choose, keeps files with passwords and keys closed, and can run macOS commands in a sandbox so that fewer questions come.**
 
-[How it decides](#how-it-decides) · [The settings page](#the-settings-page) · [Commands](#commands) · [Tool sets](#tool-sets) · [Files](#files) · [Known limits](../../docs/permissions/limits.md)
+[How it decides](#how-it-decides) · [The settings page](#the-settings-page) · [Commands](#commands) · [Tool sets](#tool-sets) · [Files](#files) · [Every setting](../../docs/permissions/settings-page.md) · [Known limits](../../docs/permissions/limits.md)
 
 ![A permission question for git push](images/question.png)
 
@@ -34,8 +34,9 @@ In every mode but You Shall Pass:
 Always:
 
 - **Your rules come first.** Allow rules are read only from your own files under Pi's agent folder; a file inside a project never grants anything.
+- **An allow rule that has not let a command run is marked.** Under `Rules for commands`, a rule that cannot have an effect, such as one for `git push --force`, reads `allow (no effect)`. A rule that, in the log, never let a command run without asking reads `allow (asked every time it matched)`. When one of your allow rules matches a command and Pi still asks about it, the question says so in one line below the reason.
 - **Approve for me** (off by default): a model you choose answers routine questions for you, after you agree once to what is sent, with secrets hidden. It never answers about secrets or dangerous commands, and cannot change a deny.
-- **The sandbox** (macOS, off by default): Pi's `bash` runs in an operating-system sandbox that limits where commands write and which sites they reach, so that ordinary commands need no question. While it is off, a question about a command it could run offers to turn it on for the session; on other systems, the same question offers to allow such commands for the session. You Shall Pass does not use it, unless you turn on "Use it in You Shall Pass": then commands still run in it without asking, and Pi can run one outside when it needs to.
+- **The sandbox** (macOS, off by default): Pi's `bash` runs in an operating-system sandbox that limits where commands write and which sites they reach, so that ordinary commands need no question. Commands in it can change only the folders that you let Pi read and change (`/permissions trust`), `/tmp`, and the cache folders on the sandbox page; Pi tells the model these folders and the sites. While it is off, a question about a command it could run offers to turn it on for the session; on other systems, the same question offers to allow such commands for the session. You Shall Pass does not use it, unless you turn on "Use it in You Shall Pass": then commands still run in it without asking, and Pi can run one outside when it needs to.
 - **A question about a complex command** (a loop, a here-document, inline code) offers no rule to remember, because a rule for the exact line would almost never match again.
 
 The extension is a guardrail against ordinary mistakes and ordinary prompt injection, not a security boundary. What it does not do is listed in [known limits](../../docs/permissions/limits.md).
@@ -44,7 +45,21 @@ The extension is a guardrail against ordinary mistakes and ordinary prompt injec
 
 ![The /permissions settings page](images/main-page.png)
 
-`/permissions` opens it. Every setting, rule and recent decision is here; without a UI, `/permissions` prints the status.
+`/permissions` opens it. Every setting, rule and recent decision is here; without a UI, `/permissions` prints the status. `enter` opens the page of a row.
+
+| Row | What it is |
+|---|---|
+| **Permission mode** | How strictly Pi treats commands and tools that no rule allows ([How it decides](#how-it-decides)) |
+| **Sandbox** | macOS only. Pi's `bash` runs in an operating-system sandbox, so Pi asks less |
+| **Approve for me** | A model that you choose answers routine permission questions for you |
+| **Folders Pi can work in** | Folders where Pi can read or change files without asking, unless other rules say no. In each folder, Pi can read and change files, only read them, or nothing (blocked) |
+| **Rules for commands** | Rules that allow, ask about or deny commands, by how a command starts or for one exact command |
+| **Tools from extensions** | Tools that other extensions add to Pi |
+| **Passwords and keys** | Files such as `.env` and SSH keys. Built-in rules block them |
+| **Recent decisions** | What was allowed or blocked in the last 7 days, and why |
+| **Allowed for this session only** | What you allowed for this session only. A new session starts without these |
+
+Every page, setting and choice: [the settings page in full](../../docs/permissions/settings-page.md).
 
 ## Commands
 
@@ -92,4 +107,4 @@ Under Pi's agent folder (`~/.pi/agent` unless Pi is configured otherwise), in `p
 | `state/variables.json` | How often a command was allowed that was asked about only because of a variable |
 | `logs/log.<date>.jsonl` | One line per decision, one file per day |
 
-The pictures on this page are drawn by the extension's own views in Pi's dark theme, with sample data (`scripts/readme-images.mjs`).
+The pictures on this page are drawn by the extension's own views in Pi's light theme, with sample data (`scripts/readme-images.mjs`).

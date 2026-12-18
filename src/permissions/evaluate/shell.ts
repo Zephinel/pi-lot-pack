@@ -184,6 +184,8 @@ function readPipeline(node: PipelineNode, reading: Reading, after: string | unde
     else if (prefix.endOfOptions) unread(reading, "time with options that are not followed");
     else lead.push("time", ...(prefix.posix ? ["-p"] : []));
   }
+  // `time` alone is a command too (it times nothing): dropped, a line with it would seem to hold one command less.
+  if (!node.commands.length && lead.length) out.push({ words: lead, kinds: lead.map(() => "plain"), assignments: [], values: [], redirects: [], piped: false, text: lead.join(" "), ...(reading.scope ? { scope: reading.scope } : {}) });
   node.commands.forEach((item, index) => {
     readCommandNode(item, reading, index > 0, index === 0 ? lead : []);
     if (index < node.commands.length - 1 && out.length) out.at(-1)!.next = "|";

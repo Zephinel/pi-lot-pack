@@ -39,6 +39,9 @@ export interface SyncAllOptions {
   readonly mounts?: () => Promise<readonly Mount[]>;
 }
 
+/** A sync with the agent folder that says on Pi's event bus which files it changed here (`index.ts`). */
+export type Run = (options: SyncAllOptions) => ReturnType<typeof syncAll>;
+
 /** Syncs with each location; `busy` when another sync runs, `unusable` when the settings file cannot be read. */
 export async function syncAll(agentDir: string, options: SyncAllOptions): Promise<Outcome[] | "busy" | "unusable"> {
   return withRunLock(agentDir, async () => {
@@ -59,7 +62,7 @@ export async function syncAll(agentDir: string, options: SyncAllOptions): Promis
         if (result.settled?.length) settle(agentDir, id, result.settled);
         const error = result.listUnusable ? "list" : result.error;
         const sessions = target.sessions && !options.preview && await sessionsOffered(target, options.mounts)
-          ? await syncSessions({ agentDir, targetId: id, backend, message: options.message, stage: true, ...(options.signal ? { signal: options.signal } : {}) })
+          ? await syncSessions({ agentDir, targetId: id, backend, message: options.message, choice: target.sessions, stage: true, ...(options.signal ? { signal: options.signal } : {}) })
             .catch((failure: unknown): SessionResult => ({ pushed: [], fetched: [], conflicts: [], problems: [], error: asSyncError(failure).code }))
           : undefined;
         outcomes.push({ id, label: target.label, result, ...(error ? { error } : {}), ...(sessions ? { sessions } : {}) });
@@ -96,7 +99,7 @@ export async function pushSessions(agentDir: string, folders: readonly string[],
       if (typeof backend === "string") { failed = true; continue; }
       try {
         // What failed is pushed with the next.
-        const result = await syncSessions({ agentDir, targetId: id, backend, message: options.message, folders, stage: true, ...(options.signal ? { signal: options.signal } : {}) }).catch(() => undefined);
+        const result = await syncSessions({ agentDir, targetId: id, backend, message: options.message, choice: target.sessions, folders, stage: true, ...(options.signal ? { signal: options.signal } : {}) }).catch(() => undefined);
         if (!result || result.error) failed = true;
       } finally {
         await backend.dispose?.().catch(() => undefined);
@@ -121,7 +124,7 @@ export async function fetchSessions(agentDir: string, folders: readonly string[]
       const backend = backendFor(agentDir, id, target);
       if (typeof backend === "string") continue;
       try {
-        const result = await syncSessions({ agentDir, targetId: id, backend, message: options.message, folders }).catch(() => undefined);
+        const result = await syncSessions({ agentDir, targetId: id, backend, message: options.message, choice: target.sessions, folders }).catch(() => undefined);
         if (result) found.push({ targetId: id, staged: result.fetched });
       } finally {
         await backend.dispose?.().catch(() => undefined);
@@ -147,15 +150,23 @@ function settle(agentDir: string, id: string, ids: readonly string[]): void {
   });
 }
 
-/** What the outcomes leave to do: answers that wait, locations that did not sync, files that changed here. */
-export function summary(outcomes: readonly Outcome[]): { waiting: number; failed: number; changedHere: number } {
-  let [waiting, failed, changedHere] = [0, 0, 0];
+/** The files the outcomes wrote or deleted on this computer, each once. */
+export function changedPaths(outcomes: readonly Outcome[]): string[] {
+  return [...new Set(outcomes.flatMap((outcome) => outcome.result?.changedHere ?? []))];
+}
+
+/**
+ * What the outcomes leave to do: answers that wait, locations that did not sync, files that changed here, and of them
+ * those that need /reload: the ones no extension said it reads again (`handled`).
+ */
+export function summary(outcomes: readonly Outcome[], handled: (path: string) => boolean = () => false): { waiting: number; failed: number; changedHere: number; reload: number } {
+  let [waiting, failed] = [0, 0];
   for (const outcome of outcomes) {
     if (outcome.error) failed++;
     waiting += outcome.result?.waiting.length ?? 0;
-    changedHere += outcome.result?.changedHere.length ?? 0;
   }
-  return { waiting, failed, changedHere };
+  const changed = changedPaths(outcomes);
+  return { waiting, failed, changedHere: changed.length, reload: changed.filter((path) => !handled(path)).length };
 }
 
 /**

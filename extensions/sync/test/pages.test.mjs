@@ -23,6 +23,9 @@ const { fsDriver } = await import("../drivers/fs.ts");
 const { addToList } = await import("./list.mjs");
 const { syncAll } = await import("../service.ts");
 const { holdRunLock } = await import("./lock.mjs");
+const { syncSessions } = await import("../session-run.ts");
+const { gitDriver } = await import("../drivers/git.ts");
+const { folderOf } = await import("../sessions.ts");
 
 const DOWN = "\x1b[B";
 const UP = "\x1b[A";
@@ -44,11 +47,22 @@ test.beforeEach(() => {
   mkdirSync(agentDir, { recursive: true });
 });
 
+/** Pi's event bus: one per Pi, shared by every extension; `sent` keeps what went on `channel`. */
+function bus(channel = "sync:changed") {
+  const listeners = new Map();
+  const sent = [];
+  return {
+    sent,
+    on: (name, handler) => { listeners.set(name, [...(listeners.get(name) ?? []), handler]); return () => {}; },
+    emit: (name, data) => { if (name === channel) sent.push(data); for (const handler of listeners.get(name) ?? []) handler(data); },
+  };
+}
+
 /** The extension as Pi loads it: its command, and what it does when a session starts. */
-function loaded() {
+function loaded(events = bus()) {
   let command;
   const handlers = new Map();
-  extension({ on: (event, handler) => handlers.set(event, handler), events: { on() {}, emit() {} }, registerCommand: (_name, options) => { command = options; } });
+  extension({ on: (event, handler) => handlers.set(event, handler), events, registerCommand: (_name, options) => { command = options; } });
   // As Pi gives it: a session whose file is not kept (none here).
   return { command, start: (event, ctx) => handlers.get("session_start")(event, { sessionManager: { getSessionFile: () => undefined }, ...ctx }) };
 }
@@ -60,12 +74,13 @@ async function addFolder(view, folder) {
   await view.go(TAB, ENTER);
 }
 
-async function opened() {
+/** /sync opened as Pi opens it, in `cwd`, in the session kept at `sessionFile`. */
+async function opened(events, { cwd = "/work/project", sessionFile } = {}) {
   try { initTheme(); } catch { /* already */ }
-  const { command } = loaded();
+  const { command } = loaded(events);
   const terminal = piScreen({ rows: 40, width: 110 });
   let closed = false;
-  const page = command.handler("", { mode: "tui", hasUI: true, ui: terminal.ui }).finally(() => { closed = true; });
+  const page = command.handler("", { mode: "tui", hasUI: true, cwd, sessionManager: { getSessionFile: () => sessionFile }, ui: terminal.ui }).finally(() => { closed = true; });
   await settled();
   const shown = () => terminal.shown().map(strip);
   const go = async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } return shown(); };
@@ -73,11 +88,14 @@ async function opened() {
   return { go, shown, close, terminal };
 }
 
-test("/sync offers now, with what it does, and nothing once it is typed in full", () => {
+test("/sync offers now and session, with what each does, and nothing once one is typed in full", () => {
   const complete = loaded().command.getArgumentCompletions;
-  for (const typed of ["", "n", "no"]) assert.deepEqual(complete(typed).map((item) => item.value), ["now"], typed);
+  assert.deepEqual(complete("").map((item) => item.value), ["now", "session"]);
+  for (const typed of ["n", "no"]) assert.deepEqual(complete(typed).map((item) => item.value), ["now"], typed);
+  for (const typed of ["s", "sess"]) assert.deepEqual(complete(typed).map((item) => item.value), ["session"], typed);
   assert.match(complete("")[0].description, /every location now/);
-  for (const typed of ["now", "x", "now "]) assert.equal(complete(typed), null, typed);
+  assert.match(complete("")[1].description, /this Pi session now/);
+  for (const typed of ["now", "session", "x", "now "]) assert.equal(complete(typed), null, typed);
 });
 
 test("from no sync at all: /sync starts by asking where; a folder is added, Pi's settings from a template, and one sync puts the list and them there", async () => {
@@ -254,7 +272,7 @@ test("a location that could not be saved is not said to be added", { skip: proce
 });
 
 test("closing /sync, with no sync in it, tries the sessions whose push failed again: a location there may be turned off or removed", async () => {
-  const key = Symbol.for("pi-lot-pack.sync.session-pusher");
+  const key = Symbol.for("pi-lot-pack.sync.session-pusher.v2");
   const real = globalThis[key];
   let agains = 0;
   globalThis[key] = { state: "failed", mark: () => undefined, flush: () => Promise.resolve(), watch: () => () => undefined, again: () => { agains++; } };
@@ -648,7 +666,7 @@ test("Pi sessions on a Git location: the page says how many, how large, where th
     await until(() => row(view.shown(), "Pi sessions"), () => view.shown().join("\n"));
     assert.match(row(view.shown(), "Pi sessions"), /Pi sessions\s+off/);
     await view.go(DOWN);
-    assert.ok(text(view.shown()).includes("When this is on, pi -c on another computer continues the project's latest session."), view.shown().join("\n"));
+    assert.ok(text(view.shown()).includes("Which Pi sessions sync with this location. pi -c on another computer then continues a project's latest session."), view.shown().join("\n"));
     await view.go(ENTER);
     await until(() => text(view.shown()).includes("Sync Pi's sessions with Home?"), () => view.shown().join("\n"));
     for (const said of [
@@ -667,8 +685,14 @@ test("Pi sessions on a Git location: the page says how many, how large, where th
     await until(() => view.terminal.saw("Pi's sessions now sync with Home. In a new terminal, pi -c and pi -r first fetch them from Home."), () => view.shown().join("\n"));
     assert.equal(w.target().sessions, true);
     assert.ok(readFileSync(w.zshrc, "utf8").startsWith("export KEPT=1\n\n# >>> pi-lot-pack sync >>>\n"));
-    await until(() => /Pi sessions\s+on/.test(row(view.shown(), "Pi sessions") ?? ""), () => view.shown().join("\n"));
+    // Turned on, the list of sessions opens, with all of them chosen.
+    await until(() => text(view.shown()).includes("Pi sessions with Home"), () => view.shown().join("\n"));
+    assert.match(row(view.shown(), "All Pi sessions"), /All Pi sessions\s+on/);
+    await view.go("b");
+    await until(() => /Pi sessions\s+all/.test(row(view.shown(), "Pi sessions") ?? ""), () => view.shown().join("\n"));
     await view.go(ENTER);
+    await until(() => row(view.shown(), "Stop syncing Pi sessions"), () => view.shown().join("\n"));
+    await view.go(TAB, DOWN, ENTER);
     await until(() => view.terminal.saw(`Pi's sessions no longer sync with Home. The sessions already on Home stay there. The lines were removed from ${w.zshrc}.`), () => view.shown().join("\n"));
     assert.equal(w.target().sessions, undefined);
     assert.equal(readFileSync(w.zshrc, "utf8"), "export KEPT=1\n");
@@ -705,6 +729,151 @@ test("Pi sessions where the shell has a pi of its own, or is not zsh or bash: th
     await again.close();
   } finally { w.restore(); }
 });
+
+/** A session of Pi's in `cwd`, kept in Pi's sessions folder of `dir`: its name, if any, and the messages from the user. */
+function writeSession(dir, cwd, n, { name, says = [] } = {}) {
+  const id = `01a2c0de-0000-7000-8000-00000000010${n}`;
+  const file = `2026-12-0${n}T00-00-00-000Z_${id}.jsonl`;
+  const time = (second) => `2026-12-0${n}T00:00:0${second}.000Z`;
+  const entries = [
+    { type: "session", version: 3, id, timestamp: time(0), cwd },
+    ...says.map((text, at) => ({ type: "message", id: `m${at}`, parentId: at ? `m${at - 1}` : null, timestamp: time(at + 1), message: { role: "user", content: [{ type: "text", text }] } })),
+    ...(name ? [{ type: "session_info", id: "info", parentId: says.length ? `m${says.length - 1}` : null, timestamp: time(5), name }] : []),
+  ];
+  const folder = join(dir, "sessions", folderOf(cwd));
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, file), entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+  return { path: `${folderOf(cwd)}/${file}`, file: join(folder, file) };
+}
+
+test("the list of Pi sessions: all of them first, then each project, this one marked; projects chosen together, and a project's sessions one by one", { skip: process.platform === "win32" }, async () => {
+  const w = sessionsWorld([]);
+  try {
+    const mine = writeSession(agentDir, "/work/project", 1, { name: "fix the bug", says: ["first"] });
+    const hello = writeSession(agentDir, "/work/project", 2, { says: ["hello  there"] });
+    writeSession(agentDir, "/work/other", 3, { says: ["other work"] });
+    // Another computer's session of a project this computer does not have, already on the location.
+    const elsewhere = join(home, "elsewhere");
+    rmSync(elsewhere, { recursive: true, force: true });
+    writeSession(elsewhere, "/work/far", 4, { says: ["far away"] });
+    await syncSessions({ choice: true, agentDir: elsewhere, targetId: "home", backend: gitDriver.create({ url: join(home, "remote.git"), branch: "main" }, { folder: join(elsewhere, "work") }), message: "sessions" });
+    updateConfigSessions(true);
+
+    const view = await opened(undefined, { cwd: "/work/project", sessionFile: mine.file });
+    await view.go(DOWN, ENTER);
+    await until(() => /Pi sessions\s+all/.test(row(view.shown(), "Pi sessions") ?? ""), () => view.shown().join("\n"));
+    await view.go(DOWN, ENTER);
+    await until(() => row(view.shown(), "/work/far"), () => view.shown().join("\n"));
+    const list = view.shown();
+    assert.match(row(list, "All Pi sessions"), /^\s*→?\s+All Pi sessions\s+on/, "a setting: no box");
+    assert.match(row(list, "/work/project"), /\[ \] \/work\/project \(this project\)\s+all/);
+    assert.match(row(list, "/work/other"), /\[ \] \/work\/other\s+all/);
+    assert.match(row(list, "/work/far"), /\[ \] \/work\/far\s+all/);
+
+    // /work/other chosen together with nothing else, and none of its sessions sync.
+    await to(view, "/work/other");
+    await view.go(" ", TAB, ENTER);
+    await until(() => row(view.shown(), "Sync no sessions of 1 project"), () => view.shown().join("\n"));
+    await to(view, "Sync no sessions of 1 project");
+    await view.go(ENTER);
+    await until(() => /\/work\/other\s+none/.test(row(view.shown(), "/work/other") ?? ""), () => view.shown().join("\n"));
+    assert.deepEqual(w.target().sessions, { folders: ["--work-far--", "--work-project--"], files: [] });
+    assert.match(row(view.shown(), "All Pi sessions"), /All Pi sessions\s+off/);
+    await to(view, "/work/far");
+    assert.ok(text(view.shown()).includes("1 session: 0 on this computer, 1 on Home."), view.shown().join("\n"));
+
+    // This project's sessions: the latest first, by name or first message, this one marked.
+    await to(view, "/work/project");
+    await view.go(ENTER);
+    await until(() => row(view.shown(), "All sessions of this project"), () => view.shown().join("\n"));
+    const sessions = view.shown();
+    assert.match(row(sessions, "All sessions of this project"), /All sessions of this project\s+on/);
+    assert.match(row(sessions, "hello there"), /\[x\] \d{4}-\d\d-\d\d \d\d:\d\d  hello there$/);
+    assert.match(row(sessions, "fix the bug"), /\[x\] .* fix the bug \(this session\)/);
+    assert.ok(sessions.findIndex((line) => line.includes("hello there")) < sessions.findIndex((line) => line.includes("fix the bug")), "the latest first");
+    await to(view, "hello there");
+    assert.ok(text(view.shown()).includes("Only on this computer. When it is chosen, it is copied to Home."), view.shown().join("\n"));
+    await view.go(ENTER);
+    await until(() => /\[ \].*hello there/.test(row(view.shown(), "hello there") ?? ""), () => view.shown().join("\n"));
+    assert.deepEqual(w.target().sessions, { folders: ["--work-far--"], files: [mine.path] });
+    assert.match(row(view.shown(), "All sessions of this project"), /\s+off/);
+    // Every session chosen again, one by one: two of two, not the whole project.
+    await view.go(ENTER);
+    await until(() => /\[x\].*hello there/.test(row(view.shown(), "hello there") ?? ""), () => view.shown().join("\n"));
+    assert.deepEqual(w.target().sessions, { folders: ["--work-far--"], files: [mine.path, hello.path] });
+    assert.match(row(view.shown(), "All sessions of this project"), /\s+off/);
+    await view.go("b");
+    await until(() => /\/work\/project.*\s+2 of 2/.test(row(view.shown(), "/work/project") ?? ""), () => view.shown().join("\n"));
+    // All of them again.
+    await to(view, "All Pi sessions");
+    await view.go(ENTER);
+    await until(() => w.target().sessions === true, () => JSON.stringify(w.target().sessions));
+    await view.close();
+  } finally { w.restore(); }
+});
+
+test("the list of Pi sessions when the location cannot be read: this computer's are listed, and only all or none can be chosen", { skip: process.platform === "win32" }, async () => {
+  const w = sessionsWorld([]);
+  try {
+    writeSession(agentDir, "/work/project", 1, { says: ["first"] });
+    writeSession(agentDir, "/work/other", 2, { says: ["other"] });
+    updateConfigSessions(true);
+    // The repository is gone: the location cannot be read.
+    rmSync(join(home, "remote.git"), { recursive: true, force: true });
+    const view = await opened(undefined, { cwd: "/work/project" });
+    await view.go(DOWN, ENTER);
+    await until(() => /Pi sessions\s+all/.test(row(view.shown(), "Pi sessions") ?? ""), () => view.shown().join("\n"));
+    await to(view, "Pi sessions");
+    await view.go(ENTER);
+    await until(() => row(view.shown(), "/work/other"), () => view.shown().join("\n"));
+    const list = view.shown();
+    assert.ok(says(list, "Only the sessions on this computer are listed, so you can choose all sessions or none. To choose some, open this list again when Home can be read."), list.join("\n"));
+    assert.ok(!list.some((line) => line.includes("/work/") && (line.includes("[ ]") || line.includes("›"))), `no box and nothing to open:\n${list.join("\n")}`);
+    assert.ok(says(list, "/work/project (this project): all") && says(list, "/work/other: all"), `how much of each syncs:\n${list.join("\n")}`);
+    assert.equal(row(list, "With selected"), undefined);
+    await to(view, "All Pi sessions");
+    await view.go(ENTER);
+    await until(() => JSON.stringify(w.target().sessions) === JSON.stringify({ folders: [], files: [] }), () => JSON.stringify(w.target().sessions));
+    await view.close();
+  } finally { w.restore(); }
+});
+
+test("the list of Pi sessions in Pi's own dialogs: Select several offers the projects, not the setting All Pi sessions", { skip: process.platform === "win32" }, async () => {
+  const w = sessionsWorld([]);
+  try {
+    writeSession(agentDir, "/work/project", 1, { says: ["first"] });
+    writeSession(agentDir, "/work/other", 2, { says: ["other"] });
+    updateConfigSessions(true);
+    const asked = [];
+    // Each answer is the first option that starts with it; then nothing, which goes back until /sync closes.
+    const answers = ["Home", "Pi sessions", "Select several"];
+    const ui = {
+      notify: () => {},
+      // As in Pi's modes without the terminal view: a custom view draws nothing.
+      custom: async () => undefined,
+      select: async (title, options) => {
+        asked.push({ title, options });
+        const wanted = answers.shift();
+        return wanted === undefined ? undefined : options.find((option) => option.startsWith(wanted));
+      },
+    };
+    const { command } = loaded();
+    await command.handler("", { hasUI: true, cwd: "/work/project", ui });
+    const several = asked.find((one) => one.options.some((option) => option.startsWith("[ ] /work/")));
+    assert.ok(several, JSON.stringify(asked, null, 1));
+    assert.deepEqual(several.options.filter((option) => option.startsWith("[")), ["[ ] /work/other", "[ ] /work/project (this project)"]);
+    assert.equal(several.options.some((option) => option.includes("All Pi sessions")), false);
+  } finally { w.restore(); }
+});
+
+/** Moves the cursor down to the row with `wanted`, in the list or in the actions below it. */
+async function to(view, wanted) {
+  for (let i = 0; i < 40; i++) {
+    if (view.shown().some((line) => line.includes("→") && line.includes(wanted))) return;
+    await view.go(i === 20 ? TAB : DOWN);
+  }
+  assert.fail(`no row with ${wanted}:\n${view.shown().join("\n")}`);
+}
 
 test("a folder location on this computer offers no Pi sessions", async () => {
   mkdirSync(target, { recursive: true });
@@ -762,4 +931,158 @@ test("the page on Pi sessions with none here, and with a largest one whose first
     await until(() => text(again.shown()).includes("This computer has no Pi sessions yet. They are copied"), () => again.shown().join("\n"));
     await again.close();
   } finally { w.restore(); }
+});
+
+// What a sync changed here, on Pi's event bus: an extension that reads its file again says so, and needs no /reload.
+const footerItem = { id: "footer", path: "pi-lot-pack/super-footer.json", kind: "file" };
+const footer = (events) => {
+  const handles = () => events.emit("sync:handles", { v: 1, source: "super-footer", paths: ["pi-lot-pack/super-footer.json"] });
+  events.on("sync:hello", handles);
+  handles();
+};
+
+/** A location `home` with Pi's settings and the footer's settings on it, joined here; neither file is here yet. */
+async function bothThere({ atStart = false, only = ["pi-settings", "footer"] } = {}) {
+  mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart, targets: { home: { type: "fs", label: "Home", options: { folder: target }, joined: only } } }));
+  const driver = fsDriver.create({ folder: target }, { folder: home });
+  assert.equal(await addToList(driver, settings), "done");
+  assert.equal(await addToList(driver, footerItem), "done");
+  writeFileSync(join(target, "settings.json"), JSON.stringify({ theme: "light" }, null, 2));
+  mkdirSync(join(target, "pi-lot-pack"), { recursive: true });
+  writeFileSync(join(target, "pi-lot-pack/super-footer.json"), "{}");
+}
+
+const sorted = (sent) => sent.map((message) => ({ ...message, paths: [...message.paths].sort() }));
+
+test("the sync at Pi's start says on the bus which files it changed here; /reload is asked only for those no extension reads again", async () => {
+  await bothThere({ atStart: true });
+  const events = bus();
+  // Loaded before sync: it hears sync's hello.
+  footer(events);
+  const { start } = loaded(events);
+  const statuses = [];
+  start({ type: "session_start", reason: "startup" }, { hasUI: true, ui: { notify() {}, setStatus: (key, value) => statuses.push([key, value]) } });
+  await until(() => statuses.some(([key]) => key === "sync"), "the status after the sync");
+  assert.deepEqual(sorted(events.sent), [{ v: 1, paths: ["pi-lot-pack/super-footer.json", "settings.json"] }]);
+  assert.deepEqual(statuses.filter(([key]) => key === "sync"), [["sync", "sync: files changed (/reload)"]]);
+});
+
+test("the sync at Pi's start that changed only a file an extension reads again leaves no status; one that changed nothing sends nothing", async () => {
+  await bothThere({ atStart: true, only: ["footer"] });
+  const events = bus();
+  const { start } = loaded(events);
+  // Loaded after sync: it says so at its own load.
+  footer(events);
+  const statuses = [];
+  const ui = { notify() {}, setStatus: (key, value) => statuses.push([key, value]) };
+  start({ type: "session_start", reason: "startup" }, { hasUI: true, ui });
+  await until(() => statuses.some(([key]) => key === "sync"), "the status after the sync");
+  assert.deepEqual(events.sent, [{ v: 1, paths: ["pi-lot-pack/super-footer.json"] }]);
+  assert.deepEqual(statuses.filter(([key]) => key === "sync"), [["sync", undefined]]);
+  const again = bus();
+  footer(again);
+  const second = loaded(again);
+  statuses.length = 0;
+  second.start({ type: "session_start", reason: "startup" }, { hasUI: true, ui });
+  await until(() => statuses.some(([key]) => key === "sync"), "the status after the second sync");
+  assert.deepEqual(again.sent, [], "nothing changed: nothing sent");
+});
+
+test("/sync now says on the bus which files it changed here, and asks /reload only for the others", async () => {
+  await bothThere();
+  const events = bus();
+  footer(events);
+  const { command } = loaded(events);
+  const notices = [];
+  const statuses = [];
+  const ui = { notify: (message) => notices.push(message), setStatus: (key, value) => statuses.push([key, value]) };
+  await command.handler("now", { hasUI: false, ui });
+  assert.deepEqual(sorted(events.sent), [{ v: 1, paths: ["pi-lot-pack/super-footer.json", "settings.json"] }]);
+  assert.equal(notices.at(-1), "Synced. 2 files changed on this computer. Run /reload to use 1 of them.");
+  assert.deepEqual(statuses.filter(([key]) => key === "sync").at(-1), ["sync", "sync: files changed (/reload)"]);
+  // Only the footer's file: said, and no /reload.
+  writeFileSync(join(target, "pi-lot-pack/super-footer.json"), "{ \"glyphs\": \"unicode\" }");
+  await command.handler("now", { hasUI: false, ui });
+  assert.deepEqual(events.sent.at(-1), { v: 1, paths: ["pi-lot-pack/super-footer.json"] });
+  assert.equal(notices.at(-1), "Synced. 1 file changed on this computer.");
+  assert.deepEqual(statuses.filter(([key]) => key === "sync").at(-1), ["sync", undefined]);
+  // Nothing changed: nothing sent.
+  await command.handler("now", { hasUI: false, ui });
+  assert.equal(events.sent.length, 2);
+  assert.equal(notices.at(-1), "Synced. Nothing changed on this computer.");
+});
+
+test("/sync says on the bus what each of its syncs changed here, the round before a question too; a preview sends nothing", async () => {
+  await bothThere();
+  // The settings changed differently here and there since the last sync: the first round writes the footer's file
+  // and asks about the setting; the round after the answer writes the setting.
+  assert.ok(Array.isArray(await syncAll(agentDir, { now: new Date(Date.UTC(2026, 0, 1)), message: "test" })));
+  writeFileSync(join(target, "settings.json"), JSON.stringify({ theme: "dark" }, null, 2));
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "solarized" }, null, 2));
+  writeFileSync(join(target, "pi-lot-pack/super-footer.json"), "{ \"glyphs\": \"unicode\" }");
+  const events = bus();
+  footer(events);
+  const view = await opened(events);
+  // The preview first: it writes nothing and sends nothing.
+  await view.go(TAB, DOWN, ENTER);
+  await until(() => text(view.shown()).includes("What a sync changes"), "the preview");
+  assert.deepEqual(events.sent, []);
+  await view.go("b");
+  await until(() => row(view.shown(), "Sync now"), "back on the location's page");
+  await view.go(UP, ENTER);
+  await until(() => text(view.shown()).includes("settings.json: theme changed differently on this computer and on Home."), () => view.shown().join("\n"));
+  assert.deepEqual(events.sent, [{ v: 1, paths: ["pi-lot-pack/super-footer.json"] }], "the first round's change, before the question");
+  await view.go(DOWN, ENTER);
+  await until(() => view.terminal.saw("Synced. 2 files changed on this computer. Run /reload to use 1 of them."), () => view.shown().join("\n"));
+  assert.deepEqual(events.sent, [{ v: 1, paths: ["pi-lot-pack/super-footer.json"] }, { v: 1, paths: ["settings.json"] }]);
+  await view.close();
+});
+
+test("/sync whose round after a question finds another sync running keeps what the round before it left: its question still waits", async () => {
+  await bothThere();
+  assert.ok(Array.isArray(await syncAll(agentDir, { now: new Date(Date.UTC(2026, 0, 1)), message: "test" })));
+  writeFileSync(join(target, "settings.json"), JSON.stringify({ theme: "dark" }, null, 2));
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "solarized" }, null, 2));
+  writeFileSync(join(target, "pi-lot-pack/super-footer.json"), "{ \"glyphs\": \"unicode\" }");
+  try { initTheme(); } catch { /* already */ }
+  const { command } = loaded();
+  const terminal = piScreen({ rows: 40, width: 110 });
+  const statuses = [];
+  let closed = false;
+  const page = command.handler("", { mode: "tui", hasUI: true, cwd: "/work/project", ui: { ...terminal.ui, setStatus: (key, value) => statuses.push([key, value]) } }).finally(() => { closed = true; });
+  await settled();
+  const shown = () => terminal.shown().map(strip);
+  const go = async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } };
+  await go(TAB, ENTER);
+  await until(() => text(shown()).includes("settings.json: theme changed differently on this computer and on Home."), () => shown().join("\n"));
+  assert.equal(readFileSync(join(agentDir, "pi-lot-pack/super-footer.json"), "utf8"), "{ \"glyphs\": \"unicode\" }", "the first round wrote it");
+  const release = await holdRunLock(agentDir);
+  try {
+    await go(DOWN, ENTER);
+    await until(() => terminal.saw("Another Pi window is syncing now."), () => shown().join("\n"));
+  } finally { await release(); }
+  for (let i = 0; i < 6 && !closed; i++) await go(ESC);
+  await ends(page, "the page");
+  // The answer was not used: the question waits, which the status line says before the file that changed.
+  assert.deepEqual(statuses.filter(([key]) => key === "sync").at(-1), ["sync", "sync: 1 question (/sync)"]);
+});
+
+test("/sync whose round after a question fails at the location still says what the round before it changed and left", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  await bothThere();
+  assert.ok(Array.isArray(await syncAll(agentDir, { now: new Date(Date.UTC(2026, 0, 1)), message: "test" })));
+  writeFileSync(join(target, "settings.json"), JSON.stringify({ theme: "dark" }, null, 2));
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "solarized" }, null, 2));
+  writeFileSync(join(target, "pi-lot-pack/super-footer.json"), "{ \"glyphs\": \"unicode\" }");
+  const view = await opened();
+  await view.go(TAB, ENTER);
+  await until(() => text(view.shown()).includes("settings.json: theme changed differently on this computer and on Home."), () => view.shown().join("\n"));
+  // The location cannot be read for the round after the answer.
+  chmodSync(target, 0o000);
+  try {
+    await view.go(DOWN, ENTER);
+    await until(() => view.terminal.saw("1 question waits."), () => view.shown().join("\n"));
+    assert.ok(view.terminal.saw("1 file changed on this computer. Run /reload to use it."), view.shown().join("\n"));
+  } finally { chmodSync(target, 0o755); }
+  await view.close();
 });

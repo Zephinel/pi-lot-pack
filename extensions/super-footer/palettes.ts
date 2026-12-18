@@ -20,7 +20,8 @@ export type PaletteName = RuleName | "catppuccin" | "tokyo-night" | "github" | "
 /** A hex color the user picked for a module: drawn as that color, its letters made readable on it. */
 /** `pi:<name>`: a color of Pi's theme the user picked, drawn as a hex one is, and changing with Pi's theme. */
 /** `<color>-deep`, `<color>-light`: a tone of one of the nine, so it follows the color set as the color does. */
-export type Role = MeaningRole | Paint | "neutral" | "spectrum" | Hex | PiRole | Toned;
+/** `shared`: the one color every block is in (`fill-color.ts`). */
+export type Role = MeaningRole | Paint | "neutral" | "spectrum" | "shared" | Hex | PiRole | Toned;
 /** What a module's color says by default. */
 export type MeaningRole = "path" | "vcs" | "info" | "model" | "money" | "cache" | "ok" | "warn" | "bad";
 
@@ -197,7 +198,7 @@ export const isRule = (name: PaletteName): name is RuleName => Object.hasOwn(RUL
  * The ANSI color of each role, and the one used when two pills of that color stand side by side, so that a powerline
  * arrow between them is a change of color too.
  */
-export const SLOTS: Readonly<Record<Exclude<Role, "spectrum" | Hex | PiRole | Toned>, readonly [keyof Scheme, keyof Scheme]>> = {
+export const SLOTS: Readonly<Record<Exclude<Role, "spectrum" | "shared" | Hex | PiRole | Toned>, readonly [keyof Scheme, keyof Scheme]>> = {
   path: ["brightBlack", "black"], neutral: ["black", "brightBlack"], vcs: ["blue", "brightBlue"], info: ["cyan", "brightCyan"],
   model: ["purple", "brightPurple"], money: ["yellow", "brightYellow"], cache: ["brightCyan", "cyan"],
   ok: ["green", "brightGreen"], warn: ["yellow", "brightYellow"], bad: ["red", "brightRed"],

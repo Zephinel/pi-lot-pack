@@ -17,9 +17,11 @@ import type { Told } from "../../src/permissions/system-error.ts";
 import { placeOf, type Kind, type Problem } from "../../src/permissions/storage/shapes.ts";
 import { clock, delegateText } from "./delegate-copy.ts";
 import { sandboxText } from "./sandbox-copy.ts";
-import { ACCESS, DECIDED, describeCommand, LEVEL_CHOICES, levelShort, rulesText } from "./rules-copy.ts";
+import { ACCESS, DECIDED, describeCommand, LEVEL_CHOICES, levelShort, ruleFor, rulesText } from "./rules-copy.ts";
 
-export { LEVEL_CHOICES } from "./rules-copy.ts";
+export { LEVEL_CHOICES, ruleFor } from "./rules-copy.ts";
+/** A count with its noun: 1 command, 2 commands. */
+const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 export type Category = QuestionCategory;
 /**
@@ -168,7 +170,7 @@ const PROBLEM_WHY: Record<Problem["why"], (problem: Problem) => string> = {
 /** An entry by what it is and the field that names it, as the pages say it; every kind a shape names has its words. */
 const ENTRY: Record<Kind, (named: NonNullable<Problem["named"]>, home: string | undefined) => string> = {
   folder: ({ name }, home) => `folder ${fromHome(name, home)}`,
-  command: ({ key, name }, home) => (key === "exact" ? `the rule for the command "${name}"` : key === "scripts" ? `the rule for scripts in ${fromHome(name, home)}` : `the rule for commands starting with "${name}"`),
+  command: ({ key, name }, home) => `the ${ruleFor(key === "exact" ? { exact: name } : key === "scripts" ? { scripts: name } : { prefix: [name] }, home)}`,
   tool: ({ name }) => `the rule for the tool ${name}`,
   protected: ({ name }) => `the protected files ${name}`,
   exception: ({ name }) => `the exception for ${name}`,
@@ -483,6 +485,9 @@ export const text = {
     fromScript: shared.prompt.fromScript, inFolder: shared.prompt.inFolder, covers: shared.prompt.covers,
     scriptHead: (file: string) => `The first lines of ${file}:`,
     choose: shared.prompt.choose, scroll: shared.prompt.scroll, sayWhy: shared.prompt.sayWhy, addNote: shared.prompt.addNote, stop: shared.prompt.stop,
+    // One of the user's allow rules held for the command, and the call is still asked about: the reason line above says why.
+    // Two facts, not a cause: another rule of the user's can hold for it too.
+    overruled: (rule: string, confirm: boolean) => `Your ${rule} is set to allow. Pi still asks ${confirm ? "you to confirm this command" : "about this command"}.`,
     /** From the third time it is asked; counted from the log, so no day is named. */
     habit: (what: string, times: number, alwaysLabel = "Always allow") => `You chose “Allow once” for ${what} ${times} times. “${alwaysLabel}” stops this question.`,
     // In a plain dialog, where no key but Enter answers (RPC): the same two, as the last options.
@@ -520,6 +525,7 @@ export const text = {
   command: {
     unknown: (command: string) => `There is no command \`/permissions ${command}\`.`,
     unknownOption: (command: string, option: string) => `\`/permissions ${command}\` does not take ${option}. Nothing changed.`,
+    notOneLine: "Write one `/permissions` command at a time, on one line and without hidden characters. Nothing changed.",
     /** After the saved mode changed, while this session has its own. */
     sessionLevelStays: (level: Level) => ` This session still uses ${levelShort(level)} mode. To end that, open /permissions.`,
     passNeedsYes: "You Shall Pass needs your confirmation, and this session cannot show a question. Nothing changed. To turn it on without confirming, for example from a script, run /permissions level pass --yes.",
@@ -537,6 +543,7 @@ export const text = {
     logNone: "  nothing yet",
   },
   trust: {
+    notOneLine: "The folder was not added because its path has a line break or another hidden character.",
     tooBroad: (path: string) => `You cannot allow all of ${path} because it is too broad or holds passwords and keys. Choose a folder inside it.`,
     confirmTitle: "Are you sure?",
     confirmBody: (path: string, access: "read-and-change" | "read-only") => `Other programs also use ${path}, for example as a temporary folder. Let Pi ${access === "read-and-change" ? "read and change" : "read"} everything in it without asking?`,
@@ -603,7 +610,7 @@ export const text = {
     readError: "The rules saved for projects and sessions could not be read. For now, the previous rules apply.",
     saveError: (error: NotSaved) => `A choice was not saved. It applies only to this session. ${SAVE_FAILED[error]}`,
     settingNotSaved: "That setting was not saved. It applies only to this session. New sessions use the existing setting.",
-    toolChangedValue: "asks again because the tool changed",
+    toolChangedValue: "not set · asks again because the tool changed",
     /** An answer saved over a rule that was saved while its question was open. */
     answerReplaced: "Your answer was saved. It replaced a setting that changed while the question was open.",
     toolChanged: (tool: string) => `The tool ${tool} changed after Pi asked you about it. Nothing was saved, and Pi asks you again about the changed tool.`,
@@ -689,7 +696,15 @@ export const text = {
       add: "Add a rule…",
       addInput: "How the command starts, for example: npm run",
       startingWith: (typed: string) => `Commands starting with "${typed}"`,
-      runsCode: (name: string) => `${name} can run other commands or change what they do, so you cannot add a general rule for it. When Pi asks about such a command, you can allow that exact command.`,
+      notOneCommand: (typed: string) => `${typed} cannot be used as a rule. Type how one command starts, without variables, redirections or signs that join commands, such as && and |.`,
+      // Where Allow is not among the choices.
+      cannotAllow: "You can choose Ask or Deny, but not Allow. An allow rule has no effect on these commands because they are dangerous, or too complex to tell what they do.",
+      noEffect: (decision: string) => `${decision} (no effect)`,
+      // An allow rule that, in the log, held only for commands that Pi still asked about.
+      stillAsked: (decision: string) => `${decision} (asked every time it matched)`,
+      inLog: (allowed: number, asked: number) => `In the log, ${allowed ? `this rule let ${counted(allowed, "command")} run without asking` : "this rule did not let any command run without asking"}. Pi still asked about ${counted(asked, allowed ? "other command" : "command")} that it matched.`,
+      lastAsked: (summary: string) => `Last command asked about: ${summary}`,
+      notAllowed: (count: number) => (count === 1 ? "1 rule did not change because an allow rule has no effect on its commands." : `${count} rules did not change because an allow rule has no effect on their commands.`),
       inProject: "Change where it applies (now: this project)",
       everywhere: "Change where it applies (now: all projects)",
       // Scope table 2.1: names a command may set in front of it (`CI=1 npm test`) without a question for them.

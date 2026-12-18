@@ -6,12 +6,28 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { temporarySync } from "../../../test/support/temporary.mjs";
-import { loadConfig, newTargetId, updateConfig } from "../config.ts";
+import { chosen, loadConfig, newTargetId, updateConfig } from "../config.ts";
 import { backendFor } from "../registry.ts";
 import { readManifest, renderManifest, emptyManifest, addItem } from "../manifest.ts";
 import { TEMPLATES } from "../templates.ts";
 
 const file = (dir) => join(dir, "pi-lot-pack/sync.json");
+
+test("which Pi sessions sync with a location: all, whole projects, or single sessions; what cannot be read is left out", () => {
+  const dir = temporarySync("sync-config-");
+  mkdirSync(join(dir, "pi-lot-pack"), { recursive: true });
+  const base = { type: "fs", label: "Home", options: {}, joined: [] };
+  writeFileSync(file(dir), JSON.stringify({ v: 1, targets: {
+    all: { ...base, sessions: true },
+    some: { ...base, sessions: { folders: ["--a--", 3], files: ["--b--/x.jsonl"] } },
+    none: { ...base, sessions: "yes" },
+  } }));
+  const { targets } = loadConfig(dir).config;
+  assert.deepEqual([targets.all.sessions, targets.some.sessions, "sessions" in targets.none], [true, { folders: ["--a--"], files: ["--b--/x.jsonl"] }, false]);
+  const some = targets.some.sessions;
+  assert.deepEqual(["--a--/new.jsonl", "--b--/x.jsonl", "--b--/y.jsonl"].map((path) => chosen(some, path)), [true, true, false]);
+  assert.equal(chosen(true, "--c--/z.jsonl"), true);
+});
 
 test("with no settings file there are no locations, and Pi syncs when it starts once there are", () => {
   const dir = temporarySync("sync-config-");

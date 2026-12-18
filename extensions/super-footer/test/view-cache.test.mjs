@@ -31,29 +31,33 @@ const SNAPSHOT = {
 // case the key missed. A second footer adds a row, so that the gap between rows shows, and the
 // thinking level, which a rainbow shows at xhigh while effects are on, so that effects show.
 const COUNTED = {
-  ...DEFAULTS, glyphs: "nerd", skin: "plain", padding: 1, rowGap: true, effects: effectsOf("full"), rows: [{ left: ["*"], right: [] }],
+  ...DEFAULTS, glyphs: "nerd", padding: 1, rowGap: true, effects: effectsOf("full"), rows: [{ left: ["*"], right: [] }],
   styles: { "ext.one": { block: "text" }, "ext.two": { block: "text" } },
 };
 const TWO_ROWS = { ...COUNTED, rows: [{ left: ["*"], right: [] }, { left: ["thinking", "cwd"], right: [] }] };
 // One change of each setting the drawing reads, on the footer that shows it.
 const LOOK = [
   ...["text", "soft", "solid"].map((fill) => ({ fill })),
-  LOOKS.bracket, LOOKS.pill, LOOKS.arrow, { ...LOOKS.plain, join: { plain: "merged" } },
-  ...["flat", "arrow", "fade"].map((ends) => ({ fill: "soft", ends })),
+  { join: "line" }, LOOKS.pill, LOOKS.arrow, { ...LOOKS.plain, join: "flat" },
+  ...["flat", "arrow", "fade"].map((end) => ({ fill: "soft", ends: { outer: end, inner: end } })),
   { padding: 0 }, { padding: 2 }, { glyphs: "unicode" },
   ...["nord", "gruvbox", "graphite"].map((palette) => ({ palette })),
   { styles: { ...COUNTED.styles, "ext.one": { block: "soft" } } },
   { styles: { ...COUNTED.styles, "ext.one": { block: "text", text: "red" } } },
   { styles: { ...COUNTED.styles, "ext.one": { block: "text", bold: true } } },
 ];
+// The color of the fill shows only where there are blocks.
+const ONE = [{ color: "blue" }, { color: "gray", lightness: 60 }, { color: "red", saturation: 100 }].map((fillColor) => ({ fillColor }));
 const CASES = [
+  ...ONE.map((change) => [{ ...COUNTED, styles: {} }, { join: "flat", ...change }]),
+  ...ONE.map((change) => [{ ...TWO_ROWS, fill: "soft", join: "flat" }, change]),
   ...LOOK.map((change) => [COUNTED, change]),
   ...[{ rowGap: false }, { effects: effectsOf("off") }, { rows: [{ left: ["*"], right: [] }] }, ...LOOK].map((change) => [TWO_ROWS, change]),
 ];
 
 const viewOf = (current) => createFooterView(THEME, {
   rows: () => compose(SNAPSHOT, current(), words, SEGMENTS),
-  look: () => ({ palette: current().palette, effects: current().effects, busy: false, plain: false, rowGap: current().rowGap }),
+  look: () => ({ palette: current().palette, fillColor: current().fillColor, effects: current().effects, busy: false, plain: false, rowGap: current().rowGap }),
   fallback: () => "ERROR",
 });
 const FROM = [{}, { fill: "soft" }, LOOKS.pill];

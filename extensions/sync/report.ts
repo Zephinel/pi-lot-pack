@@ -6,7 +6,8 @@
 import { words } from "./copy.ts";
 import { summary, type Outcome } from "./service.ts";
 
-export function report(outcomes: readonly Outcome[]): { text: string; warning: boolean } {
+/** `handled`: whether an extension reads the file again itself, so that it needs no /reload. */
+export function report(outcomes: readonly Outcome[], handled?: (path: string) => boolean): { text: string; warning: boolean } {
   const lines: string[] = [];
   for (const outcome of outcomes) {
     if (outcome.error) lines.push(words.sync.failed(outcome.label, outcome.error));
@@ -18,10 +19,11 @@ export function report(outcomes: readonly Outcome[]): { text: string; warning: b
     if (sessions.conflicts.length) lines.push(words.sync.sessionConflicts(sessions.conflicts.length, outcome.label));
     for (const problem of sessions.problems) lines.push(words.sync.sessionProblem(problem.side, problem.path, problem.why, outcome.label));
   }
-  const { waiting, changedHere, failed } = summary(outcomes);
+  const { waiting, changedHere, reload, failed } = summary(outcomes, handled);
   const warning = lines.length > 0 || waiting > 0;
   for (const outcome of outcomes) if (outcome.result?.added) lines.push(words.sync.itemsAdded(outcome.result.added, outcome.label));
-  if (failed < outcomes.length) lines.push(words.sync.done(changedHere, failed > 0));
+  if (failed < outcomes.length) lines.push(words.sync.done(changedHere, reload, failed > 0));
+  else if (changedHere) lines.push(words.sync.changedHere(changedHere, reload));
   for (const outcome of outcomes) if (outcome.sessions?.fetched.length) lines.push(words.sync.sessionsNewer(outcome.sessions.fetched.length, outcome.label));
   if (waiting) lines.push(words.sync.later(waiting));
   return { text: lines.join("\n"), warning };

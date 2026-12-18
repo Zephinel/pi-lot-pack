@@ -58,6 +58,10 @@ export interface AuditEntry {
   offered?: unknown[];
   /** Approve for me's judgement of the question, when it was on. */
   delegate?: unknown;
+  /** The user was asked although these allow rules of theirs (`CommandRule.id`) held for the command. Ids only, no text of a rule. */
+  overruled?: string[];
+  /** A call let through: the allow rules of the user's (`CommandRule.id`) that held for a command of it. */
+  allowedBy?: string[];
   input?: unknown;
 }
 
@@ -120,7 +124,8 @@ export interface AuditLogSummary {
 
 export interface AuditLog {
   /** The one way in, for every line: queued, hidden and shortened here. */
-  record(line: AuditLine): void;
+  /** A decision's entry comes back as it is kept, its secrets hidden. */
+  record(line: AuditLine): AuditEntry | void;
   /** Writes what is queued. Used at session end with a time limit by the caller. */
   flush(): Promise<void>;
   summary(): AuditLogSummary;
@@ -369,7 +374,7 @@ export function createAuditLog(options: AuditLogOptions): AuditLog {
         const line: AuditLine = given.kind === "result" ? { ...hiddenResult({ ...given, order: ++written }), id } : { kind: given.kind, time: given.time, session: given.session, commit: given.commit, id };
         if (isResult(line)) { recentResults.push(line); if (recentResults.length > 200) recentResults.shift(); }
         enqueue(line, line);
-        return;
+        return undefined;
       }
       let entry: AuditEntry;
       const id = randomBytes(8).toString("hex");
@@ -387,6 +392,7 @@ export function createAuditLog(options: AuditLogOptions): AuditLog {
       const kept = safe.length ? { ...summary, offered: safe } : summary;
       const toFile = kept.paths ? { ...kept, paths: kept.paths.map((path) => (path.length > MAX_PATH_LENGTH ? `${path.slice(0, MAX_PATH_LENGTH)}…` : path)) } : kept;
       enqueue(toFile, trimmed);
+      return trimmed;
     },
     flush: write,
     summary: () => ({ ...state }),

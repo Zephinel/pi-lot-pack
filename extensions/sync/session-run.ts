@@ -19,13 +19,13 @@
 import { lstat, mkdir, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { TargetConfig } from "./config.ts";
+import { chosen, type SessionChoice, type TargetConfig } from "./config.ts";
 import { SyncError, writeAll, type Backend, type SyncErrorCode, type Write } from "./driver.ts";
 import { sha256 } from "./local.ts";
 import { mountOf, networkMounts, type Mount } from "./mounts.ts";
 import { ownFolder, sessionsFolder, SESSIONS_KEY } from "./paths.ts";
 import { replace } from "./state.ts";
-import { canonicalText, keyOf, mergeSessions, readAt, sessionKey, type Session, type Unread } from "./sessions.ts";
+import { canonicalText, describeSession, keyOf, mergeSessions, readAt, sessionKey, timeOfFile, type Described, type Session, type Unread } from "./sessions.ts";
 import { stageForPi } from "./staging.ts";
 
 export interface SessionOptions {
@@ -34,6 +34,8 @@ export interface SessionOptions {
   readonly backend: Backend;
   /** What a change on the target is called, such as a commit's message. */
   readonly message: string;
+  /** Which sessions sync with the location: one not chosen is neither put there nor fetched. */
+  readonly choice: SessionChoice;
   /** Only the sessions of these folders (Pi's names, `folderOf`); of every folder when left out. */
   readonly folders?: readonly string[];
   readonly signal?: AbortSignal;
@@ -220,6 +222,68 @@ export async function sessionsHere(agentDir: string): Promise<SessionsHere> {
   return { count: files.size, bytes, largest: { bytes: largest.bytes, cwd } };
 }
 
+// The list of sessions, for the page that chooses which sync.
+
+/** A session the list shows: where it is, and what it shows of it. */
+export interface ListedSession extends Described {
+  /** `<folder>/<file>`. */
+  readonly path: string;
+  /** On this computer, and on the location. */
+  readonly here: boolean;
+  readonly there: boolean;
+}
+
+/** A project the list shows: Pi's folder name, the folder Pi worked in when a session says it, and its sessions, latest first. */
+export interface ListedProject {
+  readonly folder: string;
+  readonly cwd?: string;
+  readonly sessions: readonly ListedSession[];
+}
+
+/**
+ * The sessions on this computer and on the location, by project, the latest first. Each is read for what it shows:
+ * this computer's from its file, a session only on the location from there. When the location cannot be read, this
+ * computer's are listed, with why.
+ */
+export async function listSessions(agentDir: string, backend: Backend, signal?: AbortSignal): Promise<{ readonly projects: readonly ListedProject[]; readonly error?: SyncErrorCode }> {
+  const here = await localSessions(agentDir, undefined);
+  const there = new Map<string, string>();
+  let error: SyncErrorCode | undefined;
+  try {
+    for (const listed of await backend.list(SESSIONS_KEY, signal)) {
+      const name = sessionKey(listed.key);
+      if (name) there.set(`${name.folder}/${name.file}`, listed.key);
+    }
+  } catch (failure) {
+    if (signal?.aborted) throw failure;
+    error = failure instanceof SyncError ? failure.code : "BACKEND";
+  }
+  const sessions: ListedSession[] = [];
+  for (const path of new Set([...here.files.keys(), ...there.keys()])) {
+    const mine = here.files.get(path);
+    let text: string | undefined;
+    if (mine) text = await readFile(mine.file, "utf8").catch(() => undefined);
+    else {
+      const got = await backend.get(there.get(path)!, signal).catch((failure: unknown) => { if (signal?.aborted) throw failure; return null; });
+      if (got) text = decoder.decode(got.bytes);
+    }
+    const described = text === undefined ? {} : describeSession(text);
+    const time = described.time ?? timeOfFile(path.slice(path.indexOf("/") + 1));
+    sessions.push({ ...described, ...(time !== undefined ? { time } : {}), path, here: mine !== undefined, there: there.has(path) });
+  }
+  const latest = (one: { time?: number }) => one.time ?? 0;
+  const byFolder = new Map<string, ListedSession[]>();
+  for (const one of sessions.sort((a, b) => latest(b) - latest(a))) {
+    const folder = one.path.slice(0, one.path.indexOf("/"));
+    byFolder.set(folder, [...(byFolder.get(folder) ?? []), one]);
+  }
+  const projects = [...byFolder].map(([folder, listed]): ListedProject => {
+    const cwd = listed.find((one) => one.cwd !== undefined)?.cwd;
+    return { folder, ...(cwd !== undefined ? { cwd } : {}), sessions: listed };
+  });
+  return { projects, ...(error ? { error } : {}) };
+}
+
 // The pass.
 
 const decoder = new TextDecoder();
@@ -266,6 +330,8 @@ async function attempt(options: SessionOptions, last = false): Promise<SessionRe
   const fetched: Fetched[] = [];
   const conflicts: string[] = [];
   for (const path of new Set([...here.files.keys(), ...there.keys()])) {
+    // Not chosen: left as it is on both sides. It was read, so it is not taken as deleted here.
+    if (!chosen(options.choice, path)) continue;
     const mine = here.files.get(path);
     // Deleted here; or one this computer could not see, which it may have.
     if (deleted.has(path) || (!mine && !here.seen(path))) continue;

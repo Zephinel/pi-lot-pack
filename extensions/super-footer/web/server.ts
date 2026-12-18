@@ -50,8 +50,8 @@ export interface WebServer {
 
 const ASSETS = new URL("./page/", import.meta.url);
 const asset = (name: string) => readFileSync(new URL(name, ASSETS), "utf8");
-const TYPES: Readonly<Record<string, string>> = { "": "text/html; charset=utf-8", "page.js": "text/javascript; charset=utf-8", "page.css": "text/css; charset=utf-8", "icon.svg": "image/svg+xml" };
-const FILES: Readonly<Record<string, string>> = { "": "index.html", "page.js": "page.js", "page.css": "page.css", "icon.svg": "icon.svg" };
+const TYPES: Readonly<Record<string, string>> = { "": "text/html; charset=utf-8", "cells.js": "text/javascript; charset=utf-8", "drawer.js": "text/javascript; charset=utf-8", "page.js": "text/javascript; charset=utf-8", "page.css": "text/css; charset=utf-8", "icon.svg": "image/svg+xml" };
+const FILES: Readonly<Record<string, string>> = { "": "index.html", "cells.js": "cells.js", "drawer.js": "drawer.js", "page.js": "page.js", "page.css": "page.css", "icon.svg": "icon.svg" };
 const MOST_BODY = 64 * 1024;
 /** A page's name for itself: made by the page, random, so one page cannot take back or look at another's change by chance. */
 const PAGE_ID = /^[A-Za-z0-9_-]{16,64}$/;

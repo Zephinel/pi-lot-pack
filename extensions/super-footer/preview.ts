@@ -47,7 +47,7 @@ export function previewLines(theme: Theme, settings: Settings, words: Words, wid
     const view = createFooterView(theme, {
       rows: () => rows,
       fallback: () => "",
-      look: () => ({ palette: settings.palette, effects: settings.effects, busy: true, plain: Boolean(process.env.NO_COLOR), rowGap: settings.rowGap }),
+      look: () => ({ palette: settings.palette, effects: settings.effects, fillColor: settings.fillColor, busy: true, plain: Boolean(process.env.NO_COLOR), rowGap: settings.rowGap }),
     });
     return view.render(width);
   };

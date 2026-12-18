@@ -16,8 +16,9 @@ import { COLOR_TONES, COLORS, MOODS, PALETTE_MOODS, PALETTE_NAMES, PI_COLORS, so
 import { PRESET_NAMES } from "../presets.ts";
 import type { Segment } from "../protocol.ts";
 import { CUSTOM, type Settings } from "../settings.ts";
-import { BLOCK_JOINS, DEFAULT_ENDS, ENDS, FILLS, joinOf, JOINS } from "../skins.ts";
-import { PADDINGS, roomForRow, rowKey, SKINS } from "./actions.ts";
+import { FILL_COLORS, fillColorOf, SLIDERS } from "../fill-color.ts";
+import { BLOCK_FILLS, CONNECTED_JOINS, DEFAULT_JOIN, END_SIDES, ENDS, endsWith, FILLS, SEPARATE_JOINS } from "../skins.ts";
+import { PADDINGS, roomForRow, rowKey } from "./actions.ts";
 import { AUTO_THEMES, PAGE_THEME_CHOICES, PAGE_THEMES } from "./themes.ts";
 import { chipsOf, type Drawing, frameOf, type Frame, paletteSwatches, samplesOf, surroundOf, variantsOf } from "./render.ts";
 
@@ -80,7 +81,7 @@ export function withDemo(snapshot: Snapshot, at: number): Snapshot {
 /** The sample at the demo's first step: what the cards of `samplesOf` show, one object so they are drawn once. */
 const STILL_SAMPLE = withDemo(SAMPLE, 0);
 
-/** Where the page lists a module among those not shown: other extensions' items and status texts, `*`, the user's own. */
+/** Where the page's module library lists a module: other extensions' items and status texts, `*`, the user's own. */
 const GROUPS = [...MODULE_GROUPS, "extensions", "custom"] as const;
 const groupOf = (id: string): (typeof GROUPS)[number] => MODULES.get(id)?.group ?? (id.startsWith(CUSTOM) ? "custom" : "extensions");
 
@@ -160,10 +161,10 @@ export function stateOf(inputs: Inputs) {
     rowKeys: settings.rows.map(rowKey),
     hide: settings.hide,
     styles: settings.styles,
-    skin: settings.skin,
     fill: settings.fill,
-    join: joinOf(settings.skin, settings.join),
-    ends: settings.ends ?? DEFAULT_ENDS,
+    join: settings.join ?? DEFAULT_JOIN,
+    ends: endsWith(settings.ends),
+    fillColor: fillColorOf(settings.fillColor),
     palette: settings.palette,
     effects: settings.effects,
     rowGap: settings.rowGap,
@@ -179,11 +180,11 @@ export function stateOf(inputs: Inputs) {
     }),
     chips: chipsOf(still, ids.filter((id) => id !== OTHERS)),
     swatches: paletteSwatches(still, PALETTE_NAMES),
-    samples: samplesOf({ ...still, snapshot: STILL_SAMPLE }, PALETTE_NAMES, SKINS),
+    samples: samplesOf({ ...still, snapshot: STILL_SAMPLE }, PALETTE_NAMES),
     // Each set's sample stands on that set's own background, as the terminal's would.
     palettes: Object.fromEntries(PALETTE_NAMES.map((name) => [name, { moods: PALETTE_MOODS[name], source: sourceOf(name), ground: surroundOf(inputs.theme, { ...settings, palette: name }).ground }])),
     choices: {
-      presets: PRESET_NAMES, skins: SKINS, fills: FILLS, joins: JOINS, blockJoins: BLOCK_JOINS, ends: ENDS, palettes: PALETTE_NAMES, switches: EFFECT_NAMES, colors: COLORS, tones: COLOR_TONES, piColors: PI_COLORS, effects: EFFECT_CHOICES,
+      presets: PRESET_NAMES, fills: FILLS, blockFills: BLOCK_FILLS, joins: { separate: SEPARATE_JOINS, connected: CONNECTED_JOINS }, ends: ENDS, endSides: END_SIDES, fillColors: FILL_COLORS, sliders: SLIDERS, palettes: PALETTE_NAMES, switches: EFFECT_NAMES, colors: COLORS, tones: COLOR_TONES, piColors: PI_COLORS, effects: EFFECT_CHOICES,
       pageThemes: PAGE_THEME_CHOICES, paddings: PADDINGS, levels: THINKING_LEVELS, formatMost: FORMAT_MOST, groups: GROUPS, moods: MOODS,
     },
   };

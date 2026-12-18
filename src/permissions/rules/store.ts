@@ -13,14 +13,14 @@
  * one synchronous step per file under its lock, as Pi writes its settings; all of a decision's settings in one save.
  * Nothing else holds a copy of a setting, so nothing can drift from the files.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { readDelegate, type DelegateSettings } from "../delegate/settings.ts";
 import { DEFAULT_CONFIG_PATHS, DEFAULT_SECRETS, DEFAULT_SECRET_EXCEPTIONS } from "../evaluate/defaults.ts";
-import type { DirectoryRule, Level, Rules } from "../evaluate/types.ts";
+import type { CommandRule, DirectoryRule, Level, Rules } from "../evaluate/types.ts";
 import { DEFAULT_ASSIGNABLE, neverAssignable } from "../evaluate/variables.ts";
 import { documentOf, entryId, save, type NotSaved, type Write } from "../storage/document.ts";
 import { createKept, type DocumentWrite, type Seen as KeptSeen, type Written } from "../storage/kept.ts";
@@ -36,6 +36,8 @@ export type { Change, ChangeResult, RuleInput, Scope, StoredToolRule } from "./m
 export interface RuleEntry {
   scope: Scope | "built-in";
   rule: RuleInput;
+  /** A command rule's `CommandRule.id`. */
+  id?: string;
   /** For an exception with an end date: when it ends, also when that is past (the page says it ended). */
   until?: number;
 }
@@ -221,6 +223,14 @@ export function createRulesStore(options: RulesStoreOptions): RulesStore {
     };
   }
 
+  /**
+   * A command rule's id: the same rule saved in the same place has the same one in every window, a rule saved for another
+   * project or session, or changed, another. No text of the rule, which the log keeps it by.
+   */
+  // A session without an id is a session of its own: its rules share no id with another such session's (`load`).
+  let unnamed = randomBytes(8).toString("hex");
+  const idOf = (scope: Scope, rule: CommandRule) => createHash("sha256").update(JSON.stringify([scope, scope === "project" ? context.projectRoot : scope === "session" ? context.sessionId ?? unnamed : "", rule.exact ?? null, rule.prefix ?? null, rule.scripts ?? null])).digest("hex").slice(0, 16);
+
   function build(): Snapshot {
     const { level, global, delegate, assignable, project, session } = views();
     const savedLevel = level ?? "balanced";
@@ -244,13 +254,13 @@ export function createRulesStore(options: RulesStoreOptions): RulesStore {
       secretExceptions: [...new Set([...DEFAULT_SECRET_EXCEPTIONS, ...lasting.map((item) => item.pattern), ...(global.exceptions ?? [])])],
       configPaths: [...DEFAULT_CONFIG_PATHS, `${options.runtimeDir}/**`],
       configExceptions: [...(global.files ?? []), ...(project.files ?? []), ...(session.files ?? [])],
-      commands: [...global.commands, ...project.commands, ...session.commands],
+      commands: [...global.commands.map((item) => ({ ...item, id: idOf("global", item) })), ...project.commands.map((item) => ({ ...item, id: idOf("project", item) })), ...session.commands.map((item) => ({ ...item, id: idOf("session", item) }))],
       tools: mergeToolRules(tools),
       ...(assignable ? { assignable } : {}),
     };
     const from = (scope: Scope, bucket: Bucket): RuleEntry[] => [
       ...bucket.directories.map((item) => ({ scope, rule: { type: "directory" as const, ...item } })),
-      ...bucket.commands.map((item) => ({ scope, rule: { type: "command" as const, ...item } })),
+      ...bucket.commands.map((item) => ({ scope, rule: { type: "command" as const, ...item }, id: idOf(scope, item) })),
       ...bucket.tools.map((item) => ({ scope, rule: { type: "tool" as const, ...item } })),
       ...(bucket.files ?? []).map((path) => ({ scope, rule: { type: "file" as const, path } })),
       ...(bucket.secrets ?? []).map((pattern) => ({ scope, rule: { type: "secret" as const, pattern } })),
@@ -365,7 +375,7 @@ export function createRulesStore(options: RulesStoreOptions): RulesStore {
       // What could not be saved held for the session that chose it; it does not follow into another one. A session
       // without an id is not kept by Pi: each one starts without the grants of the one before (as at 2561b268).
       const same = next.sessionId !== undefined && next.sessionId === context.sessionId && next.projectRoot === context.projectRoot && next.cwd === context.cwd;
-      if (!same) { kept.enterSession(); context = next; }
+      if (!same) { kept.enterSession(); context = next; unnamed = randomBytes(8).toString("hex"); }
       read(false);
       publish();
       // Asked once per project: not when it was asked here, or when a folder of the user's holds it already.

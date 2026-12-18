@@ -112,7 +112,7 @@ test("each preset parses, has a place for other extensions' texts and the speed,
     use(document, name);
     const settings = read(document);
     assert.equal(settings.use, name);
-    assert.deepEqual([settings.rows, settings.skin, settings.effects], [PRESETS[name].rows, PRESETS[name].skin, PRESETS[name].effects]);
+    assert.deepEqual([settings.rows, settings.join, settings.effects], [PRESETS[name].rows, PRESETS[name].join, PRESETS[name].effects]);
     assert.ok(settings.rows.some((one) => [...one.left, ...one.right].includes(OTHERS)), name);
     assert.ok(settings.rows.some((one) => [...one.left, ...one.right].includes("speed")), `${name}: speed`);
     // The font and keys it does not know are outside every preset.
@@ -120,15 +120,15 @@ test("each preset parses, has a place for other extensions' texts and the speed,
   }
   // A change is the preset's in use, and stays with it while another is used.
   const document = {};
-  changes(document).skin = "bracket";
+  changes(document).join = "dot";
   use(document, "dashboard");
-  assert.equal(read(document).skin, "plain");
+  assert.equal(read(document).join, PRESETS.dashboard.join);
   changes(document).effects = { shimmer: false };
   use(document, "balanced");
-  assert.equal(read(document).skin, "bracket");
+  assert.equal(read(document).join, "dot");
   // Restore defaults takes back that preset's changes only.
   restore(document, "balanced");
-  assert.equal(read(document).skin, "plain");
+  assert.equal(read(document).join, undefined);
   assert.deepEqual(document.presets, { dashboard: { effects: { shimmer: false } } });
   // Custom from a preset as it is now, with its changes, then changed; restored, it is as it started, whatever
   // happens to the preset since. From nothing: `*` only.
@@ -151,9 +151,9 @@ test("a save keeps what else the file holds, is in use at once, and the next rea
   writeFileSync(file, settingsText({ palette: "nord", mine: { a: 1 } }));
   const store = createSettingsStore(file, words, undefined, newMemory());
   store.refresh();
-  assert.equal(store.save((document) => { changes(document).skin = "bracket"; }).ok, true);
-  assert.equal(store.current.skin, "bracket");
-  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { mine: { a: 1 }, presets: { balanced: { palette: "nord", skin: "bracket" } } });
+  assert.equal(store.save((document) => { changes(document).join = "dot"; }).ok, true);
+  assert.equal(store.current.join, "dot");
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { mine: { a: 1 }, presets: { balanced: { palette: "nord", join: "dot" } } });
   assert.equal(store.refresh().changed, false);
   rmSync(dir, { recursive: true, force: true });
 });
@@ -182,9 +182,9 @@ test("a save that would leave the file out of use, or overwrite one that is not 
   writeFileSync(file, "{ mine");
   assert.deepEqual(store.save((document) => { document.glyphs = "nerd"; }), { ok: false, why: words.settings.notJson });
   assert.equal(readFileSync(file, "utf8"), "{ mine");
-  writeFileSync(file, settingsText({ skin: "round" }));
+  writeFileSync(file, settingsText({ join: "pill" }));
   assert.equal(store.save((document) => { document.glyphs = "nerd"; }).ok, false);
-  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { presets: { balanced: { skin: "round" } } });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { presets: { balanced: { join: "pill" } } });
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -382,7 +382,7 @@ test("an allowed-commands file that cannot be used: the choice is not saved, and
 
 test("pages are as tall as the footer leaves: it says its lines, whole under its own page; none under another extension's page", async () => {
   const pi = harness({ rows: 24 });
-  pi.write(settingsText({ skin: "plain", join: { plain: "apart" }, rowGap: true, rows: [{ left: ["cwd"], right: [] }, { left: ["context"], right: [] }, { left: ["model"], right: ["*"] }] }));
+  pi.write(settingsText({ fill: "soft", rowGap: true, rows: [{ left: ["cwd"], right: [] }, { left: ["context"], right: [] }, { left: ["model"], right: ["*"] }] }));
   const page = await pi.open();
   const lines = pi.record.footer.render(100);
   assert.equal(lines.length, 5, "three rows and two blank lines");
@@ -400,7 +400,7 @@ test("pages are as tall as the footer leaves: it says its lines, whole under its
 
 test("on a screen too short for the page and the whole footer, three rows under its own page go tight and without fills, so pills never touch", async () => {
   const pi = harness({ rows: 10 });
-  pi.write(settingsText({ skin: "plain", join: { plain: "apart" }, rowGap: true, rows: [{ left: ["cwd"], right: [] }, { left: ["context"], right: [] }, { left: ["model"], right: ["*"] }] }));
+  pi.write(settingsText({ fill: "soft", rowGap: true, rows: [{ left: ["cwd"], right: [] }, { left: ["context"], right: [] }, { left: ["model"], right: ["*"] }] }));
   const page = await pi.open();
   const lines = pi.record.footer.render(100);
   assert.equal(lines.length, 3, "no blank lines");
@@ -408,7 +408,7 @@ test("on a screen too short for the page and the whole footer, three rows under 
   assert.equal(roomOf({ terminal: { rows: 10 } }), 5, "the page has what is left");
   await page.close();
   // Fill and a module's own block give way as the look's pills do.
-  for (const over of [{ skin: "plain", fill: "solid" }, { skin: "bracket", fill: "soft" }, { skin: "plain", styles: { cwd: { block: "solid" }, model: { block: "soft", color: "red" } } }]) {
+  for (const over of [{ fill: "solid" }, { join: "flat", fill: "soft" }, { styles: { cwd: { block: "solid" }, model: { block: "soft", color: "red" } } }]) {
     const tight = harness({ rows: 10 });
     tight.write(settingsText({ rowGap: true, rows: [{ left: ["cwd"], right: [] }, { left: ["context"], right: [] }, { left: ["model"], right: ["*"] }], ...over }));
     const open = await tight.open();

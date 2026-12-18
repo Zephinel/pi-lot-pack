@@ -69,7 +69,7 @@ const SHELL_OPTIONS: Record<string, { letters: string; long: readonly string[]; 
   zsh: { letters: "euxvnf", long: [], names: ["errexit", "nounset", "pipefail", "xtrace", "verbose"] },
   fish: { letters: "", long: [], names: [] }, ksh: { letters: "", long: [], names: [] },
 });
-export type ShellEntry = { kind: "script"; script: string; at: number } | { kind: "inline" } | { kind: "other"; stdin: boolean } | undefined;
+export type ShellEntry = { kind: "script"; script: string; at: number } | { kind: "inline"; program: number } | { kind: "other"; stdin: boolean } | undefined;
 export function shellEntry(simple: SimpleCommand): ShellEntry {
   const [first = "", ...args] = simple.words;
   const shell = name(unmark(first).text);
@@ -86,7 +86,8 @@ export function shellEntry(simple: SimpleCommand): ShellEntry {
     if (!group && /^[-+]/.test(word)) return { kind: "other", stdin: word === "-" };
     if (!group) break;
     const letters = group[1]!;
-    if (letters.includes("c")) return { kind: "inline" };
+    // `-c` and `+c` alike: the next word is the program text (its index among the arguments).
+    if (letters.includes("c")) return { kind: "inline", program: at + 1 };
     // `-o name`, also at the end of a group: `-euo pipefail`.
     const withName = letters.endsWith("o");
     const rest = withName ? letters.slice(0, -1) : letters;
@@ -455,7 +456,8 @@ const STANDARD_WRAPPERS: Record<string, (args: readonly string[]) => number | un
   env: (args) => {
     let at = 0;
     while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(args[at] ?? "")) at++;
-    return args[at]?.startsWith("-") ? undefined : at;
+    // With no command after it, env is no wrapper: it shows the environment.
+    return args[at] === undefined || args[at]!.startsWith("-") ? undefined : at;
   },
 });
 
@@ -499,9 +501,12 @@ export function unwrapLayers(simple: SimpleCommand): SimpleCommand[] {
   for (;;) {
     const [first = "", ...args] = current.words;
     const skip = current.kinds[0] === "plain" ? STANDARD_WRAPPERS[name(unmark(first).text)]?.(args.map((word) => unmark(word).text)) : undefined;
-    if (skip === undefined || skip >= args.length) return layers;
+    // A wildcard or a variable among the wrapper's own words may become several words or none: where its command starts
+    // is then not known (`timeout -s * 5 ls`).
+    if (skip === undefined || current.kinds.slice(1, skip + 1).some((kind) => kind !== "plain")) return layers;
     // `env NAME=value cmd` hands its assignments on: they are judged as any in front of a command.
     const handed = name(first) === "env" ? args.slice(0, skip).map((word) => unmark(word).text) : [];
+    // With no command after it, a wrapper runs nothing (`time`, `nohup`, `timeout 5`): what is left is empty.
     const words = current.words.slice(skip + 1);
     current = {
       ...current, words, kinds: current.kinds.slice(skip + 1), text: words.join(" "),
@@ -593,7 +598,7 @@ export function analyzeCommand(simple: SimpleCommand, depth = 0): CommandAnalysi
   }
   const wrapper = WRAPPERS.has(command);
   // Where the program text of `sh -c "…"` or `node -e "…"` stands: it is asked about as a program, and is not a path.
-  const program = wrapper ? -1 : entry?.kind === "inline" ? args.findIndex((word) => /^-[A-Za-z]*c[A-Za-z]*$/.test(word)) + 1 : entry ? 0 : args.findIndex((word) => INLINE_FLAGS[command]?.has(word)) + 1;
+  const program = wrapper ? -1 : entry?.kind === "inline" ? entry.program : entry ? 0 : args.findIndex((word) => INLINE_FLAGS[command]?.has(word)) + 1;
   if (wrapper || program > 0) {
     const code = entry?.kind === "inline" ? args[program] : command === "eval" ? args.join(" ") : undefined;
     const kind = carriesDangerous(args, simple.piped) || (code !== undefined && runsDangerous(unmark(code).text, depth)) ? "dangerous" : wrapper ? "wrapper" : "inline-code";
@@ -768,16 +773,61 @@ export function prefixNamesCommand(words: readonly string[]): boolean {
 }
 
 
+/**
+ * Whether a rule that allows commands by how they start changes nothing: every line it covers is judged the same without
+ * it, since a dangerous command and one that is not followed are asked about before an allow by prefix counts. The
+ * pages do not offer such a rule. True only where no later word can undo it: the prefix judged as a whole command would
+ * also refuse rules that work (`bash` for `bash x.sh`, `timeout`, `git restore` for `git restore --staged x`). In
+ * doubt it is false: a rule that does nothing is then offered, rather than one that works refused.
+ */
+export function allowChangesNothing(prefix: readonly string[]): boolean {
+  const words = unwrapLayers({ words: [...prefix], kinds: prefix.map(() => "plain"), assignments: [], values: [], redirects: [], piped: false, text: prefix.join(" ") }).at(-1)!.words;
+  const [first = "", ...args] = words;
+  const command = name(first);
+  const git = gitOptions(words);
+  // `git -C` still waits for its directory.
+  if (git?.hides) return words.at(-1) !== "-C";
+  if (git) return allowChangesNothing(git.keep.map((index) => words[index]!));
+  // `git restore` is dangerous until `--staged` follows; no other word takes a danger away.
+  if (dangerous(command, args, false) && dangerous(command, [...args, "--staged"], false)) return true;
+  if (runsCode(command, args)) return true;
+  if (WRAPPERS.has(command)) return !(command in STANDARD_WRAPPERS);
+  // Program text (`bash -c`, `node -e`), as the judgement itself finds it. A runner (`rtk set`) is left as working: it
+  // is asked about itself, so a rule for it counts where what it runs is harmless.
+  return analyzeCommand({ words, kinds: words.map(() => "plain"), assignments: [], values: [], redirects: [], piped: false, text: words.join(" ") }).kind === "inline-code";
+}
+
+/**
+ * How one command starts, as the user types it, in the words a rule is matched by: read by the parser that reads the
+ * lines, so that a quoted word stays one word. Undefined for anything but one plain command: several, a redirection, a
+ * variable, a setting in front, or an empty word. A wildcard is kept: a rule matches it as it is written.
+ */
+export function typedPrefix(typed: string): string[] | undefined {
+  const { commands, complex } = parseShell(typed);
+  const [only] = commands;
+  if (complex || !only || commands.length > 1 || only.redirects.length || only.assignments.length || only.heredoc || only.next === "&") return undefined;
+  return only.words.length && only.words.every((word) => word !== "") ? only.words : undefined;
+}
 
 /** Strongest matching user rule: deny beats ask beats allow. */
 export function matchCommandRules(rules: readonly CommandRule[], words: readonly string[], line: string): RuleDecision | undefined {
-  let found: RuleDecision | undefined;
-  const rank = { allow: 0, ask: 1, deny: 2 };
-  for (const rule of rules) {
-    const hit = rule.exact !== undefined
-      ? rule.exact.trim() === line.trim()
-      : rule.scripts === undefined && rule.prefix !== undefined && rule.prefix.length > 0 && rule.prefix.every((word, index) => words[index] === word);
-    if (hit && (found === undefined || rank[rule.decision] > rank[found])) found = rule.decision;
-  }
-  return found;
+  return strongestRule(matchingRules(rules, words, line).map((rule) => rule.decision));
+}
+
+/** The rules that hold for a command: an exact rule by the line, a prefix rule by the words. */
+export function matchingRules(rules: readonly CommandRule[], words: readonly string[], line: string): CommandRule[] {
+  return rules.filter((rule) => (rule.exact !== undefined
+    ? rule.exact.trim() === line.trim()
+    : rule.scripts === undefined && rule.prefix !== undefined && rule.prefix.length > 0 && rule.prefix.every((word, index) => words[index] === word)));
+}
+
+/** Of several rules' decisions, the most careful: deny, then ask, then allow. */
+export function strongestRule(decisions: readonly (RuleDecision | undefined)[]): RuleDecision | undefined {
+  const rank = { allow: 0, ask: 1, deny: 2 } as const;
+  return decisions.reduce<RuleDecision | undefined>((found, next) => (next !== undefined && (found === undefined || rank[next] > rank[found]) ? next : found), undefined);
+}
+
+/** The ids of the allow rules among `rules`, once each. */
+export function allowIds(rules: readonly CommandRule[]): string[] {
+  return [...new Set(rules.flatMap((rule) => (rule.decision === "allow" && rule.id !== undefined ? [rule.id] : [])))];
 }

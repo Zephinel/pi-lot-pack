@@ -1,6 +1,6 @@
 # Super Footer
 
-**Replaces Pi's footer with configurable rows of built-in modules, custom text or command modules, two looks with many ways for modules to meet (pills, arrows and more), seventeen palettes, moving effects, an inter-extension status protocol, and a live browser settings page.**
+**Replaces Pi's footer with configurable rows of built-in modules, custom text or command modules, many ways for modules to meet (pills, arrows and more), seventeen palettes, moving effects, an inter-extension status protocol, and a live browser settings page.**
 
 [What it shows](#what-it-shows) · [Custom modules](#modules-of-your-own) · [Looks & effects](#looks-and-effects) · [Pages & presets](#the-page-and-presets) · [Commands](#commands) · [Settings](#settings) · [Protocol](#for-other-extensions) · [Limits](#limits)
 
@@ -85,7 +85,7 @@ only when a row shows them. A provider's prompt cache lifetime is not given to e
   projects that you trusted with Pi's `/trust` (saved in `trust.json`; restart Pi after `/trust`). Pi also trusts a
   project with no `.pi` settings on its own; that does not count, because it says nothing about the repository.
 - `/super-footer check` says whether they run here, and names those in your rows that do not. On the browser page, a
-  module that shows sample data has a dashed outline, and its tip says why.
+  module that shows sample data is drawn faded, and its tip says why.
 
 ## Modules of your own
 
@@ -111,16 +111,16 @@ only when a row shows them. A provider's prompt cache lifetime is not given to e
 
 ## Looks and effects
 
-![Plain, bracket, and plain with pills and with arrows, every effect on](images/looks.webp)
+![Eight looks in eight color sets: plain, a line between, dots between, separate blocks with round ends and a soft fill, powerline arrows, slants, flames with fading ends, one blue for every block with slanted ends](images/looks.webp)
 
 These are a preset's: each preset, and Custom, has its own.
 
 | Setting | What it changes |
 |---|---|
-| `skin` | How each item is drawn: `plain` or `bracket` |
 | `fill` | What stands behind the text: `text`, `soft` or `solid` |
-| `join` | How modules next to each other meet, for each look: spaces or a sign between them (`│`, `·`, `›`, …); in plain also blocks: apart, or blocks that join (merged, round, slanted, flame, pixel, wave, honeycomb or arrow edges), or share one gray with a line between them (shapes need a Nerd Font; `glyphs` says whether there is one) |
-| `ends` | The shape at the left and right ends of each block, in every look: `flat`, `round` (default), `arrow` (points away from the screen's edge, flat at it), `slant-up`, `slant-down`, `flame`, `pixel`, `wave`, `honeycomb` or `fade` (`░▒▓`). Blocks that join have ends only at the outer sides of the strip. Shapes need a Nerd Font, else flat; `fade` draws in any font |
+| `fillColor` | Each block in its own color, or all in one, with its saturation and lightness |
+| `join` | What is between two modules next to each other. Separate: `space` (default) or a sign (`│`, `·`, `›`, …). Connected, their blocks touch: at a `flat`, `round`, `slant`, `arrow`, `flame`, `pixel`, `wave` or `honeycomb` edge. Shapes need a Nerd Font; `glyphs` says whether there is one |
+| `ends` | The shape of each block's two ends, each set alone: `outer`, toward the screen's edge, and `inner`, toward the middle. `flat`, `round` (default), `arrow`, `slant-up`, `slant-down` or `fade` (`░▒▓`). Blocks that join have ends only at the outer sides of the strip. Shapes need a Nerd Font, else flat; `fade` draws in any font |
 | `palette` | 17 color sets: seven of Super Footer's own and ten published terminal schemes, each dark and light |
 | `effects` | `rainbow`, `flow`, `shimmer`, `breath` and `border`, each on or off; the moving ones move only while Pi works |
 | `rowGap`, `padding` | A blank line between rows; spaces around each item's text |
@@ -129,7 +129,7 @@ These are a preset's: each preset, and Custom, has its own.
 We recommend [Maple Mono NF](https://github.com/subframe7536/maple-font) as your terminal font: it is made for
 terminals and has the Nerd Font characters for round ends and arrows. The pictures on this page use it.
 
-![The moving effects: a light over a running tool, the thinking level flowing, a breath while Pi waits or compacts](images/effects.webp)
+![The moving effects: a light over a running tool, the thinking level and the line under the input box flowing, a breath while Pi waits or compacts](images/effects.webp)
 
 Every text reads at 4.5:1 at least on what it is drawn on. How each one works, and every value: [looks and effects](../../docs/super-footer/looks.md).
 
@@ -145,11 +145,11 @@ data, beside it, turns the sample off to show the footer as the terminal does no
 
 `/super-footer preset <name>` puts a preset in use, with its changes. Every preset shows the model's speed.
 
-![The browser settings page: a preset, how modules meet, how blocks end and a color set picked with a click, a module dragged into a row](images/web.webp)
+![The browser settings page: a preset and how modules meet picked with a click, one color for the fill and its saturation set, how blocks end and a color set picked, a module dragged into a row from the module library, the Effects page](images/web.webp)
 
 **In the browser**: Open settings in browser on the first page, or `/super-footer web`, opens a page that shows Pi
-with its footer, drawn by the same code as in the terminal, in the terminal's columns. Drag modules between rows, pick a
-look, a color set or a preset with a click, and open a module for its own choices; each change is saved at once, and Undo
+with its footer, drawn by the same code as in the terminal, in the terminal's columns. Drag modules between rows, pick how
+modules meet, a color set or a preset with a click, and open a module for its own choices; each change is saved at once, and Undo
 takes back the last one. Page theme, at the top, colors the page itself with one of ten themes (Peach by default), or
 with Auto, light or dark as Pi's theme is; the footer keeps Pi's colors. The page is served on `127.0.0.1` under a
 one-time token, only while it is open, and is not offered over SSH. Everything it does:
@@ -180,13 +180,13 @@ one-time token, only while it is open, and is not offered over SSH. Everything i
 {
   "use": "balanced",
   "presets": {
-    "balanced": { "join": { "plain": "apart" }, "ends": "flame", "hide": ["session"], "priority": { "cost": 55 } }
+    "balanced": { "fill": "soft", "ends": { "inner": "arrow" }, "hide": ["session"], "priority": { "cost": 55 } }
   },
   "glyphs": "nerd"
 }
 ```
 
-The file is read again when you send a message and when Pi finishes a turn. A file that cannot be used is reported once,
+The file is read again when you send a message, when Pi finishes a turn, and at once when Sync changed it. A file that cannot be used is reported once,
 and the last good settings stay in use, also across `/reload` and new sessions.
 
 ## For other extensions
@@ -197,6 +197,10 @@ short form, a priority of its own) sends items through Pi's event bus; there is 
 limits and an example to copy are in
 [`skills/super-footer/references/protocol.md`](skills/super-footer/references/protocol.md); the types are in
 [`protocol.ts`](protocol.ts).
+
+Super Footer also listens to Sync's protocol, without importing Sync: when a sync changed `super-footer.json`
+(`sync:changed`), it reads the file again and redraws the footer, and it tells Sync that it does so (`sync:handles`), so
+that Sync does not ask for `/reload` for it. Nothing watches the file.
 
 ## The skill and the check
 
@@ -221,5 +225,5 @@ limits and an example to copy are in
 - The footer does not say when Pi waits for your answer. Pi tells extensions that a view opened, but not whether it
   asks a question or is a page you opened, so the footer could not say it truly.
 
-The pictures on this page are drawn by Super Footer's own code from sample data, in Pi's dark theme with Maple Mono NF
+The pictures on this page are drawn by Super Footer's own code from sample data, in Pi's light theme with Maple Mono NF
 (`scripts/readme-images.mjs`); the browser page is its real page, served with the same sample.

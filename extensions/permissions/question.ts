@@ -4,11 +4,11 @@
  */
 import type { Decision, Facts, Reason, Rules, Suggestion } from "../../src/permissions/evaluate/types.ts";
 import type { ToolIdentity } from "../../src/permissions/catalog.ts";
-import type { RuleEntry } from "../../src/permissions/rules/store.ts";
+import type { RuleEntry, RuleInput } from "../../src/permissions/rules/store.ts";
 import { PI_FILE_TOOLS } from "../../src/permissions/delegate/state.ts";
 import type { Decided } from "./delegate.ts";
 import { fromHome } from "../shared/paths.ts";
-import { categoryOf, inputLines, options, remembered, subject, text, title, why, type Category, type Choice, type SessionOffer } from "./copy.ts";
+import { categoryOf, inputLines, options, remembered, ruleFor, subject, text, title, why, type Category, type Choice, type SessionOffer } from "./copy.ts";
 import { protectedFiles } from "./answers.ts";
 import { summaryOf } from "./gate-log.ts";
 import type { GateContext, GateDependencies, GateEvent, Place } from "./gate.ts";
@@ -63,6 +63,8 @@ export interface AskRequest {
   noteHelp?: string;
   /** What allowing it means beyond the usual, shown before the reason in the warning color: running outside the sandbox. */
   warning?: string;
+  /** One of the user's allow rules held for the command, and the reason above still asks. */
+  overruled?: string;
   /** How often the user allowed this one call at a time before, shown from the third time. */
   habit?: string;
 }
@@ -133,6 +135,14 @@ export interface Asking {
 export type QuestionDependencies = Pick<GateDependencies, "environment" | "assignable" | "lookOffer" | "habit" | "outside" | "inside" | "closesSecrets" | "sessionOffer">;
 
 /** The question about a judged call, built once: what the prompt shows and Approve for me reads. */
+/** The first of the user's allow rules that held for the command and did not let it through (`Decision.overruled`), as saved. */
+export function overruledRule(decision: Decision, entries: readonly RuleEntry[]): Extract<RuleInput, { type: "command" }> | undefined {
+  const ids = decision.overruled;
+  if (!ids?.length) return undefined;
+  const found = entries.find((entry) => entry.id !== undefined && ids.includes(entry.id));
+  return found?.rule.type === "command" ? found.rule : undefined;
+}
+
 export function question(dependencies: QuestionDependencies, event: GateEvent, context: GateContext, judged: Judged, place: Place, toUser?: ToUser): Asking {
   const { decision } = judged;
   const category = categoryOf(decision);
@@ -190,6 +200,8 @@ export function question(dependencies: QuestionDependencies, event: GateEvent, c
   const alwaysLabel = request.options.find((option) => option.choice === "always")?.label;
   const times = suggestion && !more?.length ? dependencies.habit?.(suggestion, place.project) ?? 0 : 0;
   if (times >= 3 && alwaysLabel) request.habit = text.prompt.habit(subject(named(suggestion)), times, alwaysLabel);
+  const overruled = overruledRule(decision, judged.entries);
+  if (overruled) request.overruled = text.prompt.overruled(ruleFor(overruled, home), decision.kind === "confirm");
   const runsOutside = dependencies.outside?.(event, decision) === true;
   /** Where the call runs once allowed, as the question shows it: compared when it is answered. */
   const sandboxed = { outside: runsOutside, contained: !runsOutside && dependencies.inside?.(event) === true };
