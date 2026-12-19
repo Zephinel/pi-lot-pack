@@ -37,6 +37,7 @@ events.addEventListener("state", (event) => {
   // drops nothing.
   if (dragging && JSON.stringify(S.rows) !== rows) endDrag(false);
   render();
+  questionFollows();
 });
 /**
  * A frame of the footer as saved comes without `seq`, one of a change looked at with the `seq` of that look: the
@@ -101,7 +102,63 @@ async function sendChange(body, said) {
   const changed = result.changed === true;
   if (!result.ok) toast(result.why || W.notTaken);
   else if (changed) { flashSaved(); if (said) toast(said, result.undo); else hideUndoToast(); }
+  if (result.ok && Array.isArray(result.unreadable)) askUnreadable(result.unreadable);
   return result.ok;
+}
+
+/* ---------- A picked text color that is hard to read ---------- */
+
+/** The text colors the user chose to keep on this page, each with its module: not asked about again. */
+const keptColors = new Set();
+const colorKey = (one) => `${one.id} ${one.color}`;
+/** What the open question is about: { id, color, seen }, `seen` once a state from Pi said so too. */
+let asked = [];
+/** A change, already saved, made text colors the user picked hard to read: adjust them, or keep them. Escape keeps them. */
+function askUnreadable(found) {
+  const more = found.filter((one) => !keptColors.has(colorKey(one)));
+  if (!more.length) return;
+  // An answer to a change sent before the question came: asked about together.
+  asked = [...asked.filter((one) => !more.some((other) => other.id === one.id)), ...more.map((one) => ({ ...one, seen: stillHard(one) }))];
+  drawQuestion();
+}
+const stillHard = ({ id, color }) => S.unreadable.includes(id) && S.styles[id].text === color;
+/**
+ * The question follows the settings as saved: a text that reads again, or has another color (a later change, another
+ * window), goes from it, and with none left it closes. A module is taken off only after a state had it: the answer to
+ * a change can come before the state it made.
+ */
+function questionFollows() {
+  // Just closed with Escape, its event still to come: answered, not to be opened again.
+  if (!asked.length || !$("unreadable").open) return;
+  for (const one of asked) if (stillHard(one)) one.seen = true;
+  const left = asked.filter((one) => !one.seen || stillHard(one));
+  if (left.length === asked.length) return;
+  asked = left;
+  drawQuestion();
+}
+function drawQuestion() {
+  const box = $("unreadable");
+  if (!asked.length) { if (box.open) box.close(); return; }
+  const words = W.unreadable;
+  say($("unreadable-title"), words.title);
+  say($("unreadable-text"), asked.length === 1 ? words.one : words.many);
+  $("unreadable-modules").replaceChildren(...asked.map((one) => el("li", "", one.id)));
+  say($("unreadable-later"), words.later);
+  const adjust = $("unreadable-adjust");
+  say(adjust, words.adjust);
+  adjust.onclick = () => { const modules = asked; asked = []; box.close(); makeReadable(modules); };
+  const keep = $("unreadable-keep");
+  say(keep, words.keep);
+  const kept = () => { for (const one of asked) keptColors.add(colorKey(one)); asked = []; };
+  keep.onclick = () => { kept(); box.close(); };
+  // Closed by the browser, with Escape: the event comes a little later, when another question may be open already.
+  box.onclose = () => { if (!box.open) kept(); };
+  if (!box.open) box.showModal();
+}
+/** The picked text colors taken out, so that the footer picks ones that read. Picked again, they are asked about again. */
+function makeReadable(modules) {
+  for (const one of modules) keptColors.delete(colorKey(one));
+  return act({ type: "readableText", modules: modules.map(({ id, color }) => ({ id, color })) }, W.unreadable.adjusted);
 }
 
 /* ---------- Looking before choosing ---------- */
@@ -1230,6 +1287,8 @@ function closeInspector() {
 }
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
+  // The question is on top, and the browser closes it: nothing behind it goes with it.
+  if ($("unreadable").open) return;
   // The theme card is on top: Escape closes it alone, and the focus goes back to its button.
   if (themesOpen()) { closeThemes(); $("theme").focus(); return; }
   if (open) closeInspector();
@@ -1244,7 +1303,7 @@ let inspectorKey;
 function drawInspector() {
   const { id } = open;
   const box = $("inspector");
-  const key = JSON.stringify([id, S.styles[id], S.modules.find((one) => one.id === id), S.fill, S.hide.includes(id), notDrawnWhy(id) === "notPlaced", S.choices, W, variants]);
+  const key = JSON.stringify([id, S.styles[id], S.modules.find((one) => one.id === id), S.fill, S.hide.includes(id), S.unreadable.includes(id), notDrawnWhy(id) === "notPlaced", S.choices, W, variants]);
   drawSide();
   if (key === inspectorKey) return;
   inspectorKey = key;
@@ -1274,7 +1333,15 @@ function drawInspector() {
   box.append(field(W.textColor, W.textColorHelp, colorCells(id, style.text, "text", variants && variants.texts)));
   // How well its letters read, as drawn now: updated with each frame, never by building the panel again.
   contrastNode = el("div", "contrast");
-  box.append(field(W.contrast, W.contrastHelp, contrastNode));
+  const contrastField = field(W.contrast, W.contrastHelp, contrastNode);
+  if (S.unreadable.includes(id) && style.text) {
+    const adjust = el("button", "button adjust", W.unreadable.adjust);
+    adjust.type = "button";
+    adjust.dataset.tip = W.unreadable.adjustHelp;
+    adjust.onclick = () => makeReadable([{ id, color: style.text }]);
+    contrastField.append(adjust);
+  }
+  box.append(contrastField);
   drawContrast();
   box.append(switchRow(W.bold, Boolean(style.bold), (on) => act({ type: "bold", id, on }), W.boldHelp));
   box.append(field(W.effect, W.effectHelp, effectCells(id, style)));

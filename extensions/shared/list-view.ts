@@ -479,14 +479,16 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
           const over = [...field, ...stateLine(width)];
           if (over.length && !dense) over.push("");
           const listed = lists[0]!.render(width);
+          const below = lists[1]!.render(width);
           const where = cursorAt === undefined ? undefined : color("muted", cursorAt);
           // The line between the items and the actions holds it; with no actions it has a line of its own.
-          const gap = where !== undefined ? [truncateToWidth(`${" ".repeat(Math.max(0, width - 1 - visibleWidth(where)))}${where}`, width)] : listed.length && lists[1]!.render(width).length ? [""] : [];
+          const gap = where !== undefined ? [truncateToWidth(`${" ".repeat(Math.max(0, width - 1 - visibleWidth(where)))}${where}`, width)] : listed.length && below.length ? [""] : [];
           const told = status.render(width);
           const said = [...told, ...(told.length ? [""] : [])];
           toldMost = Math.max(toldMost, said.length);
           footKeys = hint.render(width);
-          return [...(!dense && (listed.length || over.length || lists[1]!.render(width).length) ? [""] : []), ...over, ...listed, ...about.render(width), ...gap, ...lists[1]!.render(width), ...(dense ? [] : [""]), ...said, ...Array(toldMost - said.length).fill(""), ...hint.render(width), ...(dense ? [] : [""]), ...border];
+          // The help is under the items; on a page with actions only, under the actions.
+          return [...(!dense && (listed.length || over.length || below.length) ? [""] : []), ...over, ...listed, ...(listed.length ? [...about.render(width), ...gap, ...below] : [...below, ...about.render(width)]), ...(dense ? [] : [""]), ...said, ...Array(toldMost - said.length).fill(""), ...hint.render(width), ...(dense ? [] : [""]), ...border];
         };
         let foot: string[] = [];
         // A list in groups is a page of settings, shown whole where the screen has room; a long list scrolls.

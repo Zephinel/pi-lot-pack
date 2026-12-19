@@ -4,9 +4,10 @@
  * and draws nothing itself, so what it shows is what the terminal shows.
  */
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { colorToRgb, parseColor, visibleWidth } from "@earendil-works/pi-tui";
+import { colorToRgb, indexedColor, parseColor, visibleWidth } from "@earendil-works/pi-tui";
 
 import { compose } from "../compose.ts";
+import { contrast, READABLE } from "../contrast.ts";
 import type { Words } from "../copy.ts";
 import type { Snapshot } from "../modules/types.ts";
 import type { JointOwners } from "../layout.ts";
@@ -61,7 +62,7 @@ export const markJoint = ({ ink, ground }: JointOwners, text: string): string =>
 
 const hex = (r: number, g: number, b: number) => `#${[r, g, b].map((one) => Math.max(0, Math.min(255, Math.round(one))).toString(16).padStart(2, "0")).join("")}`;
 
-/** A drawn line as runs: true color and bold are read, other codes are left out. */
+/** A drawn line as runs: colors and bold are read, other codes are left out. */
 export function runsOf(line: string): Run[] {
   const runs: Run[] = [];
   let fg: string | undefined;
@@ -96,7 +97,12 @@ export function runsOf(line: string): Run[] {
           const color = hex(codes[one + 2] ?? 0, codes[one + 3] ?? 0, codes[one + 4] ?? 0);
           if (code === 38) fg = color; else bg = color;
           one += 4;
-        } else if ((code === 38 || code === 48) && codes[one + 1] === 5) one += 2;
+        } else if ((code === 38 || code === 48) && codes[one + 1] === 5) {
+          // A Pi theme can give a color as one of the 256: drawn so in true color too.
+          const { r, g, b } = colorToRgb(indexedColor(codes[one + 2] ?? 0));
+          if (code === 38) fg = hex(r, g, b); else bg = hex(r, g, b);
+          one += 2;
+        }
       }
       continue;
     }
@@ -183,6 +189,20 @@ export function frameOf(drawing: Drawing): Frame {
     rows: drawing.settings.rows.map((_, at) => lines[at] ?? []), hidden, ...(border ? { border } : {}), surround: surroundOf(drawing.theme, drawing.settings),
     above: drawing.settings.rows.map((row) => Boolean(row.above)), rowGap: drawing.settings.rowGap,
   };
+}
+
+/**
+ * The modules whose text, in the color the user picked for it, does not read (`READABLE`) on its block as drawn in the
+ * footer, which can be a shade of its own beside one like it. Text with no block is not judged: it stands on the
+ * terminal's background, which is only guessed. At rest: an effect dims a text for a moment. Ends, joints and the
+ * context bar's cells are not text.
+ */
+export function unreadableIn(drawing: Drawing): string[] {
+  const picked = Object.keys(drawing.settings.styles).filter((id) => drawing.settings.styles[id]?.text);
+  if (!picked.length) return [];
+  const runs = draw({ ...drawing, snapshot: { ...drawing.snapshot, busy: false } }, drawing.settings, drawing.width).lines.flat();
+  const rgb = (color: string) => colorToRgb(parseColor(color));
+  return picked.filter((id) => runs.some((run) => run.id === id && !run.edge && !run.joint && run.fg && run.bg && run.text.trim() && contrast(rgb(run.fg), rgb(run.bg)) < READABLE));
 }
 
 /** Each module alone, in the look, as a chip to drag: those not placed too, and those hidden. */

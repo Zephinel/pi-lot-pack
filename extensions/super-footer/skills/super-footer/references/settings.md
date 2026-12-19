@@ -140,12 +140,9 @@ Super Footer's settings file has no key for this, and the skill does not change 
 ## Looks, colors and effects
 
 - With a `fill`, or a connected `join`, each item is filled with its role's color; an arrow sits on the next item's color. Their shapes and the
-  shapes of `ends` are Nerd Font characters. `glyphs` is `auto` by default and guesses: when the user sees boxes, set `"glyphs": "unicode"`;
-  when they see flat blocks though their font is a Nerd Font, set `"glyphs": "nerd"`. Without them the shaped joins keep
-  the blocks separate and the shaped ends are flat; `flat` and `fade` draw in any font.
-- Every palette has a dark and a light variant, chosen by Pi's theme. One module can have a pill color of its own in
-  `styles` (`red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `pink`, `gray`, each also as `<color>-deep` and `<color>-light`, a color of Pi's theme
-  `accent`, `success`, `warning`, `error`, `muted`, `dim`, `text`, or any color as `#rrggbb`), drawn where
+  shapes of `ends` are Nerd Font characters. `glyphs` `auto` guesses: when the user sees boxes, set `"glyphs": "unicode"`;
+  when they see flat blocks though their font is a Nerd Font, set `"glyphs": "nerd"`.
+- One module can have a pill color of its own (`color` in `styles`), drawn where
   the module has a block (`fill`, its own `block`, or a connected `join`; elsewhere use `text` for text color): the block is that color (in a soft block, or with no `fill` on a dark terminal, a tint of it with the color
   in the text), its text black or white, whichever reads, unless `text` is set. A rainbow or flowing rainbow on a module uses its own
   colors instead, while it is drawn: a solid block is then deep and shows no state; a soft one keeps its tint.
@@ -156,8 +153,7 @@ Super Footer's settings file has no key for this, and the skill does not change 
   input box is there, another extension's too, and again when another extension puts in its own later, while the input box
   is empty: Pi builds the box again to add it, so it never goes on over a draft). The context bar is green, yellow and red by place whatever the effects, at the lines `warn` and `error` of its style. The effects are in the letters; a
   breath fades the whole pill. Of the lights and breaths the footer gives, only one moves at a time, a light first, then a breath;
-  the rainbow flows beside it. A module can have an effect of its own in `styles` (`none`, `rainbow`, `flow`, `shimmer`,
-  `breath`): it is drawn whatever `effects` says, and moves alongside the others. Things move only while Pi works, in a terminal with true color; elsewhere the rainbow stands still and
+  the rainbow flows beside it. A module's own `effect` in `styles` is drawn whatever `effects` says, and moves alongside the others. Things move only while Pi works, in a terminal with true color; elsewhere the rainbow stands still and
   nothing else moves. With `NO_COLOR` set there are no colors at all.
 - There are no other effects and no other colors. Say so when the user asks for one, and offer the closest: a color
   in `styles`, another palette, another join or other ends, or `effects`. The join and the ends are the whole footer's; one
@@ -189,8 +185,7 @@ One row, with an extension's item next to the branch:
 
 ## Commands of the user's own
 
-A `custom` command runs as written, with no shell, every `every` seconds (5 or more), and shows its first line. It runs
-without a permission check. `every` is 5 to 86400. Before you write one, tell the user in one sentence: "This command
+A `custom` command runs as written, with no shell, every `every` seconds (5 to 86400), and shows its first line. Before you write one, tell the user in one sentence: "This command
 runs every N seconds without a permission check." By default it runs only after the user allows it on the Commands
 page of `/super-footer`: tell them so. Never write `super-footer-allowed.json` yourself; what runs is the user's
 choice, made on that page.

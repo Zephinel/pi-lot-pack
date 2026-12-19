@@ -8,6 +8,8 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
+import type { Unreadable } from "./state.ts";
+
 /** What the server serves and does; the extension gives it, the server holds no state of the footer. */
 export interface WebSource {
   /**
@@ -21,9 +23,9 @@ export interface WebSource {
   variants(id: string): unknown;
   /**
    * A change the page `page` asks for: done and saved, or why not. `changed`: whether the file changed; `undo`: the number
-   * of the change when the page can take it back.
+   * of the change when the page can take it back; `unreadable`: the modules whose picked text color it made hard to read.
    */
-  act(body: unknown, page: string): { readonly ok: true; readonly changed?: boolean; readonly undo?: number } | { readonly ok: false; readonly why: string };
+  act(body: unknown, page: string): { readonly ok: true; readonly changed?: boolean; readonly undo?: number; readonly unreadable?: readonly Unreadable[] } | { readonly ok: false; readonly why: string };
   /** Whether a change can be looked at: one that cannot is said, and the page's footer stays as it was. */
   preview(body: unknown): { readonly ok: true } | { readonly ok: false; readonly why: string };
 }

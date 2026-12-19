@@ -2,7 +2,7 @@
 
 **Pi asks before a tool call that no rule covers, remembers your answer for the scope you choose, blocks files with passwords and keys, and can run macOS commands in a sandbox so that fewer questions come.**
 
-[How it decides](#how-it-decides) · [The settings page](#the-settings-page) · [Commands](#commands) · [Tool sets](#tool-sets) · [Files](#files) · [Every setting](../../docs/permissions/settings-page.md) · [Known limits](../../docs/permissions/limits.md)
+[Install](#install) · [How it decides](#how-it-decides) · [Tool sets](#tool-sets) · [The status in the footer](#the-status-in-the-footer) · [The settings page](#the-settings-page) · [Commands](#commands) · [Files](#files) · [Limits](#limits) · [Development checks](#development-checks) · [Every setting](../../docs/permissions/settings-page.md)
 
 ![A permission question for git push](images/question.png)
 
@@ -23,7 +23,7 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 | `strict` | is denied |
 | `balanced` (default) | is asked about |
 | `relaxed` | is asked about, except simple, non-dangerous commands inside the folders you let Pi use, which run |
-| `pass` (You Shall Pass) | runs, except what your rules deny; asks you to confirm once |
+| `pass` (You Shall Pass) | runs, except what your own rules deny (folders you blocked and password or key patterns you added too); asks you to confirm once |
 
 In every mode but You Shall Pass:
 
@@ -34,12 +34,18 @@ In every mode but You Shall Pass:
 Always:
 
 - **Your rules come first.** Allow rules are read only from your own files under Pi's agent folder; a file inside a project never grants anything.
-- **An allow rule that has not let a command run is marked.** Under `Rules for commands`, a rule that cannot have an effect, such as one for `git push --force`, reads `allow (no effect)`. A rule that, in the log, never let a command run without asking reads `allow (asked every time it matched)`. When one of your allow rules matches a command and Pi still asks about it, the question says so in one line below the reason.
+- **When one of your allow rules matches a command and Pi still asks about it**, the question says so in one line below the reason. The page marks an allow rule that [has not let a command run](../../docs/permissions/settings-page.md#rules-for-commands).
 - **Approve for me** (off by default): a model you choose answers routine questions for you, after you agree once to what is sent, with secrets hidden. It never answers about secrets or dangerous commands, and cannot change a deny.
-- **The sandbox** (macOS, off by default): Pi's `bash` runs in an operating-system sandbox that limits where commands write and which sites they reach, so that ordinary commands need no question. Commands in it can change only the folders that you let Pi read and change (`/permissions trust`), `/tmp`, and the cache folders on the sandbox page; Pi tells the model these folders and the sites. While it is off, a question about a command it could run offers to turn it on for the session; on other systems, the same question offers to allow such commands for the session. You Shall Pass does not use it, unless you turn on "Use it in You Shall Pass": then commands still run in it without asking, and Pi can run one outside when it needs to.
+- **The sandbox** (macOS, off by default): Pi's `bash` runs in an operating-system sandbox that limits where commands write and which sites they reach, so that ordinary commands need no question ([what it allows](../../docs/permissions/settings-page.md#sandbox)). While it is off, a question about a command it could run offers to turn it on for the session; on other systems, the same question offers to allow such commands for the session. You Shall Pass does not use it, unless you turn on "Use it in You Shall Pass".
 - **A question about a complex command** (a loop, a here-document, inline code) offers no rule to remember, because a rule for the exact line would almost never match again.
 
-The extension is a guardrail against ordinary mistakes and ordinary prompt injection, not a security boundary. What it does not do is listed in [known limits](../../docs/permissions/limits.md).
+## Tool sets
+
+Choosing which tools Pi can use is the [toolsets](../toolsets/README.md) extension, installed with `pi-lot-pack` or on its own. Your permission rules still decide about every call that a tool set lets through. What changes with both installed: [with the permission extension](../toolsets/README.md#with-the-permission-extension).
+
+## The status in the footer
+
+Pi's footer shows one line: the permission mode, then what needs your attention, such as `sandbox on`. With [Super Footer](../super-footer/README.md), each part is a module of its own, which you place and style like any other: `status.permissions` (the mode), `status.permissions-delegate`, `status.permissions-problems`, `status.permissions-reading` and `status.permissions-sandbox`; `status.permissions-deciding` shows while Approve for me takes long and no box can show it. A part with nothing to say is not shown.
 
 ## The settings page
 
@@ -63,8 +69,9 @@ Every page, setting and choice: [the settings page in full](../../docs/permissio
 
 ## Commands
 
-| Command | Effect |
+| Command | What it does |
 |---|---|
+| `/permissions` | Opens [the settings page](#the-settings-page). Without a UI, prints the status |
 | `/permissions level <pass\|relaxed\|balanced\|strict> [--session] [--yes]` | Change the permission mode; `pass` asks you to confirm once |
 | `/permissions pass-sandbox [on\|off] [--session]` | Run commands in the sandbox in You Shall Pass, or not; without `on` or `off`, change to the other one |
 | `/permissions trust [path] [--read-only]` | Let Pi work in a folder (default: the current one) without asking |
@@ -85,14 +92,6 @@ The options, and the commands that take them:
 
 Another option, or one given to another command, changes nothing and says so.
 
-## Tool sets
-
-Choosing which tools Pi can use is the [toolsets](../toolsets/README.md) extension, installed with `pi-lot-pack` or on its own. With both installed, a read-only tool set runs commands in this extension's sandbox, a call outside the set is refused before any question, and a set's page shows what reading a tool's code found here. Tool sets only take tools away: your permission rules still decide about every call.
-
-## The status in the footer
-
-Pi's footer shows one line: the permission mode, then what needs your attention, such as `sandbox on`. With [Super Footer](../super-footer/README.md), each part is a module of its own, which you place and style like any other: `status.permissions` (the mode), `status.permissions-delegate`, `status.permissions-problems`, `status.permissions-reading` and `status.permissions-sandbox`; `status.permissions-deciding` shows while Approve for me takes long and no box can show it. A part with nothing to say is not shown.
-
 ## Files
 
 Under Pi's agent folder (`~/.pi/agent` unless Pi is configured otherwise), in `pi-lot-pack/permissions/`. Change settings on `/permissions`; the files are not for editing by hand:
@@ -106,5 +105,19 @@ Under Pi's agent folder (`~/.pi/agent` unless Pi is configured otherwise), in `p
 | `state/investigations.json` | Looks at tools' code |
 | `state/variables.json` | How often a command was allowed that was asked about only because of a variable |
 | `logs/log.<date>.jsonl` | One line per decision, one file per day |
+
+## Limits
+
+The extension is a guardrail against ordinary mistakes and ordinary prompt injection, not a security boundary. What it does not do is listed in [known limits](../../docs/permissions/limits.md).
+
+## Development checks
+
+From the repository root, with the Node.js of `.node-version`:
+
+```bash
+npm run bootstrap
+npm run test:permissions
+npm run check
+```
 
 The pictures on this page are drawn by the extension's own views in Pi's light theme, with sample data (`scripts/readme-images.mjs`).
