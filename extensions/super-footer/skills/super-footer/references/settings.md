@@ -2,7 +2,7 @@
 
 The settings are in the file the first line of `/super-footer check` names, usually
 `~/.pi/agent/pi-lot-pack/super-footer.json`. The file is optional, and so is every key in it.
-Super Footer reads it again when the user sends a message and when a turn ends. A file it cannot use is reported once,
+Super Footer reads it again when the user sends a message, when a turn ends, and at once when Sync changed it. A file it cannot use is reported once,
 and the last good settings stay in use.
 
 ## Keys

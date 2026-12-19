@@ -282,8 +282,8 @@ test("what a look found reads as a note beside the tool, in every case", () => {
   assert.equal(row(base), "code read (nothing said about reading or writing)");
   assert.equal(row({ ...base, changes: "no", sendsOut: "no" }), "only reads");
   assert.equal(row({ ...base, changes: "no", sendsOut: "yes" }), "only reads, sends data to the network");
-  assert.equal(row({ ...base, changes: "yes", sendsOut: "unknown" }), "makes changes, not sure if it sends data to the network");
-  assert.equal(row({ ...base, changes: "unknown", sendsOut: "no" }), "not sure if it makes changes");
+  assert.equal(row({ ...base, changes: "yes", sendsOut: "unknown" }), "makes changes, not sure whether it sends data to the network");
+  assert.equal(row({ ...base, changes: "unknown", sendsOut: "no" }), "not sure whether it makes changes");
   assert.equal(row({ ...base, changes: "no", sendsOut: "no" }, { current: false }), "only reads (possibly out of date)");
 });
 

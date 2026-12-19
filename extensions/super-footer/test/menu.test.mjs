@@ -182,9 +182,9 @@ test("a save that would leave the file out of use, or overwrite one that is not 
   writeFileSync(file, "{ mine");
   assert.deepEqual(store.save((document) => { document.glyphs = "nerd"; }), { ok: false, why: words.settings.notJson });
   assert.equal(readFileSync(file, "utf8"), "{ mine");
-  writeFileSync(file, settingsText({ join: "pill" }));
+  writeFileSync(file, settingsText({ join: "touch" }));
   assert.equal(store.save((document) => { document.glyphs = "nerd"; }).ok, false);
-  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { presets: { balanced: { join: "pill" } } });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { presets: { balanced: { join: "touch" } } });
   rmSync(dir, { recursive: true, force: true });
 });
 

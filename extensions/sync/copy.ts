@@ -201,6 +201,7 @@ export const words = {
     paste: { label: "Paste the token…", help: "The token is kept on this computer for this location only." },
     userTitle: (host: string) => `User name on ${host}`,
     userPlaceholder: "your-name",
+    userNotOneLine: "A user name is one line with no spaces.",
     tokenTitle: "Token",
     tokenPlaceholder: "github_pat_11ABCDEFG0123456789_example",
     notOneLine: "A token is one line with no spaces. Copy it again and paste it.",
@@ -258,8 +259,11 @@ export const words = {
       all: "all", some: "some", none: "none",
       title: (label: string) => `Sync Pi's sessions with ${label}?`,
       noneHere: "This computer has no Pi sessions yet.",
-      here: (count: number, bytes: number) => `This computer has ${plural(count, "Pi session", "Pi sessions")} (${size(bytes)} in all).`,
-      largest: (bytes: number, cwd: string | undefined) => (cwd === undefined ? `The largest is ${size(bytes)}.` : `The largest is ${size(bytes)}, from ${named(cwd)}.`),
+      here: (count: number, bytes: number) => `This computer has ${plural(count, "Pi session", "Pi sessions")} (${size(bytes)}${count === 1 ? "" : " in all"}).`,
+      largest: (bytes: number, cwd: string | undefined) => {
+        const place = cwd?.trim();
+        return place ? `The largest is ${size(bytes)}, from ${named(place)}.` : `The largest is ${size(bytes)}.`;
+      },
       where: (label: string) => `They are copied to ${label}, and from there to each computer that syncs sessions with ${label}.`,
       secrets: (label: string) => `If you or a tool wrote a password, key or token in a session, anyone who can read ${label} can read it.`,
       shell: (label: string, file: string) => `To continue a session from another computer, pi -c and pi -r first fetch it from ${label}. These lines are added to ${file} to do that:`,
@@ -281,9 +285,10 @@ export const words = {
         title: (label: string) => `Pi sessions with ${label}`,
         loading: "Reading the Pi sessions…",
         empty: (label: string) => `There are no Pi sessions on this computer or on ${label} yet. New ones sync while All Pi sessions is on.`,
+        stoppedElsewhere: "Pi's sessions no longer sync with this location. Session sync was turned off in another Pi window.",
         unread: (label: string, code: SyncErrorCode) => `Only the sessions on this computer are listed, so you can choose all sessions or none. To choose some, open this list again when ${label} can be read. ${failure(label, code)}`,
-        all: { label: "All Pi sessions", help: "When this is on, the sessions of every project sync, also of projects that you start later." },
-        projectAll: { label: "All sessions of this project", help: "When this is on, every session of this project syncs, also the sessions that you start later." },
+        all: { label: "All Pi sessions", help: "When this is on, the sessions of every project sync, including projects that you start later." },
+        projectAll: { label: "All sessions of this project", help: "When this is on, every session of this project syncs, including sessions that you start later." },
         value: (chosen: number, of: number) => (chosen === 0 ? "none" : `${chosen} of ${of}`),
         /** A project that cannot be changed now, with how much of it syncs. */
         read: (project: string, value: string) => `${project}: ${value}`,
@@ -292,6 +297,13 @@ export const words = {
         noMessages: "(no messages)",
         /** A project's folder or a session's title, read from a file: it cannot style the screen. */
         shown: (text: string) => named(text),
+        /** A session row's label: its time when known, then its title or `(no messages)` and the current-session mark. */
+        sessionLabel: (time: number | undefined, title: string | undefined, isCurrent: boolean) => {
+          const when = words.location.sessions.pick.when(time);
+          const shown = title?.trim();
+          const name = `${named(shown || words.location.sessions.pick.noMessages)}${isCurrent ? words.location.sessions.pick.thisSession : ""}`;
+          return [when, name].filter(Boolean).join("  ");
+        },
         /** When a session was last written, in this computer's time. */
         when: (time: number | undefined) => {
           if (time === undefined) return "";
@@ -307,7 +319,7 @@ export const words = {
         syncNone: (count: number) => `Sync no sessions of ${plural(count, "project", "projects")}`,
         stop: { label: "Stop syncing Pi sessions", help: "This computer stops syncing Pi's sessions with this location. The sessions on the location stay there." },
       },
-      off: (label: string, files: readonly string[]) => `Pi's sessions no longer sync with ${label}. The sessions already on ${label} stay there.${files.length ? ` The lines were removed from ${list(files)}.` : ""}`,
+      off: (label: string, files: readonly string[]) => `Pi's sessions no longer sync with ${label}. The sessions already on ${label} stay there.${files.length ? ` The shell lines for Pi sessions were removed from ${list(files)}.` : ""}`,
     },
     addPath: {
       label: "Add a file or folder…", help: "Any file or folder in your home folder or in the Pi folder.",
@@ -374,12 +386,13 @@ export const words = {
     sessionsFailed: (label: string, code: SyncErrorCode) => `Pi's sessions did not sync with ${label}. ${failure(label, code)}`,
     /** Sessions whose two copies hold one entry two ways: neither copy is changed. */
     sessionConflicts: (count: number, label: string) => `${plural(count, "Pi session differs", "Pi sessions differ")} on this computer and on ${label} in a way that cannot be combined. Neither copy was changed.`,
-    /** `path`: `<folder>/<file>` for a session, `<folder>` for the sessions of a folder. */
+    /** `path`: `<folder>/<file>` for a session, `<folder>` for a project's folder, `""` for Pi's sessions folder. */
     sessionProblem: (side: SessionProblem["side"], path: string, why: SessionProblem["why"], label: string) => {
       const where = side === "local" ? "on this computer" : `on ${label}`;
-      return path.includes("/")
-        ? `The Pi session ${named(path)} ${where} was not synced because ${sessionWhy[why]}.`
-        : `The Pi sessions in ${named(path)} ${where} were not synced because ${sessionWhy[why]}.`;
+      if (!path) return `Pi's sessions ${where} were not synced because Pi's sessions folder ${why === "link" ? "is a link" : "cannot be read"}.`;
+      if (path.includes("/")) return `The Pi session ${named(path)} ${where} was not synced because ${sessionWhy[why]}.`;
+      const folderWhy = why === "link" ? "that folder is a link" : why === "unreadable" ? "that folder cannot be read" : sessionWhy[why];
+      return `The Pi sessions in ${named(path)} ${where} were not synced because ${folderWhy}.`;
     },
     /** Sessions a location has lines of that this computer lacks: they go into Pi's sessions only before Pi starts. */
     sessionsNewer: (count: number, label: string) => `${plural(count, "Pi session is", "Pi sessions are")} newer on ${label}. This computer gets ${count === 1 ? "it" : "them"} the next time Pi starts from your shell.`,
@@ -433,7 +446,7 @@ export const words = {
     sent: (added: readonly string[]) => (added.length ? `${addedTo(added)} It was sent.` : "This session was sent."),
     nextTurn: (added: readonly string[]) => `${added.length ? `${addedTo(added)} It` : "This session"} is sent after the next turn.`,
     busy: (added: readonly string[]) => `${added.length ? `${addedTo(added)} ` : ""}Another Pi window is syncing now. This session is sent when it is done.`,
-    failed: (added: readonly string[]) => `${added.length ? `${addedTo(added)} ` : ""}This session was not sent to every location. Run /sync now to see why.`,
+    failed: (added: readonly string[]) => `${added.length ? `${addedTo(added)} It` : "This session"} was not sent to every location. Run /sync now to see why.`,
   },
 
   status: {

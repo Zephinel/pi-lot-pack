@@ -30,7 +30,7 @@ export function readMounts(text: string, platform: NodeJS.Platform): Mount[] {
   const found: Mount[] = [];
   for (const line of text.split("\n")) {
     if (platform === "darwin") {
-      // //rex@nas.local/Pi%20files on /Volumes/Pi files (smbfs, nodev, nosuid, mounted by rex)
+      // //sam@nas.local/Pi%20files on /Volumes/Pi files (smbfs, nodev, nosuid, mounted by sam)
       const match = /^(.+?) on (\/.*) \(([^,)]+)(?:, [^()]*)?\)$/.exec(line);
       if (match && NETWORK.test(match[3]!)) found.push({ source: decoded(match[1]!), point: match[2]!, type: match[3]! });
     } else {

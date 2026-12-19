@@ -138,6 +138,37 @@ test("settings changed on two computers at once are both kept, field by field an
   }
 });
 
+test("the same packages in another order on two computers end in one order, and then a sync changes nothing", async () => {
+  const { computer } = world();
+  const a = computer("a");
+  a.put("settings.json", JSON.stringify({ packages: ["npm:x", "npm:y"] }));
+  await a.add(settingsItem);
+  await a.sync();
+  const b = computer("b");
+  b.put("settings.json", JSON.stringify({ packages: ["npm:y", "npm:x"] }));
+  b.joined.add("settings");
+  await b.sync();
+  await a.sync();
+  assert.deepEqual(a.json("settings.json").packages, b.json("settings.json").packages);
+  for (const one of [b, a, b]) assert.deepEqual((await one.sync()).planned.map((action) => action.do), ["nothing"]);
+});
+
+test("packages put in another order on one computer take that order on the other", async () => {
+  const { computer } = world();
+  const a = computer("a");
+  a.put("settings.json", JSON.stringify({ packages: ["npm:x", "npm:y", "npm:z"] }));
+  await a.add(settingsItem);
+  await a.sync();
+  const b = computer("b");
+  b.joined.add("settings");
+  await b.sync();
+  b.put("settings.json", JSON.stringify({ packages: ["npm:z", "npm:x", "npm:y"] }));
+  await b.sync();
+  await a.sync();
+  assert.deepEqual(a.json("settings.json").packages, ["npm:z", "npm:x", "npm:y"]);
+  for (const one of [b, a]) assert.deepEqual((await one.sync()).planned.map((action) => action.do), ["nothing"]);
+});
+
 test("one setting changed differently on two computers waits for an answer, and the answer is kept", async () => {
   const { computer } = world();
   const a = computer("a");

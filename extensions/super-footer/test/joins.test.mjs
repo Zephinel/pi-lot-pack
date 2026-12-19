@@ -259,7 +259,8 @@ test("ends in the settings: each side its own choice, the default not kept, a wr
   for (const none of [{}, bothEnds(DEFAULT_END)]) assert.equal(read(none).settings.ends, undefined);
   const why = inBalanced(words.settings.ends(END_SIDES, ENDS));
   assert.equal(words.settings.ends(END_SIDES, ENDS), "ends must give outer and inner one of flat, round, arrow, slant-up, slant-down or fade");
-  for (const wrong of ["round", { left: "round" }, { outer: "Round" }, { inner: "wave" }, 1, null, ["round"]]) assert.deepEqual(read(wrong), { ok: false, why }, JSON.stringify(wrong));
+  for (const wrong of [{ left: "round" }, { outer: "Round" }, { inner: "wave" }, 1, null, ["round"]]) assert.deepEqual(read(wrong), { ok: false, why }, JSON.stringify(wrong));
+  assert.deepEqual(read("fade").settings.ends, bothEnds("fade"), "one shape for both ends, as files had it once, is read as both");
   const apply = (action, ends) => {
     const document = { presets: { balanced: ends ? { ends } : {} } };
     changeFor(readAction(action), { ...DEFAULTS, ...(ends ? { ends } : {}) }).change(document);
@@ -277,7 +278,8 @@ test("join in the settings: one of the joins, the default not kept, a wrong one 
   assert.equal(read("round").settings.join, "round");
   assert.equal(read(DEFAULT_JOIN).settings.join, undefined, "the default is as not set, as the page writes it");
   const why = inBalanced(words.settings.choice("join", JOINS));
-  for (const wrong of ["pill", "fade", "touch", "Round", { plain: "round" }, ["dot"], null]) assert.deepEqual(read(wrong), { ok: false, why }, JSON.stringify(wrong));
+  for (const wrong of ["touch", "Round", ["dot"], null]) assert.deepEqual(read(wrong), { ok: false, why }, JSON.stringify(wrong));
+  assert.equal(read({ plain: "round" }).settings.join, "round", "a join written as files had it once is read as now");
   const apply = (join, now) => {
     const document = { presets: { balanced: now ? { join: now } : {} } };
     changeFor(readAction({ type: "join", join }), { ...DEFAULTS, ...(now ? { join: now } : {}) }).change(document);

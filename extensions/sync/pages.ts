@@ -85,8 +85,11 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
   const { ui } = screen.context;
   const page = dialogs(screen.context, nothingKept);
   const notify = (text: string, warning = false) => ui.notify(text, warning ? "warning" : "info");
+  const saveError = (saved: "unusable" | "failed", fallback = words.notSaved(settingsPath(agentDir))) =>
+    (saved === "unusable" ? words.sync.unusable(settingsPath(agentDir)) : fallback);
   const saving = (change: (config: SyncConfig) => SyncConfig): Acted => {
-    if (updateConfig(agentDir, change) !== "saved") notify(words.notSaved(settingsPath(agentDir)), true);
+    const saved = updateConfig(agentDir, change);
+    if (saved !== "saved") notify(saveError(saved), true);
   };
   const onOff = (on: boolean) => (on ? words.on : words.off);
   let last: readonly Outcome[] | undefined;
@@ -236,7 +239,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
       return taken ? config : { ...config, targets: { ...config.targets, [id]: { ...now, pending: [...(now.pending ?? []), ...items] } } };
     });
     if (taken) { notify(words.location.taken[taken], true); return false; }
-    if (saved !== "saved") notify(words.notSaved(settingsPath(agentDir)), true);
+    if (saved !== "saved") notify(saveError(saved), true);
     return saved === "saved" && there;
   };
 
@@ -350,7 +353,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
       const target = config.targets[id];
       return target ? { ...config, targets: { ...config.targets, [id]: { ...target, sessions: true as const } } } : config;
     });
-    if (saved !== "saved") { notify(s.notSaved(settingsPath(agentDir)), true); return false; }
+    if (saved !== "saved") { notify(saveError(saved, s.notSaved(settingsPath(agentDir))), true); return false; }
     await refreshLauncher(agentDir);
     // Not stopped by Esc: what it writes, it checks and takes away itself.
     const setting = setUpShell(launcherPath(agentDir), process.env);
@@ -372,7 +375,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
       const { sessions: _was, ...rest } = target;
       return { ...config, targets: { ...config.targets, [id]: rest } };
     });
-    if (saved !== "saved") { notify(words.notSaved(settingsPath(agentDir)), true); return; }
+    if (saved !== "saved") { notify(saveError(saved), true); return; }
     const still = Object.values(loadConfig(agentDir).config.targets).some((target) => target.sessions);
     notify(words.location.sessions.off(label, still ? [] : await removeShell(process.env).catch(() => [])));
   };
@@ -404,12 +407,26 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
       const target = config.targets[id];
       return target?.sessions ? { ...config, targets: { ...config.targets, [id]: { ...target, sessions: change(target.sessions) } } } : config;
     });
-    if (saved !== "saved") notify(words.notSaved(settingsPath(agentDir)), true);
+    if (saved !== "saved") notify(saveError(saved), true);
     return saved === "saved";
   };
-  /** What the choice is now; none when sessions do not sync with the location any more. */
-  const choiceOf = (id: string): SessionChoice | undefined => loadConfig(agentDir).config.targets[id]?.sessions;
-  const projectName = (project: ListedProject) => `${words.location.sessions.pick.shown(project.cwd ? fromHome(project.cwd, homedir()) : project.folder)}${project.folder === current.folder ? words.location.sessions.pick.thisProject : ""}`;
+  /** Whether the location `id` still exists, or whether the settings file cannot be read or the location was removed. */
+  const locationState = (id: string): { kind: "unusable" } | { kind: "removed" } | { kind: "ok"; target: TargetConfig } => {
+    const { config, unusable } = loadConfig(agentDir);
+    if (unusable) return { kind: "unusable" };
+    const target = config.targets[id];
+    return target ? { kind: "ok", target } : { kind: "removed" };
+  };
+  /** Whether sessions still sync with the location `id`, or whether the settings file is unreadable, the location was removed, or session sync was turned off elsewhere. */
+  const sessionState = (id: string): { kind: "unusable" } | { kind: "removed" } | { kind: "stopped" } | { kind: "on"; choice: SessionChoice } => {
+    const state = locationState(id);
+    if (state.kind !== "ok") return state;
+    return state.target.sessions ? { kind: "on", choice: state.target.sessions } : { kind: "stopped" };
+  };
+  const projectName = (project: ListedProject) => {
+    const cwd = project.cwd?.trim();
+    return `${words.location.sessions.pick.shown(cwd ? fromHome(cwd, homedir()) : project.folder)}${project.folder === current.folder ? words.location.sessions.pick.thisProject : ""}`;
+  };
 
   /**
    * The list that chooses which sessions sync with the location `id`: all of them, then each project, read from this
@@ -427,19 +444,28 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     const listed: Listed = new Map(read.projects.map((project) => [project.folder, project.sessions.map((one) => one.path)]));
     const projectsOf = (rows: readonly Option[]) => rows.flatMap((row) => (row.id.startsWith("project:") ? [row.id.slice("project:".length)] : []));
     await page.list(() => {
-      const choice = choiceOf(id);
-      if (!choice) return { title: p.title(first.label), items: [{ id: "removed", label: words.removed }] };
+      const currentState = sessionState(id);
+      if (currentState.kind !== "on") {
+        const label = currentState.kind === "unusable" ? words.sync.unusable(settingsPath(agentDir)) : currentState.kind === "removed" ? words.removed : p.stoppedElsewhere;
+        return { title: p.title(first.label), items: [{ id: currentState.kind, label }] };
+      }
+      const { choice } = currentState;
       // Said above the keys: a row in this list can be ticked.
-      const notes = [...(read.error ? [p.unread(first.label, read.error)] : []), ...(read.projects.length ? [] : [p.empty(first.label)])];
       const whole = !read.error;
+      const notes = whole
+        ? (read.projects.length ? [] : [p.empty(first.label)])
+        : [p.unread(first.label, read.error!), ...(read.projects.length ? [] : [words.location.sessions.noneHere])];
       const rows = read.projects.map((project): Option => {
         const state = projectState(choice, project.folder, listed);
         const value = state === "all" ? words.location.sessions.all : p.value(state, project.sessions.length);
         return {
           // A row that cannot be chosen is text: its value is said in it.
           id: `project:${project.folder}`, label: whole ? projectName(project) : p.read(projectName(project), value), value,
-          description: p.project(project.sessions.length, project.sessions.filter((one) => one.here).length, project.sessions.filter((one) => one.there).length, first.label),
-          ...(whole ? { opens: true, act: () => projectPage(id, first.label, project, listed) } : {}),
+          ...(whole ? {
+            description: p.project(project.sessions.length, project.sessions.filter((one) => one.here).length, project.sessions.filter((one) => one.there).length, first.label),
+            opens: true,
+            act: () => projectPage(id, first.label, project, listed),
+          } : {}),
         };
       });
       const batch = (on: boolean) => ({
@@ -465,8 +491,12 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
   const projectPage = async (id: string, label: string, project: ListedProject, listed: Listed): Promise<void> => {
     const p = words.location.sessions.pick;
     await page.list(() => {
-      const choice = choiceOf(id);
-      if (!choice) return { title: projectName(project), items: [{ id: "removed", label: words.removed }] };
+      const currentState = sessionState(id);
+      if (currentState.kind !== "on") {
+        const label = currentState.kind === "unusable" ? words.sync.unusable(settingsPath(agentDir)) : currentState.kind === "removed" ? words.removed : p.stoppedElsewhere;
+        return { title: projectName(project), items: [{ id: currentState.kind, label }] };
+      }
+      const { choice } = currentState;
       const whole = projectState(choice, project.folder, listed) === "all";
       return {
         title: projectName(project),
@@ -474,7 +504,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
           { id: "project-all", onOff: true, label: p.projectAll.label, value: onOff(whole), description: p.projectAll.help, act: () => { choose(id, (now) => withProjects(now, [project.folder], !whole, listed)); } },
           ...project.sessions.map((one): Option => ({
             id: `session:${one.path}`, toggle: chosen(choice, one.path),
-            label: `${p.when(one.time)}  ${p.shown(one.title ?? p.noMessages)}${one.path === current.session ? p.thisSession : ""}`,
+            label: p.sessionLabel(one.time, one.title, one.path === current.session),
             description: one.here && one.there ? p.both(label) : one.here ? p.onlyHere(label) : p.onlyThere(label),
             act: () => { choose(id, (now) => withSession(now, one.path, !chosen(now, one.path), listed)); },
           })),
@@ -507,14 +537,17 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     const change = async (target: TargetConfig, options: Record<string, unknown>, fresh: boolean): Promise<boolean> => {
       const saved = await changeTarget(agentDir, id, options, fresh);
       if (saved === "busy") notify(words.sync.busy, true);
-      else if (saved !== "saved") notify(words.notSaved(settingsPath(agentDir)), true);
+      else if (saved !== "saved") notify(saveError(saved), true);
       if (saved !== "saved") return false;
       await reread({ ...target, options });
       return true;
     };
     await page.list(() => {
-      const target = loadConfig(agentDir).config.targets[id];
-      if (!target) return { title: first.label, items: [{ id: "removed", label: words.removed }] };
+      const currentTarget = locationState(id);
+      if (currentTarget.kind !== "ok") {
+        return { title: first.label, items: [{ id: currentTarget.kind, label: currentTarget.kind === "unusable" ? words.sync.unusable(settingsPath(agentDir)) : words.removed }] };
+      }
+      const { target } = currentTarget;
       const pending = target.pending ?? [];
       // A list read with no items and none added here: a sync or a preview has nothing to do, so the page offers only
       // adding some.
@@ -553,7 +586,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
             const left = now.pending.filter((one) => one.id !== item.id);
             return { ...config, targets: { ...config.targets, [id]: { ...rest, ...(left.length ? { pending: left } : {}) } } };
           });
-          notify(saved === "saved" ? words.location.pendingRemoved(item.path) : words.notSaved(settingsPath(agentDir)), saved !== "saved");
+          notify(saved === "saved" ? words.location.pendingRemoved(item.path) : saveError(saved), saved !== "saved");
         },
       }));
       const sessions: Option[] = offered ? [{
@@ -674,7 +707,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
               if (!repository.github) {
                 const typed = (await ui.input(s.userTitle(repository.host ?? label), s.userPlaceholder))?.trim();
                 if (!typed) return;
-                if (!oneLine(typed)) { notify(s.notOneLine, true); return; }
+                if (!oneLine(typed)) { notify(s.userNotOneLine, true); return; }
                 username = typed;
               }
               const token = (await ui.input(s.tokenTitle, s.tokenPlaceholder, { secret: true }))?.trim();
@@ -766,8 +799,9 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
 
   /** Saves `target` as the location `id`; says why when it was not saved. */
   const save = (id: string, target: TargetConfig): boolean => {
-    if (updateConfig(agentDir, (config) => ({ ...config, targets: { ...config.targets, [id]: target } })) === "saved") return true;
-    notify(words.notSaved(settingsPath(agentDir)), true);
+    const saved = updateConfig(agentDir, (config) => ({ ...config, targets: { ...config.targets, [id]: target } }));
+    if (saved === "saved") return true;
+    notify(saveError(saved), true);
     return false;
   };
 

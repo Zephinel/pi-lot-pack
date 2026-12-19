@@ -90,7 +90,18 @@ function mergeValue(base: Json | undefined, local: Json | undefined, remote: Jso
   return prefer ? { value: prefer === "local" ? local : remote } : "conflict";
 }
 
-/** The packages merged one by one: kept in this computer's order, with those added on the target after the one they follow there. */
+/** Whether the packages that `a` and `b` both have are in the same order in each. */
+function sameOrder(a: readonly string[], b: readonly string[]): boolean {
+  const inA = new Set(a), inB = new Set(b);
+  const [one, two] = [a.filter((id) => inB.has(id)), b.filter((id) => inA.has(id))];
+  return one.every((id, at) => id === two[at]);
+}
+
+/**
+ * The packages merged one by one. Their order is merged too: the side that moved packages gives the order, so that the
+ * same three lists give the same order on every computer; when both or neither moved them, the side the user chose,
+ * else this computer's. Those added on the other side come after the package they follow there.
+ */
 function mergePackages(base: Json[] | undefined, local: Json[], remote: Json[], prefer?: Prefer): Json[] | "conflict" {
   const byId = (list: Json[] | undefined) => new Map((list ?? []).map((entry) => [packageId(entry), entry]));
   const [was, here, there] = [byId(base), byId(local), byId(remote)];
@@ -100,9 +111,14 @@ function mergePackages(base: Json[] | undefined, local: Json[], remote: Json[], 
     if (merged === "conflict") return "conflict";
     if (merged.value !== undefined) result.set(id, merged.value);
   }
-  const order = [...here.keys()].filter((id) => result.has(id));
+  const before = [...was.keys()];
+  const [movedHere, movedThere] = [!sameOrder([...here.keys()], before), !sameOrder([...there.keys()], before)];
+  // Moved on one side, that side's order; on both or neither, the side the user chose, as a value changed on both sides is.
+  const theirs = movedHere === movedThere ? prefer === "remote" : movedThere;
+  const [first, second] = theirs ? [there, here] : [here, there];
+  const order = [...first.keys()].filter((id) => result.has(id));
   let after = -1;
-  for (const id of there.keys()) {
+  for (const id of second.keys()) {
     if (!result.has(id)) continue;
     const at = order.indexOf(id);
     if (at === -1) order.splice(++after, 0, id);

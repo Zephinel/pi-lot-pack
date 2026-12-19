@@ -26,7 +26,7 @@ function answer() {
     header(0x8400, 1, 4, 1),
     ask,
     record(pointer(SERVICE), 12, 4500, Buffer.concat([Buffer.from([7]), Buffer.from("Storage"), pointer(SERVICE)])),
-    record(pointer(SERVICE), 12, 4500, Buffer.concat([name("Rex's Mac.mini", "_smb", "_tcp", "local")])),
+    record(pointer(SERVICE), 12, 4500, Buffer.concat([name("Sam's Mac.studio", "_smb", "_tcp", "local")])),
     // A server that says it is gone, and a record of another service.
     record(pointer(SERVICE), 12, 0, Buffer.concat([Buffer.from([4]), Buffer.from("Gone"), pointer(SERVICE)])),
     record(name("_afpovertcp", "_tcp", "local"), 12, 4500, name("Old", "_afpovertcp", "_tcp", "local")),
@@ -39,7 +39,7 @@ test("the question asks for the servers that share files with SMB, as one DNS qu
 });
 
 test("an answer gives each server of the service with the host name it gave; gone ones, other services and broken messages give none", () => {
-  assert.deepEqual(readAnswer(answer()), [{ name: "Storage", address: "Storage.local" }, { name: "Rex's Mac.mini" }]);
+  assert.deepEqual(readAnswer(answer()), [{ name: "Storage", address: "Storage.local" }, { name: "Sam's Mac.studio" }]);
   // A question, not an answer.
   assert.deepEqual(readAnswer(question()), []);
   // Cut short anywhere: nothing is read past the end.
@@ -71,7 +71,7 @@ test("a name in a record ends within the record, and one that a terminal would r
   const control = Buffer.concat([header(0x8400, 1, 2, 1), ask,
     record(pointer(SERVICE), 12, 4500, Buffer.concat([name("Bad\x1b[2J", "_smb", "_tcp", "local")])),
     record(pointer(SERVICE), 12, 4500, instance),
-    record(instance, 33, 120, Buffer.concat([u16(0), u16(0), u16(445), name("Pan\x07dora", "local")])),
+    record(instance, 33, 120, Buffer.concat([u16(0), u16(0), u16(445), name("Box\x07one", "local")])),
   ]);
   assert.deepEqual(readAnswer(control), [{ name: "Storage" }]);
 });
@@ -86,7 +86,7 @@ test("a question goes out on a socket, and each server that answers is heard unt
   try {
     await until(() => heard.length === 2, "the answers");
     assert.deepEqual(asked, [question()]);
-    assert.deepEqual(heard, [{ name: "Storage", address: "Storage.local" }, { name: "Rex's Mac.mini" }]);
+    assert.deepEqual(heard, [{ name: "Storage", address: "Storage.local" }, { name: "Sam's Mac.studio" }]);
   } finally {
     stop();
     responder.close();

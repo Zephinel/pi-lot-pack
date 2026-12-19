@@ -86,7 +86,7 @@ export const sandboxText = {
   page: {
     title: "Sandbox: folders and sites",
     /** Said on the page while the permission mode is You Shall Pass. */
-    passing: "The permission mode is You Shall Pass, so commands do not run in the sandbox. These settings apply again when you choose another mode.",
+    passing: "The permission mode is You Shall Pass, so commands do not run in the sandbox. These settings apply again when you choose another mode, or turn on “Use it in You Shall Pass”.",
     settings: SETTINGS,
     /** What each setting is for, under the list while the cursor is on it. */
     help: {

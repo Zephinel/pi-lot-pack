@@ -286,6 +286,8 @@ test("what the list of sessions shows of one is what Pi's own list shows: its na
   pi.appendSessionInfo("");
   assert.equal(describeSession(readFileSync(file, "utf8")).title, shown((await ofPi()).firstMessage));
   assert.equal(describeSession('{"type":"message"}\n').title, undefined, "not a session");
+  assert.equal(describeSession('{"type":"session","version":3,"id":"a","timestamp":"2026-12-01T00:00:00Z","cwd":"   "}\n').cwd, undefined, "blank cwd is omitted");
+  assert.equal(describeSession('{"type":"session","version":3,"id":"a","timestamp":"2026-12-01T00:00:00Z","cwd":" /work/app "}\n').cwd, "/work/app");
 });
 
 test("the time a session's file name starts with, as Pi names it", () => {

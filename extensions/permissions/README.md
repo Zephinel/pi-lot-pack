@@ -1,6 +1,6 @@
 # Permissions
 
-**Pi asks before a tool call that no rule covers, remembers your answer for the scope you choose, keeps files with passwords and keys closed, and can run macOS commands in a sandbox so that fewer questions come.**
+**Pi asks before a tool call that no rule covers, remembers your answer for the scope you choose, blocks files with passwords and keys, and can run macOS commands in a sandbox so that fewer questions come.**
 
 [How it decides](#how-it-decides) · [The settings page](#the-settings-page) · [Commands](#commands) · [Tool sets](#tool-sets) · [Files](#files) · [Every setting](../../docs/permissions/settings-page.md) · [Known limits](../../docs/permissions/limits.md)
 
@@ -27,7 +27,7 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 
 In every mode but You Shall Pass:
 
-- **Files with passwords or keys**, such as `.env` and `~/.ssh`, stay closed unless you allow one.
+- **Files with passwords or keys**, such as `.env` and `~/.ssh`, stay blocked unless you allow one.
 - **A dangerous command**, such as a recursive removal or a force push, needs a confirmation that allows it once only (denied at `strict`).
 - **Protected configuration**, such as `.git/hooks` or Pi's own settings, is asked about before it is written (denied at `strict`).
 
