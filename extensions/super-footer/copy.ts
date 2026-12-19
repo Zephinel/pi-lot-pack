@@ -294,6 +294,17 @@ export const words = {
     search: "Search modules",
     noMatch: "No module matches your search.",
     contrast: "Text contrast",
+    /** After a change that made a text color the user picked hard to read, and beside the contrast of such a module. */
+    unreadable: {
+      title: "Some text is hard to read",
+      one: "With these settings, the text color that you chose for this module is too close to its background.",
+      many: "With these settings, the text colors that you chose for these modules are too close to their backgrounds.",
+      later: "You can also adjust the text color later in the settings of each module.",
+      adjust: "Adjust to a readable color",
+      adjustHelp: "Removes the text color that you chose. The default text color is used instead. It stays readable on any background.",
+      keep: "Keep my text color",
+      adjusted: "Text color adjusted.",
+    },
     contrastHelp: "How well this module's text reads on its block. 4.5:1 or more is easy to read.",
     show: "Show",
     color: "Color",

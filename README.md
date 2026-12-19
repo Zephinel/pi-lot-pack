@@ -87,4 +87,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, [SECURITY.
 
 ## License
 
-Copyright 2026 Zephinel. Licensed under the [Apache License 2.0](LICENSE). Notifier started from opencode-notifier (MIT); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Copyright 2026 Zephinel. Licensed under the [Apache License 2.0](LICENSE). The color schemes of Super Footer have their own licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -2,6 +2,8 @@
 
 **Copies the last assistant message to the clipboard with a shortcut (`ctrl+alt+y` by default). `/copy-shortcut` changes the shortcut and checks it for conflicts.**
 
+[Install](#install) · [What it copies](#what-it-copies) · [Supported shortcuts](#supported-shortcuts) · [Clipboard programs and remote sessions](#clipboard-programs-and-remote-sessions) · [Commands](#commands) · [Files](#files) · [Limits](#limits) · [Development checks](#development-checks)
+
 `copy-shortcut` is a separate extension of Pi-lot Pack, not part of the permission extension. It only registers the shortcut and copies; turning it off, or a failure in it, changes no decision of the permission extension.
 
 ## Install
@@ -16,33 +18,6 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 
 - **Text first**: like Pi's own `/copy`, it copies the text blocks of the last assistant message on the current branch (`aborted` messages with no content are skipped).
 - **Without text**: when the last assistant message has only thinking or tool calls, it copies `thinking` and `[Tool: <name> <json-args>]` instead.
-- **Commands**:
-  - `/copy-shortcut` (with a UI): opens an input that names the current shortcut. After you type and save a new one, `/reload` puts it in use.
-  - `/copy-shortcut` (without a UI): says the shortcut in use.
-  - `/copy-shortcut <shortcut>` (such as `/copy-shortcut ctrl+shift+k`): checks and saves it directly, with no input.
-
-## Settings file
-
-The file:
-
-```txt
-~/.pi/agent/pi-lot-pack/copy-shortcut.json
-```
-
-When the file is not there at the first load, and is not a dangling symbolic link, the defaults are written. When it is a symbolic link (into a folder you sync, for example), a change of the shortcut updates the target and keeps the link.
-
-The defaults:
-
-```json
-{
-  "shortcut": "ctrl+alt+y",
-  "successMessage": "Copied Pi's last message to the clipboard.",
-  "emptyMessage": "No messages from Pi to copy yet."
-}
-```
-
-- When the file has a shortcut that is not supported, the start says `"The saved copy shortcut is not supported, so ctrl+alt+y is used instead."` and `ctrl+alt+y` is used.
-- When neither a clipboard program nor the terminal's own clipboard (OSC 52) can copy, the notice is always `"Pi's last message was not copied to the clipboard."`: no cause is guessed, and no command or system error is shown.
 
 ## Supported shortcuts
 
@@ -64,11 +39,49 @@ The defaults:
 
 One copy may take 5,000 ms in all, and each program gets what is left of it. A new copy, or the end of the session (`session_shutdown`), stops the copy before it at once.
 
-## Development and tests
+## Commands
 
-From the repository root:
+| Command | What it does |
+|---|---|
+| `/copy-shortcut` | Opens an input that names the current shortcut. Without a UI, says the shortcut in use |
+| `/copy-shortcut <shortcut>` (such as `/copy-shortcut ctrl+shift+k`) | Checks and saves it directly, with no input |
+
+A new shortcut applies after `/reload`.
+
+## Files
+
+Under Pi's agent folder (`~/.pi/agent` unless Pi is configured otherwise):
+
+| File | Holds |
+|---|---|
+| `pi-lot-pack/copy-shortcut.json` | The shortcut, and what the notices say |
+
+When the file is not there at the first load, and is not a dangling symbolic link, the defaults are written. When it is a symbolic link (into a folder you sync, for example), a change of the shortcut updates the target and keeps the link.
+
+The defaults:
+
+```json
+{
+  "shortcut": "ctrl+alt+y",
+  "successMessage": "Copied Pi's last message to the clipboard.",
+  "emptyMessage": "No messages from Pi to copy yet."
+}
+```
+
+When the file has a shortcut that is not supported, the start says `"The saved copy shortcut is not supported, so ctrl+alt+y is used instead."` and `ctrl+alt+y` is used.
+
+## Limits
+
+- When neither a clipboard program nor the terminal's own clipboard (OSC 52) can copy, the notice is always `"Pi's last message was not copied to the clipboard."`: no cause is guessed, and no command or system error is shown.
+- Over the terminal's own clipboard (OSC 52), at most 100,000 bytes encoded are copied.
+- Function keys and the keys that Pi keeps for itself cannot be the shortcut ([supported shortcuts](#supported-shortcuts)).
+
+## Development checks
+
+From the repository root, with the Node.js of `.node-version`:
 
 ```bash
+npm run bootstrap
 node --no-warnings --import ./test/support/own-agent-dir.mjs --test extensions/copy-shortcut/test/*.test.mjs test/copy-shortcut-key-contract.test.mjs
 npm run check
 ```

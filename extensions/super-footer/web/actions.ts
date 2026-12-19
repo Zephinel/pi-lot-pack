@@ -31,6 +31,11 @@ export type Action =
   | { readonly type: "effect"; readonly id: string; readonly effect: string | null }
   | { readonly type: "restoreModule"; readonly id: string }
   | { readonly type: "text"; readonly id: string; readonly color: string | null }
+  /**
+   * Takes the user's text color out of these modules: the footer then picks one that reads, whatever the block. Only
+   * while it is the color the page asked about: another window may have set another one since.
+   */
+  | { readonly type: "readableText"; readonly modules: readonly { readonly id: string; readonly color: string }[] }
   | { readonly type: "bold"; readonly id: string; readonly on: boolean }
   | { readonly type: "format"; readonly id: string; readonly format: string | null }
   | { readonly type: "lines"; readonly id: string; readonly warn: number | null; readonly error: number | null }
@@ -94,6 +99,7 @@ export function readAction(value: unknown): Action | undefined {
     case "color": return text(v.id) && (v.color === null || isModuleColor(v.color)) ? { type: "color", id: v.id, color: v.color } : undefined;
     case "effect": return text(v.id) && (v.effect === null || (EFFECT_CHOICES as readonly unknown[]).includes(v.effect)) ? { type: "effect", id: v.id, effect: v.effect as string | null } : undefined;
     case "text": return text(v.id) && (v.color === null || isModuleColor(v.color)) ? { type: "text", id: v.id, color: v.color } : undefined;
+    case "readableText": return Array.isArray(v.modules) && v.modules.length > 0 && v.modules.every((one) => isObject(one) && text(one.id) && isModuleColor(one.color)) ? { type: "readableText", modules: v.modules.map(({ id, color }) => ({ id, color })) } : undefined;
     case "bold": return text(v.id) && yesNo(v.on) ? { type: "bold", id: v.id, on: v.on } : undefined;
     // What the format says is judged when the settings are read again, with the reason told: here only its shape.
     case "format": return text(v.id) && (v.format === null || (typeof v.format === "string" && v.format.length <= FORMAT_MOST)) ? { type: "format", id: v.id, format: v.format } : undefined;
@@ -193,6 +199,15 @@ export function changeFor(action: Change, settings: Settings): { readonly change
     case "color": return styled(action.id, (style) => { if (action.color) style.color = action.color; else delete style.color; });
     case "effect": return styled(action.id, (style) => { if (action.effect) style.effect = action.effect; else delete style.effect; });
     case "text": return styled(action.id, (style) => { if (action.color) style.text = action.color; else delete style.text; });
+    case "readableText": return entry((one) => {
+      const styles: Record<string, unknown> = { ...settings.styles };
+      for (const { id, color } of action.modules) {
+        const { text: picked, ...rest } = settings.styles[id] ?? {};
+        if (picked !== color) continue;
+        if (Object.keys(rest).length) styles[id] = rest; else delete styles[id];
+      }
+      putStyles(one, styles);
+    });
     case "bold": return styled(action.id, (style) => { if (action.on) style.bold = true; else delete style.bold; });
     case "format": return styled(action.id, (style) => { if (action.format) style.format = action.format; else delete style.format; });
     case "lines": return styled(action.id, (style) => {

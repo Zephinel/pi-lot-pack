@@ -20,7 +20,7 @@ import { FILL_COLORS, fillColorOf, SLIDERS } from "../fill-color.ts";
 import { BLOCK_FILLS, CONNECTED_JOINS, DEFAULT_JOIN, END_SIDES, ENDS, endsWith, FILLS, SEPARATE_JOINS } from "../skins.ts";
 import { PADDINGS, roomForRow, rowKey } from "./actions.ts";
 import { AUTO_THEMES, PAGE_THEME_CHOICES, PAGE_THEMES } from "./themes.ts";
-import { chipsOf, type Drawing, frameOf, type Frame, paletteSwatches, samplesOf, surroundOf, variantsOf } from "./render.ts";
+import { chipsOf, type Drawing, frameOf, type Frame, paletteSwatches, samplesOf, surroundOf, unreadableIn, variantsOf } from "./render.ts";
 
 export interface Inputs {
   readonly theme: Theme;
@@ -129,6 +129,23 @@ function wordsOf(words: Words) {
 const helpOf = (words: Words, id: string): string =>
   words.menu.moduleHelp[id] ?? (id === OTHERS ? words.web.othersHelp : isStatusId(id) ? words.menu.statusHelp(id.slice(id.indexOf(".") + 1)) : id.startsWith(CUSTOM) ? words.menu.customHelp : words.menu.segmentHelp);
 
+/** A module and the text color picked for it, which is hard to read. */
+export interface Unreadable { readonly id: string; readonly color: string }
+
+/** The modules whose picked text color is hard to read in the footer as the page shows it, at one fixed moment. */
+export const unreadableNow = (inputs: Inputs): string[] => unreadableIn(drawingOf(inputs, 0, inputs.settings.sampleData));
+
+/**
+ * The modules a change to the look made hard to read: not those that were before it, unless their text color is what
+ * changed. The user chose to keep those.
+ */
+export function newlyUnreadable(before: Inputs, after: Inputs): Unreadable[] {
+  const were = unreadableNow(before);
+  return unreadableNow(after)
+    .map((id) => ({ id, color: after.settings.styles[id]!.text! }))
+    .filter(({ id, color }) => !were.includes(id) || before.settings.styles[id]?.text !== color);
+}
+
 /**
  * Everything but the moving footer: sent only when something changed. The chips are drawn at one fixed moment, so a
  * moving effect does not make the state new on every frame; the footer itself comes as frames (`frameNow`).
@@ -161,6 +178,7 @@ export function stateOf(inputs: Inputs) {
     rowKeys: settings.rows.map(rowKey),
     hide: settings.hide,
     styles: settings.styles,
+    unreadable: unreadableNow(inputs),
     fill: settings.fill,
     join: settings.join ?? DEFAULT_JOIN,
     ends: endsWith(settings.ends),

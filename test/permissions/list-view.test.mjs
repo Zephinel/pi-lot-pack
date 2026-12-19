@@ -169,6 +169,15 @@ test("list: a row among the actions says what it is for, and a switch among them
   assert.equal(new Set(screens.map((screen) => screen.length)).size, 1, "the page keeps its height as the cursor moves");
 });
 
+test("list: on a page with actions only, what a row is for is under the actions, with a blank line before it", async () => {
+  const { screens } = await open("How?", [], ["Use a token", "Try again"], [DOWN], { actionDescriptions: ["Opens the page.", "Checks again."] });
+  for (const [screen, help] of [[screens[0], "Opens the page."], [screens[1], "Checks again."]]) {
+    const lines = screen.map((line) => line.trim().replace(/^→ /, ""));
+    const at = lines.indexOf("Use a token");
+    assert.deepEqual(lines.slice(at - 2, at + 4), ["How?", "", "Use a token", "Try again", "", help], screen.join("\n"));
+  }
+});
+
 test("list: the keys offer space only on a row where it does something", async () => {
   const { screens } = await open("Rules", ["a", "b"], ["Add…"], [DOWN, DOWN], batch);
   assert.ok(screens[0].some((line) => /space select/.test(line)), screens[0].join("\n"));

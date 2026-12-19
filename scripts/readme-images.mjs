@@ -23,16 +23,54 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const THEMES = join(root, "node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme");
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
+/**
+ * Parts of the browser settings page, each cut out from the top of `from` to the foot of `to` (a selector, and how its
+ * text starts), after the clicks of `before`; those of `after` put the page back.
+ */
+const PAGE_PARTS = [
+  { name: "layout", margin: 8, from: [".stage-head"], to: [".row-tools"], before: [["#presets .seg", "Dashboard"]] },
+  { name: "library", from: [".tray-head"], to: ["#tray-chips > *:last-child"] },
+  { name: "style", from: ["#side-tabs"], to: ["#join-field"] },
+  { name: "fill-color", from: ["#fills"], before: [["#fills .drawer-toggle"]], after: [["#fills .drawer-toggle"]] },
+  { name: "ends", from: ["#ends-outer-field"], to: ["#ends-inner-field"] },
+  { name: "colors", from: ["#panel .field", "Colors"] },
+  { name: "effects", from: ["#side-tabs"], to: ["#settings .field", "Space around"], before: [["#side-tabs .seg", "Effects"]] },
+  { name: "module", from: ["#inspector > *"], to: ["#inspector .field", "Color"], before: [['#below .mod[data-id="context"]']] },
+  { name: "module-more", from: ["#inspector .field", "Text contrast"], to: ["#inspector > *:last-child"] },
+  { name: "theme", margin: 0, from: ["#themes"], before: [["#theme"]] },
+];
+
 /** Each picture: where it goes, its caption in the window's title, and how it is drawn. */
 const PICTURES = {
   "permissions-question": { file: "extensions/permissions/images/question.png", title: "Pi wants to run a command", draw: drawQuestion },
   "permissions-page": { file: "extensions/permissions/images/main-page.png", title: "/permissions", draw: drawPermissionsPage },
+  ...Object.fromEntries([
+    ["mode", "Permission mode"], ["sandbox", "Sandbox"], ["approve-for-me", "Approve for me"], ["folders", "Folders Pi can work in"], ["commands", "Rules for commands"],
+    ["tools", "Tools from extensions"], ["passwords", "Passwords and keys"], ["decisions", "Recent decisions"], ["session", "Allowed for this session only"],
+  ].map(([name, row]) => [`permissions-${name}`, { file: `extensions/permissions/images/${name}.png`, title: `/permissions: ${row}`, draw: () => drawPermissionsPage(row) }])),
   "super-footer-presets": { file: "extensions/super-footer/images/presets.webp", title: "Super Footer: the four presets, while Pi works", draw: drawPresets },
   // Its first frame is also the picture of the super-footer package in Pi's package gallery, which shows a still.
   "super-footer-looks": { file: "extensions/super-footer/images/looks.webp", title: "Super Footer: signs and blocks, joins, ends and fills, in eight color sets", draw: drawLooks, still: "extensions/super-footer/images/gallery.png" },
   "super-footer-effects": { file: "extensions/super-footer/images/effects.webp", title: "Super Footer: flow, shimmer, breath, moving border", draw: drawEffects },
+  "super-footer-page": { file: "extensions/super-footer/images/main-page.png", title: "/super-footer", draw: drawFooterPage },
   "super-footer-web": { file: "extensions/super-footer/images/web.webp", page: servePage, play: playPage },
+  // The parts of the browser settings page, each cut out of it.
+  "super-footer-parts": { page: servePage, parts: PAGE_PARTS },
   "notifier-page": { file: "extensions/notifier/images/settings.png", title: "/notifier", draw: drawNotifierPage },
+  "notifier-event": { file: "extensions/notifier/images/event.png", title: "/notifier: the page of an event", draw: () => drawNotifierPage("Pi finished") },
+  "notifier-sounds": { file: "extensions/notifier/images/sounds.png", title: "/notifier: Sound to play", draw: () => drawNotifierPage("Pi finished", "Sound to play") },
+  "notifier-connect": { file: "extensions/notifier/images/connect.png", title: "/notifier: Connect your extensions", draw: () => drawNotifierPage("Connect your extensions") },
+  "notifier-connect-one": { file: "extensions/notifier/images/connect-one.png", title: "/notifier: an extension to connect", draw: () => drawNotifierPage("Connect your extensions", "pi-subagents") },
+  "notifier-your-sounds": { file: "extensions/notifier/images/your-sounds.png", title: "/notifier: Your sounds", draw: () => drawNotifierPage("Your sounds") },
+  "toolsets-page": { file: "extensions/toolsets/images/main-page.png", title: "/toolset", draw: () => drawToolsetsPage() },
+  "toolsets-set": { file: "extensions/toolsets/images/set-page.png", title: "/toolset: the page of a set", draw: () => drawToolsetsPage("review") },
+  "sync-page": { file: "extensions/sync/images/main-page.png", title: "/sync", draw: () => drawSyncPage() },
+  "sync-location": { file: "extensions/sync/images/location-page.png", title: "/sync: the page of a location", draw: () => drawSyncPage("pi-settings") },
+  "sync-add": { file: "extensions/sync/images/add-location.png", title: "/sync: Add a sync location", draw: () => drawSyncPage("Add a sync location") },
+  "sync-templates": { file: "extensions/sync/images/templates.png", title: "/sync: Add from a template", draw: () => drawSyncPage("pi-settings", "Add from a template") },
+  "sync-sessions": { file: "extensions/sync/images/sessions.png", title: "/sync: Pi sessions", draw: () => drawSyncPage("pi-settings", "Pi sessions") },
+  "sync-sign-in": { file: "extensions/sync/images/sign-in.png", title: "/sync: Sign in again", draw: () => drawSyncPage("pi-settings", "Sign in again") },
+  "sync-question": { file: "extensions/sync/images/question.png", title: "/sync: a file changed on both sides", draw: () => drawSyncPage("Dropbox", "Sync now") },
 };
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -52,19 +90,45 @@ async function drawQuestion() {
   return { groups: [{ lines: terminal.shown() }], width: 86 };
 }
 
-/** The main page of /permissions, with a few rules saved. */
-async function drawPermissionsPage() {
-  const { pi, terminal } = await permissionsPi();
-  for (const [prefix, decision] of [[["npm", "test"], "allow"], [["git", "push"], "ask"], [["rm", "-rf"], "deny"]]) {
-    await pi.permissions.rules.apply({ kind: "add", scope: "global", rule: { type: "command", prefix, decision } });
+/** The main page of /permissions, or the page of one of its rows, with a few rules saved and a few decisions made. */
+async function drawPermissionsPage(row) {
+  const { box, pi, terminal } = await permissionsPi({ rows: row ? 44 : 34, full: row !== undefined });
+  const rule = (rule, scope = "global") => pi.permissions.rules.apply({ kind: "add", scope, rule });
+  for (const [prefix, decision] of [[["npm", "test"], "allow"], [["git", "push"], "ask"], [["rm", "-rf"], "deny"]]) await rule({ type: "command", prefix, decision });
+  if (row) {
+    const { SENDS } = await import("../src/permissions/delegate/state.ts");
+    await rule({ type: "directory", path: join(box.home, "dev", "shared"), access: "read-only" });
+    await rule({ type: "directory", path: join(box.home, "dev", "private"), access: "blocked" });
+    await rule({ type: "secret", pattern: "~/notes/**" });
+    await rule({ type: "exception", pattern: "**/.env.test" });
+    await rule({ type: "command", prefix: ["npm", "run", "build"], decision: "allow" }, "project");
+    const search = pi.tools.find((tool) => tool.name === "web_search");
+    await pi.permissions.rules.apply({ kind: "add", scope: "global", rule: { type: "tool", tool: search.name, decision: "allow", source: search.sourceInfo.source } });
+    if (row === "Approve for me") await pi.permissions.rules.apply({ kind: "delegate", settings: { bar: "high", answering: { provider: "typesafe", model: "jev-latest", sends: SENDS } } });
+    if (row === "Allowed for this session only") {
+      await rule({ type: "command", prefix: ["docker", "compose", "up"], decision: "allow" }, "session");
+      await rule({ type: "directory", path: "/srv/docs", access: "read-only" }, "session");
+    }
+    if (row === "Recent decisions") {
+      await pi.call("read", { path: join(box.project, "README.md") });
+      await pi.bash("npm test");
+      await pi.call("read", { path: join(box.project, ".env") });
+      const asked = pi.bash("git push origin main");
+      await until(() => terminal.shown().length > 5, "the question");
+      terminal.press(ENTER);
+      await asked;
+      await pi.bash("rm -rf build");
+    }
   }
   pi.command("");
   await until(() => terminal.shown().length > 5, "the page");
   await wait(100);
+  if (row) await choose(terminal, row);
   return { groups: [{ lines: terminal.shown() }], width: 86 };
 }
 
-async function permissionsPi() {
+/** `full`: with the sandbox on (a stand-in for it, so that nothing runs), and tools from other extensions. */
+async function permissionsPi({ rows = 34, full = false } = {}) {
   const { initTheme } = await import("@earendil-works/pi-coding-agent");
   try { initTheme("light"); } catch { /* already */ }
   const { machine, startPi, trusting } = await import("../test/permissions/support/fake-pi.mjs");
@@ -76,10 +140,24 @@ async function permissionsPi() {
   for (const folder of [".git", "src"]) await mkdir(join(box.project, folder), { recursive: true });
   await writeFile(join(box.project, "README.md"), "x");
   await trusting(box);
-  const pi = await startPi(box, { mode: "tui", cwd: box.project });
-  const terminal = piScreen({ rows: 34, width: 86 });
+  const own = {};
+  if (full) {
+    const { BUILTINS } = await import("../test/permissions/support/fake-pi.mjs");
+    const { putSandbox } = await import("../test/permissions/support/settings.mjs");
+    putSandbox(box.runtimeDir, { enabled: true, guided: true, writable: ["~/.npm"] });
+    for (const folder of ["shared", "private"]) await mkdir(join(box.home, "dev", folder), { recursive: true });
+    await writeFile(join(box.project, ".env"), "x");
+    const from = (name, source, description) => ({ name, description, parameters: { type: "object", properties: { query: { type: "string" } } }, sourceInfo: { source: `npm:${source}`, path: `/home/you/.pi/agent/npm/node_modules/${source}/index.ts` } });
+    own.tools = [...BUILTINS, from("web_search", "pi-web-access", "Searches the web."), from("fetch_page", "pi-web-access", "Reads a web page."), from("subagent", "pi-subagents", "Gives a task to a subagent.")];
+    const backend = { updateConfig() {}, async initialize() {}, async wrapWithSandbox(command) { return command; }, getSandboxViolationStore: () => ({ getViolationsForCommand: () => [] }), async reset() {} };
+    own.sandbox = { load: async () => backend, platform: "darwin", temporary: box.temporary, run: async () => 0, environment: () => ({ PATH: "" }) };
+    own.modelRegistry = { findOfType: (type, provider, id) => (type === "classifier" ? { provider, id } : undefined), classify: async () => ({ stopReason: "error" }) };
+  }
+  const pi = await startPi(box, { mode: "tui", cwd: box.project, ...own });
+  if (full) await pi.permissions.sandbox.whenStarted();
+  const terminal = piScreen({ rows, width: 86 });
   pi.ui.custom = Object.assign((factory, options) => terminal.ui.custom(factory, options), { whole: true });
-  return { pi, terminal };
+  return { box, pi, terminal };
 }
 
 /** The footer's four presets, under a session at work, with the rows above the input box; each moves as it does. */
@@ -177,8 +255,8 @@ async function footer() {
   return { clip, settingsOf, ALL, PRESET_NAMES };
 }
 
-/** /notifier's settings page. */
-async function drawNotifierPage() {
+/** /notifier's settings page, or the page that `rows`, chosen one after the other, lead to. */
+async function drawNotifierPage(...rows) {
   const { initTheme } = await import("@earendil-works/pi-coding-agent");
   try { initTheme("light"); } catch { /* already */ }
   const { piScreen } = await import("../test/permissions/support/pi-screen.mjs");
@@ -192,11 +270,166 @@ async function drawNotifierPage() {
   // What other extensions declared: the permission extension sends its questions, and one has an event of its own.
   bus.get("notifier:declare")({ v: 1, source: "permissions", events: [{ id: "permission" }] });
   bus.get("notifier:declare")({ v: 1, source: "todo", events: [{ id: "todo.all-done", name: "All tasks done", when: "every task in the list is done" }] });
-  const terminal = piScreen({ rows: 34, width: 86 });
+  if (rows.length) {
+    // A sound of the user's, as importing one leaves it.
+    const sounds = join(process.env.PI_CODING_AGENT_DIR, "pi-lot-pack", "notifier-sounds");
+    mkdirSync(sounds, { recursive: true });
+    copyFileSync(join(root, "extensions/notifier/sounds/bell.wav"), join(sounds, "front-door.wav"));
+  }
+  const terminal = piScreen({ rows: 44, width: 86 });
   command.handler("", { mode: "tui", hasUI: true, ui: terminal.ui });
   await until(() => terminal.shown().join("").includes("All notifications"), "the page");
   await wait(50);
+  for (const row of rows) await choose(terminal, row);
+  // To an extension that is not connected: the row of an adapter names where this checkout is.
+  if (rows.at(-1) === "Connect your extensions") { terminal.press(DOWN); await wait(50); }
   return { groups: [{ lines: terminal.shown() }], width: 86 };
+}
+
+const ENTER = "\r";
+const DOWN = "\x1b[B";
+
+const plainLines = (terminal) => terminal.shown().map((line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, ""));
+
+/** Moves to the row or action that starts with `label` and opens it, as the user does; waits until another page is shown. */
+async function choose(terminal, label) {
+  const chosen = () => plainLines(terminal).find((line) => line.includes("→"))?.replace(/^.*→ (\[.\] )?/, "") ?? "";
+  for (let moves = 0; !chosen().startsWith(label); moves++) {
+    if (moves > 80) throw new Error(`no row ${label}:\n${plainLines(terminal).join("\n")}`);
+    const before = chosen();
+    terminal.press(DOWN);
+    await wait(15);
+    if (chosen() === before) { terminal.press("\t"); await wait(15); }
+  }
+  const title = () => plainLines(terminal).slice(0, 4).join("");
+  const before = title();
+  terminal.press(ENTER);
+  await until(() => terminal.shown().length > 5 && title() !== before && !/(Reading|Checking|Syncing)[^.]*…/.test(plainLines(terminal).join(" ")), `the page of ${label}`);
+  await wait(100);
+}
+
+/** A modelled terminal in Pi's light theme, with what it shows as text, and a key press that waits for `text`. */
+async function pageTerminal(rows) {
+  const { initTheme } = await import("@earendil-works/pi-coding-agent");
+  try { initTheme("light"); } catch { /* already */ }
+  const { piScreen } = await import("../test/permissions/support/pi-screen.mjs");
+  const terminal = piScreen({ rows, width: 86 });
+  // A row that opens a page shows › in place of its last sign.
+  const shows = async (label) => { const text = label.replace(/…$/, ""); await until(() => terminal.shown().join("").includes(text), text); await wait(50); };
+  const press = async (keys, text) => { for (const key of keys) { terminal.press(key); await wait(20); } await shows(text); };
+  return { terminal, shows, press, drawn: () => ({ groups: [{ lines: terminal.shown() }], width: 86 }) };
+}
+
+/** The page of /super-footer in the terminal, with the balanced preset in use and two commands of the user's. */
+async function drawFooterPage() {
+  const { terminal, shows, drawn } = await pageTerminal(34);
+  const { settingsOf } = await footer();
+  const { loadThemeFromPath } = await import(join(THEMES, "theme.js"));
+  const theme = loadThemeFromPath(join(THEMES, "light.json"), "truecolor");
+  const { previewLines } = await import("../extensions/super-footer/preview.ts");
+  const { openMenu } = await import("../extensions/super-footer/menu.ts");
+  const { words } = await import("../extensions/super-footer/copy.ts");
+  const settings = settingsOf({ use: "balanced" });
+  const commands = [{ name: "weather", cmd: ["weather", "--short"], every: 600, allowed: true }, { name: "queue", cmd: ["queue", "count"], every: 60, allowed: false }];
+  void openMenu({ mode: "tui", hasUI: true, ui: terminal.ui }, {
+    words, file: "super-footer.json", allowedFile: "", nerdFound: true, check: () => [], commands: () => commands, allow() {}, mode: () => "ask", setMode() {},
+    read: () => ({ settings: { ...settings, glyphs: "auto" }, problem: undefined }), save: () => ({ ok: true }), openWeb: async () => {},
+    preview: (width) => previewLines(theme, settings, words, width, { statuses: [], segments: [] }),
+  });
+  await shows(words.menu.check.label);
+  return drawn();
+}
+
+/** The page of /toolset with a set of the user's, or that set's own page, with the permission extension installed. */
+async function drawToolsetsPage(open) {
+  const { terminal, shows, press, drawn } = await pageTerminal(open ? 48 : 34);
+  const { openToolsets } = await import("../extensions/toolsets/pages.ts");
+  const { PRESETS } = await import("../src/toolsets/model.ts");
+  const { words } = await import("../extensions/toolsets/copy.ts");
+  const sets = [...PRESETS, { name: "review", tools: ["read", "grep", "find", "ls", "web_search"], bash: "read-only", network: true, key: "ctrl+alt+r", instructions: "Only describe changes. Do not make them.", from: "read-only" }];
+  const read = (changes, sendsOut) => ({ lookable: true, current: true, look: { finding: { changes, sendsOut } } });
+  const tools = [
+    ...["read", "edit", "write", "grep", "find", "ls"].map((name) => ({ name, lookable: false })),
+    { name: "web_search", source: "npm:pi-web-access", ...read("no", "yes") },
+    { name: "subagent", source: "npm:pi-subagents", lookable: true },
+  ];
+  void openToolsets({ mode: "tui", ui: terminal.ui }, {
+    sets: () => sets, active: () => "normal", use: () => undefined, save: async () => true, remove: async () => true,
+    sandboxed: () => true, hasSandbox: () => true, canLook: () => true, tools: async () => tools, look: async () => undefined,
+  });
+  await shows(words.page.new);
+  if (open) {
+    await press(["\t", ENTER], words.page.editTitle);
+    await press([...sets.slice(0, sets.findIndex((set) => set.name === open)).map(() => DOWN), ENTER], words.page.setTitle(open));
+  }
+  return drawn();
+}
+
+/**
+ * The page of /sync with a Git repository and a folder, or the page that `rows`, chosen one after the other, lead to. The
+ * repository is one in the picture's own home folder, which Git reaches under a sample address; nothing reaches the
+ * network. Its list and files are written as a sync writes them.
+ */
+async function drawSyncPage(...rows) {
+  const { terminal, shows, drawn } = await pageTerminal(40);
+  const home = process.env.HOME;
+  const url = "https://github.com/your-name/pi-settings.git";
+  const bare = join(home, "pi-settings.git");
+  const agentDir = process.env.PI_CODING_AGENT_DIR;
+  execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", bare]);
+  const gitConfig = (path) => writeFileSync(join(home, ".gitconfig"), `[url "file://${path}"]\n\tinsteadOf = ${url}\n[user]\n\tname = you\n\temail = you@example.com\n`);
+  gitConfig(bare);
+  // SSH answers as GitHub does for a repository that this computer has no access to, without a connection.
+  const ssh = join(home, "no-ssh.sh");
+  writeFileSync(ssh, "#!/bin/sh\necho 'ERROR: Repository not found.' >&2\nexit 1\n", { mode: 0o755 });
+  Object.assign(process.env, { GIT_SSH_COMMAND: ssh, HTTPS_PROXY: "http://127.0.0.1:9", https_proxy: "http://127.0.0.1:9" });
+  const { TEMPLATES } = await import("../extensions/sync/templates.ts");
+  const { settingsPath } = await import("../extensions/sync/paths.ts");
+  const { words } = await import("../extensions/sync/copy.ts");
+  const { gitDriver } = await import("../extensions/sync/drivers/git.ts");
+  const { fsDriver } = await import("../extensions/sync/drivers/fs.ts");
+  const { addToList } = await import("../extensions/sync/test/list.mjs");
+  const { folderOf } = await import("../extensions/sync/sessions.ts");
+  const { default: extension } = await import("../extensions/sync/index.ts");
+  const items = TEMPLATES.flatMap((template) => template.items).filter((item) => ["pi-settings", "pi-keybindings", "pi-agents", "super-footer", "notifier"].includes(item.id)).map(({ caution: _caution, ...item }) => item);
+  const keys = items.filter((item) => item.id === "pi-keybindings");
+  const dropbox = join(home, "Dropbox");
+  mkdirSync(dropbox, { recursive: true });
+  for (const [driver, options, list] of [[gitDriver, { url, branch: "main" }, items], [fsDriver, { folder: dropbox }, keys]]) {
+    const added = await addToList(driver.create(options, { folder: join(home, "writer") }), list);
+    if (added !== "done") throw new Error(`the list was not written: ${added}`);
+  }
+  mkdirSync(dirname(settingsPath(agentDir)), { recursive: true });
+  // The same file, different on both sides: what a sync asks about.
+  writeFileSync(join(agentDir, "keybindings.json"), '{ "app.clear": "ctrl+l" }\n');
+  writeFileSync(join(dropbox, "keybindings.json"), '{ "app.clear": "ctrl+k" }\n');
+  const session = (cwd, day, text) => {
+    const id = `01a2c0de-0000-7000-8000-00000000010${day}`;
+    const folder = join(agentDir, "sessions", folderOf(cwd));
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, `2026-12-0${day}T09-00-00-000Z_${id}.jsonl`);
+    const entries = [{ type: "session", version: 3, id, timestamp: `2026-12-0${day}T09:00:00.000Z`, cwd }, { type: "message", id: "m0", parentId: null, timestamp: `2026-12-0${day}T09:00:01.000Z`, message: { role: "user", content: [{ type: "text", text }] } }];
+    writeFileSync(file, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+    return file;
+  };
+  // The paths as a reader's would be, not those of the picture's own home folder.
+  const mine = session("/home/you/dev/app", 1, "add a search box");
+  session("/home/you/dev/app", 2, "fix the login test");
+  session("/home/you/dev/site", 3, "write the release notes");
+  writeFileSync(settingsPath(agentDir), JSON.stringify({ v: 1, atStart: true, targets: {
+    "pi-settings": { type: "git", label: "pi-settings", options: { url, branch: "main" }, joined: items.map((item) => item.id).filter((id) => id !== "pi-agents"), ...(rows.includes("Pi sessions") ? { sessions: true } : {}) },
+    dropbox: { type: "fs", label: "Dropbox", options: { folder: dropbox }, joined: ["pi-keybindings"] },
+  } }));
+  let command;
+  extension({ on() {}, events: { on: () => () => {}, emit() {} }, registerCommand: (_name, options) => { command = options; }, registerShortcut() {} });
+  void command.handler("", { mode: "tui", hasUI: true, cwd: "/home/you/dev/app", sessionManager: { getSessionFile: () => mine }, ui: terminal.ui });
+  await shows(words.addLocation.label);
+  for (const row of rows) {
+    // The repository is out of reach from here on: the page that helps to sign in is shown.
+    if (row === "Sign in again") gitConfig(join(home, "gone.git"));
+    await choose(terminal, row);
+  }
+  return drawn();
 }
 
 /**
@@ -490,6 +723,51 @@ function encode(frames, delay, file) {
 }
 
 /** Shoots `#shot` of each page with a headless Chrome over its debugging protocol, at twice the size. */
+/** Each part of the browser settings page, clicked open and cut out. */
+async function shootParts(send, parts) {
+  const run = async (expression) => {
+    const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  };
+  const size = (height) => send("Emulation.setDeviceMetricsOverride", { width: 1440, height, deviceScaleFactor: 0, mobile: false });
+  const box = async (selector, text) => {
+    const found = await run(`(() => {
+      const node = [...document.querySelectorAll(${JSON.stringify(selector)})].find((one) => one.offsetParent !== null && one.textContent.trim().startsWith(${JSON.stringify(text ?? "")}));
+      if (!node) return null;
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height };
+    })()`);
+    if (!found) throw new Error(`not on the page: ${selector} ${text ?? ""}`);
+    return found;
+  };
+  const click = async (selector, text) => {
+    const at = await box(selector, text);
+    const mouse = { x: at.x + at.width / 2, y: at.y + at.height / 2, button: "left", clickCount: 1 };
+    await send("Input.dispatchMouseEvent", { ...mouse, type: "mouseMoved", button: "none" });
+    await send("Input.dispatchMouseEvent", { ...mouse, type: "mousePressed", buttons: 1 });
+    await send("Input.dispatchMouseEvent", { ...mouse, type: "mouseReleased", buttons: 0 });
+    await wait(400);
+  };
+  // So tall that no list of the page scrolls.
+  await size(4400);
+  await wait(800);
+  for (const { name, from, to = from, before = [], after = [], margin = 14 } of parts) {
+    for (const [selector, text] of before) await click(selector, text);
+    // Away from every choice, as one under the pointer is shown in the footer; then past the notice of a saved change.
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2, button: "none" });
+    await wait(6000);
+    const first = await box(...from);
+    const last = await box(...to);
+    const clip = { x: Math.min(first.x, last.x) - margin, y: first.y - margin, width: Math.max(first.width, last.width) + 2 * margin, height: last.y + last.height - first.y + 2 * margin, scale: 1 };
+    const { data } = await send("Page.captureScreenshot", { format: "png", clip });
+    const file = `extensions/super-footer/images/page-${name}.png`;
+    writeFileSync(join(root, file), Buffer.from(data, "base64"));
+    console.log(`${file}  ${Math.round(clip.width)} x ${Math.round(clip.height)} (shot at 2x)`);
+    for (const [selector, text] of after) await click(selector, text);
+  }
+}
+
 async function shoot(pages, folder) {
   const profile = join(folder, "chrome");
   // Twice the size by Chrome's own scale, not by emulation: with an emulated scale, a page's hover is worked out at half
@@ -512,7 +790,7 @@ async function shoot(pages, folder) {
     });
     await send("Page.enable");
     await send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } });
-    for (const { html, serve, file, frames, width, delay, play, still } of pages) {
+    for (const { html, serve, file, frames, width, delay, play, still, parts } of pages) {
       const url = serve ? await serve() : undefined;
       const source = join(folder, "page.html");
       if (html) writeFileSync(source, html);
@@ -524,9 +802,8 @@ async function shoot(pages, folder) {
         await record(send, socket, play, folder, file);
         continue;
       }
-      if (url) {
-        const { data } = await send("Page.captureScreenshot", { format: "png" });
-        writeFileSync(join(root, file), Buffer.from(data, "base64"));
+      if (parts) {
+        await shootParts(send, parts);
         continue;
       }
       mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -590,7 +867,7 @@ try {
       mkdirSync(own, { recursive: true });
       // Served when its turn to be shot comes: a page server closes itself after a while with no page open.
       const serve = async () => { const served = await PICTURES[name].page(own); servers.push(served); return served.url; };
-      pages.push({ file: PICTURES[name].file, serve, play: PICTURES[name].play });
+      pages.push({ file: PICTURES[name].file, serve, play: PICTURES[name].play, parts: PICTURES[name].parts });
       continue;
     }
     const home = join(folder, name);

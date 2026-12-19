@@ -75,6 +75,9 @@ export interface Options {
 const HOST = { name: hostname().split(".")[0] ?? "", remote: Boolean(process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY) };
 const CONTAINER = existsSync("/.dockerenv") ? "docker" : existsSync("/run/.containerenv") ? "podman" : undefined;
 
+/** Changes from the page after which no text color is asked about: none to the look, or a whole one the user made before. */
+const ASKS_NOTHING: ReadonlySet<string> = new Set(["use", "restore", "readableText", "pageTheme", "sampleData"]);
+
 export default function superFooter(pi: ExtensionAPI, options: Options = {}): void {
   // Every timer of this extension and of its parts is set here: what waits ends with the session, and none is set
   // once it has ended (a wait nobody held asked the old terminal view for a frame).
@@ -729,7 +732,7 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
       let server = web;
       if (!server) {
         const { startWebServer } = await import("./web/server.ts");
-        const { frameNow, stateOf, variantsNow } = await import("./web/state.ts");
+        const { frameNow, newlyUnreadable, stateOf, unreadableNow, variantsNow } = await import("./web/state.ts");
         /**
          * The page's last change, to take back: only its own, so a change made since in the terminal, in
          * another window or in the file is never undone from it (`putBack`). It goes with the page's server.
@@ -792,17 +795,22 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
                 took();
                 return { ok: true, changed: true };
               }
-              const change = changeFor(action, store.current);
+              // Measured again as it is now: another window may have made a text read since the page asked.
+              const hardNow = action.type === "readableText" && lookTheme && snapshotNow ? unreadableNow(inputs()) : [];
+              const change = changeFor(action.type === "readableText" ? { ...action, modules: action.modules.filter((one) => hardNow.includes(one.id)) } : action, store.current);
               if ("refused" in change) return { ok: false, why: words.web.refused[change.refused] };
+              const before = ASKS_NOTHING.has(action.type) || !lookTheme || !snapshotNow ? undefined : inputs();
               const saved = choose(change.change, change.same);
               if (!saved.ok) return { ok: false, why: words.web.notSaved(saved.why) };
               // Only a change that changed the settings is one to take back, and only while what was there before can be
               // put back: a choice already in use, or one that changes nothing, keeps the page's last change.
               if ("same" in saved || saved.before === saved.after) return { ok: true, changed: false };
-              if (!store.restorable(saved.before)) { lasts.delete(page); return { ok: true, changed: true }; }
+              const hard = before ? newlyUnreadable(before, inputs()) : [];
+              const unreadable = hard.length ? { unreadable: hard } : {};
+              if (!store.restorable(saved.before)) { lasts.delete(page); return { ok: true, changed: true, ...unreadable }; }
               const id = (numbered += 1);
               lasts.set(page, { id, before: saved.before, after: saved.after, at: saved.at });
-              return { ok: true, changed: true, undo: id };
+              return { ok: true, changed: true, undo: id, ...unreadable };
             },
           }, { onClose: () => { if (web === started) web = undefined; } });
           server = web = started;

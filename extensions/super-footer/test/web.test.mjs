@@ -10,9 +10,10 @@ import { settled, stays, tick, until } from "../../../test/support/time.mjs";
 import vm from "node:vm";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
-import { parseColor, visibleWidth } from "@earendil-works/pi-tui";
+import { colorToRgb, indexedColor, parseColor, visibleWidth } from "@earendil-works/pi-tui";
 
 import { compose } from "../compose.ts";
+import { contrast, READABLE } from "../contrast.ts";
 import { words } from "../copy.ts";
 import superFooter from "../index.ts";
 import { SAMPLE } from "../preview.ts";
@@ -25,7 +26,7 @@ import { EMPTY, PRESETS } from "../presets.ts";
 import { clustersOf, markItem, runsOf, SAMPLE_IDS, surroundOf } from "../web/render.ts";
 import { startWebServer } from "../web/server.ts";
 import { AUTO_THEMES, PAGE_THEME_CHOICES, PAGE_THEMES } from "../web/themes.ts";
-import { frameNow, stateOf, variantsNow } from "../web/state.ts";
+import { frameNow, newlyUnreadable, stateOf, unreadableNow, variantsNow } from "../web/state.ts";
 import { temporarySync } from "../../../test/support/temporary.mjs";
 import { bothEnds, LOOKS } from "./looks.mjs";
 import { fakeBrowser, loadPage } from "./page-fake.mjs";
@@ -39,14 +40,14 @@ const THEME = loadThemeFromPath(join(THEMES, "dark.json"), "256color");
 const inputs = (settings = DEFAULTS, snapshot = { ...SAMPLE, statuses: [{ key: "caveman", text: "caveman level: FULL" }] }) =>
   ({ theme: THEME, settings: { ...settings, glyphs: "nerd" }, words, snapshot, segments: [], width: 120, at: 0, problem: undefined });
 
-test("a drawn line reads back as runs: true color, bold, and the module each belongs to", () => {
+test("a drawn line reads back as runs: true color, one of the 256, bold, and the module each belongs to", () => {
   const line = `a\x1b[1m\x1b[38;2;255;136;0;48;2;0;0;0m${markItem("cwd", "b\x1b[22mc")}\x1b[0m d\x1b[38;5;3me`;
   assert.deepEqual(runsOf(line), [
     { text: "a", w: 1, clusters: [{ text: "a", cells: 1 }] },
     { text: "b", fg: "#ff8800", bg: "#000000", bold: true, id: "cwd", w: 1, clusters: [{ text: "b", cells: 1 }] },
     { text: "c", fg: "#ff8800", bg: "#000000", id: "cwd", w: 1, clusters: [{ text: "c", cells: 1 }] },
     { text: " d", w: 2, clusters: [{ text: " ", cells: 1 }, { text: "d", cells: 1 }] },
-    { text: "e", w: 1, clusters: [{ text: "e", cells: 1 }] },
+    { fg: "#808000", text: "e", w: 1, clusters: [{ text: "e", cells: 1 }] },
   ]);
 });
 
@@ -3047,4 +3048,184 @@ test("a module and a chip are dragged by a finger too, and a swipe that starts o
   assert.deepEqual([held.length, page.run("begun.length")], [0, 3]);
   release();
   assert.equal(page.run("ended.join()"), "true,false,true");
+});
+
+/** Three status texts side by side in one color, their text in a dark color of the user's own, on a light terminal. */
+const STATUS_IDS = ["status.one", "status.two", "status.three"];
+const PICKED = { color: "green", text: "#1e252a" };
+const statusInputs = (over = {}) => ({
+  ...inputs({ ...DEFAULTS, join: "flame", palette: "tokyo-night", rows: [{ left: ["cwd"], right: STATUS_IDS }], styles: Object.fromEntries(STATUS_IDS.map((id) => [id, PICKED])), ...over },
+    { ...SAMPLE, statuses: STATUS_IDS.map((id) => ({ key: id.slice("status.".length), text: `${id} on` })) }),
+  theme: loadThemeFromPath(join(THEMES, "light.json"), "truecolor"),
+});
+
+test("a picked text color is hard to read only where it is, on the block as drawn: in a solid fill and the default one, never with text only", () => {
+  const hard = (over) => unreadableNow(statusInputs(over)).sort();
+  assert.deepEqual(hard({ fill: "soft" }), []);
+  assert.deepEqual(hard({ fill: "solid" }), [...STATUS_IDS].sort());
+  assert.deepEqual(hard({}), [...STATUS_IDS].sort(), "the default fill gives connected modules a full block on a light terminal");
+  // White on white has no block to be read on, and is not judged; a block of the module's own is.
+  const white = Object.fromEntries(STATUS_IDS.map((id) => [id, { text: "#ffffff" }]));
+  assert.deepEqual(hard({ fill: "text", styles: white }), []);
+  assert.deepEqual(hard({ join: "space", styles: white }), [], "the default fill with separate modules has no blocks");
+  assert.deepEqual(hard({ fill: "text", styles: { ...white, "status.one": { text: "#ffffff", block: "soft" } } }), ["status.one"]);
+  assert.deepEqual(hard({ fill: "soft", styles: white }), [...STATUS_IDS].sort());
+  // A rainbow has its own colors, and the color the footer picks reads.
+  assert.deepEqual(hard({ fill: "solid", styles: Object.fromEntries(STATUS_IDS.map((id) => [id, { color: "green" }])) }), []);
+  assert.deepEqual(hard({ fill: "solid", hide: STATUS_IDS }), [], "not drawn, not judged");
+  // A Pi theme can give its colors as numbers of the 256.
+  const base = statusInputs({ fill: "solid", styles: { "status.one": { color: "#ffffff", text: "text" } } });
+  const numbered = Object.create(base.theme, { colors: { value: { ...base.theme.colors, text: indexedColor(231) } } });
+  assert.deepEqual(unreadableNow({ ...base, theme: numbered }), ["status.one"]);
+});
+
+test("a change asks about the text colors it made hard to read, not about those that were, unless the color is new", () => {
+  const ids = (before, after) => newlyUnreadable(statusInputs(before), statusInputs(after)).map((one) => one.id).sort();
+  assert.deepEqual(ids({ fill: "soft" }, { fill: "solid" }), [...STATUS_IDS].sort());
+  assert.deepEqual(newlyUnreadable(statusInputs({ fill: "soft" }), statusInputs({ fill: "solid" }))[0], { id: "status.one", color: PICKED.text });
+  assert.deepEqual(ids({ fill: "solid" }, { fill: "solid", padding: 2 }), []);
+  const styles = { ...statusInputs().settings.styles, "status.two": { ...PICKED, text: "#000000" } };
+  assert.deepEqual(ids({ fill: "solid" }, { fill: "solid", styles }), ["status.two"]);
+});
+
+test("adjusting takes only the picked text colors out, and in every fill the text then reads", () => {
+  const given = statusInputs({ fill: "solid", styles: { "status.one": PICKED, "status.two": { text: "#1e252a" }, cwd: { text: "red" } } });
+  const modules = ["status.one", "status.two"].map((id) => ({ id, color: "#1e252a" }));
+  const action = readAction({ type: "readableText", modules: [...modules, { id: "cwd", color: "blue" }] });
+  const { change } = changeFor(action, given.settings);
+  const document = { presets: { [given.settings.use]: {} } };
+  change(document);
+  assert.deepEqual(document.presets[given.settings.use].styles, { "status.one": { color: "green" }, cwd: { text: "red" } }, "a color set since the question stays");
+  for (const wrong of [undefined, "status.one", [], [1], [{ id: "status.one" }], [{ id: "", color: "red" }], [{ id: "status.one", color: "no color" }]]) assert.equal(readAction({ type: "readableText", modules: wrong }), undefined, JSON.stringify(wrong));
+  // The text is then read off the drawing: `unreadable` judges picked colors only.
+  for (const theme of ["dark", "light"]) for (const fill of [undefined, "soft", "solid"]) for (const fillColor of [undefined, { color: "gray" }]) for (const palette of ["tokyo-night", "studio", "graphite"]) {
+    const base = statusInputs({ fill, fillColor, palette, sampleData: false });
+    const input = { ...base, theme: loadThemeFromPath(join(THEMES, `${theme}.json`), "truecolor"), snapshot: { ...base.snapshot, busy: false } };
+    const all = changeFor(readAction({ type: "readableText", modules: STATUS_IDS.map((id) => ({ id, color: PICKED.text })) }), input.settings);
+    const saved = { presets: { [input.settings.use]: {} } };
+    all.change(saved);
+    const runs = frameNow({ ...input, settings: { ...input.settings, styles: saved.presets[input.settings.use].styles } }).rows.flat().filter((run) => STATUS_IDS.includes(run.id) && !run.edge && !run.joint && run.text.trim());
+    assert.equal(new Set(runs.map((run) => run.id)).size, 3);
+    for (const run of runs) assert.ok(contrast(colorToRgb(parseColor(run.fg)), colorToRgb(parseColor(run.bg))) >= READABLE, `${theme} ${fill} ${JSON.stringify(fillColor)} ${palette} ${run.id}: ${run.fg} on ${run.bg}`);
+  }
+});
+
+test("Pi's answer names the text colors a change made hard to read; another preset, and adjusting, name none", async () => {
+  const host = pi();
+  try {
+    host.write(JSON.stringify({ use: "balanced", presets: { balanced: { join: "flat", fill: "soft", styles: { "status.caveman": { color: "#ffffff", text: "#ffffff", block: "text" } } } } }));
+    await host.run("web");
+    const url = host.opened[0];
+    const page = "r".repeat(20);
+    const act = async (action) => (await post(url, "act", { page, action })).body;
+    const found = [{ id: "status.caveman", color: "#ffffff" }];
+    assert.deepEqual((await firstState(url, page)).unreadable, []);
+    assert.deepEqual(await act({ type: "block", id: "status.caveman", block: "solid" }), { ok: true, changed: true, undo: 1, unreadable: found });
+    assert.deepEqual((await firstState(url, page)).unreadable, ["status.caveman"]);
+    assert.deepEqual(await act({ type: "padding", padding: 2 }), { ok: true, changed: true, undo: 2 }, "it was hard to read before");
+    assert.deepEqual(await act({ type: "use", name: "minimal" }), { ok: true, changed: true, undo: 3 });
+    assert.deepEqual(await act({ type: "use", name: "balanced" }), { ok: true, changed: true, undo: 4 });
+    assert.deepEqual(await act({ type: "readableText", modules: [{ id: "status.caveman", color: "red" }] }), { ok: true, changed: false }, "not the color it has now");
+    await act({ type: "block", id: "status.caveman", block: "text" });
+    assert.deepEqual(await act({ type: "readableText", modules: found }), { ok: true, changed: false }, "made readable since the question: the color stays");
+    await act({ type: "block", id: "status.caveman", block: "solid" });
+    assert.deepEqual(await act({ type: "readableText", modules: found }), { ok: true, changed: true, undo: 7 });
+    assert.deepEqual(host.saved().presets.balanced.styles, { "status.caveman": { color: "#ffffff", block: "solid" } });
+    assert.deepEqual((await firstState(url, page)).unreadable, []);
+  } finally { host.end(); }
+});
+
+/** The page with Pi's answers given by the test, and its question a dialog as a browser's is. */
+function askingPage(state, answers) {
+  const page = pageDom(state, (url) => ({ ok: true, status: 200, json: async () => {
+    if (url === "act") return answers.shift() ?? { ok: true, changed: true, undo: 9 };
+    if (url === "preview") return { ok: true };
+    throw new Error("the choices show by name");
+  } }));
+  page.run("$('unreadable')");
+  const box = page.element("unreadable");
+  Object.assign(box, { open: false, shown: 0, showModal() { assert.equal(this.open, false); this.open = true; this.shown += 1; }, close() { this.open = false; } });
+  return { page, box };
+}
+
+test("the page asks about text that is hard to read: adjust it, or keep the color, which is then not asked about again", async () => {
+  const input = statusInputs({ fill: "soft" });
+  const [one, two] = [{ id: "status.one", color: "#1e252a" }, { id: "status.two", color: "#1e252a" }];
+  const hard = (...unreadable) => ({ ok: true, changed: true, undo: 1, unreadable });
+  const { page, box } = askingPage({ ...stateOf(input), frame: frameNow(input) }, [hard(one), hard(one), hard(one, two), undefined, hard(two)]);
+  const solid = () => page.run("act({ type: 'fill', fill: 'solid' })");
+  const listed = () => page.element("unreadable-modules").children.map((item) => item.textContent);
+  await solid();
+  assert.equal(box.open, true);
+  assert.equal(page.element("unreadable-text").textContent, words.web.unreadable.one);
+  assert.deepEqual(listed(), ["status.one"]);
+  page.element("unreadable-keep").onclick();
+  assert.equal(box.open, false);
+  assert.deepEqual(page.sent().map((action) => action.type), ["fill"], "kept: nothing more is sent");
+  await solid();
+  assert.equal(box.shown, 1, "the kept color is not asked about again");
+  await solid();
+  assert.deepEqual([box.shown, listed()], [2, ["status.two"]]);
+  page.element("unreadable-adjust").onclick();
+  await page.run("acting");
+  assert.equal(box.open, false);
+  assert.deepEqual(page.sent().at(-1), { type: "readableText", modules: [two] });
+  assert.equal(page.element("toast-text").textContent, words.web.unreadable.adjusted);
+  await solid();
+  assert.equal(box.shown, 3, "adjusted, then picked again: asked about again");
+});
+
+test("answers that come while the question is open are asked about together; Escape leaves the module's choices behind it", async () => {
+  const input = statusInputs({ fill: "soft" });
+  const of = (id) => ({ ok: true, changed: true, unreadable: [{ id, color: "#1e252a" }] });
+  const { page, box } = askingPage({ ...stateOf(input), frame: frameNow(input) }, [of("status.one"), of("status.two")]);
+  await page.run("openInspector('status.one')");
+  await page.run("Promise.all([act({ type: 'rowGap', on: true }), act({ type: 'fill', fill: 'solid' })])");
+  assert.equal(box.shown, 1);
+  assert.deepEqual(page.element("unreadable-modules").children.map((item) => item.textContent), ["status.one", "status.two"]);
+  assert.equal(page.element("unreadable-text").textContent, words.web.unreadable.many);
+  page.handlers.get("document keydown")({ key: "Escape" });
+  assert.equal(page.run("open.id"), "status.one");
+});
+
+test("a module's choices offer to adjust its text color while it is hard to read, and only then", async () => {
+  for (const [fill, offered] of [["solid", true], ["soft", false], ["text", false]]) {
+    const input = statusInputs({ fill });
+    const { page } = askingPage({ ...stateOf(input), frame: frameNow(input) }, []);
+    await page.run("openInspector('status.two')");
+    const button = page.all(page.element("inspector")).find((one) => one.textContent === words.web.unreadable.adjust);
+    assert.equal(Boolean(button), offered, fill);
+    if (!button) continue;
+    await button.onclick();
+    assert.deepEqual(page.sent(), [{ type: "readableText", modules: [{ id: "status.two", color: PICKED.text }] }]);
+  }
+});
+
+test("the open question follows the settings: text that reads again goes from it, and with none left it closes", async () => {
+  const state = (over) => { const input = statusInputs(over); return { ...stateOf(input), frame: frameNow(input) }; };
+  const hard = (...ids) => ({ ok: true, changed: true, undo: 1, unreadable: ids.map((id) => ({ id, color: PICKED.text })) });
+  const { page, box } = askingPage(state({ fill: "soft" }), [hard("status.one", "status.two"), hard("status.one"), hard("status.one"), hard("status.one")]);
+  const solid = () => page.run("act({ type: 'fill', fill: 'solid' })");
+  const listed = () => page.element("unreadable-modules").children.map((item) => item.textContent);
+  await solid();
+  page.dispatch("state", state({ fill: "soft" }));
+  assert.equal(box.open, true, "a state from before the change takes nothing off");
+  page.dispatch("state", state({ fill: "solid" }));
+  assert.deepEqual(listed(), ["status.one", "status.two"]);
+  // Another window gives one of them another color, which is not the one asked about.
+  page.dispatch("state", state({ fill: "solid", styles: { "status.one": PICKED, "status.two": { ...PICKED, text: "#000000" } } }));
+  assert.deepEqual([box.open, listed(), page.element("unreadable-text").textContent], [true, ["status.one"], words.web.unreadable.one]);
+  page.dispatch("state", state({ fill: "soft" }));
+  assert.equal(box.open, false);
+  assert.deepEqual(page.sent().map((action) => action.type), ["fill"], "nothing is adjusted by itself");
+  await solid();
+  assert.equal(box.open, true, "closed by a change, it was not answered: asked again");
+  // Escape: the browser closes it and says so a little later; the color is kept, and a state between opens nothing.
+  page.dispatch("state", state({ fill: "solid" }));
+  box.close();
+  page.dispatch("state", state({ fill: "soft" }));
+  assert.equal(box.open, false);
+  box.onclose();
+  await solid();
+  assert.deepEqual([box.open, box.shown], [false, 2]);
 });

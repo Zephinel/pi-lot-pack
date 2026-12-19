@@ -1,5 +1,7 @@
 # Permissions: known limits
 
+What the [Permissions](../../extensions/permissions/README.md#limits) and [Toolsets](../../extensions/toolsets/README.md#limits) READMEs sum up, in full.
+
 What the permission extension and tool sets do not do, or do only in part, today. The extension is a guardrail, not a security boundary: it does not defend against code that already runs inside Pi's process. "Not tested" marks what was read in code but not run.
 
 [Secrets and what is sent](#secrets-and-what-is-sent) · [How a call is judged](#how-a-call-is-judged) · [The sandbox](#the-sandbox) · [Tool sets](#tool-sets) · [Reading a tool's code](#reading-a-tools-code) · [Several Pi windows](#several-pi-windows)
@@ -100,10 +102,9 @@ Approve for me and reading a tool's code send text to a model with secrets hidde
 - Without the sandbox mode, or with tool sets installed without the permission extension, Read only commands cannot use the network; turn on the sandbox mode, or tick a tool such as `web_search`. Without the sandbox only the table of programs holds: `date -s`, `sort -T`, `git diff --textconv` get through.
 - Two windows changing the same item of the same tool set: the later save wins; other items stay, unless both save within the same instant, when one save can be lost.
 - After `d` fails to delete, the cursor still moves to the next row. Turning the network off while a command runs takes effect from the next command. While a command of another session of the same process (a subagent's) may use the network, a command without it fails as if there were no network, and the reason is not said.
-- With `tool_search` or `codemode` ticked, the model can see other tools' descriptions; calls are still refused. A subagent has no tool set, unless it starts from a copy of a conversation that has one, chosen there or with `--toolset`.
+- With `tool_search` or `codemode` ticked, the model can see other tools' descriptions; calls are still refused.
 - A tool outside the set is hidden from the model by a helper tool, while Pi still counts it as active (so other extensions see it). If Pi is started with `--tools` or `--exclude-tools` leaving that helper tool out, tools outside the set stay in the prompt and declarations, and calls to them are still refused. A switch changes the tools and the system prompt at the start of the next request, so the provider's prompt cache starts over. So does a tool turned on during a session with a limit, such as `request_approval`. An extension that replaces the whole system prompt also removes what tells the model about the set. Calls outside the set are still refused.
 - With `codemode` active and `codemode.mode` set to `only`, the model sees no tools in a set without `codemode`; tick it. Not tested.
-- A tool that a set turns on, such as `grep`, stays on in that session after the set, also in `normal`.
 - `pi -p --toolset` with a name that is no tool set runs without a limit and says nothing.
 - In a Read only set, a read without a path in a line that cannot be read is not asked about.
 - An accepted result cannot be removed on its own, only replaced by reading again. How accurate the read and write descriptions are has not been measured.

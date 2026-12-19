@@ -2,7 +2,7 @@
 
 **Replaces Pi's footer with configurable rows of built-in modules, custom text or command modules, many ways for modules to meet (pills, arrows and more), seventeen palettes, moving effects, an inter-extension status protocol, and a live browser settings page.**
 
-[What it shows](#what-it-shows) · [Custom modules](#modules-of-your-own) · [Looks & effects](#looks-and-effects) · [Pages & presets](#the-page-and-presets) · [Commands](#commands) · [Settings](#settings) · [Protocol](#for-other-extensions) · [Limits](#limits)
+[Install](#install) · [What it shows](#what-it-shows) · [Modules of your own](#modules-of-your-own) · [Looks and effects](#looks-and-effects) · [The settings page](#the-settings-page) · [Commands](#commands) · [Files](#files) · [For other extensions](#for-other-extensions) · [Limits](#limits) · [Development checks](#development-checks) · [Looks in full](../../docs/super-footer/looks.md) · [The browser page in full](../../docs/super-footer/settings-page.md)
 
 ![The four presets of Super Footer, while Pi works](images/presets.webp)
 
@@ -119,62 +119,75 @@ These are a preset's: each preset, and Custom, has its own.
 |---|---|
 | `fill` | What stands behind the text: `text`, `soft` or `solid` |
 | `fillColor` | Each block in its own color, or all in one, with its saturation and lightness |
-| `join` | What is between two modules next to each other. Separate: `space` (default) or a sign (`│`, `·`, `›`, …). Connected, their blocks touch: at a `flat`, `round`, `slant`, `arrow`, `flame`, `pixel`, `wave` or `honeycomb` edge. Shapes need a Nerd Font; `glyphs` says whether there is one |
-| `ends` | The shape of each block's two ends, each set alone: `outer`, toward the screen's edge, and `inner`, toward the middle. `flat`, `round` (default), `arrow`, `slant-up`, `slant-down` or `fade` (`░▒▓`). Blocks that join have ends only at the outer sides of the strip. Shapes need a Nerd Font, else flat; `fade` draws in any font |
+| `join` | What is between two modules next to each other. Separate: `space` (default) or a sign (`│`, `·`, `›`, …). Connected, their blocks touch: at a `flat`, `round`, `slant`, `arrow`, `flame`, `pixel`, `wave` or `honeycomb` edge |
+| `ends` | The shape of each block's two ends, each set alone: `outer`, toward the screen's edge, and `inner`, toward the middle. `flat`, `round` (default), `arrow`, `slant-up`, `slant-down` or `fade` (`░▒▓`) |
 | `palette` | 17 color sets: seven of Super Footer's own and ten published terminal schemes, each dark and light |
 | `effects` | `rainbow`, `flow`, `shimmer`, `breath` and `border`, each on or off; the moving ones move only while Pi works |
 | `rowGap`, `padding` | A blank line between rows; spaces around each item's text |
 | `styles` | One module's own block, colors, bold, effect, format and thresholds |
 
-We recommend [Maple Mono NF](https://github.com/subframe7536/maple-font) as your terminal font: it is made for
+The shapes of `join` and `ends` need a Nerd Font; `glyphs` says whether there is one. We recommend [Maple Mono NF](https://github.com/subframe7536/maple-font) as your terminal font: it is made for
 terminals and has the Nerd Font characters for round ends and arrows. The pictures on this page use it.
 
 ![The moving effects: a light over a running tool, the thinking level and the line under the input box flowing, a breath while Pi waits or compacts](images/effects.webp)
 
 Every text reads at 4.5:1 at least on what it is drawn on. How each one works, and every value: [looks and effects](../../docs/super-footer/looks.md).
 
-## The page and presets
+## The settings page
 
-`/super-footer` in the terminal holds only what the browser page does not, or cannot over SSH: the presets,
-`minimal`, `balanced`, `detailed` and `dashboard`, and Custom, with the one in use marked (Enter puts one in use; Custom,
-the first time, starts from a preset as it is then or empty with `*`), Open settings in browser, the Nerd Font switch,
-your commands and the check. Layout, modules, the look, colors, effects and formats are changed in the browser. Each
-preset keeps its own changes, also while another is in use. Each change is saved at once, and a preview of the footer,
-drawn from sample data with the status texts and items other extensions show now, stands under the title.
+![The /super-footer page in the terminal, with the balanced preset in use](images/main-page.png)
 
-`/super-footer preset <name>` puts a preset in use, with its changes. Every preset shows the model's speed.
+`/super-footer` opens it in the terminal, with a preview of the footer, drawn from sample data and what other extensions show now, under the title. Each change is saved at once.
+
+| Row | What it is |
+|---|---|
+| **Minimal** | One row: the directory, branch, speed, context and model. Plain, no effects |
+| **Balanced** | The default: two rows with the main modules. Plain; the rainbow and the moving border |
+| **Detailed** | Three rows, one above the input box: Balanced with lines changed, the PR, the context bar and cost per hour. Pills; the rainbow, flowing, and the moving border |
+| **Dashboard** | Three rows, one above the input box, with everything. Pills, every effect |
+| **Custom** | Your own footer. The first time, it starts from a preset as it is then, or empty with only the items of other extensions (`*`) |
+| **Open settings in browser** | Everything else: layout, modules, looks, colors, effects and formats. Not offered over SSH |
+| **Nerd Font** | Whether your terminal has the characters for round ends and arrows: `auto`, `on` or `off` |
+| **Commands** | Shown when you have [modules of your own](#modules-of-your-own): which of their commands can run |
+| **Check** | What the footer reads and shows, and why an item is not shown |
+
+Each preset keeps its own changes, also while another is in use.
+
+The settings page in the browser, from that row or `/super-footer web`:
 
 ![The browser settings page: a preset and how modules meet picked with a click, one color for the fill and its saturation set, how blocks end and a color set picked, a module dragged into a row from the module library, the Effects page](images/web.webp)
 
-**In the browser**: Open settings in browser on the first page, or `/super-footer web`, opens a page that shows Pi
-with its footer, drawn by the same code as in the terminal, in the terminal's columns; Show sample data turns the sample
-off to show the footer as the terminal does now. Drag modules between rows, pick how
-modules meet, a color set or a preset with a click, and open a module for its own choices; each change is saved at once, and Undo
-takes back the last one. Page theme, at the top, colors the page itself with one of ten themes (Peach by default), or
-with Auto, light or dark as Pi's theme is; the footer keeps Pi's colors. The page is served on `127.0.0.1` under a
-one-time token, only while it is open, and is not offered over SSH. Everything it does:
-[the settings page](../../docs/super-footer/settings-page.md).
-
-| Preset | As it comes |
+| Part | What it is |
 |---|---|
-| `minimal` | One row: the directory, branch, speed, context and model. Plain, no effects. |
-| `balanced` | The defaults: two rows with the main modules. Plain; the rainbow and the moving border. |
-| `detailed` | Three rows, one above the input box: the defaults with lines changed, the PR, the context bar and cost per hour. Pills; the rainbow, flowing, and the moving border. |
-| `dashboard` | Three rows, one above the input box, with everything. Pills, every effect. |
+| **Presets** | At the top: put one in use with a click |
+| **Layout** | Pi with its footer. Drag a module to another place, or click it for its own choices: block, colors, effect and format |
+| **Module library** | Every module. Drag one into a row to show it, or back here to remove it |
+| **Style** | The fill, how modules meet, how blocks end, and the color set |
+| **Effects** | The moving effects, the blank line between rows and the space around the text |
+| **Undo**, **Restore defaults** | Take back the last change, or every change to the preset |
+
+The page is served on this computer only, while it is open. Everything it does: [the settings page](../../docs/super-footer/settings-page.md).
 
 ## Commands
 
-| Command | Effect |
+| Command | What it does |
 |---|---|
 | `/super-footer` | Opens the page in the terminal. Without a terminal view, it says the check in a notice |
 | `/super-footer preset <name>` | Uses a preset, with the changes saved in it: `minimal`, `balanced`, `detailed` or `dashboard` |
 | `/super-footer web` | Opens the settings page in the browser. Not offered over SSH |
-| `/super-footer check` | Says in a notice what the footer reads and shows (see [the skill and the check](#the-skill-and-the-check)) |
+| `/super-footer check` | Says in a notice what the footer reads and shows: whether the settings are in use, the items other extensions sent and which are hidden at the current width. The Check row of `/super-footer` shows the same as a page |
+| `/skill:super-footer <what you want>` | Asks the model to show an extension's status or change the settings. It reads the extension's code and changes only Super Footer's settings, once you agree; the extension is not changed. The skill is never offered to the model on its own |
 
-## Settings
+## Files
 
-`~/.pi/agent/pi-lot-pack/super-footer.json`. Every key is optional; the full list is in
-[`skills/super-footer/references/settings.md`](skills/super-footer/references/settings.md).
+Under Pi's agent folder (`~/.pi/agent` unless Pi is configured otherwise):
+
+| File | Holds |
+|---|---|
+| `pi-lot-pack/super-footer.json` | The settings. Every key is optional ([every key](skills/super-footer/references/settings.md)) |
+| `pi-lot-pack/super-footer-allowed.json` | Which of your commands can run ([modules of your own](#modules-of-your-own)). Change it on `/super-footer`, not by hand |
+
+An example of `super-footer.json`:
 
 ```json
 {
@@ -202,14 +215,6 @@ Super Footer also listens to Sync's protocol, without importing Sync: when a syn
 (`sync:changed`), it reads the file again and redraws the footer, and it tells Sync that it does so (`sync:handles`), so
 that Sync does not ask for `/reload` for it. Nothing watches the file.
 
-## The skill and the check
-
-- `/skill:super-footer <what you want>` asks the model to show an extension's status or change the settings. It reads
-  the extension's code and changes only Super Footer's settings, once you agree; the extension is not changed. The skill
-  is never offered to the model on its own.
-- `/super-footer check` says what the footer reads and shows: whether the settings are in use, the items other
-  extensions sent and which are hidden at the current width. The Check row of `/super-footer` shows the same as a page.
-
 ## Limits
 
 - Pi shows one footer: the extension that sets it last wins. When another extension takes the footer's place during a
@@ -225,5 +230,14 @@ that Sync does not ask for `/reload` for it. Nothing watches the file.
 - The footer does not say when Pi waits for your answer. Pi tells extensions that a view opened, but not whether it
   asks a question or is a page you opened, so the footer could not say it truly.
 
-The pictures on this page are drawn by Super Footer's own code from sample data, in Pi's light theme with Maple Mono NF
-(`scripts/readme-images.mjs`); the browser page is its real page, served with the same sample.
+## Development checks
+
+From the repository root, with the Node.js of `.node-version`:
+
+```bash
+npm run bootstrap
+node --no-warnings --import ./test/support/own-agent-dir.mjs --test extensions/super-footer/test/*.test.mjs
+npm run check
+```
+
+The pictures on this page are drawn by Super Footer's own code from sample data, in Pi's light theme with Maple Mono NF (`scripts/readme-images.mjs`); the browser page is its real page, served with the same sample.
