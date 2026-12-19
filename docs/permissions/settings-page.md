@@ -22,7 +22,7 @@ How strictly Pi treats commands and tools that no rule allows. The four modes ar
 - **Balanced** (recommended): ask before running commands that no rule allows.
 - **Strict**: deny commands and tools that no rule allows.
 
-In every mode, Pi asks before a dangerous command, such as deleting a whole folder, unless a rule denies it. Files with passwords or keys stay blocked unless you allow one. To change the mode for this session only, use `/permissions level <mode> --session`.
+In Relaxed and Balanced, Pi asks before a dangerous command, such as deleting a whole folder, unless a rule denies it; in Strict, Pi denies it. In every mode except You Shall Pass, files with passwords or keys stay blocked unless you allow one. In You Shall Pass, only your own deny rules (including folders you blocked and password or key patterns you added) block them. To change the mode for this session only, use `/permissions level <mode> --session`.
 
 ## Sandbox
 
@@ -89,7 +89,7 @@ An allow rule cannot let a dangerous command run without asking, nor one that is
 
 ## Tools from extensions
 
-Tools that other extensions add to Pi. Each row shows the tool and what applies to it: allow, ask, deny, or not set (Pi asks). A tool's page shows its name, the first sentence of what it says it does, and what applies now, with **Allow**, **Ask** and **Deny**.
+Tools that other extensions add to Pi. Each row shows the tool and what applies to it: allow, ask, deny, or not set (Pi asks). A tool that you allowed before it changed shows as `not set · asks again because the tool changed`. Press `f` to filter the list by state (Not set, Allow, Ask or Deny). A tool's page shows its name, the first sentence of what it says it does, and what applies now, with **Not set** (removes the saved rule), **Allow**, **Ask** and **Deny**.
 
 **Let a model read its code** lets a model read the files of the tool's source that it asks for, after one question that names the model, the folders it can read, and what is hidden. The model says which inputs of the tool are file paths, and whether to allow the tool or ask each time. Nothing changes until you choose **Use the suggestion**. A tool that changes after it was read must be read again. Select several tools to change them together, or to have a model read each of their code after one question.
 
@@ -103,7 +103,7 @@ Files such as `.env` and SSH keys. Each row says **Never open** or **Open anyway
 
 ## Recent decisions
 
-What was allowed or blocked in the last 7 days, newest first: the time, allowed or blocked, who decided (you, your rules, the default settings, Approve for me, the sandbox), and the call. A decision's page says why, and how the call ran. From there, **Always allow…** saves a rule so that Pi stops asking about it (for a command, in this project). For a password or key file that was blocked, **Let Pi open … anyway…** adds an exception, after the same question as on its page.
+The row on the main page counts decisions from the last 7 days; the page lists the latest 30 decisions, newest first: the time, allowed or blocked, who decided (you, your rules, the default settings, Approve for me, the sandbox), and the call. A decision's page says why, and how the call ran. From there, **Always allow…** saves a rule so that Pi stops asking about it (for a command, in this project). For a password or key file that was blocked, **Let Pi open … anyway…** adds an exception, after the same question as on its page.
 
 ## Allowed for this session only
 

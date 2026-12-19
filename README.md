@@ -24,12 +24,12 @@ Requirements: the Node.js that Pi itself needs (`>=22.19.0`). Pi provides `@eare
 
 | Extension | Commands & keys | What it does |
 |---|---|---|
-| [`permissions`](extensions/permissions/README.md) | `/permissions` | Asks before a tool call that no rule covers, remembers your answer by scope, keeps secret files closed, can run macOS `bash` in a sandbox, and can let a model answer routine questions for you |
+| [`permissions`](extensions/permissions/README.md) | `/permissions` | Asks before a tool call that no rule covers, remembers your answer by scope, blocks secret files, can run macOS `bash` in a sandbox, and can let a model answer routine questions for you |
 | [`toolsets`](extensions/toolsets/README.md) | `/toolset`, `ctrl+alt+t`, `pi --toolset <name>` | Chooses which tools and commands Pi can use: normal, read only, chat only or a set of your own; with the permission extension, read-only commands run in its sandbox |
 | [`super-footer`](extensions/super-footer/README.md) | `/super-footer`, `/super-footer web`, `/super-footer preset <name>`, `/super-footer check`, `/skill:super-footer` | Replaces Pi's footer with rows of built-in and custom modules, many ways for modules to meet (pills, arrows and more), 17 palettes, moving effects, a status protocol for other extensions, and a live settings page in the browser |
 | [`notifier`](extensions/notifier/README.md) | `/notifier`, `/notifier status\|enable\|disable\|toggle` | Desktop notifications (OSC 777 in Ghostty and Rex, `terminal-notifier`, `osascript`), sounds, terminal bells or command hooks when Pi finishes, fails, asks a question or waits on a permission question; any other extension's events become notifications through an adapter that `/skill:notifier` writes with Pi or another agent |
 | [`copy-shortcut`](extensions/copy-shortcut/README.md) | `ctrl+alt+y` (default), `/copy-shortcut [shortcut]` | Copies the last assistant message, with OSC 52 over SSH and Mosh |
-| [`sync`](extensions/sync/README.md) | `/sync`, `/sync now` | Keeps Pi's settings and files the same on your computers through a folder or a Git repository; changes on both sides are combined or asked about, and what it removes goes to a trash for 30 days. With Pi's sessions on, `pi -c` on another computer continues where you stopped |
+| [`sync`](extensions/sync/README.md) | `/sync`, `/sync now`, `/sync session`, `ctrl+alt+s` | Keeps Pi's settings and files the same on your computers through a folder or a Git repository; changes on both sides are combined or asked about, and what it removes goes to a trash for 30 days. With Pi's sessions on, `pi -c` on another computer continues where you stopped |
 
 The extensions are independent: turning one off does not change the others. The permission extension says on Pi's event bus when it asks a question. An adapter that comes with Pi-lot Pack makes that a notification, and `/skill:notifier` writes one for any other extension.
 

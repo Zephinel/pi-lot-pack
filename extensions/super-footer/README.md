@@ -28,7 +28,6 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 | `model` | The model |
 | `thinking` | The thinking level, for a model that can think |
 | `context` | How full the context is: yellow above 70%, red above 90% |
-| `context.bar` | The same as a bar of 10 cells, each filled in eighths, green to yellow to red |
 | `tokens` | Tokens sent and received in the session |
 | `cache` | Prompt cache reads and writes, and how much of the latest prompt it served |
 | `cost` | The cost of the session; `sub` when the provider signs in with OAuth |
@@ -42,6 +41,7 @@ Not in the default rows; add them to a row to use them:
 |---|---|
 | `provider` | The model's provider |
 | `subscription` | `sub` when the provider signs in with OAuth |
+| `context.bar` | The context fill as a bar of 10 cells, each filled in eighths, green to yellow to red |
 | `context.left` | Tokens left before Pi compacts by itself, from Pi's compaction settings |
 | `compactions` | How many times the session was compacted |
 | `cost.rate` | The session's cost per hour, after its first 5 minutes |
@@ -140,15 +140,15 @@ Every text reads at 4.5:1 at least on what it is drawn on. How each one works, a
 the first time, starts from a preset as it is then or empty with `*`), Open settings in browser, the Nerd Font switch,
 your commands and the check. Layout, modules, the look, colors, effects and formats are changed in the browser. Each
 preset keeps its own changes, also while another is in use. Each change is saved at once, and a preview of the footer,
-drawn from sample data with the status texts and items other extensions show now, stands under the title; Show sample
-data, beside it, turns the sample off to show the footer as the terminal does now.
+drawn from sample data with the status texts and items other extensions show now, stands under the title.
 
 `/super-footer preset <name>` puts a preset in use, with its changes. Every preset shows the model's speed.
 
 ![The browser settings page: a preset and how modules meet picked with a click, one color for the fill and its saturation set, how blocks end and a color set picked, a module dragged into a row from the module library, the Effects page](images/web.webp)
 
 **In the browser**: Open settings in browser on the first page, or `/super-footer web`, opens a page that shows Pi
-with its footer, drawn by the same code as in the terminal, in the terminal's columns. Drag modules between rows, pick how
+with its footer, drawn by the same code as in the terminal, in the terminal's columns; Show sample data turns the sample
+off to show the footer as the terminal does now. Drag modules between rows, pick how
 modules meet, a color set or a preset with a click, and open a module for its own choices; each change is saved at once, and Undo
 takes back the last one. Page theme, at the top, colors the page itself with one of ten themes (Peach by default), or
 with Auto, light or dark as Pi's theme is; the footer keeps Pi's colors. The page is served on `127.0.0.1` under a

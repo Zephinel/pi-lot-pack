@@ -39,7 +39,7 @@ Each kind of location, signing in, and what adding an item does: [every step](..
 
 ## How a sync decides
 
-- A file changed on one side is copied to the other. A file changed on both sides is a question: keep the copy here, or use the one on the location. Pi's `settings.json` is combined by field instead; only a field changed differently on both sides is a question.
+- A file changed on one side is copied to the other. A file changed on both sides is a question: keep the copy here, or use the one on the location. Pi's `settings.json` is combined by field instead; only a field changed differently on both sides is a question. Packages are combined one by one, and so is their order: when one computer changed the order, both computers use it. When both changed it, the order is that of the side you chose if the file had a question, otherwise that of the computer that syncs.
 - A file removed on one side is removed on the other. When more than half of the synced files are gone from one side, the sync asks before it removes any.
 - What the sync removes or replaces on this computer goes first to the trash, `pi-lot-pack/sync/trash/`, for 30 days.
 - What cannot be read is never taken as removed, and `Preview changes…` writes nothing.
@@ -54,16 +54,16 @@ Work in a project on one computer, then run `pi -c` in the same project on anoth
 2. The same page adds a `pi` function to your zsh or bash settings: with `-c` or `-r`, it first fetches the sessions of the folder you are in. Open a new terminal before you use it.
 3. While Pi runs, the session is sent after each turn, and once more when Pi quits.
 4. The `Pi sessions` row then opens the list of sessions, on this computer and on the location, by project. All of them sync at first, also those of projects you start later. Choose some projects, or single sessions in a project, instead; your current project and session are marked. A session not chosen is neither sent nor fetched.
-5. `/sync session`, or `Ctrl+Alt+S`, adds the session you are in to the chosen ones and sends it at once.
+5. `/sync session`, or `ctrl+alt+s`, adds the session you are in to the chosen ones and sends it at once.
 
 When both computers continued one session, both keep their messages, as two branches of the session. The details, and what does not sync: [Pi sessions](../../docs/sync/reference.md#pi-sessions).
 
 ## Commands
 
-- `/sync` (with a UI): opens the page: `Sync when Pi starts`, the sync locations and `Add a sync location…`; with a location, also `Sync now` and `Preview changes…`. In a location: its items, `Sync now` and `Preview changes…` (once it has an item), `Add from a template…`, `Add a file or folder…` and `Remove this location…` (this computer stops syncing with it; the files stay). A Git location also shows its repository, its `Branch` (changed there; the first sync with another branch compares both sides again) and `Sign in again…` (a new token or key, or a name from your SSH config, for example when a token expires). With no location, `/sync` starts with adding one.
+- `/sync` (with a UI): opens the page: `Sync when Pi starts`, the sync locations and `Add a sync location…`; with a location, also `Sync now` and `Preview changes…`. In a location: its items, `Sync now` and `Preview changes…` (once it has an item), `Add from a template…`, `Add a file or folder…`, `Pi sessions` (for a Git repository or a network folder) and `Remove this location…` (this computer stops syncing with it; the files stay). A Git location also shows its repository, its `Branch` (changed there; the first sync with another branch compares both sides again) and `Sign in again…` (a new token or key, or a name from your SSH config, for example when a token expires). With no location, `/sync` starts with adding one.
 - `/sync` (without a UI): says which locations this computer syncs with.
 - `/sync now`: syncs with every location, and Pi's sessions where you turned them on, and says the result. Questions wait for `/sync`.
-- `/sync session` (key `Ctrl+Alt+S`): adds the session you are in to the sessions chosen with each location that syncs Pi sessions, sends it now, and says the result. A session already chosen is only sent.
+- `/sync session` (key `ctrl+alt+s`): adds the session you are in to the sessions chosen with each location that syncs Pi sessions, sends it now, and says the result. A session already chosen is only sent.
 
 ## Files
 

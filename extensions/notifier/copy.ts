@@ -162,7 +162,7 @@ export const words = {
     /** An adapter of the user's whose name is no loaded extension's: it can be the adapter of this one. */
     sameAs: (adapter: string) => `Use your adapter ${adapter} for this extension`,
     sameAsValue: (adapter: string) => `by your adapter ${adapter}`,
-    sameAsHelp: (extension: string, adapter: string) => `Your adapter ${adapter} connects ${extension}. Press Enter to move it back to Not connected.`,
+    sameAsHelp: (extension: string, adapter: string) => `Your adapter ${adapter} connects ${extension}. Press Enter to reconnect it or move it back to Not connected.`,
     /** What an agent is asked; the file's name is the adapter's. */
     request: (name: string, code: string | undefined, file: string) => `Connect the extension ${name}.${code ? ` Its code is in ${code}.` : ""} Save the adapter as ${file}.`,
     agentPrompt: (skill: string, request: string) => `Read ${skill} and follow it. ${request}`,
@@ -228,7 +228,7 @@ export const words = {
     about: (origin: "shipped" | "yours", file: string, dropped: readonly string[], replaces = false) =>
       `${origin === "yours" ? `Your adapter is ${file}.` : `This adapter comes with the pack (${file}).`}${replaces ? " It is used in place of the adapter that comes with the pack." : ""}${dropped.length ? ` ${dropped.length === 1 ? "1 entry" : `${dropped.length} entries`} cannot be used.\n${dropped.join("\n")}` : ""}`,
     unmatchedHelp: (name: string) => `Events from ${name} arrived in this session, but none of them had the fields that this adapter reads. If this continues, the extension possibly changed what it sends. Press Enter to connect it again.`,
-    notLoadedHelp: (name: string, origin: "shipped" | "yours") => `No extension with a command or a tool has the name ${name} in this session, and no event from it was heard.${origin === "yours" ? ` If its extension is listed under “Not connected” with another name, choose it there and choose “Use your adapter ${name}”.` : ""}`,
+    notLoadedHelp: (name: string, origin: "shipped" | "yours") => `No extension with a command or a tool has the name ${name} in this session, and no event from it was heard.${origin === "yours" ? ` If its extension is listed under “Not connected” with another name, choose it there and choose “${words.connect.sameAs(name)}”.` : ""}`,
     problem: (why: string, file: string, replaces = false) => `${file} cannot be used because ${why}.${replaces ? " The adapter that comes with the pack is not used in its place." : ""}`,
     issue: (issue: AdapterIssue): string => {
       switch (issue.kind) {

@@ -102,8 +102,9 @@ export async function runCommand(input: string, context: CommandContext, depende
   const values = words.filter((word) => !word.startsWith("--"));
 
   // An option that the command does not read would otherwise stay in a path or be ignored without a word.
-  const other = [...flags].find((flag) => !(OPTIONS[command] ?? []).includes(flag));
-  if (other && (command === "help" || command in OPTIONS || text.commands.some((item) => item.label === command))) return say(text.command.unknownOption(command, other), "warning");
+  const read = Object.hasOwn(OPTIONS, command) ? OPTIONS[command]! : [];
+  const other = [...flags].find((flag) => !read.includes(flag));
+  if (other && (command === "help" || Object.hasOwn(OPTIONS, command) || text.commands.some((item) => item.label === command))) return say(text.command.unknownOption(command, other), "warning");
   if (command === "") return context.hasUI && dependencies.open ? dependencies.open(context) : say(status());
   if (command === "help") return say(HELP);
 

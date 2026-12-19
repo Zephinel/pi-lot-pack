@@ -408,11 +408,11 @@ const SAVE_FAILED: Record<NotSaved, string> = {
   other: "The permission settings could not be written. Make sure that the permission settings folder is writable, then try again.",
 };
 /** Why the saved settings cannot be used, as the end of a sentence. */
-const PAUSED_WHY: Record<Paused, string> = {
-  unreadable: "your saved permission settings cannot be read.",
-  lost: "your saved permission settings are missing.",
-  newer: "your permission settings are in a newer format that this version cannot read.",
-};
+const pausedWhy = (why: Paused, owner: "your" | "the user's"): string => ({
+  unreadable: `${owner} saved permission settings cannot be read.`,
+  lost: `${owner} saved permission settings are missing.`,
+  newer: `${owner} permission settings are in a newer format that this version cannot read.`,
+})[why];
 /** What the user does about it. */
 const PAUSED_FIX: Record<Paused, string> = {
   unreadable: "To fix this, open /permissions.",
@@ -434,7 +434,7 @@ export const text = {
      */
     cannotJudge: "This call was blocked because an error occurred while checking permissions.",
     /** A call refused while the saved settings cannot be used: for the model and the user alike. */
-    paused: (why: Paused) => `This call was blocked because ${PAUSED_WHY[why]} ${why === "newer" ? "Ask the user to start Pi with the version that saved them." : "Ask the user to open /permissions."}`,
+    paused: (why: Paused) => `This call was blocked because ${pausedWhy(why, "the user's")} ${why === "newer" ? "Ask the user to start Pi with the version that saved them." : "Ask the user to open /permissions."}`,
   },
   /** The saved settings and their copy. */
   settings: {
@@ -442,7 +442,7 @@ export const text = {
     restored: (copy: string, aside: string) => `The file ${copy} did not match your saved permission settings, so it was restored. The changed file was kept as ${aside}. To change settings, use /permissions.`,
     copyNotUpdated: (copy: string) => `Your choice was saved. However, the file ${copy} could not be updated, so it still shows the previous settings.`,
     /** Said once when found, and at the top of the page while it lasts. */
-    paused: (why: Paused) => `${PAUSED_WHY[why].charAt(0).toUpperCase()}${PAUSED_WHY[why].slice(1)} Every tool call is blocked until this is fixed. ${PAUSED_FIX[why]}`,
+    paused: (why: Paused) => `${capitalize(pausedWhy(why, "your"))} Every tool call is blocked until this is fixed. ${PAUSED_FIX[why]}`,
     pageTitle: "Your permission settings cannot be used",
     startAgainSure: "Start again with the default settings? Your rules, Approve for me and the sandbox settings return to the defaults.",
     restore: "Restore the last saved settings",
@@ -764,7 +764,7 @@ export const text = {
       /** Why a logged call was allowed or blocked, covering standard Reason codes, sandbox site checks, and tool-set blocks. */
       why: (reason?: string): string => {
         // An entry may have no reason: its page shows what it has.
-        if (reason === undefined) return "";
+        if (!reason) return "";
         if (Object.hasOwn(WHY, reason)) return WHY[reason as Reason];
         if (reason === "sandbox-site") return "A command in the sandbox tried to reach a site that is not on the sandbox's list.";
         if (reason.startsWith("tool-set:")) {

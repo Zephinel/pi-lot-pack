@@ -33,7 +33,7 @@ const PEERS = ["@earendil-works/pi-coding-agent", "@earendil-works/pi-tui"];
 export const SINGLES = [
   {
     name: "pi-lot-pack-permissions",
-    description: "Pi asks before a tool call that no rule covers, remembers the answer, keeps secrets closed, and can sandbox commands on macOS.",
+    description: "Pi asks before a tool call that no rule covers, remembers the answer, blocks secret files, and can sandbox commands on macOS.",
     folders: ["extensions/permissions", "extensions/shared", "src/permissions", "src/investigation", "src/redact"],
     extensions: ["./extensions/permissions/index.ts"],
     readme: "extensions/permissions/README.md",

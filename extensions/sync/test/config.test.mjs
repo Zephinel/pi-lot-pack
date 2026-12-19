@@ -214,7 +214,7 @@ test("a sync says which Pi sessions did not sync and why, and how many newer one
   assert.equal(said.text, [
     "1 Pi session differs on this computer and on Home in a way that cannot be combined. Neither copy was changed.",
     "The Pi session --a--/v.jsonl on this computer was not synced because this version cannot read its format.",
-    "The Pi sessions in --b-- on Home were not synced because it is a link.",
+    "The Pi sessions in --b-- on Home were not synced because that folder is a link.",
     "Pi's sessions did not sync with Work. Work could not be reached. Check the network connection. For a network folder, make sure that it is connected.",
     "2 Pi sessions differ on this computer and on Work in a way that cannot be combined. Neither copy was changed.",
     "Synced. Nothing changed on this computer.",

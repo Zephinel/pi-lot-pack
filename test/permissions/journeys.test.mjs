@@ -1034,6 +1034,8 @@ test("a path with spaces, and completion that keeps what was typed", async () =>
     assert.match(await pi.command(typed), /does not take --\S+\. Nothing changed\./, typed);
   }
   assert.equal(pi.permissions.rules.current().rules.directories.length, folders);
+  // A command word that every object has as a property is an unknown command, not a property.
+  for (const name of ["toString", "constructor", "__proto__"]) assert.equal(typeof await pi.command(`${name} --x`), "string", name);
   // The saved mode changes; a mode set for this session still applies, and the answer says so.
   await pi.command("level relaxed --session");
   assert.equal(await pi.command("level balanced"), "Permission mode: Balanced. This session still uses Relaxed mode. To end that, open /permissions.");

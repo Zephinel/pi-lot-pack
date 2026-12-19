@@ -216,7 +216,7 @@ export async function sessionsHere(agentDir: string): Promise<SessionsHere> {
     try {
       const { buffer, bytesRead } = await handle.read(Buffer.alloc(8192), 0, 8192, 0);
       const header = JSON.parse(buffer.subarray(0, bytesRead).toString("utf8").split("\n")[0]!) as { cwd?: unknown };
-      if (typeof header.cwd === "string") cwd = header.cwd;
+      if (typeof header.cwd === "string" && header.cwd.trim()) cwd = header.cwd.trim();
     } finally { await handle.close(); }
   } catch { /* said without it */ }
   return { count: files.size, bytes, largest: { bytes: largest.bytes, cwd } };

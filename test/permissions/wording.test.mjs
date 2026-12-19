@@ -13,7 +13,7 @@ import { ANSWERED, WHY, options, text, title, why } from "../../extensions/permi
 import { FOUND, LOOK_ENDED, NO_ANSWER, delegateText } from "../../extensions/permissions/delegate-copy.ts";
 import { BECAUSE, FLAGGED, blocked, refusedByDelegate, toModel } from "../../extensions/permissions/model-copy.ts";
 import { question } from "../../extensions/permissions/question.ts";
-import { LEVEL_CHOICES, rulesText } from "../../extensions/permissions/rules-copy.ts";
+import { LEVEL_CHOICES, ruleFor, rulesText } from "../../extensions/permissions/rules-copy.ts";
 import { sandboxText } from "../../extensions/permissions/sandbox-copy.ts";
 import { words as copyShortcutWords } from "../../extensions/copy-shortcut/copy.ts";
 import { words as notifierWords } from "../../extensions/notifier/copy.ts";
@@ -41,7 +41,9 @@ const BANNED = [
   { name: "lone sentence-initial Then", pattern: /(?:^|[.!?]\s+)Then\b/ },
   { name: "non-native: from nothing / each time keeps / lines of settings / shortened form", pattern: /\b(from nothing|each time keeps|lines of settings|shortened form)\b/i },
   { name: "tongue-twister: known to only read", pattern: /\bknown to only read\b/i },
-  { name: "stale reference to deleted Layout page", pattern: /\bLayout page\b/i },
+  { name: "stale reference to deleted Layout page or old Style panel effects", pattern: /\b(?:Layout page|Style panel (?:effect|setting))\b/i },
+  { name: "phrasal verb 'take ... out of' (use remove ... from)", pattern: /\btak(?:e|es|ing|en)\b[^.!?]{0,25}\bout of\b/i },
+  { name: "non-native trailing ', also of/the/in/for/those' (use ', including')", pattern: /,\s+also\s+(?:of|the|in|for|those)\b/i },
   { name: "banned synonym (always ask / refuse / approval / stop allowing / never allow / ask first / never run)", pattern: /\b(always ask|refuse[ds]?|needs your approval|stop allowing|never allow|ask first|never run)\b/i },
   { name: "Pi acting as the extension", pattern: /\bPi (allowed|blocked|decided|saved|sends|keeps|replaces|removed|closed|could not (save|read|write|copy|import|close))\b|\bHow should Pi notify\b/ },
   { name: "internal extension leak", pattern: /\b(an extension use it|pi-notifier is)\b/i },
@@ -56,6 +58,9 @@ const BANNED = [
   { name: "semicolon chain", pattern: /;/ },
   { name: "double punctuation", pattern: /\.\.(?!\.)|\.\)\.|!\.|\?\./ },
 ];
+
+const NO_SECOND_PERSON = [{ name: "second person in model/chat reason", pattern: /\byou(?:r|rs|rself|rselves|'re|'ve|'ll|'d)?\b/i }];
+const RENDERED_SHAPE = [{ name: "broken rendering around empty value", pattern: /(?:^\s|\s$|\b(?:from|named) \.|“”)/ }];
 
 function checkText(value, label, extra = []) {
   for (const rule of [...BANNED, ...extra]) {
@@ -125,6 +130,11 @@ function extractLiterals(source) {
 }
 
 test("wording: WHY and BECAUSE cover the exact same Reason set and every rendered reason follows the wording standard", () => {
+  // Self-test the second-person guardrail so it cannot silently miss possessive/contraction forms.
+  for (const sample of ["because your saved settings", "you chose", "yours", "yourself", "you're blocked"]) {
+    assert.throws(() => checkText(sample, "NO_SECOND_PERSON self-test", NO_SECOND_PERSON), /second person/);
+  }
+
   const whyReasons = Object.keys(WHY).sort();
   const becauseReasons = Object.keys(BECAUSE).sort();
   assert.deepEqual(whyReasons, becauseReasons);
@@ -132,33 +142,36 @@ test("wording: WHY and BECAUSE cover the exact same Reason set and every rendere
   for (const reason of whyReasons) {
     checkText(WHY[reason], `WHY[${reason}]`);
     checkText(why(reason), `why(${reason})`);
-    const noSecondPerson = [{ name: "second person in model/chat reason", pattern: /\byou\b/i }];
-    checkText(BECAUSE[reason].replaceAll("You Shall Pass", ""), `BECAUSE[${reason}]`, noSecondPerson);
+    checkText(BECAUSE[reason].replaceAll("You Shall Pass", ""), `BECAUSE[${reason}]`, NO_SECOND_PERSON);
 
     const decision = { kind: "deny", reason, facts: { tool: "bash", paths: [{ resolved: "/work/secret/.env", zone: "outside", access: "read" }], commands: [], network: false } };
-    for (const how of ["denied", "cancelled", "stopped", "no-ui", "strict", "rule"]) {
+    for (const how of ["denied", "cancelled", "unshown", "stopped", "no-ui", "strict", "rule"]) {
       const line = blocked(decision, how);
-      checkText(line.replaceAll("You Shall Pass", ""), `blocked(${reason}, ${how})`, noSecondPerson);
+      checkText(line.replaceAll("You Shall Pass", ""), `blocked(${reason}, ${how})`, NO_SECOND_PERSON);
     }
   }
 
   // Extra branches of blocked() (refusedBelow, searchGlob).
-  checkText(blocked({ kind: "deny", reason: "user-deny-rule", facts: { tool: "find", paths: [], commands: [], network: false, refusedBelow: "/work/private" } }, "rule"), "blocked(refusedBelow)");
-  checkText(blocked({ kind: "deny", reason: "user-deny-rule", facts: { tool: "grep", paths: [{ resolved: "/work/private/a.txt", zone: "outside", access: "read" }], commands: [], network: false, searchGlob: true } }, "rule"), "blocked(searchGlob deny)");
-  checkText(blocked({ kind: "deny", reason: "secret-path", facts: { tool: "grep", paths: [{ resolved: "/work/.env", zone: "outside", access: "read" }], commands: [], network: false, searchGlob: true } }, "rule"), "blocked(searchGlob secret)");
+  checkText(blocked({ kind: "deny", reason: "user-deny-rule", facts: { tool: "find", paths: [], commands: [], network: false, refusedBelow: "/work/private" } }, "rule"), "blocked(refusedBelow)", NO_SECOND_PERSON);
+  checkText(blocked({ kind: "deny", reason: "user-deny-rule", facts: { tool: "grep", paths: [{ resolved: "/work/private/a.txt", zone: "outside", access: "read" }], commands: [], network: false, searchGlob: true } }, "rule"), "blocked(searchGlob deny)", NO_SECOND_PERSON);
+  checkText(blocked({ kind: "deny", reason: "secret-path", facts: { tool: "grep", paths: [{ resolved: "/work/.env", zone: "outside", access: "read" }], commands: [], network: false, searchGlob: true } }, "rule"), "blocked(searchGlob secret)", NO_SECOND_PERSON);
 
   const flaggedKeys = Object.keys(FLAGGED).sort();
   assert.ok(flaggedKeys.length > 0);
   assert.deepEqual(Object.keys(FOUND).sort(), flaggedKeys, "FOUND and FLAGGED cover the exact same delegate questions");
   assert.deepEqual(Object.keys(toModel.delegate.questions).sort(), flaggedKeys, "delegate.questions and FLAGGED stay in 1:1 parity");
-  for (const key of flaggedKeys) checkText(FOUND[key], `FOUND[${key}]`);
+  for (const key of flaggedKeys) {
+    checkText(FOUND[key], `FOUND[${key}]`);
+    checkText(FLAGGED[key], `FLAGGED[${key}]`, NO_SECOND_PERSON);
+  }
   for (const [key, value] of Object.entries(NO_ANSWER)) checkText(value, `NO_ANSWER[${key}]`);
   for (const canAsk of [true, false]) {
     const decision = { kind: "deny", reason: "no-command-rule", facts: { tool: "bash", paths: [], commands: [], network: false } };
     checkText(refusedByDelegate(decision, flaggedKeys, "call-1", canAsk), `refusedByDelegate(canAsk=${canAsk})`);
   }
 
-  // Audit-log reasons (all WHY reasons + sandbox-site + tool-set:*) and every logged user answer.
+  // Audit-log reasons (all WHY reasons + sandbox-site + tool-set:*) and every logged user answer dynamically.
+  assert.equal(text.page.log.why(""), "");
   for (const reason of [...whyReasons, "sandbox-site", "tool-set:read-only", "tool-set:"]) {
     const rendered = text.page.log.why(reason);
     assert.notEqual(rendered, reason, `log.why must translate ${reason}`);
@@ -166,40 +179,43 @@ test("wording: WHY and BECAUSE cover the exact same Reason set and every rendere
   }
   assert.match(text.page.log.line({ time: "2026-11-20T12:00:00Z", outcome: "deny", by: "default", reason: "tool-set:read-only", summary: "write" }, Date.parse("2026-11-20T13:00:00Z")), /\btool set\b/);
   assert.match(text.page.log.headline({ time: "2026-11-20T12:00:00Z", outcome: "deny", by: "default", reason: "tool-set:read-only", summary: "write" }, Date.parse("2026-11-20T13:00:00Z")), /the tool set blocked it/);
-  for (const answer of ["once", "session", "always", "scripts", "look", "assignable", "approved", "deny", "deny-stop", "no", "cancel"]) {
-    assert.ok(Object.hasOwn(ANSWERED, answer), `ANSWERED covers logged user answer "${answer}"`);
+  const answeredKeys = Object.keys(ANSWERED);
+  for (const required of ["once", "session", "always", "scripts", "sandbox", "folders", "look", "assignable", "approved", "deny", "deny-stop", "no", "cancel"]) {
+    assert.ok(answeredKeys.includes(required), `ANSWERED covers logged user answer "${required}"`);
+  }
+  for (const answer of answeredKeys) {
     const headline = text.page.log.headline({ time: "2026-11-20T12:00:00Z", outcome: "allow", by: "user", answer, summary: "ls" }, Date.parse("2026-11-20T13:00:00Z"));
     assert.doesNotMatch(headline, /you answered$/, `answer "${answer}" should not fall back to generic text`);
     checkText(headline, `log.headline(answer=${answer})`);
   }
 
   // Other chat-visible refusal and sandbox-note strings in model-copy.ts.
-  for (const [label, value] of [
-    ["toModel.unopenable", toModel.unopenable],
-    ["toModel.hidden.gone", toModel.hidden.gone],
-    ["toModel.hidden.path", toModel.hidden.path],
-    ["toModel.hidden.unsafe", toModel.hidden.unsafe],
-    ["toModel.approval.settled", toModel.approval.settled],
-    ["toModel.approval.unknown", toModel.approval.unknown],
-    ["toModel.approval.noScreen", toModel.approval.noScreen],
-    ["toModel.approval.allowed(empty)", toModel.approval.allowed("   ")],
-    ["toModel.approval.allowed(no period)", toModel.approval.allowed("Check logs")],
-    ["toModel.approval.allowed(period)", toModel.approval.allowed("Check logs.")],
-    ["toModel.approval.blocked", toModel.approval.blocked("The rule blocks it.")],
-    ["toModel.approval.refused(no period)", toModel.approval.refused("Wait for review")],
-    ["toModel.approval.refused(period)", toModel.approval.refused("Wait for review.")],
-    ["toModel.approval.refused(empty)", toModel.approval.refused("   ")],
-    ["toModel.readOnlySiteRefused", toModel.readOnlySiteRefused],
-    ["toModel.note", toModel.note("ls", "ok")],
-    ["toModel.secretsClosed", toModel.secretsClosed],
-    ["toModel.refusedStopped", toModel.refusedStopped],
-    ["toModel.secretsStopped", toModel.secretsStopped],
-    ["toolsets.toModel.notInSet", toolsetWords.toModel.notInSet("edit", "read-only")],
-    ["toolsets.toModel.bashOff", toolsetWords.toModel.bashOff("chat-only")],
-    ["toolsets.toModel.notReadOnly", toolsetWords.toModel.notReadOnly("read-only")],
-    ["toolsets.toModel.cannotCheck", toolsetWords.toModel.cannotCheck],
+  for (const [label, value, thirdPerson] of [
+    ["toModel.unopenable", toModel.unopenable, true],
+    ["toModel.hidden.gone", toModel.hidden.gone, false],
+    ["toModel.hidden.path", toModel.hidden.path, false],
+    ["toModel.hidden.unsafe", toModel.hidden.unsafe, false],
+    ["toModel.approval.settled", toModel.approval.settled, true],
+    ["toModel.approval.unknown", toModel.approval.unknown, true],
+    ["toModel.approval.noScreen", toModel.approval.noScreen, false],
+    ["toModel.approval.allowed(empty)", toModel.approval.allowed("   "), true],
+    ["toModel.approval.allowed(no period)", toModel.approval.allowed("Check logs"), true],
+    ["toModel.approval.allowed(period)", toModel.approval.allowed("Check logs."), true],
+    ["toModel.approval.blocked", toModel.approval.blocked("The rule blocks it."), true],
+    ["toModel.approval.refused(no period)", toModel.approval.refused("Wait for review"), true],
+    ["toModel.approval.refused(period)", toModel.approval.refused("Wait for review."), true],
+    ["toModel.approval.refused(empty)", toModel.approval.refused("   "), true],
+    ["toModel.readOnlySiteRefused", toModel.readOnlySiteRefused, true],
+    ["toModel.note", toModel.note("ls", "ok"), true],
+    ["toModel.secretsClosed", toModel.secretsClosed, false],
+    ["toModel.refusedStopped", toModel.refusedStopped, true],
+    ["toModel.secretsStopped", toModel.secretsStopped, false],
+    ["toolsets.toModel.notInSet", toolsetWords.toModel.notInSet("edit", "read-only"), false],
+    ["toolsets.toModel.bashOff", toolsetWords.toModel.bashOff("chat-only"), false],
+    ["toolsets.toModel.notReadOnly", toolsetWords.toModel.notReadOnly("read-only"), false],
+    ["toolsets.toModel.cannotCheck", toolsetWords.toModel.cannotCheck, true],
   ]) {
-    checkText(value, label);
+    checkText(thirdPerson ? value.replaceAll("You Shall Pass", "") : value, label, thirdPerson ? NO_SECOND_PERSON : []);
   }
   assert.match(toModel.approval.refused("Wait for review"), /Their reason: Wait for review\. Do not try/);
   assert.doesNotMatch(toModel.approval.refused("   "), /Their reason:/);
@@ -210,6 +226,18 @@ test("wording: WHY and BECAUSE cover the exact same Reason set and every rendere
   assert.match(blocked(deniedDecision, "denied", "Wait for review"), /Their reason: Wait for review\. Do not try/);
   assert.match(blocked(deniedDecision, "denied", "Wait for review."), /Their reason: Wait for review\. Do not try/);
   assert.doesNotMatch(blocked(deniedDecision, "denied", "   "), /Their reason:/);
+  for (const how of ["strict", "rule", "no-ui"]) {
+    for (const rule of [
+      ruleFor({ prefix: ["git", "push"] }),
+      ruleFor({ exact: "rm -rf /tmp/x" }),
+      ruleFor({ scripts: "/work/scripts" }, "/work"),
+    ]) {
+      checkText(blocked(deniedDecision, how, undefined, rule).replaceAll("You Shall Pass", ""), `blocked(${how}, overruled)`, NO_SECOND_PERSON);
+    }
+  }
+  for (const why of ["unreadable", "lost", "newer"]) {
+    checkText(text.entry.paused(why), `entry.paused(${why})`, NO_SECOND_PERSON);
+  }
 });
 
 test("wording: parameterized copy functions render whole sentences across edge values (0, 1, many, punctuation)", () => {
@@ -310,6 +338,88 @@ test("wording: parameterized copy functions render whole sentences across edge v
   }
 
   // Edge values for shared, permissions, delegate, rules, toolsets, super-footer, notifier, copy-shortcut.
+  for (const why of ["denied", "long", "read-only", "full", "gone", "other"]) {
+    checkText(sharedWords.pick.folderNotMade("/work", why), `shared.pick.folderNotMade(${why})`);
+  }
+  for (const confirm of [true, false]) {
+    checkText(text.prompt.overruled(ruleFor({ prefix: ["git", "push"] }), confirm), `prompt.overruled(prefix, ${confirm})`);
+    checkText(text.prompt.overruled(ruleFor({ exact: "rm -rf /tmp/x" }), confirm), `prompt.overruled(exact, ${confirm})`);
+    checkText(text.prompt.overruled(ruleFor({ scripts: "/work/scripts" }, "/work"), confirm), `prompt.overruled(scripts, ${confirm})`);
+  }
+  for (const allowed of [0, 1, 2]) {
+    for (const asked of [1, 2]) checkText(text.page.commands.inLog(allowed, asked), `page.commands.inLog(${allowed}, ${asked})`);
+  }
+  checkText(text.page.commands.notAllowed(1), "page.commands.notAllowed(1)");
+  checkText(text.page.commands.notAllowed(2), "page.commands.notAllowed(2)");
+  checkText(text.page.commands.notOneCommand("git add . && git push"), "page.commands.notOneCommand");
+  for (const on of [true, false]) {
+    for (const session of [true, false]) {
+      for (const saved of [true, false]) {
+        for (const enabled of [true, false]) {
+          for (const running of [true, false]) {
+            checkText(text.command.passSandboxSet(on, session, saved, enabled, running), `command.passSandboxSet(${on},${session},${saved},${enabled},${running})`);
+          }
+        }
+      }
+    }
+  }
+  for (const shortcut of [true, false]) {
+    for (const instructions of [true, false]) {
+      checkText(toolsetWords.page.backToHelp("read-only", { shortcut, instructions }), `toolsets.backToHelp(${shortcut},${instructions})`);
+      checkText(toolsetWords.page.resetHelp({ shortcut, instructions }), `toolsets.resetHelp(${shortcut},${instructions})`);
+    }
+  }
+  for (const added of [[], ["Git"], ["Git", "NAS"], ["Git", "NAS", "Backup"]]) {
+    checkText(syncWords.session.sent(added), `sync.session.sent(${added.length})`);
+    checkText(syncWords.session.nextTurn(added), `sync.session.nextTurn(${added.length})`);
+    checkText(syncWords.session.busy(added), `sync.session.busy(${added.length})`);
+    checkText(syncWords.session.failed(added), `sync.session.failed(${added.length})`);
+  }
+  for (const count of [1, 2]) {
+    checkText(syncWords.location.sessions.pick.syncAll(count), `sync.pick.syncAll(${count})`);
+    checkText(syncWords.location.sessions.pick.syncNone(count), `sync.pick.syncNone(${count})`);
+    checkText(syncWords.location.sessions.pick.project(count, 1, count, "Repo"), `sync.pick.project(${count})`);
+  }
+  checkText(syncWords.location.sessions.pick.unread("Repo", "NETWORK"), "sync.pick.unread");
+  for (const side of ["local", "remote"]) {
+    for (const why of ["link", "unreadable"]) {
+      const root = syncWords.sync.sessionProblem(side, "", why, "Repo");
+      const folder = syncWords.sync.sessionProblem(side, "proj", why, "Repo");
+      const file = syncWords.sync.sessionProblem(side, "proj/a.jsonl", why, "Repo");
+      for (const [label, rendered] of [["root", root], ["folder", folder], ["file", file]]) {
+        assert.doesNotMatch(rendered, /  /, `${label} must not contain double spaces: ${rendered}`);
+        checkText(rendered, `sync.sessionProblem(${side},${label},${why})`);
+      }
+      assert.doesNotMatch(folder, /because it /, `folder problem must not use singular "it" after plural "sessions": ${folder}`);
+    }
+  }
+  for (const bad of ["", "   ", "CON"]) {
+    checkText(sharedWords.pick.badFolderName(bad), `shared.pick.badFolderName(${JSON.stringify(bad)})`, RENDERED_SHAPE);
+  }
+  assert.match(sharedWords.pick.badFolderName(""), /^That cannot be a folder name/);
+  for (const cwd of [undefined, "", "   ", "/work/app"]) {
+    checkText(syncWords.location.sessions.largest(2048, cwd), `sync.sessions.largest(${JSON.stringify(cwd)})`, RENDERED_SHAPE);
+  }
+  assert.equal(syncWords.location.sessions.largest(2048, ""), "The largest is 2 KB.");
+  assert.equal(syncWords.location.sessions.largest(2048, "   "), "The largest is 2 KB.");
+  assert.equal(syncWords.location.sessions.largest(2048, "/work/app"), "The largest is 2 KB, from /work/app.");
+  for (const empty of [undefined, "", "   "]) {
+    assert.equal(toolsetWords.page.key(empty), "Shortcut: none");
+    assert.equal(toolsetWords.page.instructions(empty), "Instructions for Pi: none");
+  }
+  const unlabeled = syncWords.location.sessions.pick.sessionLabel(undefined, undefined, false);
+  assert.equal(unlabeled.startsWith(" "), false, `missing time must not leave leading spaces: "${unlabeled}"`);
+  assert.equal(unlabeled, "(no messages)");
+  assert.equal(syncWords.location.sessions.pick.sessionLabel(undefined, "", false), "(no messages)");
+  assert.equal(syncWords.location.sessions.pick.sessionLabel(undefined, "   ", true), "(no messages) (this session)");
+  assert.match(syncWords.location.sessions.pick.sessionLabel(Date.UTC(2026, 11, 18, 12, 0), "fix tests", true), /  fix tests \(this session\)$/);
+  checkText(syncWords.location.sessions.pick.stoppedElsewhere, "sync.pick.stoppedElsewhere", RENDERED_SHAPE);
+  assert.equal(syncWords.location.sessions.here(1, 2048), "This computer has 1 Pi session (2 KB).");
+  assert.equal(syncWords.location.sessions.here(2, 2048), "This computer has 2 Pi sessions (2 KB in all).");
+  assert.ok(
+    notifierWords.adapters.notLoadedHelp("todo", "yours").includes(`“${notifierWords.connect.sameAs("todo")}”`),
+    "notLoadedHelp must quote the exact sameAs button label",
+  );
   assert.equal(sharedWords.page.batch.withTitle(1), "Choose what to do with the selected item");
   assert.equal(sharedWords.page.batch.withTitle(3), "Choose what to do with the selected items (3)");
   assert.equal(sharedWords.prompt.covers([]), "This covers:");
@@ -455,6 +565,7 @@ test("wording: parameterized copy functions render whole sentences across edge v
   assert.doesNotMatch(syncWords.signIn.notAccepted("Repo", false), /Contents/);
   assert.match(syncWords.signIn.nameNotAccepted("Repo", "work", true), /\. Choose another name\.$/);
   assert.match(syncWords.signIn.nameNotAccepted("Repo", "work", false), /\. Return to the previous page to sign in another way\.$/);
+  checkText(syncWords.signIn.userNotOneLine, "sync.signIn.userNotOneLine", RENDERED_SHAPE);
   checkText(syncWords.signIn.notAccepted("Repo", true), "sync.signIn.notAccepted(github=true)");
   checkText(syncWords.signIn.notAccepted("Repo", false), "sync.signIn.notAccepted(github=false)");
   checkText(syncWords.sync.heldPlanned("a.txt"), "sync.heldPlanned");
@@ -631,7 +742,7 @@ test("wording fence: no user-facing copy file introduces banned phrasing", { ski
       // Chat-visible refusal strings inside `toModel:` (excludes system-prompt-only `normal`, `noLimit`, and `section`).
       slice: (source) => source.slice(source.indexOf("  toModel:")),
       exclude: (source) => source
-        .replace(/    normal: "[^"]*",/, "")
+        .replace(/    normal: [^\n]*,/, "")
         .replace(/    noLimit: [^\n]*,/, "")
         .replace(/    section: \([\s\S]*?    \},/, ""),
     },

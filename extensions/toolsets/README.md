@@ -69,5 +69,5 @@ Under Pi's agent folder (`~/.pi/agent` unless Pi is configured otherwise):
 
 | File | Holds |
 |---|---|
-| `pi-lot-pack/toolsets.json` | Tool sets you changed or made. Change them on the `/toolset` page. If the file cannot be read, the presets apply and nothing is written over it. A symbolic link (into a folder you sync, for example) stays a link |
+| `pi-lot-pack/toolsets.json` | Tool sets you changed or made. Change them on the `/toolset` page. If the file cannot be read, the presets apply and nothing overwrites it. A symbolic link (into a folder you sync, for example) stays a link |
 | `pure-pi-sessions/` | The sessions of `pure-pi` |

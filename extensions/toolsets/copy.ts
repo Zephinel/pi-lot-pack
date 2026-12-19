@@ -68,11 +68,11 @@ export const words = {
       : "This works only when the sandbox is on. Without the sandbox, commands cannot reach the internet."),
     allTools: "All tools",
     allToolsHelp: "Allows every tool, including tools added later. Commands have their own setting.",
-    key: (key: string | undefined) => `Shortcut: ${key ?? "none"}`,
+    key: (key: string | undefined) => `Shortcut: ${key?.trim() || "none"}`,
     keyHelp: "A key combination that switches to this tool set.",
     keyTitle: "Shortcut for this tool set, such as ctrl+alt+r. Leave it empty for no shortcut. This applies after /reload.",
-    instructions: (text: string | undefined) => `Instructions for Pi: ${text ?? "none"}`,
-    instructionsHelp: "Text Pi reads while this tool set is in use, such as what it should not do.",
+    instructions: (text: string | undefined) => `Instructions for Pi: ${text?.trim() || "none"}`,
+    instructionsHelp: "Text that Pi reads while this tool set is in use, such as what it should not do.",
     instructionsTitle: "Instructions for Pi while this tool set is in use. Leave it empty for none.",
     remove: "Remove this tool set",
     removeHelp: "Removes this tool set. If it is in use, the normal tool set applies.",
@@ -80,8 +80,8 @@ export const words = {
     resetHelp: (kept: Kept) => `Removes your changes to the tools and commands.${stays(kept)}`,
     look: (count: number) => (count === 0 ? "Read the code of selected tools" : count === 1 ? "Read the code of 1 tool" : `Read the code of ${count} tools`),
     lookAction: "Read the code of a tool…",
-    lookActionHelp: "A model reads the code and says if the tool makes changes or sends data to the network.",
-    lookTitle: "Which tool's code should a model read? The result says if the tool makes changes or sends data to the network.",
+    lookActionHelp: "A model reads the code and says whether the tool makes changes or sends data to the network.",
+    lookTitle: "Which tool's code should a model read? The result says whether the tool makes changes or sends data to the network.",
   },
   note: {
     notRead: "code not read",
@@ -90,8 +90,8 @@ export const words = {
     seesOthers: "shows Pi what other tools exist, but they stay blocked",
     says: "says it only reads (not checked)",
     effect: (finding: ToolCodeFinding) => {
-      const changes = finding.changes === "yes" ? "makes changes" : finding.changes === "no" ? "only reads" : "not sure if it makes changes";
-      return finding.sendsOut === "yes" ? `${changes}, sends data to the network` : finding.sendsOut === "unknown" ? `${changes}, not sure if it sends data to the network` : changes;
+      const changes = finding.changes === "yes" ? "makes changes" : finding.changes === "no" ? "only reads" : "not sure whether it makes changes";
+      return finding.sendsOut === "yes" ? `${changes}, sends data to the network` : finding.sendsOut === "unknown" ? `${changes}, not sure whether it sends data to the network` : changes;
     },
   },
   purePi: {

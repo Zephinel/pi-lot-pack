@@ -235,7 +235,8 @@ export function describeSession(text: string): Described {
     if (!header) {
       if (entry.type !== "session") return {};
       header = true;
-      if (typeof entry.cwd === "string") cwd = entry.cwd;
+      const trimmed = typeof entry.cwd === "string" ? entry.cwd.trim() : "";
+      if (trimmed) cwd = trimmed;
       time = at;
       continue;
     }

@@ -82,6 +82,6 @@ extensions/notifier/
 ├── README.md
 ├── skills/notifier/         # /skill:notifier: writes an adapter for another extension
 ├── test/                    # unit tests, the protocol, and walks of the settings page
-├── images/                  # the picture on this page, drawn by scripts/readme-images.mjs
+├── images/                  # the picture in the README, drawn by scripts/readme-images.mjs
 └── sounds/                  # the 28 sounds, made by scripts/notifier-sounds.mjs
 ```

@@ -171,7 +171,8 @@ export default function sync(pi: ExtensionAPI): void {
         return;
       }
       if (args.trim() !== "now" && !ctx.hasUI) {
-        const { config } = loadConfig(agentDir);
+        const { config, unusable } = loadConfig(agentDir);
+        if (unusable) { ctx.ui.notify(words.sync.unusable(settingsPath(agentDir)), "warning"); return; }
         const labels = Object.values(config.targets).map((target) => target.label);
         ctx.ui.notify(labels.length ? words.sync.locations(labels) : words.sync.noLocations, "info");
         return;

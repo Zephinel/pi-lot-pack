@@ -81,6 +81,22 @@ test("packages installed on two computers at once are both kept, and one removed
   assert.deepEqual(merge(base, local, remote), { merged: { packages: ["npm:a", "npm:y", "npm:x"] } });
 });
 
+test("the side that moved packages gives their order, on both computers alike", () => {
+  const base = { packages: ["npm:a", "npm:b", "npm:c"] };
+  const moved = { packages: ["npm:c", "npm:a", "npm:b"] };
+  assert.deepEqual(merge(base, base, moved), { merged: moved }, "moved on the target");
+  assert.deepEqual(merge(base, moved, base), { merged: moved }, "moved here");
+  const added = { packages: ["npm:a", "npm:x", "npm:b", "npm:c"] };
+  assert.deepEqual(merge(base, added, moved), { merged: { packages: ["npm:c", "npm:a", "npm:x", "npm:b"] } }, "one added here comes after the package it follows here");
+  assert.deepEqual(merge(base, { packages: ["npm:a", "npm:b"] }, moved), { merged: { packages: ["npm:a", "npm:b"] } }, "one removed here and none moved: the order of what is left is the same");
+  const other = { packages: ["npm:b", "npm:c", "npm:a"] };
+  assert.deepEqual(merge(base, other, moved), { merged: other }, "moved on both sides: this computer's order");
+  assert.deepEqual(merge(base, other, moved, "remote"), { merged: moved }, "moved on both sides: the side the user chose");
+  assert.deepEqual(merge(base, base, moved, "local"), { merged: moved }, "moved on one side only: that side, whichever the user chose");
+  assert.deepEqual(merge(undefined, other, moved), { merged: other }, "never synced: this computer's order");
+  assert.deepEqual(merge(undefined, other, moved, "remote"), { merged: moved }, "never synced: the side the user chose");
+});
+
 test("a package's filters changed differently on the two sides are a conflict on packages", () => {
   const base = { packages: [{ source: "npm:b", extensions: [] }] };
   const local = { packages: [{ source: "npm:b", extensions: ["one"] }] };

@@ -23,7 +23,7 @@ Pi's agent folder is `~/.pi/agent`, or `PI_CODING_AGENT_DIR` when it is set; eve
 | File | Written by | Edit by hand | Guide |
 |---|---|---|---|
 | `permissions/` | `/permissions` and the questions | No: change settings on `/permissions`; `/permissions export` and `import` move rules between computers | [Files](../extensions/permissions/README.md#files) |
-| `toolsets.json` | `/toolset` | No: change tool sets on the `/toolset` page. A file that cannot be read is never written over | [Files](../extensions/toolsets/README.md#files) |
+| `toolsets.json` | `/toolset` | No: change tool sets on the `/toolset` page. A file that cannot be read is never overwritten | [Files](../extensions/toolsets/README.md#files) |
 | `super-footer.json` | `/super-footer`, the browser page, `/skill:super-footer` | Yes; every key is optional, and a file that cannot be used is reported once while the last good settings stay in use | [Settings](../extensions/super-footer/README.md#settings), [every key](../extensions/super-footer/skills/super-footer/references/settings.md) |
 | `super-footer-allowed.json` | The Commands page of `/super-footer` | No: a write to the settings alone cannot allow a command | [Modules of your own](../extensions/super-footer/README.md#modules-of-your-own) |
 | `notifier.json` | `/notifier` | Yes | [Settings](notifier/settings.md) |

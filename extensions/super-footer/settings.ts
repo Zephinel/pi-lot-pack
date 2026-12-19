@@ -4,6 +4,7 @@ import { PACKAGE_FOLDER } from "../shared/folder.ts";
 
 import type { Words } from "./copy.ts";
 import { editJson, readText, writeText } from "./json-file.ts";
+import { convertOldFormats } from "./old-formats.ts";
 import { EFFECT_CHOICES, EFFECT_NAMES, type Effects } from "./effects.ts";
 import { COLORS, isModuleColor, PALETTE_NAMES, type PaletteName, PI_COLORS, COLOR_TONES } from "./palettes.ts";
 import { parseFormat } from "./format.ts";
@@ -85,6 +86,7 @@ export function parseSettings(text: string, words: Words): Parsed {
   }
   if (typeof data !== "object" || data === null || Array.isArray(data)) return { ok: false, why: words.settings.notObject };
   const document = data as Record<string, unknown>;
+  convertOldFormats(document);
   const unknown = Object.keys(document).filter((key) => !KEYS.has(key));
   const custom: Record<string, Custom> = {};
   if (document.custom !== undefined) {
@@ -374,6 +376,12 @@ export function processMemory(file: string): Memory {
   return memory;
 }
 
+/** `change` made to the file in the current format: a save writes the whole file so, also when it was in an earlier one. */
+const inCurrentFormat = (change: (document: Record<string, unknown>) => void) => (document: Record<string, unknown>) => {
+  convertOldFormats(document);
+  change(document);
+};
+
 /**
  * The settings in use. A read compares the file's text with the last text read, never its time: a
  * missing file means the defaults, a file that cannot be used leaves the last good settings in place.
@@ -416,7 +424,7 @@ export function createSettingsStore(file: string, words: Words, read: (file: str
       if (sameness && (sameness === "settings" ? sameSettings : sameFile)(before, text)) { same = true; return; }
       write(path, text);
     };
-    const edited = editJson(file, change, accept, (one) => { before = read(one); observe(before); return before; }, keep);
+    const edited = editJson(file, inCurrentFormat(change), accept, (one) => { before = read(one); observe(before); return before; }, keep);
     if (!edited.ok) return { ok: false, why: edited.why === "refused" ? edited.detail : words.settings[edited.why] };
     if (same) return { ok: true, same: true };
     const parsed = parseSettings(edited.text, words);
@@ -430,9 +438,13 @@ export function createSettingsStore(file: string, words: Words, read: (file: str
     const now = parseSettings(after, words);
     return was.ok && now.ok && inOrder(was.settings) === inOrder(now.settings);
   };
-  /** Whether two texts of the file hold the same, however written: no file is `{}`. */
+  /** Whether two texts of the file hold the same, however written, an earlier format as the current one: no file is `{}`. */
   const sameFile = (before: string | undefined, after: string) => {
-    try { return inOrder(JSON.parse(before ?? "{}")) === inOrder(JSON.parse(after)); } catch { return false; }
+    try {
+      const was = JSON.parse(before ?? "{}");
+      if (typeof was === "object" && was !== null && !Array.isArray(was)) convertOldFormats(was);
+      return inOrder(was) === inOrder(JSON.parse(after));
+    } catch { return false; }
   };
   return {
     file,
@@ -498,7 +510,7 @@ export function createSettingsStore(file: string, words: Words, read: (file: str
     },
     /** The settings `change` would make, read from the text last read as a save reads it; nothing is written. */
     tried(change: (document: Record<string, unknown>) => void): { readonly ok: true; readonly settings: Settings } | { readonly ok: false; readonly why: string } {
-      const edited = editJson(file, change, accept, () => memory.last, () => {});
+      const edited = editJson(file, inCurrentFormat(change), accept, () => memory.last, () => {});
       if (!edited.ok) return { ok: false, why: edited.why === "refused" ? edited.detail : words.settings[edited.why] };
       const parsed = parseSettings(edited.text, words);
       return parsed.ok ? { ok: true, settings: parsed.settings } : { ok: false, why: parsed.why };

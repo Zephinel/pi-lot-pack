@@ -44,7 +44,7 @@ export const words = {
     newFolder: "New folder…", newFolderHelp: "Creates a folder here and chooses it.",
     newFolderTitle: (folder: string) => `Name of the new folder in ${folder}`, newFolderPlaceholder: "Pi settings",
     /** A name that some computer refuses: the folder may be synced to one. */
-    badFolderName: (name: string) => `${name} cannot be a folder name because some computers do not allow it. Do not use / \\ : * ? " < > | or a dot at the end, or a name such as CON or NUL.`,
+    badFolderName: (name: string) => `${name.trim() || "That"} cannot be a folder name because some computers do not allow it. Do not use / \\ : * ? " < > | or a dot at the end, or a name such as CON or NUL.`,
     folderTaken: (name: string) => `This folder already has an item named ${name}.`,
     /** Why the folder was not made, after where. */
     folderNotMade: (folder: string, why: "denied" | "long" | "read-only" | "full" | "gone" | "other") => `The folder could not be created in ${folder}${{

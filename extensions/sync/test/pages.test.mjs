@@ -26,6 +26,7 @@ const { holdRunLock } = await import("./lock.mjs");
 const { syncSessions } = await import("../session-run.ts");
 const { gitDriver } = await import("../drivers/git.ts");
 const { folderOf } = await import("../sessions.ts");
+const { settingsPath } = await import("../paths.ts");
 
 const DOWN = "\x1b[B";
 const UP = "\x1b[A";
@@ -693,7 +694,7 @@ test("Pi sessions on a Git location: the page says how many, how large, where th
     await view.go(ENTER);
     await until(() => row(view.shown(), "Stop syncing Pi sessions"), () => view.shown().join("\n"));
     await view.go(TAB, DOWN, ENTER);
-    await until(() => view.terminal.saw(`Pi's sessions no longer sync with Home. The sessions already on Home stay there. The lines were removed from ${w.zshrc}.`), () => view.shown().join("\n"));
+    await until(() => view.terminal.saw(`Pi's sessions no longer sync with Home. The sessions already on Home stay there. The shell lines for Pi sessions were removed from ${w.zshrc}.`), () => view.shown().join("\n"));
     assert.equal(w.target().sessions, undefined);
     assert.equal(readFileSync(w.zshrc, "utf8"), "export KEPT=1\n");
     await view.close();
@@ -708,7 +709,7 @@ test("Pi sessions where the shell has a pi of its own, or is not zsh or bash: th
     await view.go(DOWN, ENTER);
     await until(() => row(view.shown(), "Pi sessions"), () => view.shown().join("\n"));
     await view.go(DOWN, ENTER);
-    await until(() => text(view.shown()).includes("This computer has 1 Pi session (1 KB in all)."), () => view.shown().join("\n"));
+    await until(() => text(view.shown()).includes("This computer has 1 Pi session (1 KB)."), () => view.shown().join("\n"));
     assert.ok(!text(view.shown()).includes("The largest"), "not for one session");
     await view.go(TAB, ENTER);
     await until(() => text(view.shown()).includes("Lines for your shell settings"), () => view.shown().join("\n"));
@@ -835,6 +836,42 @@ test("the list of Pi sessions when the location cannot be read: this computer's 
     await view.go(ENTER);
     await until(() => JSON.stringify(w.target().sessions) === JSON.stringify({ folders: [], files: [] }), () => JSON.stringify(w.target().sessions));
     await view.close();
+  } finally { w.restore(); }
+});
+
+test("the list of Pi sessions when the location cannot be read and this computer has none: does not claim the location is empty, and distinguishes stopped session sync from a removed location", { skip: process.platform === "win32" }, async () => {
+  const w = sessionsWorld([]);
+  try {
+    updateConfigSessions(true);
+    rmSync(join(home, "remote.git"), { recursive: true, force: true });
+    const view = await opened(undefined, { cwd: "/work/project" });
+    await view.go(DOWN, ENTER);
+    await until(() => /Pi sessions\s+all/.test(row(view.shown(), "Pi sessions") ?? ""), () => view.shown().join("\n"));
+    await to(view, "Pi sessions");
+    await view.go(ENTER);
+    await until(() => says(view.shown(), "Only the sessions on this computer are listed"), () => view.shown().join("\n"));
+    const shown = text(view.shown());
+    assert.ok(shown.includes("This computer has no Pi sessions yet."), view.shown().join("\n"));
+    assert.ok(!shown.includes("There are no Pi sessions on this computer or on Home yet."), `must not claim unreadable location is empty:\n${view.shown().join("\n")}`);
+    // Turn off Pi sessions in another window while the location itself stays: toggling refreshes the page.
+    updateConfigSessions(undefined);
+    await to(view, "All Pi sessions");
+    await view.go(ENTER);
+    await until(() => says(view.shown(), "Pi's sessions no longer sync with this location. Session sync was turned off in another Pi window."), () => view.shown().join("\n"));
+    assert.ok(!text(view.shown()).includes("This location was removed in another Pi window."), view.shown().join("\n"));
+    // Corrupt sync.json while a location page is open: reports unreadable settings, never "removed".
+    writeFileSync(settingsPath(agentDir), "{broken");
+    await view.go("b");
+    await until(() => says(view.shown(), "cannot be read"), () => view.shown().join("\n"));
+    assert.ok(!text(view.shown()).includes("This location was removed in another Pi window."), view.shown().join("\n"));
+    await view.close();
+    // Without a UI, /sync also reports unreadable settings instead of "no sync location".
+    const notices = [];
+    const { command } = loaded();
+    await command.handler("", { hasUI: false, ui: { notify: (message, level) => notices.push([level, message]) } });
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0][0], "warning");
+    assert.match(notices[0][1], /cannot be read/);
   } finally { w.restore(); }
 });
 

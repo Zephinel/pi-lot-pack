@@ -218,13 +218,13 @@ test("GitHub's pages are filled in for the repository: a token that can write it
 test("the network shares are read from a Mac's and Linux's mount tables, and a path is on the share that holds it", () => {
   const mac = [
     "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)",
-    "//rex@nas.local/Pi%20files on /Volumes/Pi files (smbfs, nodev, nosuid, mounted by rex)",
+    "//sam@nas.local/Pi%20files on /Volumes/Pi files (smbfs, nodev, nosuid, mounted by sam)",
     "nas:/export on /Volumes/export (nfs, asynchronous)",
     "map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)",
     "not a line",
   ].join("\n");
   assert.deepEqual(readMounts(mac, "darwin"), [
-    { source: "//rex@nas.local/Pi files", point: "/Volumes/Pi files", type: "smbfs" },
+    { source: "//sam@nas.local/Pi files", point: "/Volumes/Pi files", type: "smbfs" },
     { source: "nas:/export", point: "/Volumes/export", type: "nfs" },
   ]);
   const linux = "proc /proc proc rw 0 0\nnas:/srv /mnt/pi\\040files nfs4 rw,relatime 0 0\n//nas/share /mnt/share cifs rw 0 0\n";
@@ -281,7 +281,7 @@ test("a folder item runs as code when its lists let a code file in: with no incl
 });
 
 test("a Mac mount point with a parenthesis in its name is read whole", () => {
-  assert.deepEqual(readMounts("//nas/share on /Volumes/Pi (work) files (smbfs, nodev, nosuid, mounted by rex)", "darwin"), [{ source: "//nas/share", point: "/Volumes/Pi (work) files", type: "smbfs" }]);
+  assert.deepEqual(readMounts("//nas/share on /Volumes/Pi (work) files (smbfs, nodev, nosuid, mounted by sam)", "darwin"), [{ source: "//nas/share", point: "/Volumes/Pi (work) files", type: "smbfs" }]);
 });
 
 test("an SSH address of a server with a name has an HTTPS form for a token; an alias of this computer has none", () => {
