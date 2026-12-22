@@ -7,6 +7,9 @@ export const words = {
   page: {
     back: "Back",
     close: "Close",
+    /** In Pi's own dialog, which has no tab bar: the page's title with the tab shown, and the row for another tab. */
+    inTab: (title: string, tab: string) => `${title} (${tab})`,
+    goToTab: (tab: string) => `Go to ${tab}`,
     /** The second of two rows that read the same, and so on: no two rows of a list read alike. */
     again: (line: string, count: number) => `${line} (${count})`,
     /** Nothing was done, and the page shows it as it is now. */
@@ -14,11 +17,16 @@ export const words = {
     /** The same, for ticked rows: those that changed are ticked no more, the others still are. */
     changedRows: (rows: readonly string[]) => `${CHANGED} No longer selected: ${rows.join(", ")}.`,
     keys: {
-      navigate: "move", select: "choose", open: "open", back: "back", firstPage: "first page", close: "close", tick: "select", toggle: "turn on or off", remove: "remove", play: "play", next: "next", type: "type to search", press: "type", search: "to search", toActions: "go to actions", toOne: (row: string) => `go to ${row}`, toList: "back to list",
+      navigate: "move", select: "choose", open: "open", back: "back", firstPage: "first page", close: "close", tick: "select", toggle: "turn on or off", remove: "remove", play: "play", type: "type to search", press: "type", search: "to search", toActions: "go to actions", toOne: (row: string) => `go to ${row}`, toList: "back to list",
       position: (at: number, total: number) => `${at} of ${total}`,
       closeSearch: "close search", noMatch: "No matching items", hidden: (count: number, search: boolean, filter: boolean) => ` (${count} hidden by the ${search && filter ? "search and the filter" : filter ? "filter" : "search"})`,
       /** The items in one state, or all of them, above a list that can show only those; then the key for the next. */
       all: "All", inState: (state: string, count: number) => `${state} (${count})`, filter: "to filter",
+      switchTab: "switch tabs",
+      /** In a row that is a text field, as in Pi's own text box. */
+      submit: "submit", cancel: "cancel",
+      /** On a page that waits for something. */
+      stop: "stop",
       // A page of text longer than the screen.
       scroll: "scroll", lines: (first: number, last: number, total: number) => `Lines ${first}–${last} of ${total}`,
     },
@@ -36,7 +44,7 @@ export const words = {
     /** The folder a list shows, under the title: a path alone left the user to guess what it was. */
     current: (folder: string) => `Current folder: ${folder}`,
     up: "..", upHelp: "Shows the folder that contains this one.",
-    /** What `b` does in a folder opened from another, in the keys. */
+    /** What ← does in a folder opened from another, in the keys. */
     previous: "back one folder",
     goTo: "Go to…", goToHelp: "Opens another folder, or a path that you type.", goToTitle: "Go to",
     typePath: "Type a path…", typeHelp: "A path that you type or paste. You can also drag a file or folder into the terminal.",

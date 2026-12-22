@@ -5,10 +5,7 @@
  *
  * - A target holds each session at `_sync/sessions/<folder>/<file>`, as Pi has it in its sessions folder here, in the
  *   canonical order (`sessions.ts`). A session only here is put there; one with lines the target lacks is merged and
- *   put there. Nothing here is written: a session the target has lines of that this computer lacks comes back as
- *   `fetched`, the merged file and what this computer's file was when it was merged, for the step that puts sessions
- *   into Pi's folder before Pi starts (`staging.ts`). A pass inside Pi stages it itself (`stage`), and does not read
- *   it again while neither side changes.
+ *   put there. Lines this computer lacks are added to Pi's own file here, also while Pi has it open (`place.ts`).
  * - This computer's sessions are read only where they really are: a folder or a file that is a link is said and left
  *   alone, and so is a session of a folder that could not be read: it is neither put on the target nor fetched. Pi's
  *   sessions folder itself can be a link.
@@ -16,7 +13,7 @@
  *   here: it is never fetched again, and the target keeps it.
  * - Refused because another computer wrote meanwhile, the pass reads again, once; refused again, it waits for the next.
  */
-import { lstat, mkdir, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { chosen, type SessionChoice, type TargetConfig } from "./config.ts";
@@ -25,8 +22,8 @@ import { sha256 } from "./local.ts";
 import { mountOf, networkMounts, type Mount } from "./mounts.ts";
 import { ownFolder, sessionsFolder, SESSIONS_KEY } from "./paths.ts";
 import { replace } from "./state.ts";
-import { canonicalText, describeSession, keyOf, mergeSessions, readAt, sessionKey, timeOfFile, type Described, type Session, type Unread } from "./sessions.ts";
-import { stageForPi } from "./staging.ts";
+import { arrivedFrom, cameLast, endsAsAdded, keepArrived, placeSession, type Added, type Arrived } from "./place.ts";
+import { canonicalText, describeSession, endsRight, keyOf, mergeSessions, readAt, sessionKey, timeOfFile, type Described, type Session, type Unread } from "./sessions.ts";
 
 export interface SessionOptions {
   readonly agentDir: string;
@@ -39,38 +36,32 @@ export interface SessionOptions {
   /** Only the sessions of these folders (Pi's names, `folderOf`); of every folder when left out. */
   readonly folders?: readonly string[];
   readonly signal?: AbortSignal;
-  /**
-   * A pass inside Pi: what is fetched goes into Pi's staging, and a session staged so is not read again until the
-   * target or this computer's file changes. Without it, as for the fetch before Pi starts, what is fetched is only
-   * given back, and read again at the next pass.
-   */
-  readonly stage?: boolean;
   /** Called after both sides are read and before anything is written: where a test makes another computer write. */
   readonly beforeWrite?: () => unknown;
+  /** Called with a session's file just before it is written here: where a test makes Pi write. */
+  readonly beforePlace?: (file: string) => unknown;
 }
 
-/** A session the target has lines of that this computer lacks: the file it is to become here. */
-export interface Fetched {
-  /** `<folder>/<file>`, as in Pi's sessions folder. */
+/** A session that came here, or got lines here: whether it now goes on where this computer had not been, and whether one side had gone on last in another branch. */
+export interface Brought {
+  /** `<folder>/<file>`. */
   readonly path: string;
-  readonly text: string;
-  /** The latest time in it, in milliseconds: what the file's modification time is set to. */
-  readonly latest: number;
-  /** The hash of this computer's file that it was merged with; `null`: there was none. */
-  readonly against: string | null;
+  readonly ahead: boolean;
+  readonly split: boolean;
 }
 
 export interface SessionProblem {
   readonly side: "local" | "remote";
   /** `<folder>/<file>`, or `<folder>` for a folder. */
   readonly path: string;
-  readonly why: Unread | "link" | "unreadable";
+  readonly why: Unread | "link" | "unreadable" | "unwritable";
 }
 
 export interface SessionResult {
   /** The sessions put on the target. */
   readonly pushed: readonly string[];
-  readonly fetched: readonly Fetched[];
+  /** The sessions that came here, or got lines here. */
+  readonly brought: readonly Brought[];
   /** Sessions whose two copies have a line of one id that differs: neither is changed. */
   readonly conflicts: readonly string[];
   readonly problems: readonly SessionProblem[];
@@ -78,15 +69,21 @@ export interface SessionResult {
 }
 
 /**
- * Whether sessions can sync with a location: a Git repository, or a folder on a network share that is connected now.
- * A folder on this computer, on a drive or in a folder another program syncs is not offered: a file another program
- * changes on its own can lose lines.
+ * Whether a location can hold Pi's sessions, connected or not: a Git repository, or a folder on a network share, as it
+ * was added (`share`). A folder on this computer, on a drive or in a folder another program syncs cannot: a file another
+ * program changes on its own can lose lines.
  */
-export async function sessionsOffered(target: Pick<TargetConfig, "type" | "options">, mounts: () => Promise<readonly Mount[]> = networkMounts): Promise<boolean> {
+export const holdsSessions = (target: Pick<TargetConfig, "type" | "options">): boolean =>
+  target.type === "git" || (target.type === "fs" && target.options.share === true && typeof target.options.folder === "string" && typeof target.options.mount === "string");
+
+/**
+ * Whether sessions can sync with a location now: one that can hold them, and for a network folder, its share is
+ * connected, as the mount table read until `signal` stops it says.
+ */
+export async function sessionsOffered(target: Pick<TargetConfig, "type" | "options">, mounts: (signal?: AbortSignal) => Promise<readonly Mount[]> = networkMounts, signal?: AbortSignal): Promise<boolean> {
+  if (!holdsSessions(target)) return false;
   if (target.type === "git") return true;
-  const { folder, mount } = target.options;
-  if (target.type !== "fs" || typeof folder !== "string" || typeof mount !== "string") return false;
-  return mountOf(folder, await mounts())?.point === mount;
+  return mountOf(String(target.options.folder), await mounts(signal))?.point === target.options.mount;
 }
 
 // What this computer remembers of sessions, in a file of its own.
@@ -96,16 +93,18 @@ interface SessionState {
   readonly local: Record<string, { readonly stamp: string; readonly hash: string }>;
   /** Sessions deleted on this computer, never fetched again. */
   readonly deleted: readonly string[];
+  /** What was last added to a session, or was about to be, until a pass has looked at the session since. */
+  readonly added: Readonly<Record<string, Added>>;
   /**
-   * By location: for each session, the target's revision and the hash of this computer's file (`null`: none) when
-   * nothing was left to do: the two had the same lines, or (`staged`) what this computer lacked waits in Pi's staging.
+   * By location: for each session, the target's revision and the hash of this computer's file when the two had the
+   * same lines.
    */
   readonly targets: Record<string, Record<string, Agreed>>;
 }
 
-interface Agreed { readonly rev: string; readonly here: string | null; readonly staged?: true }
+interface Agreed { readonly rev: string; readonly here: string }
 
-const VERSION = 1;
+const VERSION = 2;
 const stateFile = (agentDir: string) => join(ownFolder(agentDir), "sessions.json");
 /**
  * The state; none when it is not this version's. It is this extension's own file, so an entry is not checked: one that
@@ -114,9 +113,9 @@ const stateFile = (agentDir: string) => join(ownFolder(agentDir), "sessions.json
 async function loadSessionState(agentDir: string): Promise<SessionState> {
   try {
     const data = (JSON.parse(await readFile(stateFile(agentDir), "utf8")) ?? {}) as Partial<SessionState> & { v?: unknown };
-    if (data.v === VERSION) return { local: data.local ?? {}, deleted: data.deleted ?? [], targets: data.targets ?? {} };
+    if (data.v === VERSION) return { local: data.local ?? {}, deleted: data.deleted ?? [], added: data.added ?? {}, targets: data.targets ?? {} };
   } catch { /* none */ }
-  return { local: {}, deleted: [], targets: {} };
+  return { local: {}, deleted: [], added: {}, targets: {} };
 }
 
 async function saveSessionState(agentDir: string, state: SessionState): Promise<void> {
@@ -192,34 +191,19 @@ async function localSessions(agentDir: string, folders: readonly string[] | unde
   return { files, problems, seen: (path) => (!asked || asked.has(folderOf(path))) && !unread.has(folderOf(path)) && !unread.has(path) };
 }
 
-/** What a pass would push of this computer's sessions, for the page that asks: how many, their size, and the largest. */
-export interface SessionsHere {
-  readonly count: number;
-  readonly bytes: number;
-  /** The largest, with the folder Pi worked in, as its first line says; none when it cannot be read. */
-  readonly largest?: { readonly bytes: number; readonly cwd: string | undefined };
+/** The sessions deleted on this computer, by `<folder>/<file>`: they are never fetched again. */
+export async function deletedHere(agentDir: string): Promise<ReadonlySet<string>> {
+  return new Set((await loadSessionState(agentDir)).deleted);
 }
 
-export async function sessionsHere(agentDir: string): Promise<SessionsHere> {
-  const { files } = await localSessions(agentDir, undefined);
-  let bytes = 0;
-  let largest: { file: string; bytes: number } | undefined;
-  for (const { file, stamp } of files.values()) {
-    const size = Number(stamp.split(":")[0]);
-    bytes += size;
-    if (!largest || size > largest.bytes) largest = { file, bytes: size };
+/** The sessions of the project `folder` on the location, by `<folder>/<file>`, with the key each has there. */
+export async function sessionsThere(backend: Backend, folder: string, signal?: AbortSignal): Promise<Map<string, string>> {
+  const there = new Map<string, string>();
+  for (const listed of await backend.list(`${SESSIONS_KEY}/${folder}`, signal)) {
+    const name = sessionKey(listed.key);
+    if (name && name.folder === folder) there.set(`${name.folder}/${name.file}`, listed.key);
   }
-  if (!largest) return { count: 0, bytes };
-  let cwd: string | undefined;
-  try {
-    const handle = await open(largest.file);
-    try {
-      const { buffer, bytesRead } = await handle.read(Buffer.alloc(8192), 0, 8192, 0);
-      const header = JSON.parse(buffer.subarray(0, bytesRead).toString("utf8").split("\n")[0]!) as { cwd?: unknown };
-      if (typeof header.cwd === "string" && header.cwd.trim()) cwd = header.cwd.trim();
-    } finally { await handle.close(); }
-  } catch { /* said without it */ }
-  return { count: files.size, bytes, largest: { bytes: largest.bytes, cwd } };
+  return there;
 }
 
 // The list of sessions, for the page that chooses which sync.
@@ -284,6 +268,13 @@ export async function listSessions(agentDir: string, backend: Backend, signal?: 
   return { projects, ...(error ? { error } : {}) };
 }
 
+/** This computer's sessions of one project, the latest first, with what a list shows of each. */
+export async function projectSessions(agentDir: string, folder: string): Promise<readonly (Described & { readonly path: string })[]> {
+  const { files } = await localSessions(agentDir, [folder]);
+  const sessions = await Promise.all([...files].map(async ([path, { file }]) => ({ path, ...await readFile(file, "utf8").then(describeSession, () => ({})) as Described })));
+  return sessions.sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+}
+
 // The pass.
 
 const decoder = new TextDecoder();
@@ -318,16 +309,13 @@ async function attempt(options: SessionOptions, last = false): Promise<SessionRe
     if (!here.files.has(path) && here.seen(path)) { deleted.add(path); delete local[path]; }
   }
 
+  const added = { ...state.added };
   const agreed = { ...(state.targets[targetId] ?? {}) };
   const writes: Write[] = [];
-  /**
-   * The writes by key: the session, and the hash of this computer's file where nothing is then left to do; `staged`:
-   * only once what this computer lacks is staged.
-   */
-  const afterWrite = new Map<string, { path: string; here: string; staged: boolean }>();
-  /** What is left to do once staged, for sessions not written. */
-  const onceStaged = new Map<string, Agreed>();
-  const fetched: Fetched[] = [];
+  /** The writes by key: the session, and the hash of this computer's file, where the two then have the same lines. */
+  const afterWrite = new Map<string, { path: string; here?: string }>();
+  /** What the target has more of. */
+  const toPlace = new Map<string, { session: Session; rev: string; wasHere: boolean; half?: boolean }>();
   const conflicts: string[] = [];
   for (const path of new Set([...here.files.keys(), ...there.keys()])) {
     // Not chosen: left as it is on both sides. It was read, so it is not taken as deleted here.
@@ -338,13 +326,13 @@ async function attempt(options: SessionOptions, last = false): Promise<SessionRe
     const theirs = there.get(path);
     const was = agreed[path];
     const seen = local[path];
-    // Neither side changed since nothing was left to do. What waits staged is fetched again where it is not staged:
-    // the fetch before Pi starts puts what it fetched in its own batch. (A session not here was seen here only if it
-    // was deleted: what is remembered of one not here is that it was never here.)
-    if (was && (options.stage || !was.staged) && was.rev === theirs?.rev && (!mine || (seen?.stamp === mine.stamp && seen.hash === was.here))) continue;
+    // Neither side changed since the two had the same lines.
+    if (!added[path] && was && was.rev === theirs?.rev && mine && seen?.stamp === mine.stamp && seen.hash === was.here) continue;
     const key = `${SESSIONS_KEY}/${path}`;
 
-    let ours: { session: Session; hash: string } | undefined;
+    let ours: { session: Session; hash: string; length: number } | undefined;
+    /** Whether a write of a pass before can have stopped in its last line. */
+    let half = false;
     if (mine) {
       let bytes: Uint8Array;
       try { bytes = await readFile(mine.file); } catch { problems.push({ side: "local", path, why: "unreadable" }); continue; }
@@ -352,8 +340,9 @@ async function attempt(options: SessionOptions, last = false): Promise<SessionRe
       // Read whatever it holds: a file whose last line Pi is writing is read again next time.
       local[path] = { stamp: mine.stamp, hash };
       const got = readAt(key, decoder.decode(bytes));
-      if (!got.ok) { problems.push({ side: "local", path, why: got.why }); continue; }
-      ours = { session: got.session, hash };
+      half = !got.ok && got.why === "unfinished" && theirs !== undefined && added[path] !== undefined;
+      if (got.ok) ours = { session: got.session, hash, length: bytes.length };
+      else if (!half) { problems.push({ side: "local", path, why: got.why }); continue; }
     }
     let remote: { session: Session; rev: string } | undefined;
     if (theirs) {
@@ -370,21 +359,23 @@ async function attempt(options: SessionOptions, last = false): Promise<SessionRe
     // Each path is on one side at least, and a side that could not be read was passed over.
     if (!remote) {
       writes.push({ key, bytes: encoder.encode(canonicalText(ours!.session)), expected: null });
-      afterWrite.set(key, { path, here: ours!.hash, staged: false });
+      afterWrite.set(key, { path, here: ours!.hash });
     } else if (!ours) {
-      fetched.push({ path, text: canonicalText(remote.session), latest: remote.session.latest, against: null });
-      onceStaged.set(path, { rev: remote.rev, here: null, staged: true });
+      toPlace.set(path, { ...remote, wasHere: half, half });
     } else {
       const merged = mergeSessions(ours.session, remote.session);
-      if (merged.do === "same") agreed[path] = { rev: remote.rev, here: ours.hash };
+      const note = added[path];
+      const right = !note || !endsAsAdded(note, ours.session, ours.length) || endsRight(ours.session);
+      if (right) delete added[path];
+      else if (merged.do !== "conflict") toPlace.set(path, { ...remote, wasHere: true });
+      if (merged.do === "same") { if (right) agreed[path] = { rev: remote.rev, here: ours.hash }; }
       else if (merged.do === "conflict") conflicts.push(path);
       else {
         if (merged.newThere) {
           writes.push({ key, bytes: encoder.encode(merged.text), expected: remote.rev });
-          // Once written, nothing is left to do where this computer lacked no line, or once what it lacked is staged.
-          afterWrite.set(key, { path, here: ours.hash, staged: merged.newHere });
-        } else onceStaged.set(path, { rev: remote.rev, here: ours.hash, staged: true });
-        if (merged.newHere) fetched.push({ path, text: merged.text, latest: merged.session.latest, against: ours.hash });
+          afterWrite.set(key, { path, ...(merged.newHere || !right ? {} : { here: ours.hash }) });
+        }
+        if (merged.newHere) toPlace.set(path, { ...remote, wasHere: true });
       }
     }
   }
@@ -392,18 +383,44 @@ async function attempt(options: SessionOptions, last = false): Promise<SessionRe
   await options.beforeWrite?.();
   const written = await writeAll(backend, writes, options.message, signal);
   if (written.error?.code === "PRECONDITION_FAILED" && !last) return "again";
-  // Staged before it is remembered: a session remembered but not staged would never come here.
-  const staged = options.stage === true && fetched.length > 0 && await stageForPi(agentDir, { targetId, staged: fetched }).then(() => true, () => false);
-  if (staged) for (const [path, left] of onceStaged) agreed[path] = left;
-  // A revision is given for each file written, and only for those.
-  for (const [key, { path, here: hash, staged: needs }] of afterWrite) {
-    const rev = written.revs.get(key);
-    if (rev !== undefined && (!needs || staged)) agreed[path] = { rev, here: hash, ...(needs ? { staged: true as const } : {}) };
+  const brought: Brought[] = [];
+  for (const [path, { session, rev, wasHere, half }] of toPlace) {
+    let told: Arrived | undefined;
+    const tell = async (came: { end: string; split: boolean }) => {
+      const one = arrivedFrom(path, session, came);
+      if (await keepArrived(agentDir, one).catch(() => false)) told = one;
+    };
+    // Saved before anything is added: a pass cut short then leaves it.
+    const note = async (lines: Added) => {
+      added[path] = lines;
+      await saveSessionState(agentDir, { ...state, added });
+    };
+    const placed = await placeSession(agentDir, path, session, { wasHere, half: half === true, tell, note, beforeWrite: options.beforePlace });
+    if (placed.done === "unwritable") problems.push({ side: "local", path, why: "unwritable" });
+    else if (placed.done === "later" && half) problems.push({ side: "local", path, why: "unfinished" });
+    if (placed.done !== "created" && placed.done !== "added") continue;
+    if (told) await cameLast(agentDir, told).catch(() => undefined);
+    const { ahead, split } = placed.done === "added" ? placed : { ahead: true, split: false };
+    brought.push({ path, ahead, split });
+    // What Pi wrote meanwhile can be in the file too: the next pass compares the two again.
+    if (placed.done === "added") continue;
+    // Made as the target has it, unless Pi has written to it already. Read here, so one gone later was deleted here.
+    const hash = sha256(encoder.encode(placed.text));
+    const stats = await stat(placed.file, { bigint: true }).catch(() => undefined);
+    if (stats && Number(stats.size) === Buffer.byteLength(placed.text)) {
+      local[path] = { stamp: stampOf(stats), hash };
+      agreed[path] = { rev, here: hash };
+    }
   }
-  for (const path of deleted) delete agreed[path];
-  await saveSessionState(agentDir, { local, deleted: [...deleted], targets: { ...state.targets, [targetId]: agreed } });
+  // A revision is given for each file written, and only for those.
+  for (const [key, { path, here: hash }] of afterWrite) {
+    const rev = written.revs.get(key);
+    if (rev !== undefined && hash !== undefined) agreed[path] = { rev, here: hash };
+  }
+  for (const path of deleted) { delete agreed[path]; delete added[path]; }
+  await saveSessionState(agentDir, { local, deleted: [...deleted], added, targets: { ...state.targets, [targetId]: agreed } });
   return {
     pushed: [...afterWrite].filter(([key]) => written.revs.has(key)).map(([, { path }]) => path),
-    fetched, conflicts, problems, ...(written.error ? { error: written.error.code } : {}),
+    brought, conflicts, problems, ...(written.error ? { error: written.error.code } : {}),
   };
 }

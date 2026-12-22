@@ -3,7 +3,8 @@
  * room, as `sandbox-copy.ts` is. `copy.ts` takes it in; a test fails on wording written
  * anywhere but the copy files.
  */
-import type { Level } from "../../src/permissions/evaluate/types.ts";
+import { namesOnePush } from "../../src/permissions/evaluate/script-names.ts";
+import type { Level, RuleDecision } from "../../src/permissions/evaluate/types.ts";
 import type { RuleInput } from "../../src/permissions/rules/store.ts";
 import { fromHome } from "../shared/paths.ts";
 
@@ -17,8 +18,9 @@ export const ruleLine = (rule: RuleInput): string => (rule.type === "directory" 
   : rule.type === "command" ? (`command ${rule.exact !== undefined ? `exactly \`${rule.exact}\`` : `\`${(rule.prefix ?? []).join(" ")}\``}: ${DECIDED[rule.decision]}`)
   : rule.type === "tool" ? `tool ${rule.tool}: ${DECIDED[rule.decision]}`
   : rule.type === "secret" ? `never open: ${rule.pattern}` : rule.type === "exception" ? `open anyway: ${rule.pattern}` : `file ${rule.path}`);
-/** A rule for commands by what it covers, the same on every page: "rule for commands starting with "git push"". */
-export const ruleFor = (rule: { prefix?: readonly string[]; exact?: string; scripts?: string }, home?: string) => (rule.exact !== undefined ? `rule for the command "${rule.exact}"`
+/** A rule for commands by what it covers, the same on every page: "rule for commands starting with "git push"". One that allows a single push covers that alone. */
+export const ruleFor = (rule: { prefix?: readonly string[]; exact?: string; scripts?: string; decision?: RuleDecision }, home?: string) => (rule.exact !== undefined ? `rule for the command "${rule.exact}"`
+  : rule.decision === "allow" && rule.prefix && namesOnePush(rule.prefix) ? `rule for the command "${rule.prefix.join(" ")}"`
   : rule.scripts !== undefined ? `rule for scripts in ${fromHome(rule.scripts, home)}` : `rule for commands starting with "${(rule.prefix ?? []).join(" ")}"`);
 export const describeCommand = (rule: { prefix?: readonly string[]; exact?: string; scripts?: string }) => (rule.exact !== undefined ? `exactly: ${rule.exact}`
   : rule.scripts !== undefined ? `scripts in ${rule.scripts}` : (rule.prefix ?? []).join(" "));

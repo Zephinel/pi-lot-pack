@@ -828,6 +828,8 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     if (argument === "web") {
       if (name) ctx.ui.notify(words.command.unknownArgument(args.trim()), "warning");
       else if (remote()) ctx.ui.notify(words.web.remote, "warning");
+      // `pi -p` ends when its messages are done, and the page with it.
+      else if (!ctx.hasUI) ctx.ui.notify(words.web.noScreen, "warning");
       else await openWeb();
       return;
     }

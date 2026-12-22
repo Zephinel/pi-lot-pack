@@ -1,4 +1,4 @@
-// Tests never reach the user's own Pi agent folder or home folder: every test command loads test/support/own-agent-dir.mjs.
+// Tests never reach the user's own Pi agent folder or home folder, nor the network through Pi: every test command loads test/support/own-agent-dir.mjs.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
@@ -22,6 +22,10 @@ test("this test process has a home folder of its own, and os.homedir() gives it"
   assert.ok(own?.includes("home-"), own);
   assert.notEqual(own, userInfo().homedir, "not the user's own home folder");
   assert.equal(homedir(), own);
+});
+
+test("this test process keeps Pi offline: no tool download, no model list refresh", () => {
+  assert.equal(process.env.PI_OFFLINE, "1");
 });
 
 test("every test command loads it", { skip: readsSource }, () => {

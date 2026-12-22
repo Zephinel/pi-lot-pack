@@ -42,6 +42,30 @@ test("the fields of a decision, one line of each kind", () => {
   }
 });
 
+// "Always allow git push" would also cover a push that deletes a branch or every branch: a push that names what it
+// pushes is offered as itself.
+test("a push that names its branch offers a rule for that push alone; one that names none offers git push", () => {
+  for (const [line, prefix] of [
+    ["git push origin main", ["git", "push", "origin", "main"]],
+    ["git push origin feature/x-1.2 2>&1 | tail -5", ["git", "push", "origin", "feature/x-1.2"]],
+    ["git push -u origin HEAD:main", ["git", "push", "-u", "origin", "HEAD:main"]],
+    ["git push origin --delete old", ["git", "push", "origin", "--delete", "old"]],
+    ["git -C . push origin main", ["git", "push", "origin", "main"]],
+    ["rtk git push origin main", ["rtk", "git", "push", "origin", "main"]],
+    ["git push", ["git", "push"]],
+    ["git push origin", ["git", "push"]],
+    ["git push -u origin", ["git", "push"]],
+    // What is not a plain name stays out of a rule that is saved: a password in an address, a variable, a wildcard.
+    ["git push https://me:hunter2pw@git.example/r.git main", ["git", "push"]],
+    ["git push origin 'refs/heads/*'", ["git", "push"]],
+    ["git push -o token=hunter2pw origin main", ["git", "push"]],
+  ]) {
+    const decision = bash(line);
+    assert.deepEqual([decision.kind, decision.suggestion], ["ask", { kind: "command", prefix }], line);
+    assert.equal(bash(line, { rules: remembered(decision).commands }).kind, "allow", `${line}: the answer lets it through next time`);
+  }
+});
+
 test("a question that can be answered only once offers nothing to remember", () => {
   // A part of the line may write a protected file: asked about each time.
   const decision = bash('echo "$USER" > .env; rtk npm test');

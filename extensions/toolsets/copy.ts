@@ -110,7 +110,7 @@ export const words = {
       if (set.bash === "read-only") {
         lines.push(sandboxed ? "Commands run in a sandbox where nothing can be changed outside a temporary folder. A write fails with \"Operation not permitted\". Do not try other ways to write." : "Only commands known to be read-only can run. Others are blocked.");
         lines.push(sandboxed && set.network !== false ? "Commands can read from the network. Uploads and git pushes are blocked." : "Commands cannot reach the network.");
-        lines.push("Do not try to change anything. Describe what you would change instead.");
+        lines.push("Do not try to change anything. Describe your proposed changes instead.");
       }
       return lines.join(" ");
     },

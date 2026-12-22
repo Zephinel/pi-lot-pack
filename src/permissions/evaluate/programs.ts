@@ -1,6 +1,6 @@
 /**
  * What kind of program a command starts with, where that decides how the rest is read: a shell builtin that may
- * change the shell itself, or a runner whose command is judged on its own (scope table 4).
+ * change the shell itself, or a runner whose command is judged on its own.
  */
 import { unmark } from "./marks.ts";
 
@@ -119,7 +119,7 @@ export function changesShell(program: string, args: readonly string[]): boolean 
 }
 
 /**
- * Runners decide by themselves what they do, so they are never taken off (scope table 4). The command inside
+ * Runners decide by themselves what they do, so they are never taken off. The command inside
  * is judged as a command line of its own and only makes the judgement stricter; it is also what
  * a remembered rule names: `rtk git status`, not `rtk`. Of a runner's own options only these few are
  * known; with any other the line is not followed.

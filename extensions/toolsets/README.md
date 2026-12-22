@@ -4,7 +4,7 @@
 
 [Install](#install) · [Read-only commands](#read-only-commands) · [With the permission extension](#with-the-permission-extension) · [Subagents](#subagents) · [The settings page](#the-settings-page) · [Commands](#commands) · [Files](#files) · [Limits](#limits) · [Development checks](#development-checks)
 
-A tool set only takes tools away. It allows nothing: any permission rules still decide about every call it lets through. A call to a tool outside the set, also one that another tool makes, is refused at once, and the model is told why. The model sees only the tools of the set, and each request tells it which set is in use.
+A tool set only takes tools away. It allows nothing, and any permission rules still decide about every call it lets through. A call to a tool outside the set, including one that another tool makes, is refused at once, and the model is told why. The model sees only the tools of the set, and each request tells it which set is in use.
 
 ## Install
 
@@ -17,20 +17,20 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 ## Read-only commands
 
 - With the [permission extension](../permissions/README.md) and its sandbox mode on (macOS), a read-only set runs commands in a sandbox that blocks every write outside a temporary folder of its own, whatever the command is. Commands that can only fail there are not asked about.
-- Without that sandbox, only commands known to be read-only can run, from a built-in table of programs and options; anything else is refused. The status line says that this is not fully read-only, and commands cannot reach the internet.
+- Without that sandbox, only commands known to be read-only can run, from a built-in table of programs and options. Anything else is refused. The status line says that this is not fully read-only, and commands cannot reach the internet.
 
 ## With the permission extension
 
 The two extensions work together in the same session when both are installed, in either order:
 
-- A call outside the set is refused before the permission extension would ask about it, and a set changed while a question is open still refuses the answer.
+- A call outside the set is refused before the permission extension asks about it, and changing the set while a question is open still refuses the answer.
 - Read-only commands run in the permission extension's sandbox ([above](#read-only-commands)).
 - The permission extension's own way to ask you, `request_approval`, works in every set.
-- What a model found when it read a tool's code is the same on a set's page and on `/permissions`.
+- What a model found when it read a tool's code is the same on a set's page and in `/permissions`.
 
 ## Subagents
 
-With [pi-subagents](https://www.npmjs.com/package/pi-subagents), a subagent that starts from a copy of the conversation (`context: "fork"`) keeps the tool set in use, also one chosen with `--toolset`. One that starts empty has no tool set.
+With [pi-subagents](https://www.npmjs.com/package/pi-subagents), a subagent that starts from a copy of the conversation (`context: "fork"`) keeps the tool set in use, including one chosen with `--toolset`. One that starts empty has no tool set.
 
 ## The settings page
 
@@ -56,8 +56,8 @@ A tool set has its own page:
 |---|---|
 | Each tool, grouped by where it comes from | A selected tool is in the set. Beside it, with the permission extension: what reading its code found, such as `only reads`, `makes changes, sends data to the network` or `code not read` |
 | **Commands Pi can run** | `all`, `read-only` or `none`. Enter goes to the next |
-| **Internet for read-only commands** | Shown for read-only commands where the permission extension has its sandbox (macOS). When on, commands can download from the sandbox's list of sites, and Pi asks about other sites; uploads and git pushes are blocked. It works only while the sandbox is on |
-| **All tools** | Every tool, also tools added later. Commands have their own row |
+| **Internet for read-only commands** | Shown for read-only commands where the permission extension has its sandbox (macOS). When on, commands can download from the sandbox's list of sites, and Pi asks about other sites. Uploads and git pushes are blocked. It works only while the sandbox is on |
+| **All tools** | Every tool, including tools added later. Commands have their own row |
 | **Read the code of a tool** | With the permission extension: a model reads a tool's code and says whether it makes changes or sends data to the network |
 | **Shortcut** | A key combination, such as `ctrl+alt+r`, that switches to the set. It applies after `/reload` |
 | **Instructions for Pi** | Text that Pi reads while the set is in use |
@@ -72,10 +72,10 @@ A tool set has its own page:
 | `/toolset normal` | No limit |
 | `/toolset read-only` | `read`, `grep`, `find` and `ls`, and commands that only read. In the [permission extension](../permissions/README.md)'s sandbox, commands can also download from the internet unless the set turns that off |
 | `/toolset chat-only` | No tools |
-| `/toolset pure-pi` | Restarts as plain Pi in a new session: no extensions, skills or project files, and **no permission checks**. `/quit`, then `pi -c`, to return. Only in the terminal view; `ctrl+alt+t` never reaches it |
-| `pi --toolset <name>` | Start with a set. It applies to every session this Pi opens, also one that had another set, until you switch there |
+| `/toolset pure-pi` | Restarts as plain Pi in a new session: no extensions, skills or project files, and **no permission checks**. Run `/quit`, then `pi -c`, to return. Terminal view only. `ctrl+alt+t` never reaches it |
+| `pi --toolset <name>` | Start with a set. It applies to every session this Pi opens, including one that had another set, until you switch there |
 
-A set that limits tools or commands is shown on the status line. The set in use comes back when the session is resumed. After a set that uses `grep`, `find` or `ls`, those tools stay on in that session, also in `normal`. A new shortcut applies after `/reload`.
+A set that limits tools or commands appears on the status line, and resumes with the session. After a set that uses `grep`, `find` or `ls`, those tools stay on in that session, even in `normal`. A new shortcut applies after `/reload`.
 
 ## Files
 

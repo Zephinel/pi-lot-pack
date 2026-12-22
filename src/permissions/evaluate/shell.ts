@@ -1,7 +1,7 @@
 /**
  * The one place the shell parser (`unbash`) is used. It turns a command line into the simple commands
  * the decision core reads, joined by `;`, `&&`, `||`, `|`, `&` and new lines, with quotes, redirections and
- * heredocs. Only the static forms of scope table section 1 are read; any other node (an expansion, a
+ * heredocs. Only static shell forms are read; any other node (an expansion, a
  * substitution, a subshell or group, a loop, a function, a here-string), or a parse error at any depth, makes
  * the line `complex`, which the caller never lets through without an exact rule.
  */
@@ -70,7 +70,7 @@ export interface ParsedShell {
 import { UNREADABLE } from "./script-names.ts";
 export { UNREADABLE };
 
-/** The unary file tests that only look at a name (Q10): with an optional `!` and one literal operand. */
+/** The unary file tests that only look at a name: with an optional `!` and one literal operand. */
 const FILE_TESTS = new Set(["-e", "-f", "-d", "-r", "-w", "-x", "-s", "-L", "-h"]);
 /** `$?`, `$!`, `$$` and `$#` stand for a number, never for a path or a command. */
 const NUMBER = /^\$[?!$#]$/;
@@ -152,7 +152,7 @@ const errorsAnywhere = (script: Script & { errors?: readonly unknown[] }): boole
   return found;
 };
 
-/** Reads a command line. `parser` is for tests, which hand in one that throws (rdy-01). */
+/** Reads a command line. `parser` is for tests, which hand in one that throws. */
 export function parseShell(text: string, parser: (text: string) => Script & { errors?: readonly unknown[] } = unbash): ParsedShell {
   const reading: Reading = { out: [], regions: 0 };
   let script: Script & { errors?: readonly unknown[] };
@@ -212,7 +212,7 @@ function readCommandNode(node: CommandNode, reading: Reading, piped: boolean, le
   inRegion(reading, () => forEachChild(node as never, visit as never));
 }
 
-/** `[[ -f a ]]` and `[[ ! -d src ]]`, read as `test -f a`; any other test is not followed (Q10, st-20 to st-22). */
+/** `[[ -f a ]]` and `[[ ! -d src ]]`, read as `test -f a`. Any other test is not followed. */
 function readTest(expression: TestExpression, reading: Reading, piped: boolean, lead: string[]): SimpleCommand | undefined {
   let negated = false;
   let inner = expression;

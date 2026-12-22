@@ -40,7 +40,7 @@ test("every reading gives one decision with its result, and a result is never co
   log.record(decision("b", T(2)));
   log.record(result("orphan", T(3)));
   log.record({ kind: "session", time: T(4), session: "s1", commit: "abc" });
-  for (const [name, read] of [["latest", () => log.latest(10)], ["history", () => log.history()], ["recent", async () => log.recent()]]) {
+  for (const [name, read] of [["latest", () => log.latest(10)], ["recent", async () => log.recent()]]) {
     const entries = await read();
     assert.deepEqual(entries.map((entry) => entry.call), ["a", "b"], name);
     assert.equal(entries[0].result?.error, true, name);
@@ -59,7 +59,7 @@ test("allowedCounts counts answers, not the lines their results add", async () =
     log.record(decision(call, T(index * 2), { by: "user", answer: "once", offered, project: "/p" }));
     log.record(result(call, T(index * 2 + 1)));
   }
-  const counts = allowedCounts(await log.history(), () => undefined);
+  const counts = allowedCounts(await log.forCounts(), () => undefined);
   assert.deepEqual([...counts.values()].map((item) => item.count), [2]);
 });
 
@@ -69,7 +69,6 @@ test("a decision written after its result, as one waiting for Approve for me is,
   log.record(decision("a", T(0)));
   await log.flush();
   assert.equal((await log.latest(5))[0].result?.call, "a");
-  assert.equal((await log.history())[0].result?.call, "a");
 });
 
 test("a result that ends on the next day is found with its decision, in another day's file", async () => {
@@ -94,7 +93,7 @@ test("a call id seen twice (another session, or a provider that repeats ids) joi
   log.record(decision("call_0", T(4)));
   log.record(decision("call_0", T(5), { session: "s2" }));
   log.record(result("call_0", T(6), { ms: 3, session: "s2" }));
-  const entries = await log.history();
+  const entries = await log.latest(10);
   assert.deepEqual(entries.map((entry) => entry.result?.ms), [1, 2, undefined, 3], "a crash left the third without a result");
 });
 
@@ -102,7 +101,7 @@ test("a denied decision takes no result, even with the same id", async () => {
   const { log } = await fresh();
   log.record(decision("a", T(0), { outcome: "deny" }));
   log.record(result("a", T(1)));
-  assert.equal((await log.history())[0].result, undefined);
+  assert.equal((await log.latest(1))[0].result, undefined);
 });
 
 test("a crash between decision and result leaves the decision", async () => {

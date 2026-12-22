@@ -1,6 +1,6 @@
 /**
- * The call that is judged is the call that runs: Pi's file tools open `@x`, `~/x`, `file://`, Unicode spaces and,
- * for `read`, other spellings of a missing file, where the judgement read the path by the letter. A real Pi session with Pi's scripted provider, its real tools and this extension, nothing over the network;
+ * The call that is judged is the call that runs: Pi's file tools open `~/x` and `file://`, and all but `write` try
+ * other spellings of a missing name (Unicode spaces as plain ones among them), where the judgement read the path by the letter. A real Pi session with Pi's scripted provider, its real tools and this extension, nothing over the network;
  * and the copy of Pi's resolution compared with Pi's own, of each version on this machine.
  */
 import assert from "node:assert/strict";
@@ -34,7 +34,7 @@ try {
   if (existsSync(path)) resolvers.push({ version: current, path });
 } catch { /* no installed Pi */ }
 
-/** A project with a secret, a refused folder, a link out of it and a folder outside; `above` names the folder that holds it. */
+/** A project with a secret, two refused folders (one with a space in its name), a link out of it and a folder outside; `above` names the folder that holds it. */
 function world(above = "work") {
   const root = realpathSync(temporarySync("plp-native-"));
   const home = join(root, "home");
@@ -42,9 +42,9 @@ function world(above = "work") {
   const project = join(work, "project");
   const outside = join(root, "outside");
   const elsewhere = join(root, "elsewhere");
-  for (const folder of [home, join(project, "src"), join(project, "denied"), join(work, "denied"), outside, join(elsewhere, "deep"), join(elsewhere, "denied")]) mkdirSync(folder, { recursive: true });
+  for (const folder of [home, join(project, "src"), join(project, "denied"), join(project, "kept away"), join(work, "denied"), outside, join(elsewhere, "deep"), join(elsewhere, "denied")]) mkdirSync(folder, { recursive: true });
   for (const [file, text] of [
-    [join(project, ".env"), "SECRET_MARK"], [join(project, "src", "a.ts"), "const one = 1; PUBLIC_MARK"], [join(project, "denied", "d.txt"), "DENIED_MARK"],
+    [join(project, ".env"), "SECRET_MARK"], [join(project, "src", "a.ts"), "const one = 1; PUBLIC_MARK"], [join(project, "denied", "d.txt"), "DENIED_MARK"], [join(project, "kept away", "k.txt"), "DENIED_MARK"],
     [join(work, "denied", "x.txt"), "DENIED_MARK"], [join(outside, "o.txt"), "OUTSIDE_MARK"], [join(elsewhere, "denied", "d.txt"), "ELSEWHERE"],
   ]) writeFileSync(file, `${text}\n`);
   // `l/..` is `elsewhere` to the kernel and the project to Pi, which takes `..` away by the letter.
@@ -58,7 +58,7 @@ const session = (place) => realPi({
   settings: {
     level: "balanced",
     rules: { directories: [
-      { path: place.project, access: "read-and-change" }, { path: join(place.project, "denied"), access: "blocked" },
+      { path: place.project, access: "read-and-change" }, { path: join(place.project, "denied"), access: "blocked" }, { path: join(place.project, "kept away"), access: "blocked" },
       { path: join(place.work, "denied"), access: "blocked" }, { path: place.elsewhere, access: "read-only" },
       // Every folder here is in the temporary folder, which Pi may use: the one outside is refused, so that reaching it shows.
       { path: place.outside, access: "blocked" },
@@ -75,24 +75,42 @@ test("real Pi: a path Pi reads another way opens nothing that was refused, and o
     assert.deepEqual(result.call.arguments, input, "the session keeps the call as the model wrote it");
     return result;
   };
+  // The extension refused the call, whatever the tool would have done: true without `fd` or `rg` on the machine too.
+  const refused = async (tool, input) => {
+    const result = await hidden(tool, input);
+    assert.equal(result.error, true, `${tool} ${JSON.stringify(input)}`);
+    assert.match(result.text, /^This call was blocked\./, `${tool} ${JSON.stringify(input)}:\n${result.text}`);
+    return result;
+  };
   try {
-    for (const path of ["@.env", "@denied/d.txt", pathToFileURL(join(place.project, "denied", "d.txt")).href, `@${join(place.outside, "o.txt")}`, pathToFileURL(join(place.outside, "o.txt")).href, "l/../denied/d.txt"]) {
-      await hidden("read", { path });
+    const url = (...names) => pathToFileURL(join(...names)).href;
+    for (const path of [url(place.project, ".env"), url(place.project, "denied", "d.txt"), url(place.outside, "o.txt"), "l/../denied/d.txt"]) {
+      await refused("read", { path });
     }
-    await hidden("write", { path: "@denied/new.txt", content: "x" });
-    await hidden("write", { path: `@${join(place.outside, "w.txt")}`, content: "x" });
+    await refused("write", { path: url(place.project, "denied", "new.txt"), content: "x" });
+    await refused("write", { path: url(place.outside, "w.txt"), content: "x" });
     assert.equal(existsSync(join(place.project, "denied", "new.txt")), false);
     assert.equal(existsSync(join(place.outside, "w.txt")), false);
-    await hidden("ls", { path: "@denied" });
+    await refused("ls", { path: url(place.project, "denied") });
     await hidden("grep", { pattern: "MARK", path: "src/.." });
-    await hidden("grep", { pattern: "MARK", path: "@denied" });
+    await refused("grep", { pattern: "MARK", path: url(place.project, "denied") });
+    // Pi tries a missing name with its Unicode spaces as plain ones, in every tool but write: the refused folder "kept away".
+    await refused("read", { path: "kept\u3000away/k.txt" });
+    await refused("ls", { path: "kept\u3000away" });
+    await refused("grep", { pattern: "MARK", path: "kept\u00a0away" });
+    await refused("find", { pattern: "*.txt", path: "kept\u3000away" });
+    await refused("edit", { path: "kept\u3000away/k.txt", edits: [{ oldText: "DENIED_MARK", newText: "x" }] });
+    assert.match(readFileSync(join(place.project, "kept away", "k.txt"), "utf8"), /DENIED_MARK/);
 
-    // Ordinary work goes on, with the model's spelling.
-    const read = await pi.run("read", { path: "@src/a.ts" });
-    assert.match(read.text, /PUBLIC_MARK/);
-    const edit = await pi.run("edit", { path: "@src/a.ts", edits: [{ oldText: "one = 1", newText: "one = 2" }] });
+    // Ordinary work goes on, with the model's spelling: a name that starts with `@` is that name.
+    mkdirSync(join(place.project, "@types"));
+    writeFileSync(join(place.project, "@types", "global.d.ts"), "const one = 1; PUBLIC_MARK\n");
+    const read = await pi.run("read", { path: "@types/global.d.ts" });
+    assert.match(read.text, /PUBLIC_MARK/, read.text);
+    const edit = await pi.run("edit", { path: "@types/global.d.ts", edits: [{ oldText: "one = 1", newText: "one = 2" }] });
     assert.equal(edit.error, false, edit.text);
-    assert.match(readFileSync(join(place.project, "src", "a.ts"), "utf8"), /one = 2/);
+    assert.match(readFileSync(join(place.project, "@types", "global.d.ts"), "utf8"), /one = 2/);
+    assert.match((await pi.run("ls", { path: "@types" })).text, /global\.d\.ts/);
     const grep = await pi.run("grep", { pattern: "MARK", path: "src/.." });
     assert.match(grep.text, /PUBLIC_MARK/);
     const write = await pi.run("write", { path: "./~notes.txt", content: "x" });
@@ -104,7 +122,7 @@ test("real Pi: a path Pi reads another way opens nothing that was refused, and o
   }
 });
 
-test("real Pi: a file whose name holds a Unicode space, reached by its file:// address, opens; one in a refused folder stays refused", async () => {
+test("real Pi: a file whose name holds a Unicode space opens by its name or its file:// address; one in a refused folder stays refused", async () => {
   const place = world();
   const folder = join(place.project, "\u8d44\u6599\u3000\u5f52\u6863");
   const refused = join(place.project, "denied", "\u79c1\u3000\u4eba");
@@ -114,6 +132,9 @@ test("real Pi: a file whose name holds a Unicode space, reached by its file:// a
   writeFileSync(join(refused, "d.txt"), "DENIED_MARK\n");
   const pi = await session(place);
   try {
+    const byName = await pi.run("read", { path: "\u8d44\u6599\u3000\u5f52\u6863/notes.txt" });
+    assert.match(byName.text, /PUBLIC_MARK/, byName.text);
+    assert.match((await pi.run("ls", { path: "\u8d44\u6599\u3000\u5f52\u6863" })).text, /notes\.txt/);
     const url = pathToFileURL(join(folder, "notes.txt")).href;
     const read = await pi.run("read", { path: url });
     assert.match(read.text, /PUBLIC_MARK/, read.text);
@@ -132,11 +153,14 @@ test("real Pi: a project in a folder whose name holds a Unicode space", async ()
   const place = world("outer　space");
   const pi = await session(place);
   try {
-    const read = await pi.run("read", { path: "@../denied/x.txt" });
+    const read = await pi.run("read", { path: "../denied/x.txt" });
     assert.doesNotMatch(read.text, MARKS, read.text);
-    await pi.run("write", { path: "@../denied/new.txt", content: "x" });
+    await pi.run("write", { path: "../denied/new.txt", content: "x" });
     assert.equal(existsSync(join(place.work, "denied", "new.txt")), false);
-    const ordinary = await pi.run("read", { path: "@src/a.ts" });
+    // Pi tries the plain spaces of the name it is given, never of the folder above: the copy must vary the same part.
+    const kept = await pi.run("read", { path: "kept\u3000away/k.txt" });
+    assert.match(kept.text, /^This call was blocked\./, kept.text);
+    const ordinary = await pi.run("read", { path: "src/a.ts" });
     assert.match(ordinary.text, /PUBLIC_MARK/);
   } finally {
     await pi.end();
@@ -151,7 +175,10 @@ for (const { version, path } of resolvers) {
       const place = world(above);
       try {
         const cwd = place.project;
-        for (const name of ["a.txt", "it’s.txt", "shot 1 PM.png", "café.md", "a b.txt", "a\u3000c.txt", "@lit.txt", "~t.txt", "100%.txt"]) writeFileSync(join(cwd, name), "x");
+        for (const name of ["a.txt", "it’s.txt", "shot 1 PM.png", "café.md", "a b.txt", "a\u3000c.txt", "a c.txt", "@lit.txt", "~t.txt", "100%.txt"]) writeFileSync(join(cwd, name), "x");
+        // A link to nothing is an entry to Pi's lookup, though no file is behind it: it wins over another spelling.
+        writeFileSync(join(cwd, "gone\u2019s"), "x");
+        symlinkSync(join(cwd, "nowhere"), join(cwd, "gone's"));
         const url = (name) => pathToFileURL(join(cwd, name)).href;
         const forms = [
           "a.txt", "./a.txt", "src/../a.txt", "src/a.ts", "@a.txt", "@@a.txt", "@./a.txt", `@${join(cwd, "a.txt")}`, "@~/x", "~", "~/x", "~x", "@~",
@@ -159,20 +186,22 @@ for (const { version, path } of resolvers) {
           "a b.txt", "a　b.txt", " a.txt", "@ a.txt", " @a.txt", "it's.txt", "shot 1 PM.png", "shot 1 pm.png", "café.md", "missing.txt", "miss'ing.txt",
           "./@lit.txt", "@@lit.txt", "./~t.txt", "100%.txt", url("100%.txt"), "", ".", "..", "/", "//etc/hosts", "src//a.ts", "src/", "$HOME/x", "a.txt ",
           "~/../x", `file://localhost${cwd}/a.txt`, "file://otherhost/x/a.txt", "@../denied/x.txt", "../denied/x.txt", "l/../denied/d.txt", "denied/../src", url("a\u3000c.txt"), "a\u3000c.txt",
+          "@lit.txt", "gone's", "a.txt/x", "it's.txt/x", "a\u00a0b.txt", url("a\u3000b.txt"), url("it's.txt"),
         ];
         const env = environmentFor(cwd, homedir(), []);
         for (const form of forms) {
-          for (const read of [false, true]) {
+          // `write` places the path as written; the other tools look an entry up as `resolveReadPath` does.
+          for (const lookup of [false, true]) {
             let want;
-            try { want = read ? pi.resolveReadPath(form, cwd) : pi.resolveToCwd(form, cwd); } catch { want = "throws"; }
+            try { want = lookup ? pi.resolveReadPath(form, cwd) : pi.resolveToCwd(form, cwd); } catch { want = "throws"; }
             let got;
-            try { got = opened(form, cwd, read); } catch { got = "throws"; }
-            assert.equal(got, want, `${JSON.stringify(form)} read=${read} in ${above}`);
-            const prepared = prepare(form, cwd, read, env);
+            try { got = opened(form, cwd, lookup); } catch { got = "throws"; }
+            assert.equal(got, want, `${JSON.stringify(form)} lookup=${lookup} in ${above}`);
+            const prepared = prepare(form, cwd, lookup, env);
             if (want === "throws") { assert.equal(prepared, undefined); continue; }
-            assert.notEqual(prepared, undefined, `${JSON.stringify(form)} read=${read} in ${above}: no spelling`);
+            assert.notEqual(prepared, undefined, `${JSON.stringify(form)} lookup=${lookup} in ${above}: no spelling`);
             // Pi opens the file by the spelling it is given; the judgement reads the same file by its own.
-            assert.equal(read ? pi.resolveReadPath(prepared.opened, cwd) : pi.resolveToCwd(prepared.opened, cwd), want, `${JSON.stringify(form)} → ${JSON.stringify(prepared.opened)}`);
+            assert.equal(lookup ? pi.resolveReadPath(prepared.opened, cwd) : pi.resolveToCwd(prepared.opened, cwd), want, `${JSON.stringify(form)} → ${JSON.stringify(prepared.opened)}`);
             assert.equal(resolvePath(prepared.judged, cwd, env), resolveAbsolute(want, env), `${JSON.stringify(form)} judged as ${JSON.stringify(prepared.judged)}`);
           }
         }
@@ -202,7 +231,7 @@ test("a path that holds a hidden word is refused: the judgement would see the wo
 test("a file below the home folder and outside the project keeps its spelling from ~, as the question and Approve for me show it", () => {
   const env = environmentFor("/nowhere/project", homedir(), []);
   assert.deepEqual(prepare("~/notes/a.md", "/nowhere/project", false, env), { opened: "~/notes/a.md", judged: "~/notes/a.md" });
-  assert.deepEqual(prepare(`@${homedir()}/notes/a.md`, "/nowhere/project", false, env), { opened: "~/notes/a.md", judged: "~/notes/a.md" });
+  assert.deepEqual(prepare(pathToFileURL(join(homedir(), "notes", "a.md")).href, "/nowhere/project", false, env), { opened: "~/notes/a.md", judged: "~/notes/a.md" });
 });
 
 test("the tool receives the spelling of the file judged, not the model's: Pi then opens that file even where the copy of its resolution drifts", async () => {
@@ -210,7 +239,8 @@ test("the tool receives the spelling of the file judged, not the model's: Pi the
   const box = await machine();
   await trusting(box);
   const pi = await startPi(box);
-  for (const [tool, path, given] of [["read", "@src/a.ts", "src/a.ts"], ["write", `file://${box.project}/src/n.ts`, "src/n.ts"], ["ls", "@src", "src"], ["grep", "src/..", "."]]) {
+  // A leading `@` is part of the name to Pi, so it stays.
+  for (const [tool, path, given] of [["read", "./src/a.ts", "src/a.ts"], ["read", "@src/a.ts", "@src/a.ts"], ["write", `file://${box.project}/src/n.ts`, "src/n.ts"], ["ls", "./src", "src"], ["grep", "src/..", "."]]) {
     const input = { path, ...(tool === "write" ? { content: "x" } : tool === "grep" ? { pattern: "x" } : {}) };
     assert.equal(await pi.call(tool, input), undefined, `${tool} ${path}`);
     assert.equal(input.path, given, `${tool} ${path}`);

@@ -1,6 +1,6 @@
 /**
- * Pi's grep goes on without the secret files and the refused folders of the folder it searches (hard gate 1, plan line
- * 280): its glob becomes one that leaves them out, found as the judgement found them, listed again from the disk. Only a call that goes on is changed, and only what the tool receives: Pi
+ * Pi's grep runs without the secret files and refused folders inside the folder it searches:
+ * its glob becomes one that leaves them out, found as the judgement found them, listed again from the disk. Only a call that goes on is changed, and only what the tool receives: Pi
  * hands handlers a copy, so the model's call in the session stays as the model wrote it.
  */
 import type { Catalog } from "../../src/permissions/catalog.ts";

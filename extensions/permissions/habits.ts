@@ -24,7 +24,7 @@ export function createHabits(log: AuditLog, catalog: Catalog, habitual: (tools: 
   return {
     /** Read from the log file: never on the way of a call. */
     count(): void { counting = counting.then(async () => {
-      const history = await log.history();
+      const history = await log.forCounts();
       const read = new Set(history.map((entry) => entry.id));
       const counts = allowedCounts(history, (tool) => catalog.identify(tool));
       allowedBefore.clear();

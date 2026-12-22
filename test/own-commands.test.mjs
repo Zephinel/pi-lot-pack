@@ -1,6 +1,7 @@
 // Every slash command of the pack is registered through extensions/shared/command.ts, which says on Pi's event bus, as
 // the extension's own event `<extension>:dialog`, that what the command draws is its own: Pi runs a command also while
-// the model works, and a notifier would tell its page as a question.
+// the model works, and a notifier would tell its page as a question. It also writes what a command answers to stderr
+// where Pi has no UI, as Pi's notices go nowhere there.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -106,4 +107,57 @@ test("nested ownDialogs for the same source emits one open/close pair and re-wra
   await again.context.ui.confirm("Again?");
   again.end();
   assert.deepEqual(emitted, [["demo:dialog", true], ["confirm"], ["demo:dialog", false]]);
+});
+
+test("a command that opened another session, whose event bus Pi then took away, ends without an error", async () => {
+  let gone = false;
+  const pi = { get events() { if (gone) throw new Error("stale"); return { emit: () => undefined }; } };
+  await registered(pi, async (_args, ctx) => { await ctx.ui.select("Pick", ["a"]); gone = true; }).handler("", piContext([]));
+});
+
+/** What `run` writes to stderr and to stdout. */
+async function written(t, run) {
+  const to = { stderr: [], stdout: [] };
+  const mocks = ["stderr", "stdout"].map((name) => t.mock.method(process[name], "write", (text) => { to[name].push(String(text)); return true; }));
+  try { await run(); } finally { for (const mock of mocks) mock.mock.restore(); }
+  return { stderr: to.stderr.join(""), stdout: to.stdout.join("") };
+}
+
+/** Pi's context in print and JSON mode, whose `ui` does nothing; `passed` gets what is still given to it. */
+const noUi = (mode, passed = []) => ({ cwd: "/work", mode, hasUI: false, ui: { notify: (...args) => { passed.push(args); } } });
+
+test("without a UI, what a command answers goes to stderr, never to stdout: that is the model's answer or JSON lines", async (t) => {
+  for (const mode of ["print", "json"]) {
+    const passed = [];
+    const said = await written(t, () => registered({}, async (_args, ctx) => {
+      ctx.ui.notify("The mode is Balanced.");
+      await Promise.resolve();
+      ctx.ui.notify("Nothing changed.", "warning");
+    }).handler("", noUi(mode, passed)));
+    assert.deepEqual(said, { stderr: "The mode is Balanced.\nNothing changed.\n", stdout: "" }, mode);
+    assert.deepEqual(passed, [["The mode is Balanced.", undefined], ["Nothing changed.", "warning"]], mode);
+  }
+});
+
+test("with a UI, what a command answers is a notice of Pi's and nothing is written", async (t) => {
+  for (const mode of ["tui", "rpc"]) {
+    const drawn = [];
+    const said = await written(t, () => registered({}, async (_args, ctx) => { ctx.ui.notify("Done", "info"); })
+      .handler("", { mode, hasUI: true, ui: { notify: (...args) => drawn.push(args) } }));
+    assert.deepEqual([said, drawn], [{ stderr: "", stdout: "" }, [["Done", "info"]]], mode);
+  }
+});
+
+test("a context that a command without a UI kept writes nothing once the command ended", async (t) => {
+  let kept;
+  const said = await written(t, async () => {
+    await registered({}, async (_args, ctx) => { kept = ctx; ctx.ui.notify("Saved"); }).handler("", noUi("print"));
+    kept.ui.notify("The sandbox stopped", "warning");
+  });
+  assert.equal(said.stderr, "Saved\n");
+});
+
+test("what a command answers without a UI cannot steer the terminal: only new lines and tabs are kept of its control characters", async (t) => {
+  const said = await written(t, () => registered({}, async (_args, ctx) => { ctx.ui.notify("one\n\ttwo \u001b[31mred \u001b]0;title\u0007 back\r\u009b2J"); }).handler("", noUi("print")));
+  assert.equal(said.stderr, "one\n\ttwo [31mred ]0;title back2J\n");
 });

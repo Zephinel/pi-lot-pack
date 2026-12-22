@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { temporarySync } from "../../../test/support/temporary.mjs";
+import { atOnce, settled } from "../../../test/support/time.mjs";
 import { fsDriver } from "../drivers/fs.ts";
 import { SyncError } from "../driver.ts";
 import { gitDriver } from "../drivers/git.ts";
@@ -287,6 +288,40 @@ test("another computer's write during a sync is not overwritten: the sync reads 
   assert.deepEqual(result.waiting.map(({ key, do: what, why }) => ({ key, do: what, why })), [{ key: "agents/a.md", do: "conflict", why: "changed-both" }]);
   assert.equal(readFileSync(join(b.dir, "../target/agents/a.md"), "utf8"), "from b");
   assert.equal(a.read("agents/a.md"), "from a");
+});
+
+test("a sync that waits for another stops waiting as soon as it is stopped, and is busy; one still waiting runs once the other ends", async (t) => {
+  const { computer } = world();
+  const a = computer("a");
+  const release = await holdRunLock(a.dir);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stop = new AbortController();
+  let ran = 0;
+  const stopped = withRunLock(a.dir, async () => { ran++; return "ran"; }, { signal: stop.signal });
+  const waits = withRunLock(a.dir, async () => { ran++; return "ran"; }, {});
+  await settled();
+  stop.abort();
+  assert.equal(await atOnce(stopped, "the stopped wait"), "busy");
+  assert.equal(ran, 0);
+  t.mock.timers.tick(100);
+  await settled();
+  await release();
+  t.mock.timers.tick(100);
+  assert.equal(await atOnce(waits, "the wait after the other ended"), "ran");
+  assert.equal(ran, 1);
+});
+
+test("a sync stopped while it takes the lock does not run, and gives the lock back", async () => {
+  const { computer } = world();
+  const a = computer("a");
+  const stop = new AbortController();
+  let ran = 0;
+  const stopped = withRunLock(a.dir, async () => { ran++; return "ran"; }, { signal: stop.signal });
+  stop.abort();
+  assert.equal(await stopped, "busy");
+  await settled();
+  assert.equal(ran, 0);
+  assert.equal(await withRunLock(a.dir, async () => "ran"), "ran", "the lock is free");
 });
 
 test("only one sync runs at a time in an agent folder; another is told it is busy", async () => {

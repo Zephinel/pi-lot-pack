@@ -21,6 +21,8 @@ import { join } from "node:path";
 
 import lockfile from "proper-lockfile";
 
+import { onStop } from "../shared/stop.ts";
+
 import { SyncError, writeAll, type Backend, type SyncErrorCode, type Write } from "./driver.ts";
 import { hashOf, removeLocal, scanItem, sha256, writeLocal, type LocalFile, type LocalProblem } from "./local.ts";
 import { addItem, emptyManifest, readManifest, removeItem, renderManifest, type Item, type Manifest } from "./manifest.ts";
@@ -355,16 +357,45 @@ export async function removeFromManifest(backend: Backend, id: string, signal?: 
   return "PRECONDITION_FAILED";
 }
 
-/** Runs `work` alone among the syncs of this agent folder; `busy` when another runs, or still runs after about 10 s with `wait`. */
-export async function withRunLock<T>(agentDir: string, work: () => Promise<T>, wait = false): Promise<T | "busy"> {
+/**
+ * Runs `work` alone among the syncs of this agent folder; `busy` when another runs. With `wait`, it waits for the other
+ * for about 10 s, and only until its `signal` stops the wait: then the other still runs, and it is `busy` too.
+ */
+export async function withRunLock<T>(agentDir: string, work: () => Promise<T>, wait?: { signal?: AbortSignal }): Promise<T | "busy"> {
   await mkdir(ownFolder(agentDir), { recursive: true });
-  let release: () => Promise<void>;
-  try {
-    const retries = wait ? { retries: 100, minTimeout: 100, maxTimeout: 100 } : 0;
-    release = await lockfile.lock(join(ownFolder(agentDir), "run"), { realpath: false, retries, onCompromised: () => undefined });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ELOCKED") return "busy";
-    throw error;
-  }
-  try { return await work(); } finally { await release().catch(() => undefined); }
+  const taken = await runLock(join(ownFolder(agentDir), "run"), wait);
+  if (taken === "busy") return "busy";
+  try { return await work(); } finally { await taken().catch(() => undefined); }
+}
+
+/**
+ * The lock at `path`, or `busy`: tried once, or with `wait` every 100 ms, a hundred times, until its `signal` stops it.
+ * What comes first decides: the lock, its last refusal, or the stop. A lock taken after that is given back at once, so a
+ * wait that was stopped never runs its work, whenever the stop came.
+ */
+function runLock(path: string, wait?: { signal?: AbortSignal }): Promise<(() => Promise<void>) | "busy"> {
+  return new Promise((settle, fail) => {
+    let decided = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopListening = (): void => undefined;
+    const decide = (got: (() => Promise<void>) | "busy") => {
+      if (decided) { if (got !== "busy") void got().catch(() => undefined); return; }
+      decided = true;
+      stopListening();
+      clearTimeout(timer);
+      settle(got);
+    };
+    stopListening = onStop(wait?.signal, () => decide("busy"));
+    // Once it is decided, no more tries, and a refusal that comes after says nothing.
+    const attempt = (tries: number): void => {
+      if (decided) return;
+      lockfile.lock(path, { realpath: false, retries: 0, onCompromised: () => undefined }).then(decide, (error: NodeJS.ErrnoException) => {
+        if (decided) return;
+        if (error.code !== "ELOCKED") { decided = true; stopListening(); fail(error); return; }
+        if (wait && tries < 100) timer = setTimeout(() => attempt(tries + 1), 100);
+        else decide("busy");
+      });
+    };
+    attempt(0);
+  });
 }

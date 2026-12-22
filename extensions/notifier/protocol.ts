@@ -1,15 +1,16 @@
 /**
- * The public protocol, version 1: how another extension has the notifier tell the user about something, through Pi's
- * event bus, without depending on this package. Another extension may copy these names and types; the skill's
- * `references/protocol.md` says how to use them.
+ * Public protocol v1 for sending notifications from another extension over Pi's event bus without depending on this
+ * package. Another extension can copy these names and types. See the skill's `references/protocol.md` for usage.
  *
- *   pi.events.on("notifier:hello", declare);   // and declare once at load: whichever loads first, the other hears
- *   pi.events.emit("notifier:declare", { v: 1, source: "todo", events: [{ id: "todo.all-done", name: "All tasks done", when: "every task is done" }] });
- *   pi.events.emit("notifier:dialog", { v: 1, open: true });    // before a dialog the extension notifies about itself
- *   pi.events.emit("notifier:notify", { v: 1, event: "todo.all-done", message: "7 tasks" });
- *   pi.events.emit("notifier:dialog", { v: 1, open: false });   // when that dialog is over
+ * ```ts
+ * pi.events.on("notifier:hello", declare);   // also call declare() once at load so load order does not matter
+ * pi.events.emit("notifier:declare", { v: 1, source: "todo", events: [{ id: "todo.all-done", name: "All tasks done", when: "every task is done" }] });
+ * pi.events.emit("notifier:dialog", { v: 1, open: true });    // before a dialog the extension notifies about itself
+ * pi.events.emit("notifier:notify", { v: 1, event: "todo.all-done", message: "7 tasks" });
+ * pi.events.emit("notifier:dialog", { v: 1, open: false });   // when that dialog ends
+ * ```
  *
- * It is a guardrail, not a security boundary: the bus does not say who sent a message, and an id's prefix proves nothing.
+ * This is a guardrail, not a security boundary. The bus does not identify the sender, and an id prefix proves nothing.
  */
 import { CUSTOM_MAX, isCustomEvent, isPart, isStandardEvent, sourceOf, type Declared, type EventId, type Registry, type StandardEvent } from "./events.ts";
 import { isRecord } from "./notifier-utils.ts";
@@ -23,7 +24,7 @@ export const VERSION = 1;
 /** The longest name of a custom event, and the longest clause after "when". */
 export const NAME_MAX = 40;
 export const WHEN_MAX = 80;
-/** The longest title or message an extension may send. */
+/** The longest title or message an extension can send. */
 export const TEXT_MAX = 200;
 
 export interface DeclareMessage {
@@ -44,8 +45,8 @@ export interface NotifyMessage {
 export interface DialogMessage {
   readonly v: 1;
   /**
-   * `true` before the extension opens a dialog that is its own (it notifies about it itself, or it needs no notification);
-   * `false` when that dialog is over. Each `true` needs its `false`; the end of the model's run closes those left open.
+   * `true` before the extension opens its own dialog (when it sends its own notification or needs none), and `false`
+   * when that dialog ends. Each `true` needs a matching `false`. The end of the model's run closes any left open.
    */
   readonly open: boolean;
 }
@@ -66,19 +67,20 @@ export interface DeclareDrop {
   readonly limit?: number;
 }
 
-/** What a declaration adds: the standard events it sends and its custom events; what it gave that was dropped, and why. */
+/** What a declaration adds: its standard events, its custom events, and any dropped entries with reasons. */
 export interface Declaration {
   /** The extension that declared. */
   readonly source: string;
   readonly standard: readonly StandardEvent[];
   readonly custom: readonly Declared[];
-  /** By place in `events`, with a fixed reason: what an entry holds may be anything, and the log is a file. */
+  /** Dropped entries recorded by their index (`at`) in `events` with a fixed reason, rather than logging arbitrary raw input. */
   readonly dropped: readonly DeclareDrop[];
 }
 
 /**
- * A declaration read against what this session already holds: a custom event over the extension's limit, with another
- * extension's prefix, or without a name, is dropped; the rest is taken. `undefined` when it is not a declaration at all.
+ * Reads a declaration against what this session already holds. Drops any custom event over the extension's limit,
+ * with another extension's prefix, or missing a name or `when` clause, and keeps the rest. Returns `undefined` for
+ * non-declarations.
  */
 export function readDeclare(payload: unknown, registry: Registry): Declaration | undefined {
   if (!isRecord(payload) || payload.v !== VERSION || !isPart(payload.source) || !Array.isArray(payload.events)) return undefined;
@@ -110,7 +112,7 @@ export function readNotify(payload: unknown, registry: Registry): { event: Event
   return { event, title: plain(payload.title, TEXT_MAX), message: plain(payload.message, TEXT_MAX) };
 }
 
-/** Whether a dialog message opens (`true`) or closes (`false`) an extension's dialog; `undefined` when it is not one. */
+/** Returns `true` when a dialog message opens an extension's dialog, `false` when it closes it, or `undefined` otherwise. */
 export function readDialog(payload: unknown): boolean | undefined {
   return isRecord(payload) && payload.v === VERSION && typeof payload.open === "boolean" ? payload.open : undefined;
 }

@@ -54,7 +54,7 @@ export async function machine() {
  * installed apart may load), or not at all (`false`). `sessionManager`: another Pi's, as the extensions loaded again by
  * /reload get the session's own.
  */
-export async function startPi(box, { cwd = box.project, hasUI = true, mode = "rpc", tools = BUILTINS, sessionId = "s1", reason = "startup", answer = () => undefined, responders, sessionFile = true, model, thinkingLevel, modelRegistry, sandbox, settle = true, flags = {}, packageRoot, environment, toolsets = "first", sessionManager } = {}) {
+export async function startPi(box, { piFolder = join(box.home, ".pi", "agent"), cwd = box.project, hasUI = true, mode = "rpc", tools = BUILTINS, sessionId = "s1", reason = "startup", answer = () => undefined, responders, sessionFile = true, model, thinkingLevel, modelRegistry, sandbox, settle = true, flags = {}, packageRoot, environment, toolsets = "first", sessionManager } = {}) {
   /** Each event's handlers, in the order the extensions registered them, as Pi runs them. */
   const handlers = new Map();
   const commands = new Map();
@@ -152,7 +152,7 @@ export async function startPi(box, { cwd = box.project, hasUI = true, mode = "rp
   // waiting 2 seconds each would meet the model's 4-second limit.
   const loadToolsets = () => createToolsets(pi, { runtimeDir: box.runtimeDir, home: box.home, sessions: join(box.root, "pure-pi-sessions") });
   const toolsetsFirst = toolsets === "first" ? loadToolsets() : undefined;
-  const permissions = createPermissions(pi, { runtimeDir: box.runtimeDir, home: box.home, temporary: [box.temporary], shared: { change: [box.shared], read: [box.temporary] }, responders, sandbox, thinkingDelay: 300, searchMs: 0, ...(packageRoot ? { packageRoot } : {}), ...(environment ? { environment } : {}) });
+  const permissions = createPermissions(pi, { runtimeDir: box.runtimeDir, ...(piFolder ? { piFolder } : {}), home: box.home, temporary: [box.temporary], shared: { change: [box.shared], read: [box.temporary] }, responders, sandbox, thinkingDelay: 300, searchMs: 0, ...(packageRoot ? { packageRoot } : {}), ...(environment ? { environment } : {}) });
   const toolsetsLoaded = toolsetsFirst ?? (toolsets === "last" ? loadToolsets() : undefined);
   // As Pi applies the command line's values once the extensions are loaded: a boolean flag given is true.
   for (const [name, value] of Object.entries(flags)) if (host.flags.has(name)) host.flagValues.set(name, host.flags.get(name).type === "boolean" ? true : value);

@@ -8,8 +8,10 @@
  *
  * - each entry comes after its parent, and of the entries that could come next, the one with the earlier
  *   (`timestamp`, id) comes first; with clocks that agree, this is the order of the time the entries were written;
- * - the last line is the end Pi continues from: the entry written last, as Pi appends each new one at the end.
+ * - the last line is the end Pi continues from: the end of the branch that went on last (`latest`).
  */
+import { createHash } from "node:crypto";
+
 import { cleanPath, SESSIONS_KEY } from "./paths.ts";
 
 /** The only session format read. Pi rewrites an older file to it when it opens one, and sync takes it after that. */
@@ -22,6 +24,8 @@ export interface Entry {
   readonly parentId: string | null;
   /** The time in `timestamp`, in milliseconds. */
   readonly time: number;
+  /** Whether the session went on with it (`goesOn`). */
+  readonly goesOn: boolean;
 }
 
 export interface Session {
@@ -43,6 +47,15 @@ export interface Session {
 export type Unread = "name" | "unfinished" | "no-header" | "version" | "broken";
 
 export type Read = { readonly ok: true; readonly session: Session } | { readonly ok: false; readonly why: Unread };
+
+/**
+ * Whether the session went on with an entry: something was said, summed up or marked. The rest is what Pi and its
+ * extensions write into a session that is only opened (a model, a thinking level, the system prompt, what an extension
+ * keeps), or what says nothing of where it goes on (its name, what a call used). An entry of a kind not known counts.
+ */
+const goesOn = (value: Record<string, unknown>): boolean => (value.type === "message"
+  ? (value.message as { role?: unknown } | undefined)?.role !== "system"
+  : !["thinking_level_change", "model_change", "custom", "session_info", "usage"].includes(value.type as string));
 
 const timeOf = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : Number.NaN);
 
@@ -75,7 +88,7 @@ export function readSession(text: string): Read {
     // Pi walks up the parents with no check for a loop: a parent must be a line before the entry.
     if (parentId !== null && !seen.has(parentId as string)) return { ok: false, why: "broken" };
     seen.add(id);
-    entries.push({ text: line, id, parentId: parentId as string | null, time });
+    entries.push({ text: line, id, parentId: parentId as string | null, time, goesOn: goesOn(value) });
     latest = Math.max(latest, time);
   }
   // A label and a compaction name an entry that must be there; they are not its parent, so it may come later. A branch
@@ -127,20 +140,32 @@ const before = (a: Entry, b: Entry): boolean => a.time < b.time || (a.time === b
 const later = (a: Entry, b: Entry): boolean => a.time > b.time || (a.time === b.time && a.id < b.id);
 
 /**
- * The end Pi continues from: the leaf (an entry with no child) written last. It is the entry written last, as Pi appends
- * each new one to the end it continues from; other than where the clocks of two computers disagree, or where Pi wrote
- * labels with their old times after the entry they follow (a session branched off into a file of its own): that entry has
- * children, and cannot be last.
+ * Where the session went on last, and the end of that branch. Of the entries the session went on with (`goesOn`) that
+ * none other followed, it is the one written last; its branch ends at itself, or at what was written after it that the
+ * session did not go on with. So an earlier copy that was only opened later, on another computer, does not take Pi
+ * back, and where the clocks of two computers disagree, what followed an entry still comes after it. `entries` has
+ * each entry after its parent.
  */
-function end(entries: readonly Entry[]): Entry {
-  const parents = new Set(entries.map((entry) => entry.parentId));
-  // A tree that is not empty has a leaf.
-  return entries.filter((entry) => !parents.has(entry.id)).reduce((best, entry) => (later(entry, best) ? entry : best));
+function latest(entries: readonly Entry[]): { readonly chosen: string | null; readonly end: Entry; readonly at: ReadonlyMap<string, string | null> } {
+  /** For each entry, the entry the session last went on with there: itself, or the nearest above it. */
+  const at = new Map<string, string | null>();
+  const followed = new Set<string | null>();
+  const parents = new Set<string | null>();
+  for (const entry of entries) {
+    const above = entry.parentId === null ? null : at.get(entry.parentId)!;
+    parents.add(entry.parentId);
+    if (entry.goesOn) followed.add(above);
+    at.set(entry.id, entry.goesOn ? entry.id : above);
+  }
+  const last = (some: readonly Entry[]): Entry => some.reduce((best, entry) => (later(entry, best) ? entry : best));
+  const ends = entries.filter((entry) => entry.goesOn && !followed.has(entry.id));
+  const chosen = ends.length ? last(ends).id : null;
+  return { chosen, at, end: last(entries.filter((entry) => !parents.has(entry.id) && at.get(entry.id) === chosen)) };
 }
 
 /** `entries`, each after its parent, in the canonical order. Each parent is in `entries`, and there is one at least. */
 function canonical(entries: readonly Entry[]): Entry[] {
-  const chosen = end(entries);
+  const chosen = latest(entries).end;
   const children = new Map<string | null, Entry[]>();
   for (const entry of entries) {
     if (entry === chosen) continue;
@@ -163,6 +188,48 @@ function canonical(entries: readonly Entry[]): Entry[] {
   // Every parent is there, so every entry was reached; a line left out would be a line lost.
   if (order.length !== entries.length) throw new Error("A session's entries do not make a tree");
   return order;
+}
+
+/** What marks where a session goes on, where its last line is of another branch: an entry Pi keeps and never sends to a model. */
+const MARK = "pi-lot-pack.sync.end";
+
+/** The mark to add after `entries`, where the last of them is of another branch than the one the session went on in last. */
+function markAfter(entries: readonly Entry[], { chosen, end, at }: ReturnType<typeof latest>): string | undefined {
+  if (!entries.length || at.get(entries.at(-1)!.id) === chosen) return undefined;
+  const id = `sync-${createHash("sha256").update(end.id).digest("hex").slice(0, 16)}`;
+  return JSON.stringify({ type: "custom", id, parentId: end.id, timestamp: new Date(end.time).toISOString(), customType: MARK });
+}
+
+/** Whether Pi, which goes on from a session's last line, goes on where the session went on last. */
+export const endsRight = ({ entries }: Session): boolean => !entries.length || markAfter(entries, latest(entries)) === undefined;
+
+/**
+ * The lines to add at the end of this computer's file `here` so that it has every line of `there`, each after its
+ * parent. Pi goes on from the last line: where that would be a branch the session did not go on with last, a mark
+ * comes after it, on the branch it did. Two computers that add a mark at one entry add the same line. `ahead`: the
+ * entry the session now goes on at, where it was not here. `split`: one side had gone on last in another branch than that.
+ * `undefined` when a line of one id differs.
+ */
+export function missingLines(here: Session, there: Session): { readonly lines: readonly string[]; readonly ahead?: string; readonly split: boolean } | undefined {
+  const merged = mergeSessions(here, there);
+  if (merged.do === "conflict") return undefined;
+  const ours = new Set(here.entries.map((entry) => entry.id));
+  const missing = there.entries.filter((entry) => !ours.has(entry.id));
+  const all = [...here.entries, ...missing];
+  if (!all.length) return { lines: [], split: false };
+  const ends = latest(all);
+  const { chosen } = ends;
+  const lines = missing.map((entry) => entry.text);
+  const mark = markAfter(all, ends);
+  if (mark !== undefined) lines.push(mark);
+  const byId = new Map(all.map((entry) => [entry.id, entry]));
+  const path = new Set<string | null>([null]);
+  for (let id = chosen; id !== null; id = byId.get(id)!.parentId) path.add(id);
+  return {
+    lines,
+    ...(chosen !== null && !ours.has(chosen) ? { ahead: chosen } : {}),
+    split: [here, there].some(({ entries }) => entries.length > 0 && !path.has(latest(entries).chosen)),
+  };
 }
 
 /** The folder Pi keeps the sessions of the working folder `cwd` in, as Pi names it (`getDefaultSessionDir`). */

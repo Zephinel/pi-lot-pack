@@ -75,18 +75,25 @@ function argumentsOf(value: unknown, send: (text: string, limit: number) => stri
   return Object.fromEntries(Object.entries(value).slice(0, items).map(([key, item]) => [send(key, limit), argumentsOf(item, send, depth + 1)]));
 }
 
+/** A command as it is sent, before its limit. */
+const commandText = (text: string, places: Places, limit: number) => clean(redactCommand(text), places, limit);
+/**
+ * Whether the limit cuts this command. The model would then answer for words that it did not get, so nothing is sent
+ * about it and the user answers.
+ */
+export const cutsCommand = (command: string, places: Places): boolean => commandText(command, places, Infinity).length > SENT.command.characters;
+
 export function stateFor(call: DelegateCall, message: string | undefined, places: Places): Record<string, unknown> {
   const { facts } = call;
   // Hidden before it is cut, so that a cut cannot leave half a key that no longer looks like one. A text that may hold
   // a command is read as one (the command, the user's message, a tool's inputs), the user's message as prose too; any
   // other only for keys.
   const send = (text: string, limit: number) => clean(redactText(text), places, limit);
-  const sendCommand = (text: string, limit: number) => clean(redactCommand(text), places, limit);
   const tool: Record<string, unknown> = { tool: call.tool };
   if (call.source) tool.extension = send(call.source, SENT.extension.value);
   if (call.description) tool.tool_description = send(call.description, SENT.extension.description);
   tool.working_directory = send(call.cwd, SENT.paths.path);
-  if (call.command !== undefined) tool.command = sendCommand(call.command, SENT.command.characters);
+  if (call.command !== undefined) tool.command = commandText(call.command, places, SENT.command.characters);
   else if (call.input !== undefined && !PI_FILE_TOOLS.has(call.tool)) tool.arguments = argumentsOf(redactInput(call.input), (text, limit) => clean(redactOutgoing(text), places, limit));
   tool.paths = facts.paths.slice(0, SENT.paths.items).map((path) => ({ path: send(path.resolved, SENT.paths.path), access: path.access, area: AREA[path.zone] ?? path.zone, ...(path.guessed ? { guessed: true } : {}) }));
   tool.network = facts.network;

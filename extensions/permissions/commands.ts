@@ -63,7 +63,7 @@ async function confirm(context: CommandContext, title: string, body: string): Pr
 export async function trustDirectory(context: CommandContext, dependencies: Pick<CommandDependencies, "rules" | "home" | "temporary">, typed: string, access: "read-and-change" | "read-only"): Promise<string> {
   if (hasControl(typed)) return text.trust.notOneLine;
   const path = resolvePath(context.cwd, typed, dependencies.home);
-  const risk = directoryRisk(path, dependencies.home, dependencies.temporary());
+  const risk = directoryRisk(path, dependencies.home, dependencies.temporary(), dependencies.rules.current().rules.pi?.folder);
   if (risk === "refuse") return text.trust.tooBroad(path);
   // A refusal that still holds for it, of a directory around it or of this very one in another place, keeps it refused:
   // say so instead of promising what will not happen, and say where that refusal is kept.

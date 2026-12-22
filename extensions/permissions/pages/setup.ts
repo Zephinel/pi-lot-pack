@@ -39,10 +39,10 @@ export interface SetupOptions {
 }
 
 /** The folders the guide offers: this one and its project's, unless one is too broad or shared to offer. */
-export function folderChoices(context: Pick<DialogContext, "cwd">, options: Pick<SetupOptions, "home" | "resolve" | "projectRoot" | "temporary">): string[] {
+export function folderChoices(context: Pick<DialogContext, "cwd">, options: Pick<SetupOptions, "home" | "resolve" | "projectRoot" | "temporary" | "rules">): string[] {
   const cwd = options.resolve(context.cwd);
   const root = options.resolve(options.projectRoot);
-  return [...new Set([cwd, root])].filter((path) => directoryRisk(path, options.home, options.temporary) === "ok");
+  return [...new Set([cwd, root])].filter((path) => directoryRisk(path, options.home, options.temporary, options.rules.current().rules.pi?.folder) === "ok");
 }
 
 /** Each answer is saved from what its question showed. */

@@ -822,19 +822,19 @@ test("the decision core imports nothing but itself, and the shell parser in its 
   }
 });
 
-test("scope table 7, rdy-01, rdy-03: a parser that fails or reports an error, at any depth, makes the line asked about, named as unreadable", async () => {
+test("a parser that fails or reports an error, at any depth, makes the line asked about, named as unreadable", async () => {
   const { UNREADABLE } = await import("../../src/permissions/evaluate/index.ts");
   const { why } = await import("../../extensions/permissions/copy.ts");
-  // rdy-01: the parser throws.
+  // The parser throws.
   assert.deepEqual(parseShell("ls", () => { throw new Error("broken"); }), { commands: [], complex: UNREADABLE, unsettled: true });
-  // rdy-03: an error at the top, and one only inside a substitution (st-26: the top's errors are empty).
+  // An error at the top, and one only inside a substitution (the top's errors are empty).
   assert.equal(parseShell('ls "unclosed').complex, UNREADABLE);
   assert.equal(parseShell('echo "$(if then)"').complex, UNREADABLE);
   const decision = bash('ls "unclosed');
   assert.deepEqual([decision.kind, decision.reason, decision.facts.complex], ["ask", "complex-shell", UNREADABLE]);
   assert.equal(why(decision.reason, decision.facts), "The command could not be read, so what it does is not clear.");
   assert.equal(why("complex-shell", { complex: "a loop" }), "The command is too complex to tell what it does.");
-  // rdy-04: the file tools do not go through the parser.
+  // The file tools do not go through the parser.
   assert.equal(evaluate({ tool: "read", input: { path: "src/a.ts" } }, rulesFor("balanced"), fakeEnvironment(), { builtin: true }).kind, "allow");
 });
 

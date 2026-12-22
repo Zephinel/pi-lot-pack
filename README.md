@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Zephinel/pi-lot-pack/actions/workflows/ci.yml/badge.svg)](https://github.com/Zephinel/pi-lot-pack/actions/workflows/ci.yml) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) [![Node >=22.19.0](https://img.shields.io/badge/node-%3E%3D22.19.0-339933.svg)](package.json) [![Pi package](https://img.shields.io/badge/pi-package-7c3aed.svg)](https://github.com/earendil-works/pi)
 
-**Permission guardrails, tool sets, a status footer you can lay out in the browser, notifications for Pi and for any extension, a copy shortcut, and settings kept the same on your computers, for [Pi](https://github.com/earendil-works/pi), the coding agent.**
+**Permission guardrails, tool sets, a customizable status footer, notifications for Pi and other extensions, a copy shortcut, and cross-computer sync for [Pi](https://github.com/earendil-works/pi).**
 
 [Install](#install) · [Extensions](#extensions) · [Configuration](#configuration) · [Documentation](#documentation) · [Development](#development) · [License](#license)
 
@@ -14,30 +14,32 @@
 pi install npm:pi-lot-pack
 ```
 
-Then `/reload` in Pi. `pi update` brings a newer version, and Pi shows what changed. From GitHub instead of npm: `pi install git:github.com/Zephinel/pi-lot-pack`. From a local checkout, `pi install /path/to/pi-lot-pack`; to try a checkout without installing it, start Pi with its entries: `pi -ne -e /path/to/pi-lot-pack/extensions/permissions/index.ts` (one `-e` per extension).
+Then `/reload` in Pi. `pi update` brings a newer version, and Pi shows what changed. From GitHub instead of npm: `pi install git:github.com/Zephinel/pi-lot-pack`. From a local checkout, run `pi install /path/to/pi-lot-pack`. To try a checkout without installing it, start Pi with its entries: `pi -ne -e /path/to/pi-lot-pack/extensions/permissions/index.ts` (one `-e` per extension).
 
 Each extension is also a package of its own, for when you want only some: `pi-lot-pack-permissions`, `pi-lot-pack-toolsets`, `pi-lot-pack-super-footer`, `pi-lot-pack-notifier`, `pi-lot-pack-copy-shortcut`, `pi-lot-pack-sync` (`pi install npm:pi-lot-pack-super-footer`). Install either `pi-lot-pack` or single ones: with both, an extension loads twice. With `pi-lot-pack` installed, `pi config` also switches each extension off and on.
 
-Requirements: the Node.js that Pi itself needs (`>=22.19.0`). Pi provides `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui`; the package declares them as peers. Only the latest Pi is supported: the extensions are built and tested against it, and an older Pi may not load them. The sandbox is macOS only.
+Requirements: the Node.js that Pi itself needs (`>=22.19.0`). Pi provides `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui`, declared as peer dependencies. Only the latest Pi is supported because the extensions are built and tested against it, and older Pi releases possibly fail to load them. The sandbox is macOS only.
 
 ## Extensions
 
 | Extension | Commands & keys | What it does |
 |---|---|---|
-| [`permissions`](extensions/permissions/README.md) | `/permissions` | Asks before a tool call that no rule covers, remembers your answer by scope, blocks secret files, can run macOS `bash` in a sandbox, and can let a model answer routine questions for you |
-| [`toolsets`](extensions/toolsets/README.md) | `/toolset`, `ctrl+alt+t`, `pi --toolset <name>` | Chooses which tools and commands Pi can use: normal, read only, chat only or a set of your own; with the permission extension, read-only commands run in its sandbox |
-| [`super-footer`](extensions/super-footer/README.md) | `/super-footer`, `/super-footer web`, `/super-footer preset <name>`, `/super-footer check`, `/skill:super-footer` | Replaces Pi's footer with rows of built-in and custom modules, many ways for modules to meet (pills, arrows and more), 17 palettes, moving effects, a status protocol for other extensions, and a live settings page in the browser |
-| [`notifier`](extensions/notifier/README.md) | `/notifier`, `/notifier status\|enable\|disable\|toggle` | Desktop notifications (OSC 777 in Ghostty and Rex, `terminal-notifier`, `osascript`), sounds, terminal bells or command hooks when Pi finishes, fails, asks a question or waits on a permission question; any other extension's events become notifications through an adapter that `/skill:notifier` writes with Pi or another agent |
+| [`permissions`](extensions/permissions/README.md) | `/permissions` | Asks before uncovered tool calls, remembers answers by scope, blocks secret files, can run macOS `bash` in a sandbox, and optionally delegates routine questions to a model |
+| [`toolsets`](extensions/toolsets/README.md) | `/toolset`, `ctrl+alt+t`, `pi --toolset <name>` | Chooses which tools and commands Pi can use: normal, read only, chat only or a custom set. With the permission extension, read-only commands run in its sandbox |
+| [`super-footer`](extensions/super-footer/README.md) | `/super-footer`, `/super-footer web`, `/super-footer preset <name>`, `/super-footer check`, `/skill:super-footer` | Replaces Pi's footer with built-in and custom modules, flexible joins (pills, arrows and more), 17 palettes, animations, an extension status protocol, and a browser settings page |
+| [`notifier`](extensions/notifier/README.md) | `/notifier`, `/notifier status\|enable\|disable\|toggle` | Desktop notifications (OSC 777 in Ghostty and Rex, `terminal-notifier`, `osascript`), sounds, terminal bells or command hooks for Pi events. `/skill:notifier` writes adapters for other extensions |
 | [`copy-shortcut`](extensions/copy-shortcut/README.md) | `ctrl+alt+y` (default), `/copy-shortcut [shortcut]` | Copies the last assistant message, with OSC 52 over SSH and Mosh |
-| [`sync`](extensions/sync/README.md) | `/sync`, `/sync now`, `/sync session`, `ctrl+alt+s` | Keeps Pi's settings and files the same on your computers through a folder or a Git repository; changes on both sides are combined or asked about, and what it removes goes to a trash for 30 days. With Pi's sessions on, `pi -c` on another computer continues where you stopped |
+| [`sync`](extensions/sync/README.md) | `/sync`, `/sync now`, `/sync session`, `ctrl+alt+s`, `/sync continue`, `ctrl+alt+c` | Syncs Pi settings and files across computers via a folder or Git repository, with conflict resolution and a 30-day trash. With Pi sessions enabled, `/sync continue` resumes on another computer |
 
 The extensions are independent: turning one off does not change the others. The permission extension says on Pi's event bus when it asks a question. An adapter that comes with Pi-lot Pack makes that a notification, and `/skill:notifier` writes one for any other extension.
+
+In print and JSON mode (`pi -p`, `pi --mode json`), a command writes what it says to stderr. stdout holds only the model's answer or the JSON lines.
 
 The permission extension is a guardrail against ordinary mistakes and ordinary prompt injection, not a security boundary: it does not defend against code that already runs inside Pi's process. Its [known limits](docs/permissions/limits.md) are listed.
 
 ## Configuration
 
-Every extension keeps its files in one folder, `~/.pi/agent/pi-lot-pack/`. Rules that allow something are read only from there, never from a project. Which file is whose, and which ones you may edit by hand: [configuration](docs/configuration.md). The `sync` extension keeps them the same on your computers.
+Every extension keeps its files in one folder, `~/.pi/agent/pi-lot-pack/`. Rules that allow something are read only from there, never from a project. Which file is whose, and which ones you can edit by hand: [configuration](docs/configuration.md). The `sync` extension keeps them the same on your computers.
 
 ## Documentation
 
@@ -56,7 +58,7 @@ Every extension keeps its files in one folder, `~/.pi/agent/pi-lot-pack/`. Rules
 
 ## Development
 
-Use the Node.js version in [`.node-version`](.node-version) for local checks; `scripts/check_node_version.mjs` checks it before the tests.
+Use the Node.js version in [`.node-version`](.node-version) for local checks (`scripts/check_node_version.mjs` checks it before the tests).
 
 ```bash
 npm run bootstrap         # checks Node, runs npm ci, checks runtime dependencies
@@ -87,4 +89,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, [SECURITY.
 
 ## License
 
-Copyright 2026 Zephinel. Licensed under the [Apache License 2.0](LICENSE). The color schemes of Super Footer have their own licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Copyright 2026 Zephinel. Licensed under the [Apache License 2.0](LICENSE). The color schemes of Super Footer have their own licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

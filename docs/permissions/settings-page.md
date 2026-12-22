@@ -27,9 +27,9 @@ How strictly Pi treats commands and tools that no rule allows. The page lists Yo
 
 ![The Sandbox page: its seven settings, and Run setup again](../../extensions/permissions/images/sandbox.png)
 
-macOS only. Pi's `bash` runs in an operating-system sandbox. Most commands then run without asking, because the sandbox limits the folders that commands can change and the sites that they can reach. Pi tells the model these folders and sites.
+macOS only. Pi's `bash` runs in an operating-system sandbox. Most commands then run without asking because the sandbox limits the folders that commands can change and the sites that they can reach. Pi tells the model these folders and sites.
 
-The first time you turn it on, a short setup asks only what applies to your project: whether commands can download from the sites for the languages that the project uses, and which environment variables that can hold passwords or keys commands can see. Then it says what the sandbox allows and asks you to turn it on. **Run setup again** on the page starts it again.
+The first time you turn it on, a short setup asks only what applies to your project. It asks whether commands can download from the sites for your project's languages, and which secret environment variables commands can see. Then it lists what the sandbox allows and asks you to turn it on. **Run setup again** on the page starts it again.
 
 | Setting | What it does |
 |---|---|
@@ -58,12 +58,12 @@ A model that you choose answers routine permission questions for you. If the mod
 
 Before it is turned on, and when you choose another model, one question lists what is sent for each question:
 
-- your latest message, and for a command, the whole command, each up to a length limit;
-- for a tool from an extension, where it comes from, its description and its inputs, shortened;
-- the paths of the files and folders that the step uses, never the file contents;
-- the name of the tool, whether the step uses the network, why Pi asks, and how strict your permission settings are.
+- your latest message, and for a command, the whole command, each up to a length limit
+- for a tool from an extension, where it comes from, its description (shortened) and its inputs, each up to a length limit
+- the paths of the files and folders that the step uses, never the file contents
+- the name of the tool, whether the step uses the network, why Pi asks, and how strict your permission settings are
 
-Your home and project folders, user name and computer name are replaced. Values that look like passwords and keys are hidden. The rest of the conversation and your rules are not sent. If the model fails or takes over 4 seconds, Pi asks you. In subagents, in RPC mode and in sessions that cannot show a question, nothing is sent, unless you start Pi with `--approve-for-me`: then it also answers in print, JSON and RPC mode for that run, but never in subagents. The service can charge for each question. Each answer is listed under **Recent decisions**.
+Your home and project folders, user name and computer name are replaced. Values that look like passwords and keys are hidden. The rest of the conversation and your rules are not sent. If the model fails or takes over 4 seconds, Pi asks you. In subagents, in RPC mode and in sessions that cannot show a question, nothing is sent. If you start Pi with `--approve-for-me`, Approve for me also answers in print, JSON and RPC mode for that run, but never in subagents. The service possibly charges for each question. Each answer is listed under **Recent decisions**.
 
 ## Folders Pi can work in
 
@@ -79,13 +79,15 @@ Folders where Pi can read or change files without asking, unless other rules say
 
 In Relaxed mode, simple commands that name only these folders run without asking.
 
+Pi can also read its own files without a rule: its documents, settings, extensions and skills, and earlier sessions in the current folder. In the rest of its folder, `~/.pi/agent`, it can list the file names. These are not in the list. To block one of them, add it under [Passwords and keys](#passwords-and-keys).
+
 ## Rules for commands
 
 ![The page of command rules: each command, its decision and where the rule applies](../../extensions/permissions/images/commands.png)
 
 Rules that allow, ask about or deny a command. Each row shows how the command starts (`npm run`), or `exactly:` and one whole command, then the decision and where the rule applies.
 
-**Add a rule** asks how the command starts, then for **Allow**, **Ask** or **Deny**. The rule applies in this project; **Change where it applies** switches it to all projects. A rule's own page changes its decision or removes it.
+**Add a rule** asks how the command starts, then for **Allow**, **Ask** or **Deny**. The rule applies in this project. **Change where it applies** switches it to all projects. A rule's own page changes its decision or removes it.
 
 An allow rule cannot let a dangerous command run without asking, nor one that is too complex to tell what it does. For such commands, the page offers only **Ask** and **Deny**. An allow rule that has not let a command run is marked:
 
@@ -98,9 +100,9 @@ An allow rule cannot let a dangerous command run without asking, nor one that is
 
 ![The page of tools from extensions: each tool and what applies to it](../../extensions/permissions/images/tools.png)
 
-Tools that other extensions add to Pi. Each row shows the tool and what applies to it: allow, ask, deny, or not set (Pi asks). A tool that you allowed before it changed shows as `not set · asks again because the tool changed`. Press `f` to filter the list by state (Not set, Allow, Ask or Deny). A tool's page shows its name, the first sentence of what it says it does, and what applies now, with **Not set** (removes the saved rule), **Allow**, **Ask** and **Deny**.
+Tools that other extensions add to Pi. Each row shows the tool and what applies to it: allow, ask, deny, or not set (Pi asks). A tool that you allowed before it changed shows as `not set · asks again because the tool changed`. Press `f` to filter the list by state (Not set, Allow, Ask or Deny). A tool's page shows its name, the first sentence of its description, and its current setting, with **Not set** (removes the saved rule), **Allow**, **Ask** and **Deny**.
 
-**Let a model read its code** lets a model read the files of the tool's source that it asks for, after one question that names the model, the folders it can read, and what is hidden. The model says which inputs of the tool are file paths, and whether to allow the tool or ask each time. Nothing changes until you choose **Use the suggestion**. A tool that changes after it was read must be read again. Select several tools to change them together, or to have a model read each of their code after one question.
+**Let a model read its code** lets a model read the tool's source files after one confirmation question. That question names the model, the folders it can read, and what is hidden. The model reports which inputs are file paths, and whether to allow the tool or ask each time. Nothing changes until you choose **Accept the suggestion** (or **Use the suggestion** on the tool's page). A tool that changes after it was read must be read again. Select several tools to change them together, or to have a model read their code after one question.
 
 ## Passwords and keys
 
@@ -116,7 +118,7 @@ Files such as `.env` and SSH keys. Each row says **Never open** or **Open anyway
 
 ![The page of recent decisions: the time, allowed or blocked, who decided, and the call](../../extensions/permissions/images/decisions.png)
 
-The row on the main page counts decisions from the last 7 days; the page lists the latest 30 decisions, newest first: the time, allowed or blocked, who decided (you, your rules, the default settings, Approve for me, the sandbox), and the call. A decision's page says why, and how the call ran. From there, **Always allow** saves a rule so that Pi stops asking about it (for a command, in this project). For a password or key file that was blocked, **Let Pi open … anyway** adds an exception, after the same question as on its page.
+The row on the main page counts decisions from the last 7 days. The page lists the latest 30 decisions, newest first: the time, allowed or blocked, who decided (you, your rules, the default settings, Approve for me, the sandbox), and the call. A decision's page says why, and how the call ran. From there, **Always allow** saves a rule so that Pi stops asking about it (for a command, in this project). For a password or key file that was blocked, **Let Pi open … anyway** adds an exception, after the same question as on its page.
 
 ## Allowed for this session only
 

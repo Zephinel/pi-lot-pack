@@ -73,7 +73,7 @@ test("a page in the same window denied it while the question was open: the later
   assert.deepEqual(pi.ui.notices.map((notice) => notice.message), [text.page.answerReplaced], "said once, and nothing else");
 });
 
-test("hard gate 1: a file made a secret while the question was open is not opened by the answer", async () => {
+test("a file made a secret while the question was open is not opened by the answer", async () => {
   const box = await machine();
   await trusting(box);
   const pi = await startPi(box, { answer: answering(() => pi.permissions.rules.apply({ kind: "add", scope: "global", rule: { type: "secret", pattern: "**/a.txt" } }), "Always allow") });

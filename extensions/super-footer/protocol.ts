@@ -1,12 +1,14 @@
 /**
- * The public protocol, version 1: how another extension shows an item in Super Footer through Pi's
- * event bus, without depending on this package. Another extension may copy these names and types.
+ * Public protocol v1 for showing an item in Super Footer over Pi's event bus without depending on this package.
+ * Another extension can copy these names and types.
  *
- *   pi.events.on("super-footer:hello", () => send());   // at load; after a hello, stop using setStatus for it
- *   pi.events.emit("super-footer:segment", { v: 1, id: "todo.progress", text: "todo 3/7", short: "3/7", tone: "muted" });
- *   pi.events.emit("super-footer:segment", { v: 1, id: "todo.progress" });   // no text: take it away
+ * ```ts
+ * pi.events.on("super-footer:hello", () => send());   // at load: after a hello, stop calling setStatus for it
+ * pi.events.emit("super-footer:segment", { v: 1, id: "todo.progress", text: "todo 3/7", short: "3/7", tone: "muted" });
+ * pi.events.emit("super-footer:segment", { v: 1, id: "todo.progress" });   // omit text to remove the item
+ * ```
  *
- * It is a guardrail, not a security boundary: the bus does not say who sent a message, and an id's prefix proves nothing.
+ * This is a guardrail, not a security boundary. The bus does not identify the sender, and an id prefix proves nothing.
  */
 import { isSegmentId } from "./modules/index.ts";
 import type { Effect, Tone } from "./modules/types.ts";
@@ -25,7 +27,7 @@ export interface SegmentMessage {
   /** Used when the row is narrow. */
   readonly short?: string;
   readonly tone?: Tone;
-  /** 0 to 100; the lowest gives way first. Kept below the built-in modules that matter most. */
+  /** 0 to 100. The lowest priority gives way first, and values are capped below key built-in modules. */
   readonly priority?: number;
   /** `rainbow` only: an item of another extension never moves. */
   readonly effect?: "rainbow";
@@ -54,7 +56,7 @@ export const RATE = 250;
 
 type Read = { readonly id: string; readonly segment?: Segment };
 
-/** A message from the bus read strictly; anything wrong in it is dropped, not guessed at. */
+/** Reads a message from the bus strictly. Drops invalid messages without guessing. */
 export function readMessage(data: unknown): Read | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const message = data as Record<string, unknown>;
@@ -106,7 +108,7 @@ export function createSegments(options: SegmentOptions) {
   };
 
   return {
-    /** A message from the bus. Never throws: an error on the bus would reach the screen. */
+    /** Handles a message from the bus. Never throws because an unhandled bus error reaches the screen. */
     receive(data: unknown): void {
       try {
         if (stopped) return;
@@ -150,7 +152,7 @@ export const SYNC_HANDLES = "sync:handles";
 export const SYNC_SOURCE = "super-footer";
 export const SYNC_VERSION = 1;
 
-/** Whether a `sync:changed` message names `path`; anything that is not one names nothing. */
+/** Returns true when a `sync:changed` message names `path`, and false otherwise. */
 export function syncChanged(data: unknown, path: string): boolean {
   if (typeof data !== "object" || data === null) return false;
   const message = data as Record<string, unknown>;

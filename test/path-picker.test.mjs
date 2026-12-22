@@ -17,11 +17,14 @@ const home = realpathSync(temporarySync("path-picker-"));
 process.env.HOME = home;
 const { pickPath } = await import("../extensions/shared/path-picker.ts");
 const { hold } = await import("../extensions/shared/screen.ts");
+const { dialogs } = await import("../extensions/shared/dialog.ts");
 
 const DOWN = "\x1b[B";
 const ENTER = "\r";
 const ESC = "\x1b";
 const TAB = "\t";
+const LEFT = "\x1b[D";
+const RIGHT = "\x1b[C";
 const strip = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "");
 const row = (lines, text) => lines.find((line) => line.includes(text));
 const text = (lines) => lines.join(" ").replace(/[│╭╮╰╯─›]/g, " ").replace(/\s+/g, " ");
@@ -86,15 +89,15 @@ test("folders come first, then files, and names with a dot last; a folder opens 
   assert.equal(gaps(view.terminal), 0);
 });
 
-test("what is typed to search one folder is not carried into the next; b goes back with the cursor on the folder it came from", async () => {
+test("what is typed to search one folder is not carried into the next; ← goes back with the cursor on the folder it came from", async () => {
   const view = await picking({ title: "Pick a folder", pick: "folder", start: projects });
   const searched = await view.go("/", "ext");
   assert.ok(row(searched, "extra") && !row(searched, "alpha"), searched.join("\n"));
   const inside = await view.go(ENTER);
   assert.ok(text(inside).includes("~/projects/extra"), inside.join("\n"));
   assert.ok(row(inside, "Use this folder") && !text(inside).includes("No matching items"), inside.join("\n"));
-  // b goes back one folder.
-  const back = await view.go("b");
+  // ← goes back one folder.
+  const back = await view.go(LEFT);
   assert.ok(text(back).includes("~/projects "), back.join("\n"));
   // Enter on the row the cursor came back to opens extra again.
   const again = await view.go(ESC, ENTER);
@@ -103,16 +106,17 @@ test("what is typed to search one folder is not carried into the next; b goes ba
   assert.equal(await view.result(), undefined);
 });
 
-test("b goes back one folder and Esc back to the first at once, each said in the keys; a search starts with /, so b in it is searched for", async () => {
+test("← goes back one folder and Esc back to the first at once, each said in the keys; in a search ← moves in what is typed", async () => {
   const view = await picking({ title: "Pick a folder", pick: "folder", start: home });
   const first = text(view.shown());
   // In the first folder both close it: the keys say it once, as Esc.
-  assert.ok(first.includes("type / to search") && /ctrl\+c back/.test(first) && !first.includes("b back") && !first.includes("first page"), first);
+  assert.ok(first.includes("type / to search") && /ctrl\+c close/.test(first) && !first.includes("←") && !first.includes("first page"), first);
   const deep = text(await view.go("/", "proj", ENTER, "/", "ext", ENTER));
-  assert.ok(deep.includes("~/projects/extra") && deep.includes("b back one folder") && /ctrl\+c first page/.test(deep), deep);
-  // In a search, b is a letter that is searched for, and the keys no longer offer it.
-  const searching = text(await view.go("/", "b"));
-  assert.ok(searching.includes("No matching items") && !searching.includes("b back one folder") && /ctrl\+c close search/.test(searching), searching);
+  assert.ok(deep.includes("~/projects/extra") && deep.includes("← back one folder") && /ctrl\+c first page/.test(deep), deep);
+  // In a search ← moves the cursor in what is typed: b goes before q, and the folder stays. The keys no longer offer it.
+  const searching = text(await view.go("/", "q", LEFT, "b"));
+  assert.ok(searching.includes("> bq") && searching.includes("~/projects/extra"), searching);
+  assert.ok(searching.includes("No matching items") && !searching.includes("←") && /ctrl\+c close search/.test(searching), searching);
   // Esc closes the search, then goes back past ~/projects to the first folder at once, its search kept; there Esc
   // closes the search, then the picker.
   const firstAgain = text(await view.go(ESC, ESC));
@@ -122,10 +126,23 @@ test("b goes back one folder and Esc back to the first at once, each said in the
   assert.equal(view.terminal.opened, 1, "one view, closed once");
 });
 
-test("b in the first folder goes back to the page as Esc does", async () => {
-  const view = await picking({ title: "Pick a folder", pick: "folder", start: projects });
-  await view.go("b");
-  assert.equal(await view.result(), undefined);
+test("← in the first folder goes back to the page that opened the picker, choosing nothing", async () => {
+  try { initTheme(); } catch { /* already */ }
+  const terminal = piScreen({ rows: 40, width: 100 });
+  const flow = hold({ mode: "tui", ui: terminal.ui });
+  const picked = [];
+  const page = dialogs(flow.context, { fresh: async () => undefined, seen: () => undefined });
+  const visit = page.list(() => ({ title: "The page", items: [{ id: "pick", label: "Pick", opens: true, act: async () => { picked.push(await pickPath(flow.context, { title: "Pick a folder", pick: "folder", start: projects })); } }] })).finally(() => flow.end());
+  const on = (said) => until(() => text(terminal.shown().map(strip)).includes(said), said);
+  await on("The page");
+  terminal.press(RIGHT);
+  await on("Current folder: ~/projects ");
+  assert.ok(text(terminal.shown().map(strip)).includes("← back escape/ctrl+c first page"), terminal.shown().join("\n"));
+  terminal.press(LEFT);
+  await on("The page");
+  assert.deepEqual(picked, [undefined]);
+  terminal.press(ESC);
+  await ends(visit, "the page");
 });
 
 test("Use this folder chooses the folder shown; a folder picker lists no files", async () => {
@@ -318,7 +335,7 @@ test("Go to lists the shortcuts and Type a path; a shortcut opens its folder", a
   assert.equal(await view.result(), projects);
 });
 
-test("Esc on the Go to page, and in a folder opened from it, goes back to the first folder at once; b one step", async () => {
+test("Esc on the Go to page, and in a folder opened from it, goes back to the first folder at once; ← one step", async () => {
   const shortcuts = [{ label: "This project", path: projects }];
   // From a folder inside the first one: Go to says Esc goes to the first, and it closes every list between.
   const view = await picking({ title: "Pick", pick: "folder", start: home, shortcuts });
@@ -330,9 +347,9 @@ test("Esc on the Go to page, and in a folder opened from it, goes back to the fi
   await view.go(ESC, ESC);
   assert.equal(await view.result(), undefined);
   assert.equal(view.terminal.opened, 1, "one view, closed once");
-  // b on the Go to page goes back to the folder.
+  // ← on the Go to page goes back to the folder.
   const back = await picking({ title: "Pick", pick: "folder", start: home, shortcuts });
-  const folder = text(await back.go(TAB, ENTER, "b"));
+  const folder = text(await back.go(TAB, ENTER, LEFT));
   assert.ok(folder.includes("Pick Current folder: ~ ") && folder.includes("Use this folder"), folder);
   // A folder opened by Go to: Esc closes it and the Go to page, back to the folder it was opened from, the first.
   // The cursor is still on Go to.
@@ -404,4 +421,21 @@ test("pathFromInput: a path in the root folder has one separator; `~` is the hom
   assert.equal(pathFromInput("C:\\", "win32", "D:\\x"), "C:\\");
   assert.equal(pathFromInput("tmp", "win32", "D:\\"), "D:\\tmp");
   assert.equal(pathFromInput("tmp\\", "win32", "D:\\x"), "D:\\x\\tmp");
+});
+
+test("→ opens the folder the cursor is on and ← the one before; → on a file or on Use this folder does nothing, nor does ← in the first folder", async () => {
+  const view = await picking({ title: "Pick", pick: "either", start: projects });
+  assert.ok(row(view.shown(), "alpha").includes("→"), view.shown().join("\n"));
+  assert.ok(text(await view.go(LEFT)).includes("Current folder: ~/projects "), "← in the first folder");
+  assert.ok(text(await view.go(RIGHT)).includes("Current folder: ~/projects/alpha "), view.shown().join("\n"));
+  const file = row(view.shown(), "a.txt");
+  assert.ok(file.includes("→") && !file.includes("›"), file);
+  assert.ok(text(await view.go(RIGHT)).includes("Current folder: ~/projects/alpha "), "→ on a file chooses nothing");
+  await view.go("\x1b[A", "\x1b[A");
+  assert.ok(row(view.shown(), "Use this folder").includes("→"), view.shown().join("\n"));
+  assert.ok(text(await view.go(RIGHT)).includes("Current folder: ~/projects/alpha "), "→ on Use this folder chooses nothing");
+  const before = await view.go(LEFT);
+  assert.ok(text(before).includes("Current folder: ~/projects ") && row(before, "alpha").includes("→"), before.join("\n"));
+  await view.go(ESC);
+  assert.equal(await view.result(), undefined);
 });

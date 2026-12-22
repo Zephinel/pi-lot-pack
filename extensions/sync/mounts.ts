@@ -76,14 +76,23 @@ export async function unconnected(volume: string): Promise<boolean> {
   return !(await mounted(volume));
 }
 
-/** The network shares mounted on this computer now; none where the table cannot be read. */
-export async function networkMounts(platform: NodeJS.Platform = process.platform): Promise<Mount[]> {
+/** The network shares mounted on this computer now; none where the table cannot be read, or once `signal` stops the reading. */
+export async function networkMounts(signal?: AbortSignal, platform: NodeJS.Platform = process.platform): Promise<Mount[]> {
   try {
     if (platform === "darwin") {
-      const text = await new Promise<string>((resolve, reject) => execFile("mount", { encoding: "utf8", timeout: 10_000 }, (error, stdout) => (error ? reject(error) : resolve(stdout))));
+      const text = await new Promise<string>((resolve, reject) => execFile("mount", { encoding: "utf8", timeout: 10_000, ...(signal ? { signal } : {}) }, (error, stdout) => (error ? reject(error) : resolve(stdout))));
       return readMounts(text, platform);
     }
-    if (platform === "linux") return readMounts(await readFile("/proc/mounts", "utf8"), platform);
+    if (platform === "linux") return readMounts(await readFile("/proc/mounts", { encoding: "utf8", ...(signal ? { signal } : {}) }), platform);
   } catch { /* no table: no share */ }
   return [];
+}
+
+/**
+ * The options of a folder location: where a sync checks first that it is still connected (`mount`: the share, or else the
+ * drive), and whether it is on a network share (`share`), which cannot be told later while it is not connected.
+ */
+export function folderOptions(folder: string, share: Mount | undefined, volume: string | undefined): Record<string, unknown> {
+  const mount = share?.point ?? volume;
+  return { folder, ...(mount ? { mount } : {}), ...(share ? { share: true } : {}) };
 }

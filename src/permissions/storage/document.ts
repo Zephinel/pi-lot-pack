@@ -39,7 +39,7 @@ const LISTS: Readonly<Record<string, (item: unknown) => string | undefined>> = {
   ...Object.fromEntries(["files", "secrets", "assignable", "ignored", "keep", "writable", "domains", "outside", "groups"]
     .map((key) => [key, (item: unknown) => (typeof item === "string" ? item : undefined)])),
 };
-/** What a list is when the file holds none: the variable list starts from the default names (scope table 2.1). */
+/** What a list is when the file holds none: the variable list starts from the default names. */
 const STARTS: Readonly<Record<string, readonly unknown[]>> = { assignable: DEFAULT_ASSIGNABLE };
 
 /** The id of an entry of the list `key`, as the layout tells it. */

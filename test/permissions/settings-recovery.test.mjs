@@ -147,7 +147,7 @@ test("two calls with one id in one millisecond each keep their own result, in me
   assert.deepEqual(seen(log.recent()), want);
   assert.deepEqual(seen(await log.latest(10)), want);
   await log.flush();
-  assert.deepEqual(seen(await createAuditLog({ directory }).history()), want, "read back by a later process");
+  assert.deepEqual(seen(await createAuditLog({ directory }).latest(10)), want, "read back by a later process");
 });
 
 // What was asked about and what was saved differed.

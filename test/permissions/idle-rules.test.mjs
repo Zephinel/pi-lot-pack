@@ -31,9 +31,9 @@ const quoted = (word) => (/^[\w./:=@%+,-]+$/.test(word) ? word : `'${word.replac
 const changedBy = (prefix) => LEVELS.flatMap((level) => ENDINGS.map((ending) => `${prefix.map(quoted).join(" ")} ${ending}`.trim()).filter((line) => judge(line, level) !== judge(line, level, prefix)).map((line) => `${level}: ${line}`));
 
 const IDLE = ["sudo", "/usr/bin/sudo", "dd", "su", "eval", "source", ".", "exec", "command", "builtin", "xargs", "watch", "trap", "alias", "hash", "setopt", "set", "bash -c", "bash -xc", "bash +c", "sh +ec", "python3 -c", "node -e",
-  "git -c", "git -c a=b push", "git --git-dir=x", "git -C sub push --force", "git --no-pager push -f", "git push --force", "git push -f", "git push origin +main", "git reset --hard", "git clean -f", "git checkout --", "git branch -D",
+  "git -c", "git -c a=b push", "git --git-dir=x", "git -C sub push --force", "git --no-pager push -f", "git push --force", "git push -f", "git push -uf", "git push --mirror", "git push origin +main", "git reset --hard", "git clean -f", "git checkout --", "git branch -D",
   "git restore .", "git restore --worktree", "rm -rf", "rm -r", "chmod -R", "chmod 777", "chown -R", "find . -delete", "timeout 90 sudo", "env CI=1 eval"];
-const WORKING = ["bash", "sh", "timeout", "timeout 90", "nohup", "nice", "env", "time", "git", "git -C", "git --no-pager -C", "git -C sub", "git --no-pager", "git restore", "git push", "git commit", "rtk", "rtk git push", "npx", "uv run", "pnpm exec", "mise exec", "npm run", "python3", "chmod", "mytool *.ts", "rtk set", "npx set", "pnpm dlx rm -rf"];
+const WORKING = ["bash", "sh", "timeout", "timeout 90", "nohup", "nice", "env", "time", "git", "git -C", "git --no-pager -C", "git -C sub", "git --no-pager", "git restore", "git push", "git push origin main", "git push origin --delete old", "git commit", "rtk", "rtk git push", "npx", "uv run", "pnpm exec", "mise exec", "npm run", "python3", "chmod", "mytool *.ts", "rtk set", "npx set", "pnpm dlx rm -rf"];
 // What may stand in front of a command: a runner judges what it runs as a line of its own and is asked about itself.
 const IN_FRONT = ["rtk", "npx", "bunx", "uv run", "mise exec --", "pnpm exec", "pnpm dlx", "timeout 9", "nice", "nohup", "time", "env CI=1", "caffeinate", "git -C sub"];
 
@@ -95,6 +95,27 @@ test("a rule added by hand: no Allow where it would do nothing, and why; Deny is
   const shown = await pi.page("", "Rules for commands", "Add a rule", "Allow");
   assert.ok(!shown[2].title.includes(text.page.commands.cannotAllow));
   assert.ok(saved(pi).includes('allow ["git","commit","-m","a b"]'));
+});
+
+test("a rule for one push, added by hand: the page says that Allow covers it alone, and it does", async () => {
+  const { pi } = await ready();
+  pi.ui.typed.push("git push origin main");
+  const shown = await pi.page("", "Rules for commands", "Add a rule", "Allow");
+  assert.ok(shown[2].title.endsWith(`\n\n${text.page.commands.allowsOnePush}`), shown[2].title);
+  assert.deepEqual(saved(pi), ['allow ["git","push","origin","main"]']);
+  const pages = pi.ui.selects.length;
+  assert.equal(await pi.bash("git push origin main"), undefined);
+  assert.equal(pi.ui.selects.length, pages, "no question");
+  pi.ui.answer = (_title, options) => options.find((option) => option.startsWith("Deny"));
+  assert.equal((await pi.bash("git push origin main --delete"))?.block, true);
+  assert.equal(pi.ui.selects.length, pages + 1, "the user is asked");
+  const [, , rule] = await pi.page("", "Rules for commands", "git push origin main");
+  assert.ok(rule.title.includes(text.page.commands.allowsOnePush), rule.title);
+  for (const other of ["git push", "git push origin"]) {
+    pi.ui.typed.push(other);
+    const page = await pi.page("", "Rules for commands", "Add a rule", "Deny");
+    assert.ok(!page[2].title.includes(text.page.commands.allowsOnePush), other);
+  }
 });
 
 test("several commands on one line are not saved as a rule, and the page says what to type", async () => {

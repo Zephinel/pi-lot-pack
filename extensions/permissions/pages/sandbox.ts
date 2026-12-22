@@ -1,7 +1,7 @@
 /**
- * The sandbox's guide and page (scope table 8.4): turning the sandbox on the first time goes through a short guide
+ * The sandbox's guide and page: turning the sandbox on the first time goes through a short guide
  * that asks only what applies here; afterwards one page changes each thing, at once. Everything is kept in the
- * user's own sandbox file (sb-09). Pi's own dialogs only.
+ * user's own sandbox file. Pi's own dialogs only.
  */
 
 import type { Told } from "../../../src/permissions/system-error.ts";
@@ -9,7 +9,7 @@ import { tooBroad } from "../../../src/permissions/rules/directories.ts";
 import { RECOMMENDED_SITES, SITE_GROUPS } from "../../../src/permissions/sandbox/sites.ts";
 import type { Problem } from "../../../src/permissions/storage/shapes.ts";
 import { text } from "../copy.ts";
-import type { Saved, SandboxEdit, SandboxList, SandboxSeen, SandboxSettings } from "../sandbox.ts";
+import type { GuideAnswers, Saved, SandboxEdit, SandboxList, SandboxSeen, SandboxSettings } from "../sandbox.ts";
 import { sandboxText } from "../sandbox-copy.ts";
 import { asSetting, type Acted, type DialogContext, type Dialogs, type Option } from "../../shared/dialog.ts";
 import { pickPath } from "../../shared/path-picker.ts";
@@ -47,7 +47,7 @@ export interface SandboxControl {
   resolve(path: string): string;
   groups(): string[];
   secretNames(): string[];
-  guideAnswers: Partial<SandboxSettings>;
+  guideAnswers: GuideAnswers;
   /** What questions allowed for this session in place of a rule: off macOS, the commands that name only the folders. */
   forget?(): Promise<void>;
 }
@@ -63,9 +63,13 @@ const toggled = (key: SandboxList, list: readonly string[], item: string): Sandb
 const chosenAmong = (key: SandboxList, offered: readonly string[], chosen: readonly string[]): SandboxEdit =>
   ({ add: { [key]: chosen }, remove: { [key]: offered.filter((item) => !chosen.includes(item)) } });
 
-/** The variables that look secret, each switched on or off at once by `change`; `b` ends it. `back`: what that does, in the keys. */
-async function chooseVariables(ui: Dialogs<Seen>, names: readonly string[], kept: () => readonly string[], title: string, change: (name: string, seen: Seen) => Promise<Acted> | Acted, back?: string): Promise<void> {
-  await ui.list((seen) => ({ title, items: names.map((name) => ({ id: `name:${name}`, label: name, toggle: kept().includes(name), act: () => change(name, seen) })) }), back ? { back } : {});
+/** The variables that look secret, each switched on or off at once by `change`. `goOn`, in the guide: an action that ends it and goes on. */
+async function chooseVariables(ui: Dialogs<Seen>, names: readonly string[], kept: () => readonly string[], title: string, change: (name: string, seen: Seen) => Promise<Acted> | Acted, goOn?: () => void): Promise<void> {
+  await ui.list((seen) => ({
+    title,
+    items: names.map((name) => ({ id: `name:${name}`, label: name, toggle: kept().includes(name), act: () => change(name, seen) })),
+    ...(goOn ? { actions: [{ id: "continue", label: guide.goOn, opens: true, act: (): Acted => { goOn(); return "leave"; } }] } : {}),
+  }));
 }
 
 /** Yes or no, and the like: which was answered, by its place among `answers`. */
@@ -74,7 +78,7 @@ const choose = async (ui: Dialogs<Seen>, title: string, answers: readonly string
   return picked === undefined ? undefined : answers[Number(picked)];
 };
 
-/** The guide: what applies here, then one confirmation. Stopped halfway, the answers given are kept for this Pi, and nothing is saved (sb-13). */
+/** The guide: what applies here, then one confirmation. Stopped halfway, the answers given are kept for this Pi, and nothing is saved. */
 export async function runSandboxGuide(context: Context, ui: Dialogs<Seen>, control: SandboxControl): Promise<void> {
   if (!control.state().available) return context.ui.notify(text.sandbox.onlyMac, "warning");
   const answers = control.guideAnswers;
@@ -86,14 +90,15 @@ export async function runSandboxGuide(context: Context, ui: Dialogs<Seen>, contr
     answers.groups = picked === guide.yes ? groups : [];
   }
   const names = control.secretNames();
-  if (answers.keep === undefined && names.length) {
-    const title = guide.variables(names);
-    const keepOut = guide.keepOut(names.length);
-    const picked = await choose(ui, title, [keepOut, guide.choose(names.length)]);
-    if (!picked) return;
-    answers.keep = [];
-    // Held here until the last question: `b` goes on with what was chosen; Esc, as anywhere, to the first page.
-    if (picked !== keepOut) await chooseVariables(ui, names, () => answers.keep ?? [], guide.chooseTitle, (name) => { answers.keep = toggle(answers.keep ?? [], name); }, text.page.keys.next);
+  // Asked until it is answered: the list of variables answers it with Continue only. Left with ←, the question comes
+  // again; with Esc, as anywhere, the first page. What was ticked in it is kept for the next time it opens.
+  if (names.length) {
+    const ticked = () => answers.ticked ?? [];
+    await ui.ask(() => (answers.keep !== undefined ? undefined : { title: guide.variables(names), actions: [
+      { id: "keep-out", label: guide.keepOut(names.length), act: () => { answers.keep = []; } },
+      { id: "choose", label: guide.choose(names.length), opens: true, again: true, act: () => chooseVariables(ui, names, ticked, guide.chooseTitle, (name) => { answers.ticked = toggle(ticked(), name); }, () => { answers.keep = [...ticked()]; }) },
+    ] }));
+    if (answers.keep === undefined) return;
   }
   const chosenGroups = answers.groups ?? [];
   const hidden = names.filter((name) => !(answers.keep ?? []).includes(name)).length;
@@ -112,11 +117,11 @@ export async function runSandboxGuide(context: Context, ui: Dialogs<Seen>, contr
     { id: "not-now", label: guide.notNow },
   ] }));
   if (saved === undefined) return;
-  for (const key of Object.keys(answers) as (keyof SandboxSettings)[]) delete answers[key];
+  for (const key of Object.keys(answers) as (keyof GuideAnswers)[]) delete answers[key];
   context.ui.notify(text.page.rows.sandboxChanged(true, saved, control.state().failure), "info");
 }
 
-/** The sandbox's page: the switch, and each thing it may change and reach, changed at once (sb-14). */
+/** The sandbox's page: the switch, and each thing it can change and reach, changed at once. */
 export async function openSandbox(context: Context, ui: Dialogs<Seen>, control: SandboxControl): Promise<void> {
   if (!control.state().available) return context.ui.notify(text.sandbox.onlyMac, "warning");
   if (!control.settings().guided) return runSandboxGuide(context, ui, control);
@@ -167,7 +172,7 @@ export async function openSandbox(context: Context, ui: Dialogs<Seen>, control: 
         const toggles: Option[] = [
           ...Object.keys(SITE_GROUPS).map((group) => ({ id: `group:${group}`, label: groupName(group), toggle: (shown.groups ?? []).includes(group), act: () => change(toggled("groups", shown.groups ?? [], group), inside) })),
           { id: "all", label: page.all(RECOMMENDED_SITES.length), toggle: shown.allSites === true, act: async () => {
-            // Turning the full list on first says what it lets out (dom-03); off needs no question.
+            // Turning the full list on first says what it allows; off needs no question.
             const on = shown.allSites === true;
             if (!on && await ui.ask(() => ({ title: `${page.allTitle}\n${page.allBody(RECOMMENDED_SITES.length)}`, actions: [{ id: "yes", label: guide.yes }, { id: "no", label: guide.no }] })) !== "yes") return;
             return change({ allSites: !on }, inside);

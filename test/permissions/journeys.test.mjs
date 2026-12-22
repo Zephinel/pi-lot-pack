@@ -1595,7 +1595,7 @@ test("approve for me: switched on only by the user's agreement to what is sent a
   const question = consentIn(cancelled);
   assert.match(question, /^Let Approve for me answer routine questions for you with typesafe\/jev-latest\?/);
   for (const line of [/Steps that it allows run without asking you/, /In subagents, in RPC mode and in sessions that cannot show a question, nothing is sent/, /Approve for me sends this to typesafe/,
-    /your latest message \(up to 1,000 characters\)/, /the whole command \(up to 2,000 characters\)/, /a value written after a name such as password, token, secret or API key is hidden/, /GitHub, AWS, Anthropic, OpenAI and Slack/, /A key written in a different way is sent/, /No file is read to send its contents/]) assert.match(question, line);
+    /your latest message \(up to 8,000 characters\)/, /the whole command \(up to 16,000 characters\)/, /its description \(shortened\) and its inputs \(up to 8,000 characters each\)/, /a value written after a name such as password, token, secret or API key is hidden/, /GitHub, AWS, Anthropic, OpenAI and Slack/, /A key written in a different way is sent/, /No file is read to send its contents/]) assert.match(question, line);
   assert.equal(delegate().answering, undefined);
 
   // Agreed: the agreement written whole, with the list of what is sent that the user saw.
@@ -1729,6 +1729,27 @@ test("Approve for me leaves a tool marked destructive to the user; its rules sti
   const unmarked = pi.permissions.catalog.identify("plain_tool");
   assert.deepEqual([identity.source, identity.schema, identity.destructive], [unmarked.source, unmarked.schema, true]);
   assert.equal(unmarked.destructive, undefined);
+});
+
+// The model said yes to a long command of which it had read the first part only.
+test("Approve for me leaves a command that is too long to send in full to the user, who sees all of it and why; without a screen it does not run", async () => {
+  const box = await machine();
+  await trusting(box);
+  const registry = classifier();
+  const command = `node -e "${"let a = 1; ".repeat(1500)}" && ./scripts/publish.sh`;
+  const pi = await startPi(box, { mode: "tui", modelRegistry: registry, answer: replying("Allow once") });
+  await pi.permissions.rules.apply({ kind: "delegate", settings: ON });
+  pi.say("run the checks");
+  allowed(await pi.bash(command));
+  assert.equal(registry.calls.length, 0, "nothing is sent to the model");
+  assert.equal(pi.ui.selects.length, 1, "the user is asked");
+  assert.match(pi.ui.selects[0].title, /Approve for me did not answer because the command is too long to send in full\./);
+  const [entry] = pi.permissions.log.recent().slice(-1);
+  assert.deepEqual([entry.outcome, entry.by, entry.delegate?.would, entry.delegate?.concerns], ["allow", "user", "ask", ["too-long"]]);
+  assert.equal(pi.permissions.delegate.spent().failed, 1, "the page counts it as not answered");
+  // A shorter one is answered as before.
+  allowed(await pi.bash("npm run build"));
+  assert.deepEqual([registry.calls.length, pi.ui.selects.length], [1, 1]);
 });
 
 test("J17: an enabled delegate approves an ordinary ask without a prompt and reuses its answer in-session", async () => {
@@ -2274,10 +2295,11 @@ test("6b: the agreement says what is sent of a command, and it is so", async () 
   const { stateFor } = await import("../../src/permissions/delegate/state.ts");
   const { delegateText } = await import("../../extensions/permissions/delegate-copy.ts");
   const places = { project: "/w/p", home: "/h", user: "zed", host: "box" };
-  const command = `echo /h/notes ${"x".repeat(2100)}`;
+  const command = `echo /h/notes ${"x".repeat(16_100)}`;
   const sent = stateFor({ tool: "bash", cwd: "/w/p", command, facts: { paths: [], commands: [{ words: ["echo", "x"], text: command }], network: undefined }, reason: "r", level: "balanced" }, undefined, places).tool_call.command;
   assert.ok(sent.length < command.length && !sent.includes("/h/notes"), "cut, and the home folder replaced");
-  assert.match(delegateText.delegate.consent("typesafe", "jev-latest", false), /for a command, the whole command \(up to 2,000 characters\)[\s\S]*your home and project folders, user name and computer name are replaced/);
+  assert.match(delegateText.delegate.consent("typesafe", "jev-latest", false), /a command is longer than 16,000 characters, nothing is sent and Pi asks you/);
+  assert.match(delegateText.delegate.consent("typesafe", "jev-latest", false), /for a command, the whole command \(up to 16,000 characters\)[\s\S]*your home and project folders, user name and computer name are replaced/);
 });
 
 // A message typed while the model works is the user's next message
@@ -2411,7 +2433,7 @@ test("the agreement lists everything that is sent", async () => {
   await trusting(box);
   const pi = await startPi(box, { mode: "tui", modelRegistry: withModel(classifier()) });
   const consent = consentIn(await pi.page("delegate", "Approve for me", "Cancel"));
-  assert.match(consent, /a tool from an extension, where it comes from, its description and its inputs/);
+  assert.match(consent, /a tool from an extension, where it comes from, its description \(shortened\) and its inputs/);
   assert.match(consent, /Pi's own file tools, only the paths, never the file contents/);
   assert.equal(pi.permissions.rules.current().delegate.answering, undefined, "cancelled: nothing is on");
 });
@@ -2440,7 +2462,7 @@ test("an answer given without waiting for the model is logged also when Pi close
   allowed(await pi.bash("npm test"));
   // The model never answers: that closing ends at all is that it does not wait for it.
   await ends(pi.fire("session_shutdown"), "closing, which does not wait for the model,");
-  const logged = (await pi.permissions.log.history()).filter((entry) => entry.by === "user");
+  const logged = (await pi.permissions.log.latest(50)).filter((entry) => entry.by === "user");
   assert.deepEqual(logged.map((entry) => [entry.summary, entry.answer, entry.session, entry.delegate]), [["npm test", "once", "s1", undefined]]);
 
   // Another session starts while the model still thinks: the answer stays with the session it was given in.
@@ -2457,7 +2479,7 @@ test("an answer given without waiting for the model is logged also when Pi close
   await second.settle();
   later[0](reply());
   await second.permissions.gate.idle();
-  const entry = (await second.permissions.log.history()).find((item) => item.by === "user");
+  const entry = (await second.permissions.log.latest(50)).find((item) => item.by === "user");
   assert.equal(entry.session, "s1");
   assert.equal(entry.delegate.would, "approve");
 });
@@ -2588,7 +2610,7 @@ test("deny and stop ends the turn, whatever else is in the same batch of calls",
   }
 });
 
-// --- Scope table 2.1: from the third question asked only because of a variable outside the whitelist, it may go on the list. ---
+// --- From the third question asked only because of a variable outside the whitelist, it can go on the list. ---
 
 const offersToList = (shown, name) => shown.options.some((option) => option.startsWith("Allow, and let commands start with") && option.includes(name));
 
@@ -2636,7 +2658,7 @@ test("2.1 add-07: one question for two names counts each", async () => {
 test("2.1 add-04, add-05, add-08: only the user-level list counts; removing a name asks again and counts from 0; a default name can be removed", async () => {
   const box = await machine();
   await trusting(box, "relaxed");
-  // A file in the project that names FOO lets nothing through (hard gate 6).
+  // A file in the project that names FOO lets nothing through.
   await writeFile(join(box.project, "settings.json"), JSON.stringify({ format: 1, assignable: ["FOO"] }));
   const pi = await startPi(box, { answer: pick("Allow once") });
   allowed(await pi.bash("FOO=1 npm test"));
@@ -2769,7 +2791,7 @@ test("an answer not shown passes the question on to the next who can answer", as
   assert.equal(asked.length, 1, "the next one was asked");
 });
 
-test("hard gate 7: an answer not given by the user allows once or refuses, and never makes a rule", async () => {
+test("an answer not given by the user allows once or refuses, and never makes a rule", async () => {
   const box = await machine();
   await trusting(box);
   const before = (pi) => pi.permissions.rules.current().entries.length;

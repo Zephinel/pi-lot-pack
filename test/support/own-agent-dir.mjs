@@ -11,6 +11,10 @@ process.env.PI_CODING_AGENT_DIR = temporarySync("agent-dir-");
 // USERPROFILE is the one it reads on Windows.
 process.env.HOME = process.env.USERPROFILE = temporarySync("home-");
 
+// Nor the network through Pi: Pi downloads a missing `fd` or `rg` when its find or grep tool runs, and refreshes model
+// lists. Offline, it does neither, so a test that runs such a tool, or a mutant that lets one run, stays on the machine.
+process.env.PI_OFFLINE = "1";
+
 // Nor in the user's terminal: the notifier asks Ghostty for focus reports on the real input and output of the process,
 // so a test run from Ghostty would read the test's own stdin and write to its output. A test sets a terminal itself.
 delete process.env.TERM_PROGRAM;

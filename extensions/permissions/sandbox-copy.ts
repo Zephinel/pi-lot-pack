@@ -56,7 +56,7 @@ export const sandboxText = {
     notOurs: "sandbox not used (another extension runs bash)",
   },
   /**
-   * The guide when the sandbox is first turned on (scope table 8.4): only the questions that apply here. The cache
+   * The guide when the sandbox is first turned on: only the questions that apply here. The cache
    * folders are a choice in the last question, not one of their own.
    */
   guide: {
@@ -66,7 +66,7 @@ export const sandboxText = {
       : `These environment variables can hold passwords or keys. Should commands in the sandbox see them?\n${names.join(", ")}`),
     keepOut: (count: number) => (count === 1 ? "Hide it" : "Hide all of them"),
     choose: (count: number) => (count === 1 ? "Choose whether to allow it" : "Choose which to allow"),
-    chooseTitle: "Variables that commands in the sandbox can see", yes: "Yes", no: "No",
+    chooseTitle: "Variables that commands in the sandbox can see", goOn: "Continue", yes: "Yes", no: "No",
     on: "Turn it on",
     onWithoutCaches: (count: number) => (count === 1 ? "Turn it on, without this cache folder" : "Turn it on, without these cache folders"),
     notNow: "Not now",
@@ -82,7 +82,7 @@ export const sandboxText = {
       ...(hidden ? ["", `Commands cannot see ${hidden} environment variable${hidden === 1 ? " that can hold" : "s that can hold"} passwords or keys.`] : []),
     ].join("\n"),
   },
-  /** The sandbox's own page, from the main page (scope table 8.4, sb-14). */
+  /** The sandbox's own page, from the main page. */
   page: {
     title: "Sandbox: folders and sites",
     /** Said on the page while the permission mode is You Shall Pass. */
@@ -113,6 +113,6 @@ export const sandboxText = {
     addOutside: "Add a command…", addOutsideInput: "A command that always runs outside the sandbox, for example docker compose",
     again: "Run setup again…", notSaved: "The sandbox settings could not be saved.",
   },
-  /** The groups of sites a project's files suggest (scope table 8.5). */
+  /** The groups of sites a project's files suggest. */
   groups: table({ go: "Go", java: "Java (Maven, Gradle)", ruby: "Ruby", php: "PHP (Packagist)", dart: "Dart (pub.dev)", elixir: "Elixir (Hex)", dotnet: ".NET (NuGet)", cocoapods: "CocoaPods", docker: "Docker images", conda: "Conda" }) as Record<string, string>,
 };

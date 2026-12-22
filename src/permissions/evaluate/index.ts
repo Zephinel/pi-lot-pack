@@ -4,7 +4,8 @@
  */
 import { DEFAULT_ASSIGNABLE, neverAssignable, transparentAssignment } from "./variables.ts";
 import { allowIds, analyzeCommand, changesShell, gitOptions, matchCommandRules, matchingRules, PATH_STATE, strongestRule, runnerOf, rawTextIsDangerous, scriptAtStart, scriptOf, suggestPrefix, unknownRunner, unwrapLayers, type CommandAnalysis } from "./commands.ts";
-import { absolutize, writtenPath, expandHome, globBase, isSecret, looksLikePath, onlyBaseline, onlyShared, pathFact, protection, resolveAbsolute, resolvePath, zoned, zoneOf } from "./paths.ts";
+import { PI_FOLDER } from "./defaults.ts";
+import { absolutize, contains, writtenPath, expandHome, globBase, isSecret, looksLikePath, onlyBaseline, onlyShared, openedByPi, pathFact, protection, resolveAbsolute, resolvePath, zoned, zoneOf } from "./paths.ts";
 import { markWords, parseShell, unmark, type ParsedShell, type SimpleCommand } from "./shell.ts";
 import { passingViewsOf, refusedBelow, searchPlan, searchRules } from "./search.ts";
 import { toolPaths } from "./tools.ts";
@@ -79,8 +80,12 @@ function directoryFor(path: PathFact, rules: Rules, env: Environment): Suggestio
   // A built-in shared folder is not offered: a rule for all of it would open what the built-in rule keeps closed.
   if (onlyShared(path.resolved, rules, env)) return undefined;
   const directory = path.access === "list" && env.isDirectory?.(path.resolved) !== false ? path.resolved : dirname(path.resolved);
-  const holds = (home: string) => directory === "/" || home === directory || home.startsWith(`${directory}/`);
-  return holds(env.home) || holds(resolveAbsolute(env.home, env)) ? undefined : { kind: "directory", path: directory, access: path.access === "write" ? "read-and-change" : "read-only" };
+  const holds = (place: string) => contains(directory, place);
+  if (holds(env.home) || holds(resolveAbsolute(env.home, env))) return undefined;
+  // Nor is all of Pi's own folder, for one path in it: a rule for it would open what can hold a key, other projects'
+  // conversations and the log. The path alone is.
+  const all = holds(resolveAbsolute(expandHome(rules.pi?.folder ?? PI_FOLDER, env.home), env));
+  return { kind: "directory", path: all ? path.resolved : directory, access: path.access === "write" ? "read-and-change" : "read-only" };
 }
 
 function pathQuestion(rules: Rules, facts: Facts, path: PathFact, env: Environment): Decision {
@@ -116,7 +121,7 @@ function stops(paths: readonly PathFact[], origin: "tool" | "command"): { secret
 /**
  * `offered`: collects the rules the user may choose instead. A question asked only because of names
  * outside the assignment whitelist keeps them in `facts.unlisted`: only when the same line, with those names on
- * the list, would be let through, and only for names that may go on it (scope table 2.1).
+ * the list, would be let through, and only for names that can go on it.
  */
 function evaluateShell(command: string, rules: Rules, env: Environment, offered: Suggestion[] = []): Decision {
   const decision = judgeWithRunners(command, rules, env, offered);
@@ -294,7 +299,7 @@ function allPaths(given: readonly PathFact[]): PathFact[] {
 
 /** What one command of a line is judged by, once the whole line is read. */
 interface Analysed {
-  scratchScript: boolean; analysis: CommandAnalysis; paths: PathFact[]; words: string[]; redirected: readonly string[]; cwdTrusted: boolean; opaque?: string; rule?: "allow" | "ask" | "deny"; heredoc?: boolean; settings?: string[];
+  scratchScript: boolean; analysis: CommandAnalysis; paths: PathFact[]; words: string[]; redirected: readonly string[]; cwds: readonly string[]; cwdTrusted: boolean; opaque?: string; rule?: "allow" | "ask" | "deny"; heredoc?: boolean; settings?: string[];
   /** The ids of the user's allow rules that hold for this command; none where an ask or deny rule of theirs does too. */
   allows: readonly string[];
 }
@@ -319,7 +324,7 @@ interface ShellLine {
   previous?: string;
   /** Why the line is too involved to follow: the first reason found. */
   complex?: string;
-  /** Names outside the whitelist (scope table 2); whether they alone make the line asked about is known at the end. */
+  /** Names outside the whitelist. Whether they alone make the line asked about is known at the end. */
   unlisted: Set<string>;
   otherwiseOpaque: boolean;
   assignable: readonly string[];
@@ -390,7 +395,30 @@ function judgeShell(command: string, rules: Rules, env: Environment, offered: Su
   for (const written of parsed.commands) readCommand(line, written);
   // A runner's command inherits what the line is.
   for (const run of runners) run.moved = line.unsettled;
+  readingOnly(line);
   return fixedProtections(line, exactRule, allowIds(exactRules)) ?? covered(line);
+}
+
+/**
+ * Pi's own files are open to be read, not to work in. A program that may do more than read does not have their folders to
+ * run in, whatever rule lets it run, and a line with a part that cannot be read does not have them at all: that part may
+ * write what the others name. Where only names are open, no command has the folder to run in: `git diff` reads it and
+ * names no path.
+ */
+function readingOnly({ rules, env, facts, analyses, complex }: ShellLine): void {
+  if (!rules.pi) return;
+  const close = (path: PathFact, namesOnly = false) => {
+    const open = path.zone === "readonly" ? openedByPi(path.resolved, rules, env) : undefined;
+    if (open === "list") path.zone = "outside";
+    else if (open && !namesOnly) Object.assign(path, { zone: "outside", runs: true });
+  };
+  if (complex || analyses.some((item) => item.opaque)) return facts.paths.forEach((path) => close(path));
+  for (const { analysis, cwds, paths } of analyses) {
+    if (analysis.cd !== undefined) for (const path of paths) close(path, true);
+    if (analysis.kind === "readonly" || analysis.kind === "file") continue;
+    // The `cd` that led there names the folder.
+    for (const path of facts.paths) if (cwds.includes(path.resolved)) close(path);
+  }
 }
 
 /** Reads one command of the line into its facts and what it is judged by, then follows what it leaves for the next. */
@@ -441,7 +469,7 @@ function readCommand(line: ShellLine, written: SimpleCommand): void {
   const byScripts = script === undefined ? undefined : strongest(scriptRules.map((item) => item.decision));
   // The user's allow rules that hold for this command, where no ask or deny rule of theirs does.
   const allows = strongest([byPrefix, byScripts]) === "allow" ? allowIds([...matched, ...scriptRules]) : [];
-  // A runner is never taken off: the command inside only makes the judgement stricter (scope table 4),
+  // A runner is never taken off: the command inside only makes the judgement stricter,
   // by being network, dangerous (found in the analysis), or caught by an ask or deny rule.
   // A runner: the command inside is judged as a line of its own once this line is judged.
   const asked = rules.commands.flatMap((item) => (item.prefix?.length && item.decision !== "allow" ? [item.prefix] : []));
@@ -484,7 +512,7 @@ function readCommand(line: ShellLine, written: SimpleCommand): void {
   // A script in a temporary folder is anyone's and short-lived: what is remembered of it stays the whole line.
   const head = scriptAtStart(simple.words)?.at(-1);
   const scratchScript = head !== undefined && (line.cwdUnknown || cwds.some((cwd) => temporary.some((directory) => resolveAbsolute(resolvePath(head, cwd, env), env).startsWith(directory))));
-  line.analyses.push({ scratchScript, analysis: scratch ? { ...analysis, kind: "file" } : analysis, paths, words: simple.words, redirected: simple.redirects.map((redirect) => redirect.target), cwdTrusted, opaque, rule, allows, ...(written.heredoc ? { heredoc: true } : {}), ...(bySettings ? { settings: bySettings } : {}) });
+  line.analyses.push({ scratchScript, analysis: scratch ? { ...analysis, kind: "file" } : analysis, paths, words: simple.words, redirected: simple.redirects.map((redirect) => redirect.target), cwds, cwdTrusted, opaque, rule, allows, ...(written.heredoc ? { heredoc: true } : {}), ...(bySettings ? { settings: bySettings } : {}) });
   facts.paths.push(...paths);
   if (simple.words.length) facts.commands.push({ words: simple.words, text: simple.text });
   if (analysis.kind === "network") facts.network = true;
@@ -823,16 +851,43 @@ function evaluateTool(call: ToolCall, rules: Rules, env: Environment, info: Tool
  * not follow, so each protected pattern is looked for by its literal pieces instead: `.git/config` is mentioned
  * when both `.git` and `config` are, anywhere; `*.pem` when `.pem` is; in any case, as the protection itself
  * matches. A piece counts only as a whole name (`.env` is not in `os.environ`), except on a side where the
- * pattern has a wildcard. Only what the delegate is shown depends on it: a mention by mistake leaves the question
- * with the user.
+ * pattern has a wildcard. What the delegate is shown and what the sandbox takes over depend on it: a mention by
+ * mistake leaves the question with the user.
+ *
+ * `readable`: protected configuration alone is mentioned, and only by paths in Pi's own folder that a command
+ * that can be read may read too (`~/.pi/agent/extensions/x.ts`): judged by the same rules, so there is no second list.
  */
-function namesProtected(text: string, rules: Rules, env: Environment): boolean {
-  return protectedPieces(rules, env).some((pieces) => pieces.every((piece) => piece.test(text)));
+function namesProtected(text: string, rules: Rules, env: Environment): Facts["mentionsProtected"] {
+  const { closed, config } = protectedPieces(rules, env);
+  const named = (patterns: RegExp[][], where: string) => patterns.some((pieces) => pieces.every((piece) => piece.test(where)));
+  if (named(closed, text)) return true;
+  if (!named(config, text)) return undefined;
+  return !GOES_UP.test(text) && !named(config, withoutReadable(text, rules, env)) ? "readable" : true;
 }
 
-const PIECES = new WeakMap<Rules, RegExp[][]>();
+/** `..` somewhere as a name of its own: from a part that is open it leads to what is beside it. */
+const GOES_UP = /(?<![\w.])\.\.(?![\w.])/;
+/**
+ * The text without the paths in Pi's own folder that may be read. A wildcard or a variable in one is a name like any
+ * other here: after an open folder it stays inside it, and before one the path is not an open one (`~/.pi/agent/$f`).
+ */
+function withoutReadable(text: string, rules: Rules, env: Environment): string {
+  const spelled = [`${env.home}/.pi`, expandHome(rules.pi?.folder ?? PI_FOLDER, env.home)]
+    .map((folder) => (contains(env.home, folder) ? `(?:~|\\$HOME|\\$\\{HOME\\}|${literal(env.home)})${literal(folder.slice(env.home.length))}` : literal(folder)));
+  // A list joined by `:` or `,` is several paths. A word ends where a quote, a space or the shell ends it.
+  const paths = new RegExp(`(?<![\\w./-])(${spelled.join("|")})(/[^\\s'"\`;|&()<>,:]*)`, "g");
+  return text.replace(paths, (word: string, folder: string, rest: string) => {
+    const written = folder.replace(/^(?:~|\$HOME|\$\{HOME\})/, () => env.home) + rest;
+    const zone = zoneOf(resolvePath(written, env.cwd, env), "read", rules, env, written);
+    return zone === "trusted" || zone === "readonly" ? " " : word;
+  });
+}
+
+/** `closed`: secrets and refused folders. `config`: protected configuration, which may be read. */
+interface Pieces { closed: RegExp[][]; config: RegExp[][] }
+const PIECES = new WeakMap<Rules, Pieces>();
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-function protectedPieces(rules: Rules, env: Environment): RegExp[][] {
+function protectedPieces(rules: Rules, env: Environment): Pieces {
   const known = PIECES.get(rules);
   if (known) return known;
   const piecesOf = (pattern: string): RegExp[] => pattern.split("/").flatMap((segment) => {
@@ -847,11 +902,11 @@ function protectedPieces(rules: Rules, env: Environment): RegExp[][] {
     });
   });
   const exceptions = new Set(rules.secretExceptions);
-  const all = [
-    ...rules.secrets.filter((pattern) => !exceptions.has(pattern)),
-    ...rules.configPaths,
-    ...rules.directories.filter((directory) => directory.access === "blocked").map((directory) => expandHome(directory.path, env.home)),
-  ].map(piecesOf).filter((pieces) => pieces.length > 0);
+  const each = (patterns: readonly string[]) => patterns.map(piecesOf).filter((pieces) => pieces.length > 0);
+  const all = {
+    closed: each([...rules.secrets.filter((pattern) => !exceptions.has(pattern)), ...rules.directories.filter((directory) => directory.access === "blocked").map((directory) => expandHome(directory.path, env.home))]),
+    config: each(rules.configPaths),
+  };
   PIECES.set(rules, all);
   return all;
 }
@@ -881,7 +936,8 @@ export function evaluate(call: ToolCall, rules: Rules, env: Environment, info?: 
   // A decision that can only be answered once has no place for an alternative: its type says so.
   if (offered.length && decision.kind === "ask" && decision.reason === "no-command-rule" && !decision.once) decision = { ...decision, alternatives: offered };
   // A line not followed may name, inside a program or a value, what only the user may decide about: not for the delegate.
-  if (shell && decision.reason === "complex-shell" && namesProtected(input.command as string, rules, env)) decision = { ...decision, delegable: false, facts: { ...decision.facts, mentionsProtected: true } };
+  const named = shell && decision.reason === "complex-shell" ? namesProtected(input.command as string, rules, env) : undefined;
+  if (named) decision = { ...decision, delegable: false, facts: { ...decision.facts, mentionsProtected: named } };
   // Where the reason given is a rule of the user's, the allow rules that held are not named beside it: the two would
   // read as a contradiction.
   if (decision.overruled && USER_RULE_REASONS.has(decision.reason)) { const { overruled: _overruled, ...rest } = decision; decision = rest as Decision; }

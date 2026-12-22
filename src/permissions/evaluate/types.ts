@@ -33,7 +33,7 @@ export type Reason =
   | "deny-rule-guess"
   | "builtin-tool"
   | "relaxed-simple-command"
-  /** The sandbox trial took the question over: the command runs in the sandbox (scope table 12). */
+  /** The sandbox took the question over: the command runs in the sandbox. */
   | "sandbox"
   /** Where no sandbox can run, the user allowed for this session the commands it would have taken over. */
   | "session-folders";
@@ -72,6 +72,13 @@ export interface ToolRule {
 export interface Rules {
   level: Level;
   directories: readonly DirectoryRule[];
+  /**
+   * Pi's own folder, `~` for the home directory (`~/.pi/agent` when absent), which the built-in protections follow; and
+   * what is open to read there and of Pi itself, resolved, at every level. Elsewhere in the folder, names can be listed.
+   * Not folder rules: they say nothing about a write there, a program that may write does not have them to run in, and
+   * they count only where no folder rule speaks of the path.
+   */
+  pi?: { folder: string; reads: readonly string[] };
   /** Glob patterns; `~` means the home directory. */
   secrets: readonly string[];
   secretExceptions: readonly string[];
@@ -80,7 +87,7 @@ export interface Rules {
   configExceptions?: readonly string[];
   commands: readonly CommandRule[];
   tools: readonly ToolRule[];
-  /** Names an assignment may set without changing the judgement (scope table 2); the default list when absent. */
+  /** Names an assignment can set without changing the judgement. Uses the default list when absent. */
   assignable?: readonly string[];
 }
 
@@ -109,7 +116,7 @@ export interface Environment {
   /** What reading the skills Pi loaded needs, resolved (`skillReads`): read without a question where no rule of the user's speaks of it. */
   loadedSkills?: readonly string[];
   /**
-   * Pi's grep searching a folder, as the Pi that runs does it (hard gate 1). Without it, such a search is never allowed by
+   * Pi's grep searching a folder, as the Pi that runs does it. Without it, such a search is never allowed by
    * itself.
    */
   search?: {
@@ -166,6 +173,11 @@ export interface PathFact {
    * it, so an answer is not remembered.
    */
   container?: true;
+  /**
+   * A part of Pi's own folder, open to be read only, that a program which may do more runs in, or that a line which cannot
+   * be read names. Not covered, unless the system itself stops writes there.
+   */
+  runs?: true;
 }
 
 export interface CommandFact {
@@ -180,14 +192,18 @@ export interface Facts {
   network: boolean;
   /** Set when the shell text could not be fully understood. */
   complex?: string;
-  /** Names outside the assignment whitelist, when they alone make the line asked about (scope table 2.1). */
+  /** Names outside the assignment whitelist, when they alone make the line asked about. */
   unlisted?: string[];
   /** The names a command sets that are not on the list, when they are why the line is asked about whole: the question names them. */
   settings?: string[];
   /** The script file the line runs, resolved, when it runs one: the question can show its first lines. */
   script?: string;
-  /** A line that cannot be read names a secret, a refused directory or protected configuration somewhere in its text. */
-  mentionsProtected?: true;
+  /**
+   * A line that cannot be read names a secret, a refused directory or protected configuration somewhere in its text.
+   * `readable`: only parts of Pi's own folder, written out, that Pi may read without asking. That says nothing about a
+   * write, so only where the system itself stops writes there may it count for less than `true`.
+   */
+  mentionsProtected?: true | "readable";
   /** The secret is a file that the glob of Pi's grep picked in the folder searched: the search may go on without that glob. */
   searchGlob?: true;
   /** A refused folder below the folder Pi's find searches, which it cannot leave out: another folder may be searched. */

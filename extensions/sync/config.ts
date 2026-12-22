@@ -25,7 +25,7 @@ export interface TargetConfig {
    * and turns them on; until then they are this computer's only.
    */
   readonly pending?: readonly PendingItem[];
-  /** Whether this computer agreed to sync Pi's sessions with the location, and which: only the page that asks sets it. */
+  /** Which of Pi's sessions this computer syncs with the location; none when it is left out, never an empty choice. */
   readonly sessions?: SessionChoice;
 }
 
@@ -43,9 +43,12 @@ export function chosen(choice: SessionChoice, path: string): boolean {
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : []);
 
+/** A choice of no session is none: a location this computer syncs no sessions with has no `sessions`. */
+const some = (choice: SessionChoice | undefined): SessionChoice | undefined => (choice === true || (choice && (choice.folders.length || choice.files.length)) ? choice : undefined);
+
 function readChoice(value: unknown): SessionChoice | undefined {
   if (value === true) return true;
-  return isRecord(value) ? { folders: strings(value.folders), files: strings(value.files) } : undefined;
+  return isRecord(value) ? some({ folders: strings(value.folders), files: strings(value.files) }) : undefined;
 }
 
 export interface SyncConfig {
@@ -107,7 +110,13 @@ export function updateConfig(agentDir: string, change: (config: SyncConfig) => S
   const unfinished = `${file}.${randomUUID()}.tmp`;
   try {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(unfinished, `${JSON.stringify({ ...(data ?? {}), v: VERSION, atStart: next.atStart, targets: next.targets }, null, 2)}\n`, { flag: "wx" });
+    // A choice of no session is written as none, wherever it was made.
+    const targets = Object.fromEntries(Object.entries(next.targets).map(([id, target]) => {
+      const { sessions, ...rest } = target;
+      const kept = some(sessions);
+      return [id, kept ? { ...rest, sessions: kept } : rest];
+    }));
+    writeFileSync(unfinished, `${JSON.stringify({ ...(data ?? {}), v: VERSION, atStart: next.atStart, targets }, null, 2)}\n`, { flag: "wx" });
     renameSync(unfinished, file);
     return "saved";
   } catch {

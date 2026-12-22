@@ -130,7 +130,7 @@ export type Change =
    */
   | { kind: "delegate"; settings: Partial<DelegateSettings> }
   /**
-   * Names put on or taken off the list an assignment may set without changing the judgement (scope table 2.1), saved with
+   * Names put on or taken off the list an assignment can set without changing the judgement, saved with
    * the global decisions: applied to the list as the file holds it then, so another Pi's names stay.
    */
   | { kind: "assignable"; add?: readonly string[]; remove?: readonly string[] };

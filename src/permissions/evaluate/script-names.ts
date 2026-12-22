@@ -69,6 +69,13 @@ export function namesScript(prefix: readonly string[]): boolean {
   return scriptAtStart(words)?.length === words.length;
 }
 
+/**
+ * A push that names what it pushes (`git push origin main`). Allowed, a rule for it holds for those words alone, not for
+ * what starts with them: one word more deletes the branch (`--delete`) or another one (`:old`), or pushes more (`--tags`).
+ */
+export const namesOnePush = (words: readonly string[]): boolean =>
+  words[0] === "git" && words[1] === "push" && words.slice(2).filter((word) => !word.startsWith("-")).length > 1;
+
 /** Package managers whose `run` runs a script of the project by name. */
 export const SCRIPT_RUNNERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 /** A rule for one script of the project by name, as offered for `npm run build`. */

@@ -105,7 +105,7 @@ export const words = {
   tone: { label: "Sound to play", help: "Which sound plays for this event. Each sound plays when you choose it." },
   toneTitle: (when: string) => `Which sound should play when ${when}?`,
   /** On a sound's row: whether this event plays it, and which others do. */
-  playedBy: (mine: boolean, others: readonly string[]): string => (mine ? (others.length ? `in use, also ${others.join(", ")}` : "in use") : others.join(", ")),
+  playedBy: (mine: boolean, others: readonly string[]): string => (mine ? (others.length ? `in use (and ${others.join(", ")})` : "in use") : others.join(", ")),
   /** On the row of a group of sounds, when the sound in use is one of them. */
   soundInUse: (name: string) => `${name} in use`,
   otherSounds: {

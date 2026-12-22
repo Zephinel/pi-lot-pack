@@ -116,24 +116,27 @@ test("sent: the user's latest message, the command and its paths, with the home,
   assert.doesNotMatch(JSON.stringify(state), /\/Users|kim\b|kims-mac|abc123/);
 });
 
-test("sent: the message is cut at 1,000 characters", () => {
+test("sent: the message is cut at 8,000 characters", () => {
   assert.equal("user_request" in stateFor(npm, undefined, places), false, "no message yet");
-  const long = stateFor(npm, "x".repeat(1500), places).user_request;
-  assert.equal(long, `${"x".repeat(1000)}<cut:1500>`);
+  const long = stateFor(npm, "x".repeat(8500), places).user_request;
+  assert.equal(long, `${"x".repeat(8000)}<cut:8500>`);
+  // What the user wants often comes after a log or a report that they paste.
+  const pasted = `${"a line of the log\n".repeat(300)}Fix this, but do not push yet.`;
+  assert.equal(stateFor(npm, pasted, places).user_request, pasted);
 });
 
 test("sent: a tool from an extension with where it comes from, its description and its arguments, cut", () => {
   const mail = {
     tool: "send_mail", reason: "no-tool-rule", level: "balanced", cwd: "/Users/kim/dev/app",
     source: "/Users/kim/.pi/agent/extensions/mail/index.ts", description: `Sends mail. ${"d".repeat(400)}`,
-    input: { to: "boss@example.com", body: "b".repeat(300), attach: ["/Users/kim/dev/app/report.pdf"], options: { retries: 2, urgent: true, deep: { deeper: { deepest: { gone: "x" } } } } },
+    input: { to: "boss@example.com", body: "b".repeat(8300), attach: ["/Users/kim/dev/app/report.pdf"], options: { retries: 2, urgent: true, deep: { deeper: { deepest: { gone: "x" } } } } },
     facts: { tool: "send_mail", network: false, commands: [], paths: [fact("/Users/kim/dev/app/report.pdf", "trusted")] },
   };
   const { tool_call: call } = stateFor(mail, "mail the report to my boss", places);
   assert.equal(call.extension, "<home>/.pi/agent/extensions/mail/index.ts");
   assert.equal(call.tool_description, `Sends mail. ${"d".repeat(288)}<cut:412>`);
   assert.equal(call.arguments.to, "boss@example.com");
-  assert.equal(call.arguments.body, `${"b".repeat(200)}<cut:300>`);
+  assert.equal(call.arguments.body, `${"b".repeat(8000)}<cut:8300>`);
   assert.deepEqual(call.arguments.attach, ["<project>/report.pdf"]);
   assert.deepEqual(call.arguments.options, { retries: 2, urgent: true, deep: { deeper: "<more>" } });
   assert.equal("command" in call, false);
@@ -427,6 +430,36 @@ test("comparison: counted at the bar in force now, from what was recorded; failu
   // A tool marked destructive was left to the user without a request: left to the user at every bar, not a failure.
   const marked = compare([entry("allow", { model: "typesafe/jev-latest", would: "ask", concerns: ["destructive"], bar: "high", evidence: "message", ms: 0 })], { unrelated: 1, hazard: 1 }, NOW);
   assert.deepEqual([marked.judged, marked.ask, marked.failed, marked.approve], [1, 1, 0, 0]);
+  const long = compare([entry("allow", { model: "typesafe/jev-latest", would: "ask", concerns: ["too-long"], bar: "high", evidence: "message", ms: 0 })], { unrelated: 1, hazard: 1 }, NOW);
+  assert.deepEqual([long.judged, long.ask, long.failed, long.approve], [1, 1, 0, 0], "nor is a command too long to be sent");
+});
+
+// The model answered for a command of which it had read only the first part: what came after ran on its word.
+test("delegate: a command that would be sent cut is left to the user without a request", async () => {
+  const line = (command) => asked({ summary: command.slice(0, 80), whole: command, facts: { ...asked().facts, commands: [{ words: ["echo"], text: command }] } });
+  const registry = scripted(answers());
+  const delegate = delegateWith(registry);
+  const long = await delegate.decide(line(`echo ${"a ".repeat(8000)}&& scripts/publish.sh`), ui, place);
+  assert.deepEqual([long.verdict, long.judgement.would, long.judgement.concerns, registry.calls.length], ["human", "ask", ["too-long"], 0]);
+  assert.equal(delegate.spent().failed, 1);
+  // The limit is on what is sent: exactly as long is sent whole, one more is not.
+  assert.equal((await delegate.decide(line(`echo ${"a".repeat(15_995)}`), ui, place)).verdict, "approve");
+  assert.equal(registry.calls[0].context.state.tool_call.command.length, 16_000);
+  assert.equal((await delegate.decide(line(`echo ${"a".repeat(15_996)}`), ui, place)).verdict, "human");
+  // A path that is replaced by a shorter one counts as it is sent.
+  const folders = `ls ${`${places.project}/x `.repeat(1000)}`;
+  assert.ok(folders.length > 16_000);
+  assert.equal((await delegate.decide(line(folders), ui, place)).verdict, "approve");
+  assert.doesNotMatch(registry.calls.at(-1).context.state.tool_call.command, /<cut:/);
+  // What a script written by the command does, and the last word of the command, reach the model.
+  const written = `cat > run.sh <<'EOF'\n${"echo step\n".repeat(600)}EOF\nbash run.sh`;
+  for (const end of ["", " --dry-run"]) {
+    assert.equal((await delegate.decide(line(written + end), ui, place)).verdict, "approve");
+    assert.ok(registry.calls.at(-1).context.state.tool_call.command.endsWith(`bash run.sh${end}`));
+  }
+  // With no word of what the user wants either, the length is still why.
+  const silent = delegateWith(registry, watching, { message: () => undefined });
+  assert.deepEqual((await silent.decide(line(`echo ${"a".repeat(17_000)}`), ui, place)).judgement.concerns, ["too-long"]);
 });
 
 // A tool marked destructive goes to the user; nothing is sent, whatever the model would say.

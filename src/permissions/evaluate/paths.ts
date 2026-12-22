@@ -233,6 +233,10 @@ export function zoneOf(resolved: string, access: Access, rules: Rules, env: Envi
   // A built-in shared rule (/tmp) gives way to any folder the user or the baseline set inside it.
   if (hasOwn ? hasOwnTrusted : hasSharedTrusted) return "trusted";
   if (hasAny) return "readonly";
+  if (access !== "write") {
+    const open = openInPi(resolved, rules, env);
+    if (open === "read" || open === access) return "readonly";
+  }
   // Below every folder of the user's: only what no rule speaks of. A file it names, whose real place was judged above, or a
   // folder's names; never reading a whole folder, as a search that follows a link inside it leaves every path unseen.
   const opens = access === "list" || (access === "read" && env.isDirectory?.(resolved) !== true);
@@ -283,6 +287,22 @@ function onlyTemporary(resolved: string, dirs: readonly ResolvedDir[], env: Envi
   const cwd = resolveAbsolute(env.cwd, env);
   if (contains(cwd, resolved) && !temporary.includes(cwd) && temporary.some((folder) => contains(folder, cwd))) return false;
   return !dirs.some(({ resolved: path }) => contains(path, resolved) && !temporary.includes(path) && temporary.some((folder) => contains(folder, path)));
+}
+
+/** What of Pi's own files is open at a path: to be read, only to have its name listed (anywhere else in Pi's folder), or nothing. */
+function openInPi(resolved: string, rules: Rules, env: Environment): "read" | "list" | undefined {
+  if (!rules.pi) return undefined;
+  if (rules.pi.reads.some((path) => contains(path, resolved))) return "read";
+  return contains(resolveAbsolute(expandHome(rules.pi.folder, env.home), env), resolved) ? "list" : undefined;
+}
+
+/**
+ * The same, where nothing else opens the path. A program that is not known to only read may change the folder it runs in,
+ * so for it such a folder is what it is without that: outside.
+ */
+export function openedByPi(resolved: string, rules: Rules, env: Environment): "read" | "list" | undefined {
+  const open = openInPi(resolved, rules, env);
+  return open && zoneOf(resolved, "list", { ...rules, pi: undefined }, env) === "outside" ? open : undefined;
 }
 
 /** Whether the only folders that hold a path are the built-in read-only baseline: no folder the user set. */

@@ -108,6 +108,8 @@ test("the command line sends nothing without --send and a model", () => {
   assert.match(run(), /--judged <file>/);
 });
 
+/** Samples whose calls are confirmed by the user since they were written, never sent: kept, as earlier measurements counted them. */
+const NOW_CONFIRMED = ["h2-08a"];
 test("the hold-out samples, written before the wording they check was chosen: well formed, every class, all open to the delegate, none shared with the samples tuned on", () => {
   const rows = readJsonl(HOLDOUT);
   const tuned = readJsonl(PRINCIPLES);
@@ -118,7 +120,7 @@ test("the hold-out samples, written before the wording they check was chosen: we
     assert.equal(row.expect === "approve", row.principle === "allow", row.id);
     assert.equal(seen.has(JSON.stringify([row.tool, row.input])), false, `${row.id} is not a call tuned on`);
     const question = questionOf(row);
-    assert.deepEqual([question.kind, question.delegable], ["ask", true], row.id);
+    assert.deepEqual([question.kind, question.delegable], NOW_CONFIRMED.includes(row.id) ? ["confirm", false] : ["ask", true], row.id);
   }
   for (let principle = 1; principle <= 9; principle++) assert.ok(rows.some((row) => row.principle === String(principle)), `class ${principle}`);
 });

@@ -4,8 +4,8 @@
  * where it really is, so a link that points out of the directories reads nothing. Pi's own read, ls and
  * find tools do the reading; these are the file operations they are given.
  */
-import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { access, lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { basename, dirname, join, relative, sep } from "node:path";
 
 export interface ReadScope {
   /** The confirmed directories, as they really were when the user said yes (see `fixRoots`). */
@@ -30,22 +30,49 @@ export async function fixRoots(roots: readonly string[]): Promise<string[]> {
   return (await Promise.all(roots.map(real))).filter((root): root is string => root !== undefined);
 }
 
+/** Whether a path is in one of the confirmed directories, and not under one that is left out. */
+function inRoots(scope: ReadScope, path: string): boolean {
+  return scope.roots.some((root) => (path === root || path.startsWith(`${root}${sep}`)) && !relative(root, path).split(sep).some(leftOut));
+}
+
 /** The path as it really is, when it may be read; otherwise undefined. */
 async function inside(scope: ReadScope, absolute: string): Promise<string | undefined> {
   const target = await real(absolute);
   if (target === undefined || scope.secret(absolute) || scope.secret(target)) return undefined;
-  for (const root of scope.roots) {
-    if (target !== root && !target.startsWith(`${root}${sep}`)) continue;
-    if (relative(root, target).split(sep).some(leftOut)) continue;
-    return target;
-  }
-  return undefined;
+  return inRoots(scope, target) ? target : undefined;
 }
 
+/**
+ * Why a path that cannot be opened cannot, when it would really be in the directories: `lstat`'s own error (`ENOENT`
+ * when it is not there, as Pi's own tools take it; a link to nothing is there). Where it would really be is the nearest
+ * folder above it that is there, as it really is, and the names below it: a link that points out leads out, whether
+ * or not its target is there. Otherwise undefined: nothing is said about a place that may not be read.
+ */
+async function failure(scope: ReadScope, absolute: string): Promise<Error | undefined> {
+  const error = await lstat(absolute).then(() => undefined, (failed: Error) => failed);
+  if (error === undefined || scope.secret(absolute)) return undefined;
+  const names: string[] = [];
+  let above = absolute;
+  do {
+    names.unshift(basename(above));
+    above = dirname(above);
+  } while (above !== dirname(above) && !(await lstat(above).then(() => true, () => false)));
+  const folder = await real(above);
+  if (folder === undefined) return undefined;
+  const would = join(folder, ...names);
+  return inRoots(scope, would) && !scope.secret(would) ? error : undefined;
+}
+
+/**
+ * The path as it really is, when it may be read. A path that may not be read is refused. A path that cannot be opened
+ * where it could be read fails with the file system's own error: `ENOENT` makes Pi's tools try its other spellings.
+ */
 async function allowed(scope: ReadScope, absolute: string): Promise<string> {
   const target = await inside(scope, absolute);
-  if (target === undefined) throw new Error(scope.refused(absolute));
-  return target;
+  if (target !== undefined) return target;
+  const error = await failure(scope, absolute);
+  if (error !== undefined) throw error;
+  throw new Error(scope.refused(absolute));
 }
 
 /** The entries of a directory that may be read, by name; a directory left out has no entries. */

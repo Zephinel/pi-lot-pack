@@ -15,7 +15,7 @@ import type { Investigations, Job, Outcome } from "../investigate.ts";
 import type { DialogContext } from "./setup.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { hold } from "../../shared/screen.ts";
-import { dialogs, type Acted, type Dialogs, type Option } from "../../shared/dialog.ts";
+import { dialogs, type Acted, type Dialogs, type Option, type Shown } from "../../shared/dialog.ts";
 import type { Seen } from "./main.ts";
 
 const words = text.investigation;
@@ -62,19 +62,19 @@ export async function lookable(dependencies: LookDependencies): Promise<{ name: 
  */
 async function consent(context: LookContext, dependencies: LookDependencies, tools: readonly string[], roots: readonly string[]): Promise<{ model: Model; thinking: ThinkingLevel } | undefined> {
   const available = context.modelRegistry?.getAvailable() ?? [];
-  let model = context.model ?? available[0];
-  if (!model || !context.modelRegistry) { context.ui.notify(words.noModel, "warning"); return undefined; }
+  const first = context.model ?? available[0];
+  if (!first || !context.modelRegistry) { context.ui.notify(words.noModel, "warning"); return undefined; }
+  let model: Model = first;
   const thinking: ThinkingLevel = context.thinkingLevel ?? dependencies.thinking() ?? "off";
+  const thinkingFor = (): ThinkingLevel => (model.reasoning === false ? "off" : thinking);
   // Nothing is kept by these questions: what they show is what is sent, once agreed to.
   const ask = dialogs(context, { fresh: async () => undefined, seen: () => undefined });
-  for (;;) {
-    const thinkingFor: ThinkingLevel = model.reasoning === false ? "off" : thinking;
-    const picked = await ask.ask(() => ({ title: words.consent(tools, roots.map((root) => fromHome(root, dependencies.home)), label(model!), thinkingFor), actions: [{ id: "start", label: words.start(label(model!), model === context.model, tools.length) }, { id: "another", label: words.another }, { id: "cancel", label: words.cancel }] }));
-    if (picked === "start") return { model, thinking: thinkingFor };
-    if (picked !== "another") return undefined;
+  const another = async () => {
     const chosen = await ask.ask(() => ({ title: words.whichModel, actions: available.map((item, place) => ({ id: `${place}`, label: label(item) })) }));
     if (chosen !== undefined) model = available[Number(chosen)] ?? model;
-  }
+  };
+  const picked = await ask.ask(() => ({ title: words.consent(tools, roots.map((root) => fromHome(root, dependencies.home)), label(model), thinkingFor()), actions: [{ id: "start", label: words.start(label(model), model === context.model, tools.length) }, { id: "another", label: words.another, again: true, act: another }, { id: "cancel", label: words.cancel }] }));
+  return picked === "start" ? { model, thinking: thinkingFor() } : undefined;
 }
 
 /** The look at `tool`, with what the user confirmed; undefined when there is nothing to read. */
@@ -236,7 +236,7 @@ export async function acceptResults(context: LookContext, dependencies: LookDepe
 function resultActions(context: LookContext, ui: Dialogs<Seen>, dependencies: Pages, items: readonly Investigation[], store: Store, seen: Seen, later: string) {
   return [
     { id: "accept", label: words.decide.acceptAll(items.length), act: () => acceptResults(context, dependencies, items, (offers) => store(offers, seen)) },
-    { id: "each", label: words.decide.oneByOne(items.length), opens: true as const, act: async () => { for (const item of items) await showResult(context, ui, dependencies, item.tool, store); } },
+    { id: "each", label: words.decide.oneByOne(items.length), opens: true as const, act: async () => { await ui.each(items, (item, seen) => resultShown(context, ui, { ...dependencies, back: words.decide.later }, item.tool, store, seen)); } },
     { id: "later", label: later },
   ];
 }
@@ -287,51 +287,49 @@ export async function decideResults(context: LookContext, ui: Dialogs<Seen>, dep
  * dependency too, after another question; look again; or not be offered it again. Each is done to the result shown.
  */
 export async function showResult(context: LookContext, ui: Dialogs<Seen>, dependencies: Pages, tool: string, store: Store): Promise<void> {
+  await ui.ask((seen) => resultShown(context, ui, dependencies, tool, store, seen));
+}
+
+/** The same as a question shows it; nothing once there is no result. */
+async function resultShown(context: LookContext, ui: Dialogs<Seen>, dependencies: Pages, tool: string, store: Store, seen: Seen): Promise<Shown | undefined> {
   const investigations = await dependencies.investigations();
-  for (;;) {
-    /** Shown again once done: which inputs are paths was changed, or a newer result came back meanwhile. */
-    let again = false;
-    await ui.ask(async (seen) => {
-      const latest = (await investigations.list()).find((other) => other.tool === tool);
-      const finding = latest?.finding;
-      if (!latest || !finding) return undefined;
-      const fresh = current(latest, dependencies.identify);
-      const accept = async (decision: RuleDecision): Promise<Acted> => {
-        // The rule is for the tool the result was made for; `store` refuses it if that tool is something else by now.
-        const { source, schema, params } = finding.made;
-        const offered: Offered = { kind: "tool", tool, pathFields: [...finding.pathFields], ...(finding.readFields ? { readFields: [...finding.readFields] } : {}), source, schema, params: [...params] };
-        // The result as shown, still, read again right before the rule is written.
-        if (!investigations.stillShown([{ tool, finding }])) return "changed";
-        // Only a rule that was saved takes the result away; one that holds for this session only leaves it to accept again.
-        const saved = await store([{ offered, decision }], seen);
-        if (saved !== true) return saved === "changed" ? "changed" : undefined;
-        const outcome = await investigations.accepted(tool, finding);
-        // The rule is saved either way; a result that came back meanwhile is left, and shown.
-        if (outcome === "changed") { context.ui.notify(words.savedButNewer(tool), "info"); again = true; return; }
-        said(context, tool, outcome, "accepted");
-      };
-      const dependenciesFound = (await Promise.all(finding.dependencies.map(async (name) => {
-        const dir = await dependencyDir(latest.roots[0]!, name).catch(() => undefined);
-        return dir ? { name, dir } : undefined;
-      }))).filter((found): found is { name: string; dir: string } => found !== undefined);
-      // Both rules can be accepted; the one the look suggests comes first.
-      const rules: Option[] = [{ id: "allow", label: words.accept(tool, pathInputs(finding)), act: () => accept("allow") }, { id: "ask", label: words.acceptAsk(tool), act: () => accept("ask") }];
-      return {
-        title: words.detail({ ...latest, finding }, pathInputs(finding), !fresh),
-        // The rules it offers, and apart below them, what else can be done.
-        items: fresh ? (finding.recommend === "ask" ? rules.reverse() : rules) : [],
-        actions: [
-          ...(fresh ? [{ id: "change", label: words.change, opens: true as const, act: async () => { await choosePaths(context, ui, investigations, tool, finding); again = true; } }] : []),
-          ...(fresh && finding.pathFields.length ? [{ id: "reads", label: words.changeReads, opens: true as const, act: async () => { await chooseReads(context, ui, investigations, tool, finding); again = true; } }] : []),
-          ...dependenciesFound.map((found) => ({ id: `also:${found.name}`, label: words.alsoRead(found.name), opens: true as const, act: async () => { await startLook(context, dependencies, tool, { roots: [...latest.roots, found.dir], earlier: finding, watch: true }); } })),
-          { id: "again", label: words.again, opens: true, act: async () => { await startLook(context, dependencies, tool, { roots: latest.roots.slice(1), watch: true }); } },
-          { id: "ignore", label: dependencies.ignore, removes: true, act: async () => (said(context, tool, await investigations.remove(tool, finding), "dropped") ? "changed" : undefined) },
-          { id: "back", label: dependencies.back },
-        ],
-      };
-    });
-    if (!again) return;
-  }
+  const latest = (await investigations.list()).find((other) => other.tool === tool);
+  const finding = latest?.finding;
+  if (!latest || !finding) return undefined;
+  const fresh = current(latest, dependencies.identify);
+  const accept = async (decision: RuleDecision): Promise<Acted> => {
+    // The rule is for the tool the result was made for; `store` refuses it if that tool is something else by now.
+    const { source, schema, params } = finding.made;
+    const offered: Offered = { kind: "tool", tool, pathFields: [...finding.pathFields], ...(finding.readFields ? { readFields: [...finding.readFields] } : {}), source, schema, params: [...params] };
+    // The result as shown, still, read again right before the rule is written.
+    if (!investigations.stillShown([{ tool, finding }])) return "changed";
+    // Only a rule that was saved takes the result away; one that holds for this session only leaves it to accept again.
+    const saved = await store([{ offered, decision }], seen);
+    if (saved !== true) return saved === "changed" ? "changed" : undefined;
+    const outcome = await investigations.accepted(tool, finding);
+    // The rule is saved either way; a result that came back meanwhile is left, and shown.
+    if (outcome === "changed") { context.ui.notify(words.savedButNewer(tool), "info"); return "again"; }
+    said(context, tool, outcome, "accepted");
+  };
+  const dependenciesFound = (await Promise.all(finding.dependencies.map(async (name) => {
+    const dir = await dependencyDir(latest.roots[0]!, name).catch(() => undefined);
+    return dir ? { name, dir } : undefined;
+  }))).filter((found): found is { name: string; dir: string } => found !== undefined);
+  // Both rules can be accepted; the one the look suggests comes first.
+  const rules: Option[] = [{ id: "allow", label: words.accept(tool, pathInputs(finding)), act: () => accept("allow") }, { id: "ask", label: words.acceptAsk(tool), act: () => accept("ask") }];
+  return {
+    title: words.detail({ ...latest, finding }, pathInputs(finding), !fresh),
+    // The rules it offers, and apart below them, what else can be done.
+    items: fresh ? (finding.recommend === "ask" ? rules.reverse() : rules) : [],
+    actions: [
+      ...(fresh ? [{ id: "change", label: words.change, opens: true as const, again: true as const, act: () => choosePaths(context, ui, investigations, tool, finding) }] : []),
+      ...(fresh && finding.pathFields.length ? [{ id: "reads", label: words.changeReads, opens: true as const, again: true as const, act: () => chooseReads(context, ui, investigations, tool, finding) }] : []),
+      ...dependenciesFound.map((found) => ({ id: `also:${found.name}`, label: words.alsoRead(found.name), opens: true as const, act: async () => { await startLook(context, dependencies, tool, { roots: [...latest.roots, found.dir], earlier: finding, watch: true }); } })),
+      { id: "again", label: words.again, opens: true, act: async () => { await startLook(context, dependencies, tool, { roots: latest.roots.slice(1), watch: true }); } },
+      { id: "ignore", label: dependencies.ignore, removes: true, act: async () => (said(context, tool, await investigations.remove(tool, finding), "dropped") ? "changed" : undefined) },
+      { id: "back", label: dependencies.back },
+    ],
+  };
 }
 
 /**
@@ -343,7 +341,7 @@ function said(context: LookContext, tool: string, outcome: Outcome, done: "accep
   return outcome === "changed";
 }
 
-/** Which inputs are paths: each one switched at once, on the result as it is now. `b` ends it. */
+/** Which inputs are paths: each one switched at once, on the result as it is now. ← ends it. */
 async function choosePaths(context: LookContext, ui: Dialogs<Seen>, investigations: Investigations, tool: string, shown: Finding): Promise<void> {
   const now = async () => (await investigations.list()).find((item) => item.tool === tool)?.finding ?? shown;
   await ui.list(async () => {

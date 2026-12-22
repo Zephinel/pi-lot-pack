@@ -7,8 +7,7 @@ and limits apply.
 
 - The user's adapters: `<source>.json` in the folder the `/notifier` page shows under `Connect your extensions`, `Your folder`
   (usually `~/.pi/agent/pi-lot-pack/notifier-adapters/`), read at each start and `/reload`.
-- Pi-lot Pack comes with adapters for its own extensions. One of the user's with the same `source` takes its place;
-  `{ "v": 1, "source": "<source>" }` turns it off.
+- Pi-lot Pack comes with adapters for its own extensions. A user adapter with the same `source` overrides the shipped one, and `{ "v": 1, "source": "<source>" }` turns it off.
 
 ## Example
 
@@ -28,9 +27,7 @@ and limits apply.
 }
 ```
 
-The last two entries are for a result without `success`, by its `state`: the first two match only when `success` is there. `[null, false]` leaves out a child a workflow awaited, as pi-subagents itself does. An extension whose
-dialogs are its own says so with an event of its own; the permission extension of Pi-lot Pack sends
-`permissions:dialog` with `{ "v": 1, "open": true }` and then `false`:
+The last two entries match results without `success` by their `state`, while the first two match only when `success` is present. `[null, false]` excludes a child awaited by a workflow, matching pi-subagents. An extension with its own dialogs declares them with its own event. For example, Pi-lot Pack's permission extension emits `permissions:dialog` with `{ "v": 1, "open": true }` and then `false`:
 
 ```json
 "dialogs": [
@@ -49,8 +46,8 @@ dialogs are its own says so with an event of its own; the permission extension o
 | `events[].id` | yes | A standard event (`permission`, `subagent_complete`) or a custom event `<source>.<name>`. |
 | `events[].name`, `events[].when` | for a custom event | As in a declaration (`protocol.md`). Give them on the first entry of the id. |
 | `events[].on` | yes | The name of the extension's event on the bus, exactly as it emits it. |
-| `events[].match` | no | Fields of the event's data and the value each must have, or a list of values one of which it must have. `a.b` is field `b` of field `a`. All must match. A value is text, a number, `true`, `false` or `null`; `null` also matches a field that is not there, so `[null, false]` is "missing or false". |
-| `events[].title`, `events[].message` | no | The notification's title and text. `{a.b}` is that field of the event's data, if it is text, a number, `true` or `false`; otherwise nothing. Without a title, the event's name. |
+| `events[].match` | no | Fields of the event's data and the value each must have, or a list of values one of which it must have. `a.b` is field `b` of field `a`. All must match. A value is text, a number, `true`, `false` or `null`. `null` also matches a missing field, so `[null, false]` means "missing or false". |
+| `events[].title`, `events[].message` | no | The notification's title and text. `{a.b}` inserts that field if it is text, a number, `true` or `false`, or nothing otherwise. Without a title, the event's name is used. |
 | `dialogs[].on`, `dialogs[].match` | yes, no | An event of the extension that says a dialog of its own opened or closed, as `events[]` does. |
 | `dialogs[].open` | yes | `true` if it opened, `false` if it closed. |
 
@@ -59,7 +56,6 @@ dialogs are its own says so with an event of its own; the permission extension o
 - When the extension's event carries a version, match it (`"v": 1`), so that a later version is not read as this one.
 - Each adapter's dialogs are counted on their own: a close counts only against an open of the same adapter.
 - Only the fields a `title` or `message` names are shown. Nothing else of the event's data reaches the notification.
-- A file that is not an adapter (not JSON, no `"v": 1`, a `source` not its name) is not used; an entry that breaks a
-  rule is left out and the others are taken. The `/notifier` page says how many, the debug log which, by its place in the file, and why.
+- An invalid adapter file (not JSON, missing `"v": 1`, or mismatched `source`) is ignored. Invalid entries are dropped while the rest load. `/notifier` shows how many were dropped, and the debug log lists each position and reason.
 - An adapter depends on the extension's event names and fields. If the extension renames one, its notification
   stops without an error: the page `Connect your extensions` shows when the extension was last heard.

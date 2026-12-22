@@ -31,8 +31,8 @@ for (const name of names) {
     const decision = evaluateModule.evaluate({ tool: name, input: { query: "x" } }, fixture.rulesFor("balanced", "read-and-change"), fixture.fakeEnvironment(), { builtin: false });
     if (decision.reason !== "no-tool-rule") failures.push("tool " + name + ": " + decision.reason);
     const rules = { ...fixture.rulesFor("balanced", "read-and-change"), secrets: [name], configPaths: [name] };
-    const config = policy.sandboxConfig(rules, { home: "/h", scratch: "/s" });
-    if (!config.untranslatable.includes(name)) failures.push("pattern " + name + " translated");
+    policy.sandboxConfig(rules, { home: "/h", scratch: "/s" });
+    if (!policy.untranslatable(rules, "/h").includes(name)) failures.push("pattern " + name + " translated");
   } catch (error) { failures.push("tool/pattern " + name + ": " + error.message); }
 }
 console.log(JSON.stringify(failures));

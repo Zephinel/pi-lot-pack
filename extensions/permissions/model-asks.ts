@@ -14,7 +14,14 @@ export function createModelAsks(delivered: () => number) {
    * once; by the message it was allowed in.
    */
   const approved = new Map<string, { at: number; outside: boolean }>();
-  const callKey = (event: GateEvent) => JSON.stringify([event.toolName, inputKey(event.input)]);
+  /**
+   * A command's `outsideReason` is a sentence for the user, taken off before it runs, and the model words it anew each
+   * time: it is no part of the call. Whether it runs outside and its time limit are.
+   */
+  const callKey = (event: GateEvent) => {
+    const { outsideReason: _said, ...run } = (event.input ?? {}) as Record<string, unknown>;
+    return JSON.stringify([event.toolName, inputKey(event.toolName === "bash" ? run : event.input)]);
+  };
   /** Calls the user allowed after Approve for me refused them, in this session: refused again, the user is asked at once; every run is still answered. */
   const overruled = new Set<string>();
   const heardKey = (event: GateEvent, cwd: string) => { const input = event.input as { command?: unknown } | null | undefined; return JSON.stringify([event.toolName, event.toolName === "bash" ? input?.command : inputKey(event.input), cwd]); };

@@ -21,8 +21,17 @@ export function keyOf(offered: Offered, project: string | undefined): string | u
   return undefined;
 }
 
+/** What the counts below read of a log entry: all that is kept of one, so that a count can use nothing else. */
+export type Counted = Pick<AuditEntry, "id" | "order" | "time" | "project" | "by" | "outcome" | "decision" | "answer" | "offered" | "allowedBy" | "overruled"> & { summary?: string };
+
+/** An entry as the counts need it; nothing for one no count can use: neither the user's answer nor let through by a rule of theirs. */
+export function countedPart({ id, order, time, project, by, outcome, decision, answer, offered, allowedBy, overruled, summary }: AuditEntry): Counted | undefined {
+  if (by !== "user" && !allowedBy) return undefined;
+  return { id, order, time, project, by, outcome, decision, answer, offered, allowedBy, overruled, ...(overruled ? { summary } : {}) };
+}
+
 /** `entries` oldest first: for each rule a question offered, how many times the user allowed that call once. */
-export function allowedCounts(entries: readonly AuditEntry[], identify: Identify): Map<string, { count: number; offered: Offered }> {
+export function allowedCounts(entries: readonly Counted[], identify: Identify): Map<string, { count: number; offered: Offered }> {
   const counts = new Map<string, { count: number; offered: Offered }>();
   for (const entry of entries) {
     if (entry.by !== "user" || entry.outcome !== "allow" || entry.answer !== "once") continue;
@@ -46,7 +55,7 @@ export interface RuleCount { allowed: number; asked: number; last?: string; /** 
 const idsIn = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 
 /** `entries` oldest first: for each allow rule the log names, how it fared (`RuleCount`). */
-export function ruleCounts(entries: readonly AuditEntry[]): Map<string, RuleCount> {
+export function ruleCounts(entries: readonly Counted[]): Map<string, RuleCount> {
   const counts = new Map<string, RuleCount>();
   const of = (id: string) => { const known = counts.get(id) ?? { allowed: 0, asked: 0 }; counts.set(id, known); return known; };
   for (const entry of entries) {

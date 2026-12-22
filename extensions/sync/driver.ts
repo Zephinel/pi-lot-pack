@@ -12,9 +12,11 @@
 
 /**
  * `REJECTED`: the target refused a write that it would otherwise take, by a rule of its own (a protected branch), so
- * that trying again changes nothing; `PRECONDITION_FAILED` is a write refused because the target changed.
+ * that trying again changes nothing; `PRECONDITION_FAILED` is a write refused because the target changed. `GONE`: the
+ * target was there and is not any more (a branch that was deleted): it is not taken as an empty one, which a write would
+ * make again.
  */
-export type SyncErrorCode = "AUTH_FAILED" | "PRECONDITION_FAILED" | "REJECTED" | "RATE_LIMITED" | "NETWORK" | "UNSUPPORTED" | "CANCELLED" | "BACKEND";
+export type SyncErrorCode = "AUTH_FAILED" | "PRECONDITION_FAILED" | "REJECTED" | "RATE_LIMITED" | "NETWORK" | "UNSUPPORTED" | "CANCELLED" | "GONE" | "BACKEND";
 
 /** Why a call to a target failed. `detail` is for a log, never shown: the code says what happened. */
 export class SyncError extends Error {

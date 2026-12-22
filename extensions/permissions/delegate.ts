@@ -10,14 +10,15 @@
  *. A run started with the flag `--approve-for-me` is the exception: there the agreement and the flag
  * together let it answer in print, JSON and RPC sessions, and the run's prompt counts as the user's words. The flag is
  * read from this extension's own runtime only, which Pi gives the command line's values and a subagent's session does
- * not get. Without the user's words of what they want, nothing is sent: no answer could approve. It never throws
+ * not get. Without the user's words of what they want, nothing is sent: no answer could approve. Nor is anything sent
+ * about a command longer than what is sent of one: the answer would cover words the model did not get. It never throws
  * and never waits longer than four seconds.
  */
 import { parseSkillBlock } from "@earendil-works/pi-coding-agent";
 
 import { inputKey, onlyGoesOn, openToDelegate, readAnswers, reasonOf, verdictOf, type Concern, type Judgement } from "../../src/permissions/delegate/judge.ts";
 import type { Answering, DelegateSettings } from "../../src/permissions/delegate/settings.ts";
-import { stateFor } from "../../src/permissions/delegate/state.ts";
+import { cutsCommand, stateFor } from "../../src/permissions/delegate/state.ts";
 import type { Places } from "../../src/permissions/places.ts";
 import { toModel } from "./model-copy.ts";
 import type { AskRequest, GateContext, Place } from "./gate.ts";
@@ -58,7 +59,7 @@ export interface Decided {
 }
 
 /** Concerns that are no answer at all: the user is asked instead. */
-const NO_ANSWER: readonly Concern[] = ["insufficient", "unavailable", "timeout", "failed", "invalid", "destructive"];
+const NO_ANSWER: readonly Concern[] = ["insufficient", "unavailable", "timeout", "failed", "invalid", "destructive", "too-long"];
 
 /** What the delegate has cost in this session, for the status page. */
 export interface Spent { asked: number; reused: number; failed: number; cost: number }
@@ -121,13 +122,15 @@ export function createDelegate(dependencies: DelegateDependencies) {
     const described = request.tool === "bash" ? undefined : dependencies.describe(request.tool);
     // The user's latest message is always sent while it answers: without it nothing could approve.
     const message = dependencies.message(context);
+    const places = dependencies.places(place.project);
+    const command = request.tool === "bash" ? request.whole ?? request.summary : undefined;
     const state = stateFor({
       tool: request.tool, reason: request.reason, level: dependencies.level(), cwd: request.cwd, facts: request.facts,
-      ...(request.tool === "bash" ? { command: request.whole ?? request.summary } : { input: request.input }), ...described,
-    }, message, dependencies.places(place.project));
+      ...(command === undefined ? { input: request.input } : { command }), ...described,
+    }, message, places);
     // Without the user's words nothing could approve: nothing is sent, and the question is the user's.
     const evidence = state.user_request !== undefined && !onlyGoesOn(message) ? "message" as const : "insufficient" as const;
-    return { settings, answering, state, evidence, registry: dependencies.registry(context) };
+    return { settings, answering, state, evidence, tooLong: command !== undefined && cutsCommand(command, places), registry: dependencies.registry(context) };
   }
 
   /**
@@ -152,20 +155,20 @@ export function createDelegate(dependencies: DelegateDependencies) {
   function judge(request: AskRequest, context: GateContext, place: Place): Promise<Judgement> | undefined {
     const prepared = prepare(request, context, place);
     if (!prepared) return undefined;
-    const { settings, answering, state, evidence, registry } = prepared;
+    const { settings, answering, state, evidence, tooLong, registry } = prepared;
+    /** Nothing is sent: the user answers, and the question says why. */
+    const unsent = (concern: Concern): Promise<Judgement> => {
+      spent.failed++;
+      return Promise.resolve({ model: `${answering.provider}/${answering.model}`, would: "ask", concerns: [concern], bar: settings.bar, evidence, ms: 0 });
+    };
     // A tool that says it may delete or overwrite data is the user's to answer, whatever the model would say: nothing is
     // sent. Its rules and "always allow" apply before any question, so an allowed tool is not asked about.
     // A check that fails is no reason to send it: the user answers.
     let marked: boolean;
     try { marked = dependencies.destructive?.(request.tool) === true; } catch { marked = true; }
-    if (marked) {
-      spent.failed++;
-      return Promise.resolve({ model: `${answering.provider}/${answering.model}`, would: "ask", concerns: ["destructive"], bar: settings.bar, evidence, ms: 0 });
-    }
-    if (evidence === "insufficient") {
-      spent.failed++;
-      return Promise.resolve({ model: `${answering.provider}/${answering.model}`, would: "ask", concerns: ["insufficient"], bar: settings.bar, evidence, ms: 0 });
-    }
+    if (marked) return unsent("destructive");
+    if (tooLong) return unsent("too-long");
+    if (evidence === "insufficient") return unsent("insufficient");
     return once(keyOf(request, answering), () => ask(registry, settings, answering, state), settings);
   }
 

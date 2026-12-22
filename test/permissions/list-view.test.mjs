@@ -1,8 +1,8 @@
 // The lists of the permission pages in the terminal: what is listed, then a blank line, then what can
-// be done, drawn like Pi's own selector; no Back row, Esc goes back. Pi's real components and theme, no fakes.
+// be done, drawn like Pi's own selector; no Back row, Esc closes it. Pi's real components and theme, no fakes.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { until } from "../support/time.mjs";
+import { settled, until } from "../support/time.mjs";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
 
@@ -23,7 +23,7 @@ async function open(title, items, actions, keys, options) {
   }) };
   const place = await showList(ui, title, items, actions, options);
   // What was picked, by its place; given back here as its words, which these tests read more easily.
-  const picked = place === undefined ? undefined : "item" in place ? items[place.item] : "action" in place ? actions[place.action] : { action: options.batch(place.chosen)[place.batch].label, chosen: place.chosen };
+  const picked = place === undefined || "quit" in place ? undefined : "item" in place ? items[place.item] : "action" in place ? actions[place.action] : { action: options.batch(place.chosen)[place.batch].label, chosen: place.chosen };
   return { picked, screens, place };
 }
 
@@ -33,14 +33,14 @@ test("list: what is picked is its place: an item, an action, or an action for th
   assert.deepEqual((await open("t", ["a", "b"], ["Add"], [" ", "\x1b[B", "\x1b[B", "\r"], { batch: (chosen) => [{ label: `Remove selected (${chosen.length})` }] })).place, { batch: 0, chosen: [0], keys: ["0"] });
 });
 
-test("list: the items, a blank line, then the actions; no Back row; the hint says Esc goes back", async () => {
+test("list: the items, a blank line, then the actions; no Back row; the hint says Esc closes it", async () => {
   const { screens } = await open("Rules for commands", ["rtk wc  allow", "rtk read  allow"], ["Add a rule…", "Back"], []);
   const lines = screens[0];
   const at = (text) => lines.findIndex((line) => line.includes(text));
   assert.equal(lines[at("rtk read")+ 1].trim(), "", "a blank line after the last item");
   assert.equal(at("Add a rule"), at("rtk read") + 2);
-  assert.equal(at("Back"), -1, "Esc goes back; no row for it");
-  assert.match(lines.join("\n"), /esc.*back/i);
+  assert.equal(at("Back"), -1, "Esc closes it; no row for it");
+  assert.match(lines.join("\n"), /esc.*close/i);
   assert.match(lines[at("rtk wc")], /→ rtk wc/, "the first item is chosen");
   for (const line of lines) assert.ok(line.length <= 80, line);
 });
@@ -272,7 +272,7 @@ test("list: letters, Space and Backspace sent the Kitty way are typed, ticked an
   assert.deepEqual(ticked.picked, { action: "Remove selected (1)", chosen: [0] });
 });
 
-test("list: on a page of text opened from another, b goes back one and Esc to the first, and the keys say so; on a first one Esc goes back", async () => {
+test("list: on a page of text opened from another, ← goes back one and Esc to the first, and the keys say so; on a first one Esc closes it and ← does nothing", async () => {
   try { initTheme(); } catch { /* already */ }
   const { showList } = await import("../../extensions/shared/list-view.ts");
   const press = async (key, options) => {
@@ -284,13 +284,12 @@ test("list: on a page of text opened from another, b goes back one and Esc to th
     }) }, "Nothing here", [], [], options);
     return { screen: screens[0].join("\n"), place };
   };
-  // b sent the Kitty way, as a letter.
-  const back = await press("\x1b[98u", { inside: true });
-  assert.ok(back.screen.includes("b back") && back.screen.includes("first page"), back.screen);
+  const back = await press("\x1b[D", { inside: true });
+  assert.ok(back.screen.includes("← back") && back.screen.includes("first page"), back.screen);
   assert.equal(back.place, undefined);
   assert.deepEqual((await press("\x1b", { inside: true })).place, { quit: true });
   const first = await press("\x1b", {});
-  assert.ok(!first.screen.includes("b back") && !first.screen.includes("first page") && first.screen.includes("back"), first.screen);
+  assert.ok(!first.screen.includes("←") && !first.screen.includes("first page") && first.screen.includes("close"), first.screen);
   assert.equal(first.place, undefined);
 });
 
@@ -342,9 +341,9 @@ test("list: an item may be drawn with color; the chosen row is one color; the se
   assert.deepEqual(picked, { item: 1, key: "1" });
 });
 
-test("list: with nothing to choose there is no empty row and the hint says only how to go back", async () => {
+test("list: with nothing to choose there is no empty row and the hint says only how to close it", async () => {
   const lines = (await open("set -euo pipefail\n\nThe command is too complicated.", [], [], [])).screens[0];
-  const hint = lines.find((line) => /back/.test(line));
+  const hint = lines.find((line) => /close/.test(line));
   assert.ok(hint, lines.join("\n"));
   assert.doesNotMatch(hint, /enter|navigate/, hint);
   const text = lines.join("\n");
@@ -725,4 +724,91 @@ test("question: answered, it stops listening for a stop", async () => {
   }) }, { title: "Pi wants to run a command", why: "No rule covers this.", summary: "docker ps", tool: "bash", cwd: "/a", category: "command", options: [{ choice: "once", label: "Allow once" }, { choice: "deny", label: "Deny" }] }, turn.signal);
   assert.equal(answer, "once");
   assert.equal(getEventListeners(turn.signal, "abort").length, 0);
+});
+
+const RIGHT = "\x1b[C";
+const LEFT = "\x1b[D";
+
+test("list: → opens a row that leads on, as Enter does, and does nothing on any other; b does nothing", async () => {
+  const items = ["page", "plain", "switch", "toggle"];
+  const options = { inside: true, opens: [true], switches: [, , true], toggles: [, , , false], actionOpens: [, true] };
+  const at = (place, ...keys) => open("t", items, ["Act", "More"], [...Array(place).fill(DOWN), ...keys], options);
+  assert.deepEqual((await at(0, RIGHT)).place, { item: 0, key: "0" });
+  assert.deepEqual((await at(5, RIGHT)).place, { action: 1 });
+  // Nothing picked: the Esc that the helper ends with goes to the first page.
+  for (const place of [1, 2, 3, 4]) assert.deepEqual((await at(place, RIGHT)).place, { quit: true }, `row ${place}`);
+  assert.deepEqual((await at(0, "b")).place, { quit: true });
+  // A switch whose name ends in dots is still a switch.
+  assert.deepEqual((await open("t", ["cut short…"], [], [RIGHT], { inside: true, toggles: [true] })).place, { quit: true });
+  // Kitty's way to send an arrow that is pressed.
+  assert.deepEqual((await at(0, "\x1b[1;1:1C")).place, { item: 0, key: "0" });
+  // The keys say → only where it does something.
+  const hint = async (place) => (await at(place)).screens.at(-1).join(" ").replace(/\s+/g, " ");
+  assert.match(await hint(0), /enter\/→ open/);
+  assert.match(await hint(1), /enter choose/);
+  for (const place of [1, 2, 3, 4]) assert.doesNotMatch(await hint(place), /\/→/);
+});
+
+test("list: → on an action for the ticked ones says why it cannot be used, as Enter does, and opens it once it can", async () => {
+  const several = { batch: (chosen) => [{ label: `With selected (${chosen.length})…` }] };
+  const none = await open("t", ["a", "b"], [], [DOWN, DOWN, RIGHT], several);
+  assert.match(none.screens.at(-1).join("\n"), /Nothing is selected/);
+  assert.equal(none.place, undefined);
+  assert.deepEqual((await open("t", ["a", "b"], [], [" ", DOWN, DOWN, RIGHT], several)).place, { batch: 0, chosen: [0], keys: ["0"] });
+});
+
+test("list: ← goes back in a list inside another and in a question opened from one, and does nothing on a first one; the keys say which", async () => {
+  const hint = (shown) => shown.screens[0].join(" ").replace(/\s+/g, " ");
+  // Esc, which the helper ends with, would give quit in a list inside another: ← came first.
+  const inside = await open("t", ["a"], [], [LEFT], { inside: true });
+  assert.equal(inside.place, undefined);
+  assert.match(hint(inside), /← back escape\/ctrl\+c first page/);
+  const question = await open("t", [], ["Yes"], [LEFT, "\r"], { question: true });
+  assert.equal(question.place, undefined, "← closed it before Enter");
+  assert.match(hint(question), /←\/escape\/ctrl\+c back/);
+  const first = await open("t", ["a"], [], [LEFT, "\r"], {});
+  assert.deepEqual(first.place, { item: 0, key: "0" }, "← left it open for Enter");
+  assert.match(hint(first), /escape\/ctrl\+c close/);
+  assert.doesNotMatch(hint(first), /←|back/);
+  // Text alone: the same.
+  assert.match(hint(await open("text", [], [], [LEFT], { question: true })), /←\/escape\/ctrl\+c back/);
+  let closed = false;
+  const { showList } = await import("../../extensions/shared/list-view.ts");
+  let text;
+  void showList({ custom: (factory) => new Promise((resolve) => { text = factory({ requestRender() {} }, {}, {}, resolve); }) }, "text", [], [], {}).then(() => { closed = true; });
+  text.handleInput(LEFT);
+  text.handleInput("b");
+  await settled();
+  assert.equal(closed, false, "a first page of text stays");
+});
+
+test("list: while a search is open ← and → move in what is typed and neither open nor leave, at its ends too", async () => {
+  const options = { search: true, inside: true, opens: [true, true] };
+  const moved = await open("t", ["ab", "b"], [], ["/", "b", LEFT, "a", RIGHT, "x", "\x1b"], options);
+  assert.ok(moved.screens.at(-2).some((line) => line.includes("> abx")), moved.screens.at(-2).join("\n"));
+  const ends = await open("t", ["ab", "b"], [], ["/", LEFT, RIGHT, "b", LEFT, LEFT, LEFT, RIGHT, RIGHT, RIGHT, "\x1b"], options);
+  const last = ends.screens.at(-2).join(" ").replace(/\s+/g, " ");
+  assert.ok(last.includes("> b") && last.includes("enter open") && !/[←]|\/→/.test(last), last);
+});
+
+test("Tab goes to the next block and Shift+Tab to the one before, round the ends, however many there are", async () => {
+  const { nextBlock } = await import("../../extensions/shared/list-view.ts");
+  const starts = [0, 4, 7];
+  const round = (from, step) => { const seen = []; for (let at = from, i = 0; i < 3; i++) seen.push(at = nextBlock(starts, at, step)); return seen; };
+  assert.deepEqual(round(0, 1), [4, 7, 0]);
+  assert.deepEqual(round(0, -1), [7, 4, 0]);
+  for (const within of [4, 5, 6]) assert.deepEqual([nextBlock(starts, within, 1), nextBlock(starts, within, -1)], [7, 0], `${within}`);
+  for (const within of [7, 9]) assert.deepEqual([nextBlock(starts, within, 1), nextBlock(starts, within, -1)], [0, 4], `${within}`);
+  // On no row, as after a search that found nothing: the first one, or the last.
+  assert.deepEqual([nextBlock(starts, -1, 1), nextBlock(starts, -1, -1)], [0, 7]);
+  assert.deepEqual([nextBlock([0], -1, 1), nextBlock([0], -1, -1)], [0, 0]);
+});
+
+test("list: what can be done with the ticked ones and the actions are one block: one Tab from the items, one back", async () => {
+  const several = { batch: () => [{ label: "With selected" }] };
+  for (const key of ["\t", "\x1b[Z"]) {
+    const { screens } = await open("t", ["a", "b", "c"], ["Act"], [DOWN, key, key], several);
+    assert.ok(screens[2].some((line) => line.includes("→ With selected")), screens[2].join("\n"));
+    assert.ok(screens[3].some((line) => /→ .*b$/.test(line.trimEnd())), screens[3].join("\n"));
+  }
 });

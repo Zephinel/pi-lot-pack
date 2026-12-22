@@ -124,7 +124,7 @@ export const toModel = {
   },
   /** The ask-for-approval tool: what the model reads about it, and what it is told back. */
   approval: {
-    description: `Ask the user to allow a call that Approve for me blocked. Use it only with the call id a block named, after Approve for me said no, when the call is needed as it is. The user sees the call, your reason, labelled as yours, and what Approve for me found, and decides. If the user allows it, make the very same call again.`,
+    description: `Ask the user to allow a call that Approve for me blocked. Use it only with the call id a block named, after Approve for me said no, when the call is needed as it is. The user sees the call, your reason, labeled as yours, and what Approve for me found, and decides. If the user allows it, make the very same call again.`,
     call: "The call id the block named.",
     reason: "For the user, in at most two short sentences: what this call does, and how that relates to what Approve for me found. Say only what the call shows.",
     unknown: "No blocked call with that id is waiting for the user. Only a call that Approve for me blocked in this session can be asked about, using the id from its block message.",
@@ -141,14 +141,14 @@ export const toModel = {
     blocked: (reason: string) => `It cannot be asked about now. ${reason}`,
   },
   /** A path of Pi's file tools that no spelling lets Pi and the judgement read as the same file. Nothing ran. */
-  unopenable: "This call was blocked. This path cannot be checked as Pi opens it. Nothing ran. Write the full path, from the root or from the folder that Pi works in, without @, ~ or file://.",
+  unopenable: "This call was blocked. This path cannot be checked as Pi opens it. Nothing ran. Write the full path, from the root or from the folder that Pi works in, without ~ or file://.",
   /** The bash parameter with which the model asks to run a command outside the sandbox. */
   outsideSandbox: "Run this command outside the sandbox, with the user's full access. Only after the sandbox stopped it. It is judged as a command run without the sandbox.",
   /** With it, why, in the model's words: the question shows it to the user. */
   outsideReason: "With outsideSandbox: one short sentence for the user on why this command must run outside the sandbox.",
   /** A site refused because commands may only read now, and the user turned the network off for them. */
   readOnlySiteRefused: "The user chose to keep commands from reaching the network.",
-  /** The system prompt's section while bash runs in the sandbox (sb-10). */
+  /** The system prompt's section while bash runs in the sandbox. */
   sandbox: (writable: readonly string[], domains: readonly string[]) => [
     "Your bash commands run in a sandbox.",
     `They can change files only in: ${writable.join(", ")}. A write anywhere else fails with "Operation not permitted".`,

@@ -44,7 +44,7 @@ function wordFor(value: string): string {
 /**
  * The variables whose values are compared as a whole. Those that only look random are a tool's own state (`secretKind`).
  * `isPlace` leaves out a value that is where something is: the gate judges the word, so a word for a file would pass what
- * the file itself would not (hard gate 1), and a word in every path the model reads back would make paths useless. It
+ * the file itself would not, and a word in every path the model reads back would make paths useless. It
  * asks the disk, because a secret can look like a path: an AWS key often holds a slash, a password a dot.
  */
 export function learnEnvironment(env: Readonly<Record<string, string | undefined>>, isPlace: (value: string) => boolean = () => false): void {

@@ -1,11 +1,11 @@
 /**
- * Pi's grep searching a folder (hard gate 1, plan line 280). ripgrep opens every file it finds there, `.env` too where
+ * Pi's grep searching a folder. ripgrep opens every file it finds there, `.env` too where
  * .gitignore does not leave it out, and a glob of the model's that picks files (`*`) overrides .gitignore. What it would
  * open is listed with the same ripgrep, flags and glob, and each file is judged by what keeps `read` from it
  * (`protection`): a secret, or a folder the user refused. Refused folders are left out whole, before anything is listed.
  * Nothing is translated from the rules into ripgrep's globs: the files and folders left out are named one by one.
  */
-import { DEFAULT_SECRETS } from "./defaults.ts";
+import { builtInSecrets } from "./defaults.ts";
 import { contains, expandHome, protection, resolveAbsolute, resolvePath } from "./paths.ts";
 import type { Environment, Rules } from "./types.ts";
 
@@ -15,7 +15,8 @@ export function passingViewsOf(rules: Rules): { full: Rules; own: Rules } {
   let views = PASSING.get(rules);
   if (!views) {
     const full: Rules = { ...rules, level: "balanced" };
-    views = { full, own: { ...full, secrets: rules.secrets.filter((pattern) => !DEFAULT_SECRETS.includes(pattern)), configPaths: [] } };
+    const builtIn = builtInSecrets(rules.pi?.folder);
+    views = { full, own: { ...full, secrets: rules.secrets.filter((pattern) => !builtIn.includes(pattern)), configPaths: [] } };
     PASSING.set(rules, views);
   }
   return views;

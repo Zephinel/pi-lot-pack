@@ -7,7 +7,8 @@ import test from "node:test";
 import { completions } from "../../extensions/permissions/commands.ts";
 import { roomOf } from "../../extensions/shared/frame.ts";
 import { builtin, BUILTINS, logText, machine, startPi, trusting } from "./support/fake-pi.mjs";
-import { mkdir } from "node:fs/promises";
+import fsPromises, { mkdir } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { mergeSettings } from "./support/settings.mjs";
 import { until } from "../support/time.mjs";
 import { SENDS } from "../../src/permissions/delegate/state.ts";
@@ -342,7 +343,7 @@ test("a list with a long text keeps its options and its keys on a short screen; 
       const component = factory({ requestRender() {} }, { fg: (_color, text) => text, bold: (text) => text }, {}, resolve);
       screenOf(component, 24, 80, mode).then((text) => { screen = text; component.handleInput("\x1b"); });
     }) }, title, ["Confidence needed: high", "Model: x/y"], ["Stop watching", "Back"]);
-    for (const shown of ["Confidence needed", "Model: x/y", "Stop watching", "back"]) assert.ok(screen.includes(shown), `${mode}: "${shown}" on screen:\n${screen}`);
+    for (const shown of ["Confidence needed", "Model: x/y", "Stop watching", "close"]) assert.ok(screen.includes(shown), `${mode}: "${shown}" on screen:\n${screen}`);
   }
   // A page of text alone, with nothing to choose, keeps its beginning in view instead.
   let text;
@@ -472,7 +473,7 @@ test("a list whose text is longer than the screen keeps its title, rows and keys
     assert.match(screen, /Let a model answer\?/, "the question stays");
     assert.match(screen, /Let it answer/, "the options stay");
     assert.match(screen, /Lines \d+–\d+ of 40/, "where the text is");
-    assert.match(screen, /back/, "the keys stay");
+    assert.match(screen, /close/, "the keys stay");
   }
   assert.match(seen[0], /Finding number 1\./, "it starts at the beginning");
   assert.match(seen.at(-1), /Finding number 40\./, "and reaches the end");
@@ -599,4 +600,38 @@ test("switches read on or off everywhere, never yes or no", async () => {
     assert.match(row(false), /\boff$/, row(false));
   }
   assert.deepEqual(text.page.rows.sandboxValues, ["off", "on"]);
+});
+
+// Each page is made again when it is opened and when the user comes back to it: what is read for it then is waited for
+// at every key. Every row of the main page is taken, so a page added later is held to this too.
+test("with nothing new in the log, opening each page of /permissions and going back reads none of it", async (t) => {
+  const box = await machine();
+  await trusting(box);
+  const pi = await startPi(box);
+  await pi.bash("ls");
+  await pi.command("");
+  await pi.permissions.counted();
+  const read = [];
+  for (const name of ["open", "readFile"]) {
+    const real = fsPromises[name];
+    t.mock.method(fsPromises, name, (path, ...rest) => { if (/log\.[\d-]+\.jsonl$/.test(String(path))) read.push(String(path)); return real(path, ...rest); });
+  }
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const main = pi.ui.selects.at(-1).title;
+  const readers = [];
+  let at = -1, rows = 0, row;
+  const told = () => { if (row !== undefined && read.length) readers.push(row); read.length = 0; };
+  pi.ui.answer = (title, options) => {
+    if (title !== main) return undefined;
+    told();
+    rows = options.length;
+    row = options[++at];
+    return row;
+  };
+  // A row that closes the page ends the command: the next one goes on from the row after it.
+  do { row = undefined; await pi.command(""); await pi.permissions.counted(); told(); } while (at < rows);
+  assert.ok(rows > 8, `${rows} rows`);
+  // Its entries are the log's own; it alone reads them, when it is opened.
+  assert.deepEqual(readers.map((label) => label.split(/: | {2,}/)[0]), ["Recent decisions"]);
 });

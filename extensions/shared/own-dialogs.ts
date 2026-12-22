@@ -63,7 +63,8 @@ export function ownDialogs<C extends object>(pi: Bus, context: C, source: string
       over = true;
       if (!drawn) return;
       drawn = false;
-      pi.events?.emit?.(channel, { v: 1, open: false });
+      // Where a command opened another session, Pi took this one's event bus away, and those who listened on it.
+      try { pi.events?.emit?.(channel, { v: 1, open: false }); } catch { /* no one is left to tell */ }
     },
   };
 }
