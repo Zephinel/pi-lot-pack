@@ -6,18 +6,23 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFile
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+
 import { temporarySync } from "../../../test/support/temporary.mjs";
 import { updateConfig } from "../config.ts";
 import { fsDriver } from "../drivers/fs.ts";
 import { gitDriver } from "../drivers/git.ts";
 import { scanItem } from "../local.ts";
 import { removeTarget, syncAll } from "../service.ts";
-import { sessionsOffered, syncSessions } from "../session-run.ts";
+import { arrivedIn, opened } from "../place.ts";
+import { forgetSessionTarget, holdsSessions, sessionsOffered, syncSessions } from "../session-run.ts";
+import { onStop } from "../../shared/stop.ts";
 import { folderOf } from "../sessions.ts";
-import { sha256 } from "../local.ts";
 import { SyncError } from "../driver.ts";
+import { sha256 } from "../local.ts";
 
-const statHash = (file) => sha256(readFileSync(file));
+/** The message Pi goes on from in a computer's copy of the session. */
+const inPi = (computer) => SessionManager.open(computer.session(PATH)).buildSessionContext().messages.at(-1).content[0].text;
 
 const at = (second) => Date.UTC(2026, 11, 1, 0, 0, second);
 const T = (second) => new Date(at(second)).toISOString();
@@ -86,7 +91,7 @@ for (const kind of ["fs", "git"]) {
     await a.backend.put(KEY, new TextEncoder().encode(text(a1, a2)), { expected: listed[0].rev });
   });
 
-  test(`${kind}: a session here goes to the location, and another computer gets it back to put in its sessions folder`, async () => {
+  test(`${kind}: a session here goes to the location, and another computer gets it in its sessions folder`, async () => {
     const { computer, held } = world(kind);
     const [a, b] = [computer("a"), computer("b")];
     a.write(text(a1, a2));
@@ -94,12 +99,16 @@ for (const kind of ["fs", "git"]) {
     assert.deepEqual([pushed.pushed, pushed.error], [[PATH], undefined]);
     assert.equal(held(), text(a1, a2));
     const got = await b.sync();
-    assert.deepEqual(got.fetched, [{ path: PATH, text: text(a1, a2), latest: at(2), against: null }]);
-    assert.equal(existsSync(b.session(PATH)), false, "the pass writes nothing in the sessions folder");
+    assert.deepEqual(got.brought, [{ path: PATH, ahead: true, split: false }]);
+    assert.equal(b.read(), text(a1, a2));
+    assert.equal(statSync(b.session(PATH)).mtimeMs, at(2), "pi -c takes the newest file: the time is the session's");
+    b.counts.gets = 0;
+    assert.deepEqual((await b.sync()).brought, []);
+    assert.equal(b.counts.gets, 0, "nothing is left to do: not read again");
     // A goes on: its next push has nothing to compare but the new line.
     a.write(text(a1, a2, a3));
     const goneOn = await a.sync();
-    assert.deepEqual([goneOn.pushed, goneOn.fetched], [[PATH], []], "nothing new for A: nothing fetched");
+    assert.deepEqual([goneOn.pushed, goneOn.brought], [[PATH], []], "nothing new for A: nothing written here");
     assert.equal(held(), text(a1, a2, a3));
     assert.deepEqual((await a.sync()).pushed, [], "nothing new: nothing written");
   });
@@ -118,10 +127,185 @@ for (const kind of ["fs", "git"]) {
     assert.equal(result.error, undefined);
     const union = text(a1, a2, a3, msg("b3", "a2", 5));
     assert.equal(held(), union);
-    assert.deepEqual(result.fetched.map((one) => [one.path, one.text, one.against !== null]), [[PATH, union, true]]);
-    assert.deepEqual((await b.sync()).fetched.map((one) => one.text), [union]);
+    assert.deepEqual(result.brought, [{ path: PATH, ahead: true, split: true }]);
+    assert.equal(a.read(), union, "the line A lacked is added at the end");
+    // B, which wrote its line last, gets A's after it, and goes on from its own.
+    assert.deepEqual((await b.sync()).brought, [{ path: PATH, ahead: false, split: false }]);
+    assert.equal(inPi(b), "b3");
+    assert.equal(inPi(a), "b3");
   });
 }
+
+test("Pi writes just before the lines that came are added, and again before they are put right: the passes after it end where Pi went on last, and then nothing changes", async () => {
+  const { computer, held } = world();
+  const [a, b] = [computer("a"), computer("b")];
+  a.write(text(a1));
+  await a.sync();
+  await b.sync();
+  a.write(text(a1, a2, a3));
+  await a.sync();
+  const writes = (...entries) => ({ beforePlace: (file) => appendFileSync(file, entries.map((entry) => `${JSON.stringify(entry)}\n`).join("")) });
+  await b.sync(writes(msg("b5", "a1", 5)));
+  assert.equal(inPi(b), "a3", "the last line is the one that came");
+  // Pi writes into the gap once more, in the same branch, then no more.
+  await b.sync(writes(msg("b6", "b5", 6)));
+  await b.sync();
+  assert.equal(inPi(b), "b6");
+  await b.sync();
+  const [settled, there] = [b.read(), held()];
+  assert.deepEqual(await b.sync(), { pushed: [], brought: [], conflicts: [], problems: [] });
+  assert.deepEqual([b.read(), held()], [settled, there]);
+  await a.sync();
+  assert.equal(inPi(a), "b6");
+  await a.sync();
+  await b.sync();
+  assert.deepEqual([b.read(), held()], [settled, there], "the other computer adds nothing of its own");
+});
+
+/** What a pass that is cut short leaves: its state as it was when it began to write here. */
+const stateOf = (computer) => join(computer.dir, "pi-lot-pack/sync/sessions.json");
+
+test("a pass cut short just after it added lines, while Pi wrote too: the next passes still end where Pi went on last", async () => {
+  const { computer } = world();
+  const [a, b] = [computer("a"), computer("b")];
+  a.write(text(a1));
+  await a.sync();
+  await b.sync();
+  a.write(text(a1, a2, a3));
+  await a.sync();
+  let left;
+  await b.sync({ beforePlace: (file) => { left = readFileSync(stateOf(b)); appendFileSync(file, `${JSON.stringify(msg("b5", "a1", 5))}\n`); } });
+  writeFileSync(stateOf(b), left);
+  assert.equal(inPi(b), "a3");
+  await b.sync();
+  assert.equal(inPi(b), "b5");
+});
+
+test("a pass cut short just after it added lines, and then the user went back and changed only the model: nothing is added to the file", async () => {
+  const { computer } = world();
+  const [a, b] = [computer("a"), computer("b")];
+  a.write(text(a1));
+  await a.sync();
+  await b.sync();
+  a.write(text(a1, a2, a3));
+  await a.sync();
+  for (const meanwhile of [[], [msg("b5", "a1", 5)]]) {
+    b.write(text(a1));
+    let left;
+    await b.sync({ beforePlace: (file) => { left = readFileSync(stateOf(b)); for (const one of meanwhile) appendFileSync(file, `${JSON.stringify(one)}\n`); } });
+    writeFileSync(stateOf(b), left);
+    appendFileSync(b.session(PATH), `${JSON.stringify({ type: "model_change", id: "k", parentId: "a1", timestamp: new Date(at(9)).toISOString(), provider: "p", modelId: "m" })}\n`);
+    const back = b.read();
+    await b.sync();
+    await b.sync();
+    assert.equal(b.read(), back);
+  }
+});
+
+test("a later session that cannot be written here leaves the one told of before", async () => {
+  const { computer } = world();
+  const [a, b] = [computer("a"), computer("b")];
+  const otherId = "01a2c0de-0000-7000-8000-000000000002";
+  const other = `${FOLDER}/2026-12-01T00-00-00-000Z_${otherId}.jsonl`;
+  const otherText = (...entries) => [header(otherId, "/work/project"), ...entries].map((e) => JSON.stringify(e)).join("\n") + "\n";
+  a.write(text(a1));
+  a.write(otherText(a1), other);
+  await a.sync();
+  await b.sync();
+  a.write(text(a1, a2));
+  await a.sync();
+  await b.sync();
+  assert.equal((await arrivedIn(b.dir, FOLDER)).path, PATH);
+  a.write(otherText(a1, msg("c9", "a1", 9)), other);
+  await a.sync();
+  const stopped = await b.sync({ beforePlace: () => { throw new Error("no room"); } });
+  assert.deepEqual(stopped.problems, [{ side: "local", path: other, why: "unwritable" }]);
+  assert.equal((await arrivedIn(b.dir, FOLDER)).path, PATH);
+  await b.sync();
+  assert.equal((await arrivedIn(b.dir, FOLDER)).path, other, "it came: the later one is told of");
+  await opened(b.dir, other, () => true);
+  assert.equal(await arrivedIn(b.dir, FOLDER), undefined, "and not the earlier one again");
+});
+
+test("a pass cut short in the middle of a line it added: the next one ends the line, and the session syncs on", async () => {
+  const { computer, held } = world();
+  const [a, b] = [computer("a"), computer("b")];
+  a.write(text(a1));
+  await a.sync();
+  await b.sync();
+  a.write(text(a1, a2, a3));
+  await a.sync();
+  let left;
+  await b.sync({ beforePlace: () => { left = readFileSync(stateOf(b)); } });
+  const whole = b.read();
+  writeFileSync(stateOf(b), left);
+  writeFileSync(b.session(PATH), whole.slice(0, -40));
+  const next = await b.sync();
+  assert.deepEqual([next.problems, next.brought.length, b.read()], [[], 1, whole]);
+  assert.deepEqual(await b.sync(), { pushed: [], brought: [], conflicts: [], problems: [] });
+  // Where Pi wrote after the half line, nothing is written, and it is said.
+  writeFileSync(stateOf(b), left);
+  const joined = `${whole.slice(0, -40)}${JSON.stringify(msg("b5", "a1", 5))}`;
+  writeFileSync(b.session(PATH), joined);
+  assert.deepEqual((await b.sync()).problems, [{ side: "local", path: PATH, why: "unfinished" }]);
+  assert.equal(b.read(), joined);
+  assert.ok(held());
+});
+
+test("a session opened while its lines come is told of after, unless that Pi read them", async () => {
+  const { computer } = world();
+  const [a, b] = [computer("a"), computer("b")];
+  a.write(text(a1));
+  await a.sync();
+  await b.sync();
+  const opens = () => { const pi = SessionManager.open(b.session(PATH)); return opened(b.dir, PATH, (id) => pi.getEntry(id) !== undefined); };
+  await opens();
+  a.write(text(a1, a2));
+  await a.sync();
+  await b.sync({ beforePlace: opens });
+  assert.equal((await arrivedIn(b.dir, FOLDER)).end, "a2", "opened just before the lines were there");
+  await opens();
+  assert.equal(await arrivedIn(b.dir, FOLDER), undefined);
+  // Nor is one told of that did not come after all.
+  a.write(text(a1, a2, a3));
+  await a.sync();
+  await b.sync({ beforePlace: (file) => rmSync(file) });
+  b.write(text(a1, a2));
+  assert.equal(await arrivedIn(b.dir, FOLDER), undefined);
+});
+
+test("on one computer alone, where the user went back in the session and changed only the model, nothing is added to its file", async () => {
+  const { computer } = world();
+  const a = computer("a");
+  a.write(text(a1, a2, a3));
+  await a.sync();
+  const back = text(a1, a2, a3, { type: "model_change", id: "k", parentId: "a1", timestamp: new Date(at(9)).toISOString(), provider: "p", modelId: "m" });
+  a.write(back);
+  await a.sync();
+  await a.sync();
+  assert.equal(a.read(), back);
+  // Nor when the location is compared for the first time, and has every line.
+  await forgetSessionTarget(a.dir, "home");
+  await a.sync();
+  assert.equal(a.read(), back);
+});
+
+test("where the user went back in a session after another computer's lines came, and changed only the model, nothing is added to its file", async () => {
+  const { computer } = world();
+  const [a, b] = [computer("a"), computer("b")];
+  a.write(text(a1));
+  await a.sync();
+  await b.sync();
+  a.write(text(a1, a2, a3));
+  await a.sync();
+  await b.sync();
+  assert.equal(inPi(b), "a3");
+  appendFileSync(b.session(PATH), `${JSON.stringify({ type: "model_change", id: "k", parentId: "a1", timestamp: new Date(at(9)).toISOString(), provider: "p", modelId: "m" })}\n`);
+  const back = b.read();
+  await b.sync();
+  await b.sync();
+  assert.equal(b.read(), back);
+});
 
 test("a session file written over on the location by another computer after both compared is merged again at the next pass", async () => {
   const { computer, remote, held } = world();
@@ -163,7 +347,7 @@ test("on a folder location, a session replaced with the same size and time is st
   assert.deepEqual((await b.sync()).problems, [{ side: "local", path: PATH, why: "unfinished" }]);
   appendFileSync(b.session(PATH), "\n");
   const ended = await b.sync();
-  assert.deepEqual([ended.pushed, ended.fetched, ended.problems], [[], [], []]);
+  assert.deepEqual([ended.pushed, ended.brought, ended.problems], [[], [], []]);
 });
 
 test("a session deleted here is not fetched again, and stays on the location", async () => {
@@ -175,9 +359,9 @@ test("a session deleted here is not fetched again, and stays on the location", a
   await b.sync();
   rmSync(a.session(PATH));
   const after = await a.sync();
-  assert.deepEqual(after.fetched, [], "deleted here: not fetched, though the location has more of it");
+  assert.deepEqual(after.brought, [], "deleted here: not fetched, though the location has more of it");
   assert.ok(keys().includes(join(...KEY.split("/"))), "the location keeps it");
-  assert.deepEqual((await a.sync()).fetched, [], "and it stays deleted");
+  assert.deepEqual((await a.sync()).brought, [], "and it stays deleted");
 });
 
 test("a pass of one project's folder neither pushes another project's sessions nor takes them for deleted", async () => {
@@ -193,8 +377,8 @@ test("a pass of one project's folder neither pushes another project's sessions n
   b.write(otherText(a1, a2), other);
   await b.sync();
   // The other project's session is in its folder, which this pass neither reads here nor lists there.
-  assert.deepEqual((await a.sync({ folders: [FOLDER] })).fetched, []);
-  assert.deepEqual((await a.sync()).fetched.map((one) => one.path), [other]);
+  assert.deepEqual((await a.sync({ folders: [FOLDER] })).brought, []);
+  assert.deepEqual((await a.sync()).brought.map((one) => one.path), [other]);
 });
 
 test("a session not chosen is neither pushed nor fetched, is not taken for deleted, and syncs once chosen again", async () => {
@@ -214,19 +398,23 @@ test("a session not chosen is neither pushed nor fetched, is not taken for delet
   const third = `--work-other--/2026-12-01T00-00-00-000Z_01a2c0de-0000-7000-8000-000000000003.jsonl`;
   b.write([header("01a2c0de-0000-7000-8000-000000000003", "/work/other"), a1].map((e) => JSON.stringify(e)).join("\n") + "\n", third);
   await b.sync();
-  assert.deepEqual((await a.sync({ choice: onlyThis })).fetched.map((one) => one.path), [PATH], "only the chosen session is fetched");
+  assert.deepEqual((await a.sync({ choice: onlyThis })).brought.map((one) => one.path), [PATH], "only the chosen session is fetched");
   // Chosen again, as its whole project: the session that stayed here is pushed, and B's new one in that project is fetched.
   const all = await a.sync({ choice: { folders: ["--work-other--"], files: [] } });
-  assert.deepEqual([all.pushed, all.fetched.map((one) => one.path)], [[other], [third]]);
+  assert.deepEqual([all.pushed, all.brought.map((one) => one.path)], [[other], [third]]);
 });
 
-test("a session never seen here, only fetched, is not taken for deleted", async () => {
+test("a session that came is taken for deleted only once it is gone from here", async () => {
   const { computer } = world();
   const [a, b] = [computer("a"), computer("b")];
   a.write(text(a1));
   await a.sync();
-  assert.equal((await b.sync()).fetched.length, 1);
-  assert.equal((await b.sync()).fetched.length, 1, "still to fetch");
+  assert.equal((await b.sync()).brought.length, 1);
+  a.write(text(a1, a2));
+  await a.sync();
+  assert.equal((await b.sync()).brought.length, 1, "still taken");
+  rmSync(b.session(PATH));
+  assert.deepEqual([(await b.sync()).brought, (await b.sync()).brought], [[], []], "deleted here after it came: not taken again");
 });
 
 test("an id with two different lines is a conflict: neither copy changes", async () => {
@@ -236,7 +424,7 @@ test("an id with two different lines is a conflict: neither copy changes", async
   await a.sync();
   b.write(text({ ...a1, message: { ...a1.message, content: [{ type: "text", text: "other" }] } }));
   const result = await b.sync();
-  assert.deepEqual([result.conflicts, result.pushed, result.fetched], [[PATH], [], []]);
+  assert.deepEqual([result.conflicts, result.pushed, result.brought], [[PATH], [], []]);
   assert.equal(held(), text(a1));
 });
 
@@ -248,7 +436,7 @@ test("a name on the location that is no session's, and a session filed under ano
   put(`_sync/sessions/${FOLDER}/sub/${FILE}`, text(a1));
   put(`_sync/sessions/--work-other--/${FILE}`, text(a1));
   const result = await a.sync();
-  assert.deepEqual(result.fetched, []);
+  assert.deepEqual(result.brought, []);
   assert.deepEqual(result.problems, [{ side: "remote", path: `--work-other--/${FILE}`, why: "name" }]);
 });
 
@@ -264,7 +452,7 @@ test("a folder of sessions that is a link is not read, and its sessions are not 
   b.write(text(a1, a2));
   await b.sync();
   const linked = await a.sync();
-  assert.deepEqual([linked.problems, linked.fetched], [[{ side: "local", path: FOLDER, why: "link" }], []], "not read: neither fetched nor deleted");
+  assert.deepEqual([linked.problems, linked.brought], [[{ side: "local", path: FOLDER, why: "link" }], []], "not read: neither fetched nor deleted");
   // A session file that is a link is not read either.
   rmSync(dirname(a.session(PATH)));
   mkdirSync(dirname(a.session(PATH)));
@@ -273,7 +461,7 @@ test("a folder of sessions that is a link is not read, and its sessions are not 
   // A folder again: what it lacks is fetched, so it was not taken for deleted.
   rmSync(dirname(a.session(PATH)), { recursive: true });
   renameSync(elsewhere, dirname(a.session(PATH)));
-  assert.deepEqual((await a.sync()).fetched.map((one) => one.path), [PATH]);
+  assert.deepEqual((await a.sync()).brought.map((one) => one.path), [PATH]);
 });
 
 test("Pi's sessions folder is never read or written as an item, also through a link in another item", async () => {
@@ -292,14 +480,19 @@ test("sessions are offered on a Git repository and on a network share that is co
   const share = { source: "//me@nas/pi", point: "/Volumes/pi", type: "smbfs" };
   const mounts = (...list) => async () => list;
   assert.equal(await sessionsOffered({ type: "git", options: { url: "x" } }, mounts()), true);
-  assert.equal(await sessionsOffered({ type: "fs", options: { folder: "/Volumes/pi/sync", mount: "/Volumes/pi" } }, mounts(share)), true);
-  assert.equal(await sessionsOffered({ type: "fs", options: { folder: "/Volumes/pi/sync", mount: "/Volumes/pi" } }, mounts()), false, "not connected");
+  assert.equal(await sessionsOffered({ type: "fs", options: { folder: "/Volumes/pi/sync", mount: "/Volumes/pi", share: true } }, mounts(share)), true);
+  assert.equal(await sessionsOffered({ type: "fs", options: { folder: "/Volumes/pi/sync", mount: "/Volumes/pi", share: true } }, mounts()), false, "not connected");
   assert.equal(await sessionsOffered({ type: "fs", options: { folder: "/Users/me/sync" } }, mounts(share)), false, "a folder here");
   // A drive here, though it has a mount point.
   assert.equal(await sessionsOffered({ type: "fs", options: { folder: "/Volumes/usb/sync", mount: "/Volumes/usb" } }, mounts(share)), false);
-  assert.equal(await sessionsOffered({ type: "webdav", options: { folder: "/Volumes/pi/sync", mount: "/Volumes/pi" } }, mounts(share)), false, "another kind of location");
-  assert.equal(await sessionsOffered({ type: "fs", options: { folder: 7, mount: "/Volumes/pi" } }, mounts(share)), false);
-  assert.equal(await sessionsOffered({ type: "fs", options: { folder: "/Volumes/pi/sync", mount: 7 } }, mounts(share)), false);
+  assert.equal(await sessionsOffered({ type: "webdav", options: { folder: "/Volumes/pi/sync", mount: "/Volumes/pi", share: true } }, mounts(share)), false, "another kind of location");
+  assert.equal(await sessionsOffered({ type: "fs", options: { folder: 7, mount: "/Volumes/pi", share: true } }, mounts(share)), false);
+  assert.equal(await sessionsOffered({ type: "fs", options: { folder: "/Volumes/pi/sync", mount: 7, share: true } }, mounts(share)), false);
+  // A mount table slow to read is read only until the sync is stopped.
+  const stop = new AbortController();
+  const asked = sessionsOffered({ type: "fs", options: { folder: "/Volumes/pi/sync", mount: "/Volumes/pi", share: true } }, (signal) => new Promise((done) => { onStop(signal, () => done([])); }), stop.signal);
+  stop.abort();
+  assert.equal(await asked, false);
 });
 
 test("a sync puts sessions on a location only once this computer agreed, and leaves the items' base and pending items alone", async () => {
@@ -344,14 +537,15 @@ test("a session neither side changed is not read again; one changed on either si
   const pulled = await a.sync();
   assert.equal(a.counts.gets, 1, "changed there");
   assert.deepEqual(pulled.pushed, [], "nothing new for the location: nothing written");
-  assert.deepEqual(pulled.fetched.map((one) => one.against), [statHash(a.session(PATH))]);
-  // Fetched, not put here yet: read again each time, until it is here.
+  assert.deepEqual(pulled.brought, [{ path: PATH, ahead: true, split: false }]);
+  // Pi can have written while the lines were added: the next pass compares once more, and the one after does not.
   a.counts.gets = 0;
+  await a.sync();
   await a.sync();
   assert.equal(a.counts.gets, 1);
 });
 
-test("a session both sides added to is read again at the next pass, as this computer lacks lines until they are put here", async () => {
+test("a session both sides added to is read again at the next pass, as Pi can have written here meanwhile", async () => {
   const { computer } = world();
   const [a, b] = [computer("a"), computer("b")];
   a.write(text(a1));
@@ -360,7 +554,7 @@ test("a session both sides added to is read again at the next pass, as this comp
   await b.sync();
   a.write(text(a1, a2));
   const both = await a.sync();
-  assert.deepEqual([both.pushed, both.fetched.length], [[PATH], 1]);
+  assert.deepEqual([both.pushed, both.brought.length], [[PATH], 1]);
   a.counts.gets = 0;
   await a.sync();
   assert.equal(a.counts.gets, 1);
@@ -385,7 +579,7 @@ test("a location forgotten by this computer is read again whole at its next pass
   assert.equal(await removeTarget(a.dir, "home"), "removed");
   const again = await a.sync();
   assert.equal(a.counts.gets, 1);
-  assert.deepEqual(again.fetched, []);
+  assert.deepEqual(again.brought, []);
 });
 
 test("a write the location refuses is said, nothing is taken as pushed, and the next pass pushes it", async () => {
@@ -411,14 +605,14 @@ test("a sessions folder that is not there has no sessions, and those seen before
   renameSync(join(a.dir, "sessions"), join(root, "kept"));
   symlinkSync(join(root, "gone"), join(a.dir, "sessions"));
   const unreachable = await a.sync();
-  assert.deepEqual([unreachable.problems, unreachable.fetched], [[{ side: "local", path: "", why: "unreadable" }], []]);
+  assert.deepEqual([unreachable.problems, unreachable.brought], [[{ side: "local", path: "", why: "unreadable" }], []]);
   rmSync(join(a.dir, "sessions"));
   renameSync(join(root, "kept"), join(a.dir, "sessions"));
-  assert.deepEqual((await a.sync()).fetched.map((one) => one.path), [PATH], "not taken for deleted");
+  assert.deepEqual((await a.sync()).brought.map((one) => one.path), [PATH], "not taken for deleted");
   // Not there at all: deleted.
   rmSync(join(a.dir, "sessions"), { recursive: true });
-  assert.deepEqual((await a.sync()).fetched, []);
-  assert.deepEqual((await a.sync()).fetched, [], "and it stays deleted");
+  assert.deepEqual((await a.sync()).brought, []);
+  assert.deepEqual((await a.sync()).brought, [], "and it stays deleted");
 });
 
 test("a state that cannot be read is no state: nothing counts as deleted", async () => {
@@ -430,11 +624,12 @@ test("a state that cannot be read is no state: nothing counts as deleted", async
   await b.sync();
   writeFileSync(join(a.dir, "pi-lot-pack/sync/sessions.json"), "{ not json");
   rmSync(a.session(PATH));
-  assert.deepEqual((await a.sync()).fetched.map((one) => one.path), [PATH]);
+  assert.deepEqual((await a.sync()).brought.map((one) => one.path), [PATH]);
   // Another version, not a state, or a state whose entries are not what was written: they match nothing.
-  for (const other of [{ v: 2, deleted: [PATH] }, [PATH], null, { v: 1, deleted: "x", targets: { home: { [PATH]: { rev: 7 } } } }]) {
+  for (const other of [{ v: 1, deleted: [PATH] }, [PATH], null, { v: 2, deleted: "x", targets: { home: { [PATH]: { rev: 7 } } } }]) {
+    a.write(text(a1));
     writeFileSync(join(a.dir, "pi-lot-pack/sync/sessions.json"), JSON.stringify(other));
-    assert.deepEqual((await a.sync()).fetched.map((one) => one.path), [PATH], JSON.stringify(other));
+    assert.deepEqual((await a.sync()).brought.map((one) => one.path), [PATH], JSON.stringify(other));
   }
 });
 
@@ -460,7 +655,7 @@ test("a session pass that fails is said apart, and the items' sync with the loca
   const [outcome] = await syncAll(a.dir, { now: NOW, message: "sync" });
   assert.equal(outcome.error, undefined);
   assert.ok(outcome.result);
-  assert.deepEqual(outcome.sessions, { pushed: [], fetched: [], conflicts: [], problems: [], error: "BACKEND" });
+  assert.deepEqual(outcome.sessions, { pushed: [], brought: [], conflicts: [], problems: [], error: "BACKEND" });
 });
 
 test("on a folder location a session's revision is its size, time and inode, the same in a listing, a read and a write", async () => {
@@ -512,20 +707,6 @@ test("a session the location lists but cannot give is said, and read again at th
   assert.equal(held(), text(a1, a2));
 });
 
-test("a session put here as the location has it is taken as the same, and not read again", async () => {
-  const { computer } = world();
-  const [a, b] = [computer("a"), computer("b")];
-  a.write(text(a1, a2));
-  await a.sync();
-  const [got] = (await b.sync()).fetched;
-  b.write(got.text);
-  const same = await b.sync();
-  assert.deepEqual([same.pushed, same.fetched], [[], []]);
-  b.counts.gets = 0;
-  await b.sync();
-  assert.equal(b.counts.gets, 0);
-});
-
 test("a sessions folder, or a folder in it, that this computer cannot read is said, and nothing in it is taken for deleted", { skip: process.getuid?.() === 0 && "root reads every folder" }, async () => {
   const { computer } = world();
   const [a, b] = [computer("a"), computer("b")];
@@ -539,16 +720,16 @@ test("a sessions folder, or a folder in it, that this computer cannot read is sa
   };
   const root = join(a.dir, "sessions");
   const whole = await fetchedWith(root);
-  assert.deepEqual([whole.problems, whole.fetched], [[{ side: "local", path: "", why: "unreadable" }], []]);
+  assert.deepEqual([whole.problems, whole.brought], [[{ side: "local", path: "", why: "unreadable" }], []]);
   const one = await fetchedWith(root, { folders: [FOLDER] });
-  assert.deepEqual([one.problems, one.fetched], [[{ side: "local", path: FOLDER, why: "unreadable" }], []]);
+  assert.deepEqual([one.problems, one.brought], [[{ side: "local", path: FOLDER, why: "unreadable" }], []]);
   const inside = await fetchedWith(dirname(a.session(PATH)));
-  assert.deepEqual([inside.problems, inside.fetched], [[{ side: "local", path: FOLDER, why: "unreadable" }], []]);
+  assert.deepEqual([inside.problems, inside.brought], [[{ side: "local", path: FOLDER, why: "unreadable" }], []]);
   // A session file that cannot be read.
   const file = await fetchedWith(a.session(PATH));
-  assert.deepEqual([file.problems, file.fetched, file.pushed], [[{ side: "local", path: PATH, why: "unreadable" }], [], []]);
+  assert.deepEqual([file.problems, file.brought, file.pushed], [[{ side: "local", path: PATH, why: "unreadable" }], [], []]);
   // Readable again, nothing was taken for deleted.
-  assert.deepEqual((await a.sync()).fetched.map((x) => x.path), [PATH]);
+  assert.deepEqual((await a.sync()).brought.map((x) => x.path), [PATH]);
 });
 
 test("a folder of a project asked for that is not there has no sessions, and those seen in it were deleted", async () => {
@@ -560,7 +741,7 @@ test("a folder of a project asked for that is not there has no sessions, and tho
   await b.sync();
   rmSync(dirname(a.session(PATH)), { recursive: true });
   const gone = await a.sync({ folders: [FOLDER] });
-  assert.deepEqual([gone.problems, gone.fetched], [[], []]);
+  assert.deepEqual([gone.problems, gone.brought], [[], []]);
 });
 
 test("a session the location lost is put there again", async () => {
@@ -595,4 +776,16 @@ test("a session here written over in place with the same size is read again, by 
   writeFileSync(a.session(PATH), changed);
   utimesSync(a.session(PATH), new Date(at(50)), new Date(at(50)));
   assert.deepEqual((await a.sync()).conflicts, [PATH]);
+});
+
+test("a folder holds sessions when it was added as a network share, connected now or not, and syncs them only while connected; a drive or a folder on this computer never", async () => {
+  const mounts = async () => [{ point: "/Volumes/nas", source: "//server/nas" }];
+  const none = async () => [];
+  const nas = { type: "fs", options: { folder: "/Volumes/nas/pi", mount: "/Volumes/nas", share: true } };
+  const usb = { type: "fs", options: { folder: "/Volumes/usb/pi", mount: "/Volumes/usb" } };
+  const here = { type: "fs", options: { folder: "/home/me/pi" } };
+  assert.deepEqual([holdsSessions(nas), holdsSessions(usb), holdsSessions(here), holdsSessions({ type: "git", options: { url: "x", branch: "main" } })], [true, false, false, true]);
+  assert.deepEqual([await sessionsOffered(nas, mounts), await sessionsOffered(nas, none)], [true, false], "the share syncs them only while connected");
+  // A drive mounted where a share was: not a share, however it is mounted now.
+  assert.equal(await sessionsOffered(usb, async () => [{ point: "/Volumes/usb", source: "//server/usb" }]), false);
 });

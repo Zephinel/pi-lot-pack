@@ -131,6 +131,34 @@ test("a summary written by /tree on one computer is where the other one continue
   assert.ok(!pi.said.includes("b6"));
 });
 
+// What Pi and its extensions write into a session that no one continued.
+const kept = {
+  "another thinking level": (id, parentId, second) => ({ type: "thinking_level_change", id, parentId, timestamp: T(second), thinkingLevel: "high" }),
+  "another model": (id, parentId, second) => ({ type: "model_change", id, parentId, timestamp: T(second), provider: "p", modelId: "m" }),
+  "the system prompt Pi starts with": (id, parentId, second) => msg(id, parentId, second, "system"),
+  "what an extension keeps": (id, parentId, second) => ({ type: "custom", id, parentId, timestamp: T(second), customType: "x", data: {} }),
+  "a name": (id, parentId, second) => ({ type: "session_info", id, parentId, timestamp: T(second), name: "n" }),
+  "what a model call used": (id, parentId, second) => ({ type: "usage", id, parentId, timestamp: T(second) }),
+};
+for (const [what, entry] of Object.entries(kept)) {
+  test(`an earlier copy opened later, where only ${what} was written, does not take Pi back to its end`, () => {
+    const merged = settled(text(a1, a2, entry("k1", "a2", 8), entry("k2", "k1", 9)), text(a1, a2, a3, a4));
+    assert.equal(inPi(merged.text).leaf, "a4");
+    // On the branch that went on, it is the end: what it set holds.
+    assert.equal(inPi(settled(text(a1, a2, a3, a4, entry("k3", "a4", 9)), text(a1, a2, entry("k1", "a2", 10))).text).leaf, "k3");
+  });
+}
+
+test("with clocks that disagree, the copy that went on from the other's end is the one Pi continues, whatever its times", () => {
+  const merged = settled(text(a1, msg("a2", "a1", 50), kept["another model"]("k1", "a2", 60)), text(a1, msg("a2", "a1", 50), a3, a4));
+  assert.equal(inPi(merged.text).leaf, "a4");
+});
+
+test("a session in which nothing was said yet ends at the entry written last", () => {
+  const merged = settled(text(kept["another model"]("k1", null, 1)), text(kept["another model"]("k1", null, 1), kept["a name"]("k2", "k1", 2)));
+  assert.equal(order(merged).at(-1), "k2");
+});
+
 test("of two labels on one entry, the one set later is the one Pi shows, whichever side has the newer messages", () => {
   // A has the newer messages, then labels a1 "draft"; B has older messages, and labels a1 "final" after that.
   const here = text(a1, a2, msg("a5", "a2", 20), label("d", "a5", 30, "a1", "draft"));

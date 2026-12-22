@@ -2,7 +2,7 @@
 // sync yet to files on a location, the question a sync asks, and the sync when Pi starts.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,7 @@ process.env.PI_CODING_AGENT_DIR = agentDir;
 const { default: extension } = await import("../index.ts");
 const { fsDriver } = await import("../drivers/fs.ts");
 const { addToList } = await import("./list.mjs");
-const { syncAll } = await import("../service.ts");
+const { sessionsOfProject, syncAll } = await import("../service.ts");
 const { holdRunLock } = await import("./lock.mjs");
 const { syncSessions } = await import("../session-run.ts");
 const { gitDriver } = await import("../drivers/git.ts");
@@ -35,6 +35,7 @@ const ESC = "\x1b";
 /** How many times the page drew its wait for the list of items. */
 const reads = (view) => view.terminal.frames.filter((frame) => frame.lines.join(" ").includes("Reading the list of items")).length;
 const TAB = "\t";
+const LEFT = "\x1b[D";
 const strip = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "");
 const row = (lines, text) => lines.find((line) => line.includes(text));
 const text = (lines) => lines.join(" ").replace(/[│╭╮╰╯─]/g, " ").replace(/\s+/g, " ");
@@ -89,14 +90,14 @@ async function opened(events, { cwd = "/work/project", sessionFile } = {}) {
   return { go, shown, close, terminal };
 }
 
-test("/sync offers now and session, with what each does, and nothing once one is typed in full", () => {
+test("/sync offers now, session and continue, with what each does, and nothing once one is typed in full", () => {
   const complete = loaded().command.getArgumentCompletions;
-  assert.deepEqual(complete("").map((item) => item.value), ["now", "session"]);
+  assert.deepEqual(complete("").map((item) => item.value), ["now", "session", "continue"]);
   for (const typed of ["n", "no"]) assert.deepEqual(complete(typed).map((item) => item.value), ["now"], typed);
   for (const typed of ["s", "sess"]) assert.deepEqual(complete(typed).map((item) => item.value), ["session"], typed);
   assert.match(complete("")[0].description, /every location now/);
   assert.match(complete("")[1].description, /this Pi session now/);
-  for (const typed of ["now", "session", "x", "now "]) assert.equal(complete(typed), null, typed);
+  for (const typed of ["now", "session", "continue", "x", "now "]) assert.equal(complete(typed), null, typed);
 });
 
 test("from no sync at all: /sync starts by asking where; a folder is added, Pi's settings from a template, and one sync puts the list and them there", async () => {
@@ -121,18 +122,21 @@ test("from no sync at all: /sync starts by asking where; a folder is added, Pi's
   // The page is drawn when it is asked for; the screen shows it on its next frame.
   await until(() => view.terminal.saw("Added target."), () => view.shown().join("\n"));
   assert.ok(!view.terminal.saw("Turn on the items"), "no item to turn on");
-  // With no item, a sync or a preview has nothing to do: the actions are for adding, the keys on the first.
+  // With no item the keys are on the first action, adding; a sync and a preview are below it, as on every location.
   const empty = view.shown();
-  assert.ok(!row(empty, "Sync now") && !row(empty, "Preview changes"), empty.join("\n"));
+  assert.ok(empty.findIndex((line) => line.includes("Add a file or folder")) < empty.findIndex((line) => line.includes("Sync now")), empty.join("\n"));
+  assert.ok(row(empty, "→") && row(empty, "→").includes("Add from a template"), empty.join("\n"));
+  // A folder on this computer holds no Pi sessions: one tab, and no tab bar.
+  assert.ok(!text(empty).includes("Configurations") && !text(empty).includes("Sessions"), empty.join("\n"));
   assert.ok(text(empty).includes("Sets of items for Pi"), empty.join("\n"));
   const templates = await view.go(ENTER);
   assert.ok(row(templates, "Agents and extensions"), templates.join("\n"));
   const pi = await view.go(ENTER);
   assert.match(row(pi, "settings.json"), /\[x\] settings\.json/);
   assert.match(row(pi, "keybindings.json"), /\[ \] keybindings\.json\s+not on this computer/);
-  // b goes back to the templates, one step; nothing was added, so the list is not read again.
+  // ← goes back to the templates, one step; nothing was added, so the list is not read again.
   const readsBefore = reads(view);
-  const back = await view.go("b");
+  const back = await view.go(LEFT);
   assert.ok(row(back, "Agents and extensions"), back.join("\n"));
   assert.equal(reads(view), readsBefore, "no new reading of the list");
   await view.go(ENTER, TAB, ENTER);
@@ -140,7 +144,7 @@ test("from no sync at all: /sync starts by asking where; a folder is added, Pi's
   await until(() => row(view.shown(), "Agents and extensions") && view.terminal.saw("Added settings.json. The next sync puts it on this location."), () => view.shown().join("\n"));
   // Kept on this computer only: nothing was written to the location.
   assert.equal(existsSync(join(target, "_sync/items.json")), false);
-  await view.go("b");
+  await view.go(LEFT);
   await until(() => /settings\.json\s+to add/.test(row(view.shown(), "settings.json") ?? ""), "back on the location's page with the item to add");
   // With items to add, Sync now says how many, right below the adding; the keys stay on Add from a template.
   const listed = view.shown();
@@ -151,13 +155,16 @@ test("from no sync at all: /sync starts by asking where; a folder is added, Pi's
   await view.go(DOWN, DOWN, DOWN, ENTER);
   await until(() => view.terminal.saw("1 item added on this computer goes on target's list."), () => view.shown().join("\n"));
   assert.equal(existsSync(join(target, "_sync/items.json")), false);
-  await view.go("b");
-  await until(() => row(view.shown(), "Sync now (adds 1 item)"), "back on the location's page");
+  await view.go(LEFT);
+  await until(() => row(view.shown(), "Sync now (adds 1 item)") && !busy(view), "back on the location's page");
   await view.go(UP, ENTER);
   await until(() => view.terminal.saw("Added 1 item to target.") && view.terminal.saw("Synced. Nothing changed on this computer."), "the sync's result");
   assert.deepEqual(JSON.parse(readFileSync(join(target, "settings.json"), "utf8")), { theme: "dark" });
   assert.ok(existsSync(join(target, "_sync/items.json")));
   await until(() => /settings\.json\s+on/.test(row(view.shown(), "settings.json") ?? "") && row(view.shown(), "Sync now") && !row(view.shown(), "Sync now (adds"), "the item on, and Sync now back at the top");
+  // The sync waited on the location's page, under its title; the preview, which opens a page, on a waiting page of its own.
+  assert.ok(!view.terminal.saw(/^(?!.*target .*\/).*Syncing…/), "the sync: no waiting page");
+  assert.ok(!view.terminal.saw(/target .*\/.*Reading both sides…/), "the preview: not on the location's page");
   // Once a location is added, the first page follows: whether Pi syncs when it starts, the locations, a sync and a preview.
   const main = await view.go(ESC);
   assert.match(row(main, "Sync when Pi starts"), /Sync when Pi starts\s+on/);
@@ -194,7 +201,7 @@ test("Add a file or folder… starts in the Pi folder and goes above it; the Pi 
   // The same again, while it waits for a sync: not added twice.
   await view.go("/", "review", ENTER);
   await until(() => view.terminal.saw("This path is in another item on this location or added on this computer, or holds one."), () => view.shown().join("\n"));
-  await view.go("b");
+  await view.go(LEFT);
   await until(() => row(view.shown(), "review"), "the item on the location's page");
   // The cursor is back on Add a file or folder…: Esc in a folder inside the first goes to the first page at once,
   // here the location's page.
@@ -202,8 +209,9 @@ test("Add a file or folder… starts in the Pi folder and goes above it; the Pi 
   await until(() => row(view.shown(), "review.md"), "a folder inside the first");
   await view.go(ESC);
   await until(() => row(view.shown(), "Remove this location") && /review\.md\s+to add/.test(row(view.shown(), "review") ?? ""), () => view.shown().join("\n"));
-  // Not on the location yet: removed with d at once, on this computer only, and the page is empty again.
-  await view.go(TAB, "d");
+  // Not on the location yet: removed with d at once, on this computer only, and the page is empty again. Shift+Tab goes
+  // from the adding back to the list, past the block of a sync.
+  await view.go("\x1b[Z", "d");
   await until(() => view.terminal.saw("Removed prompts/review.md from the items to add.") && text(view.shown()).includes("This location has no items yet."), () => view.shown().join("\n"));
   assert.ok(Object.values(JSON.parse(readFileSync(join(agentDir, "pi-lot-pack/sync.json"), "utf8")).targets).every((one) => one.pending === undefined));
   assert.equal(existsSync(join(target, "_sync/items.json")), false);
@@ -236,10 +244,10 @@ test("Add a file or folder… outside the Pi folder adds it as ~/… and syncs i
   // As the folders above it really are (on a Mac the temporary folder is /private/var, not /var).
   await typed(realpathSync(join(home, "notes", "todo.md")));
   await until(() => view.terminal.saw("Added ~/notes/todo.md. The next sync puts it on this location."), () => view.shown().join("\n"));
-  await view.go("b");
+  await view.go(LEFT);
   await until(() => row(view.shown(), "~/notes/todo.md"), "the item on the location's page");
   // Only it: none of the paths before it was added.
-  assert.deepEqual(view.shown().filter((line) => /~\//.test(line)).map((line) => line.match(/~\/\S+/)[0]), ["~/notes/todo.md"]);
+  assert.deepEqual(view.shown().filter((line) => /~\/\S+\s+to add/.test(line)).map((line) => line.match(/~\/\S+/)[0]), ["~/notes/todo.md"]);
   // Sync now, with the item to add, is right below Add a file or folder.
   await view.go(DOWN, ENTER);
   await until(() => view.terminal.saw(/Synced\./), () => view.shown().join("\n"));
@@ -306,6 +314,38 @@ test("a setting changed differently here and on the location is asked about, and
   await until(() => view.terminal.saw("Added 1 item to Home.\nSynced. 1 file changed on this computer."), () => view.terminal.lines?.() ?? view.shown().join("\n"));
   assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8")), { theme: "light", quietStartup: true });
   assert.deepEqual(JSON.parse(readFileSync(join(target, "settings.json"), "utf8")), { theme: "light", quietStartup: true });
+  await view.close();
+});
+
+test("← on a question of a sync goes back to the list: what was answered before it is done, the rest is asked again", async () => {
+  const items = ["a", "b", "c"].map((name) => ({ id: name, path: `${name}.md`, kind: "file" }));
+  const here = (name) => join(agentDir, `${name}.md`);
+  const there = (name) => join(target, `${name}.md`);
+  for (const { id } of items) writeFileSync(here(id), "first");
+  mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "fs", label: "Home", options: { folder: target }, joined: items.map((item) => item.id) } } }));
+  for (const item of items) assert.equal(await addToList(fsDriver.create({ folder: target }, { folder: home }), item), "done");
+  assert.ok(Array.isArray(await syncAll(agentDir, { now: new Date(Date.UTC(2026, 0, 1)), message: "test" })));
+  for (const { id } of items) { writeFileSync(here(id), "here"); writeFileSync(there(id), "there"); }
+  const view = await opened();
+  const asks = (name) => until(() => text(view.shown()).includes(`${name}.md changed`), () => view.shown().join("\n"));
+  await view.go(TAB, ENTER);
+  await asks("a");
+  assert.ok(row(view.shown(), "←/escape/ctrl+c back"), view.shown().join("\n"));
+  // The first is answered; ← on the second does not ask the third.
+  await view.go(DOWN, ENTER);
+  await asks("b");
+  await view.go(LEFT);
+  // The answers given are done by a round that waits on the page.
+  await until(() => row(view.shown(), "Sync now") && !busy(view), () => view.shown().join("\n"));
+  assert.ok(!view.terminal.saw("c.md changed"), "the third was not asked");
+  assert.deepEqual(items.map(({ id }) => readFileSync(here(id), "utf8")), ["there", "here", "here"]);
+  assert.deepEqual(items.map(({ id }) => readFileSync(there(id), "utf8")), ["there", "there", "there"]);
+  // Asked again at the next sync; "Decide later" goes to the next one.
+  await view.go(ENTER);
+  await asks("b");
+  await view.go(DOWN, DOWN, ENTER);
+  await asks("c");
   await view.close();
 });
 
@@ -415,8 +455,9 @@ test("a Git repository: the box shows an example, the way that works is found an
   assert.ok(!view.terminal.saw("Turn on the items"), "no item to turn on");
   const { targets } = JSON.parse(readFileSync(join(agentDir, "pi-lot-pack/sync.json"), "utf8"));
   assert.deepEqual(targets["home-repo"], { type: "git", label: "Home repo", options: { url: remote, branch: "main" }, joined: [] });
-  assert.ok(text(view.shown()).includes(`Repository: ${remote}`), view.shown().join("\n"));
-  assert.match(row(view.shown(), "Branch"), /Branch\s+main/);
+  // Its page names the repository, and starts on its items, the tab where a new location has its work.
+  assert.ok(text(view.shown()).includes(`Home repo ${remote}`), view.shown().join("\n"));
+  assert.match(row(view.shown(), "Configurations"), /Branch\s+\[ Configurations \]\s+Sessions/);
   await view.close();
 });
 
@@ -435,7 +476,7 @@ test("a repository that this computer cannot reach as it is: the sign-in page sa
     // A server with a name takes a token over HTTPS too, also when its SSH address was typed.
     assert.ok(row(page, "Use a token"), page.join("\n"));
     assert.ok(row(page, "Try again"));
-    await view.go("b");
+    await view.go(LEFT);
     await until(() => text(view.shown()).includes("A Git repository") && row(view.shown(), "Branch"), "back on the repository step, with what was typed");
     assert.match(row(view.shown(), "Repository"), /git@nas\.test:pi\.git/);
     await view.close();
@@ -505,8 +546,8 @@ for (const busy of [false, true]) test(`Sign in again with a name of the SSH con
   const view = await opened();
   await view.go(DOWN, ENTER);
   await until(() => row(view.shown(), "Sign in again"), () => view.shown().join("\n"));
-  // The actions: Sync now, Preview changes, the two that add, Sign in again.
-  await view.go(TAB, DOWN, DOWN, DOWN, DOWN, ENTER);
+  await to(view, "Sign in again");
+  await view.go(ENTER);
   await until(() => text(view.shown()).includes("How should this computer sign in to by-name?"), () => view.shown().join("\n"));
   await view.go(TAB, DOWN, ENTER);
   await until(() => row(view.shown(), "right-key"), () => view.shown().join("\n"));
@@ -561,27 +602,6 @@ test("a second computer that adds a location with items on it: they are turned o
   await view.close();
 });
 
-test("a Git location's branch is changed on its page: its items stay, and what this computer remembered of the old branch goes", async () => {
-  const remote = join(home, "remote.git");
-  rmSync(remote, { recursive: true, force: true });
-  execFileSync("git", ["init", "--bare", "--quiet", "--initial-branch=main", remote]);
-  mkdirSync(join(agentDir, "pi-lot-pack/sync"), { recursive: true });
-  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "git", label: "Home", options: { url: remote, branch: "main" }, joined: ["pi-settings"] } } }));
-  writeFileSync(join(agentDir, "pi-lot-pack/sync/state.json"), JSON.stringify({ v: 1, targets: { home: { "settings.json": { hash: "h", rev: "r", item: "pi-settings" } } } }));
-  const view = await opened();
-  // The location is the row under Sync when Pi starts; on its page the keys start on Branch, its first row to change.
-  await view.go(DOWN, ENTER);
-  await until(() => row(view.shown(), "Branch"), "the location's page");
-  const box = await view.go(ENTER);
-  assert.ok(text(box).includes("main"), "the example is in the box");
-  await view.go("dev", ENTER);
-  await until(() => view.terminal.saw("This computer now syncs with the branch dev. The first sync with it compares both sides again."), "the notice");
-  const { targets } = JSON.parse(readFileSync(join(agentDir, "pi-lot-pack/sync.json"), "utf8"));
-  assert.deepEqual(targets.home, { type: "git", label: "Home", options: { url: remote, branch: "dev" }, joined: ["pi-settings"] });
-  assert.equal(JSON.parse(readFileSync(join(agentDir, "pi-lot-pack/sync/state.json"), "utf8")).targets.home, undefined);
-  await view.close();
-});
-
 test("a token for a server other than GitHub: its user name, then the token, each box with an example, the token as dots; a token that does not work is not kept", { skip: process.platform === "win32" }, async () => {
   const ssh = join(home, "refusing-ssh");
   writeFileSync(ssh, "#!/bin/sh\necho 'Permission denied (publickey).' >&2\nexit 255\n", { mode: 0o755 });
@@ -631,7 +651,7 @@ test("Esc from a step back to the first one, and the same kind again: what was t
   await view.close();
 });
 
-/** A Git location, Home, and a zsh with settings of the test's own; Pi's sessions here: `sizes` in bytes, the first from `cwd`. */
+/** A Git location, Home; Pi's sessions here: `sizes` in bytes, the first from `cwd`. */
 function sessionsWorld(sizes, { cwd = "/work/project", at: cwdAt = 0, unreadable = -1 } = {}) {
   const remote = join(home, "remote.git");
   rmSync(remote, { recursive: true, force: true });
@@ -645,90 +665,528 @@ function sessionsWorld(sizes, { cwd = "/work/project", at: cwdAt = 0, unreadable
     const header = at === unreadable ? JSON.stringify({ type: "session", version: 3, id, cwd: 5 }) : JSON.stringify({ type: "session", version: 3, id, timestamp: "2026-12-01T00:00:00.000Z", cwd: at === cwdAt ? cwd : `/work/p${at}` });
     writeFileSync(join(folder, `2026-12-01T00-00-00-000Z_${id}.jsonl`), `${header}\n`.padEnd(size, " "));
   }
-  const zdotdir = join(home, "zsh");
-  rmSync(zdotdir, { recursive: true, force: true });
-  mkdirSync(zdotdir);
-  const before = { SHELL: process.env.SHELL, ZDOTDIR: process.env.ZDOTDIR };
-  Object.assign(process.env, { SHELL: "/bin/zsh", ZDOTDIR: zdotdir });
   return {
-    zshrc: join(zdotdir, ".zshrc"),
     target: () => JSON.parse(readFileSync(join(agentDir, "pi-lot-pack/sync.json"), "utf8")).targets.home,
-    restore: () => { for (const [name, value] of Object.entries(before)) if (value === undefined) delete process.env[name]; else process.env[name] = value; },
   };
 }
 
-test("Pi sessions on a Git location: the page says how many, how large, where they go, that they can hold secrets, and what the shell gets; turned on, the shell's pi is set up; turned off, it goes", { skip: process.platform === "win32" || !existsSync("/bin/zsh") }, async () => {
-  // The largest is not the first one read.
-  const w = sessionsWorld([2048, 3 * 1024 * 1024], { at: 1 });
-  try {
-    writeFileSync(w.zshrc, "export KEPT=1\n");
-    const view = await opened();
-    await view.go(DOWN, ENTER);
-    await until(() => row(view.shown(), "Pi sessions"), () => view.shown().join("\n"));
-    assert.match(row(view.shown(), "Pi sessions"), /Pi sessions\s+off/);
-    await view.go(DOWN);
-    assert.ok(text(view.shown()).includes("Which Pi sessions sync with this location. pi -c on another computer then continues a project's latest session."), view.shown().join("\n"));
-    await view.go(ENTER);
-    await until(() => text(view.shown()).includes("Sync Pi's sessions with Home?"), () => view.shown().join("\n"));
-    for (const said of [
-      "This computer has 2 Pi sessions (3.0 MB in all).",
-      "The largest is 3.0 MB, from /work/project.",
-      "They are copied to Home, and from there to each computer that syncs sessions with Home.",
-      "If you or a tool wrote a password, key or token in a session, anyone who can read Home can read it.",
-      `These lines are added to ${w.zshrc} to do that:`,
-      "# >>> pi-lot-pack sync >>>",
-    ]) assert.ok(says(view.shown(), said), `${said}\n${view.shown().join("\n")}`);
-    // The lines go on below, to their end line.
-    await view.go("\x1b[6~");
-    assert.ok(text(view.shown()).includes('command pi "$@" } # <<< pi-lot-pack sync <<<'), view.shown().join("\n"));
-    assert.equal(w.target().sessions, undefined, "nothing saved before the answer");
-    await view.go(TAB, ENTER);
-    await until(() => view.terminal.saw("Pi's sessions now sync with Home. In a new terminal, pi -c and pi -r first fetch them from Home."), () => view.shown().join("\n"));
-    assert.equal(w.target().sessions, true);
-    assert.ok(readFileSync(w.zshrc, "utf8").startsWith("export KEPT=1\n\n# >>> pi-lot-pack sync >>>\n"));
-    // Turned on, the list of sessions opens, with all of them chosen.
-    await until(() => text(view.shown()).includes("Pi sessions with Home"), () => view.shown().join("\n"));
-    assert.match(row(view.shown(), "All Pi sessions"), /All Pi sessions\s+on/);
-    await view.go("b");
-    await until(() => /Pi sessions\s+all/.test(row(view.shown(), "Pi sessions") ?? ""), () => view.shown().join("\n"));
-    await view.go(ENTER);
-    await until(() => row(view.shown(), "Stop syncing Pi sessions"), () => view.shown().join("\n"));
-    await view.go(TAB, DOWN, ENTER);
-    await until(() => view.terminal.saw(`Pi's sessions no longer sync with Home. The sessions already on Home stay there. The shell lines for Pi sessions were removed from ${w.zshrc}.`), () => view.shown().join("\n"));
-    assert.equal(w.target().sessions, undefined);
-    assert.equal(readFileSync(w.zshrc, "utf8"), "export KEPT=1\n");
-    await view.close();
-  } finally { w.restore(); }
+/** Branches in the bare repository `remote`, each a commit after the one before, empty. */
+function branchesIn(remote, names) {
+  const tree = execFileSync("git", ["--git-dir", remote, "mktree"], { input: "" }).toString().trim();
+  let parent;
+  for (const name of names) {
+    const commit = execFileSync("git", ["--git-dir", remote, "-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", name]).toString().trim();
+    execFileSync("git", ["--git-dir", remote, "update-ref", `refs/heads/${name}`, commit]);
+    parent = commit;
+  }
+}
+const branchesOf = (remote) => execFileSync("git", ["--git-dir", remote, "for-each-ref", "--format=%(refname:short)", "refs/heads"], { encoding: "utf8" }).trim().split("\n").filter(Boolean);
+const commitOf = (remote, name) => execFileSync("git", ["--git-dir", remote, "rev-parse", `refs/heads/${name}`], { encoding: "utf8" }).trim();
+
+/** A Git location `home` on main, whose repository has `names`, and this computer remembers a file of it. */
+function gitWorld(names = ["main", "dev"]) {
+  const remote = join(home, "remote.git");
+  rmSync(remote, { recursive: true, force: true });
+  execFileSync("git", ["init", "--bare", "--quiet", "--initial-branch=main", remote]);
+  branchesIn(remote, names);
+  mkdirSync(join(agentDir, "pi-lot-pack/sync"), { recursive: true });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "git", label: "Home", options: { url: remote, branch: "main" }, joined: ["pi-settings"] } } }));
+  writeFileSync(join(agentDir, "pi-lot-pack/sync/state.json"), JSON.stringify({ v: 1, targets: { home: { "settings.json": { hash: "h", rev: "r", item: "pi-settings" } } } }));
+  const target = () => JSON.parse(readFileSync(join(agentDir, "pi-lot-pack/sync.json"), "utf8")).targets.home;
+  const remembered = () => JSON.parse(readFileSync(join(agentDir, "pi-lot-pack/sync/state.json"), "utf8")).targets.home;
+  return { remote, target, remembered };
+}
+
+/** The location's page, open on its Branch tab once the branches are read. */
+async function branchPage() {
+  const view = await opened();
+  await view.go(DOWN, ENTER);
+  await until(() => row(view.shown(), "Each branch has its own"), () => view.shown().join("\n"));
+  return view;
+}
+
+test("a Git location's page starts on its branches: this computer's and the default are marked; another, selected, takes this computer to it, and what this computer remembered goes", async () => {
+  const w = gitWorld(["main", "dev", "laptop"]);
+  const view = await branchPage();
+  const page = view.shown();
+  assert.match(row(page, "[ Branch ]"), /\[ Branch \]\s+Configurations\s+Sessions/);
+  assert.match(row(page, " main "), /main\s+this computer, default, selected/);
+  assert.ok(row(page, "New branch from main") && !row(page, "Sync with main") && !row(page, "Delete main"), page.join("\n"));
+  assert.ok(text(page).includes("This computer syncs with this branch. The actions below are for this branch."), page.join("\n"));
+  await to(view, " dev");
+  await view.go(ENTER);
+  await until(() => /dev\s+selected/.test(row(view.shown(), " dev") ?? ""), () => view.shown().join("\n"));
+  assert.ok(row(view.shown(), "Sync with dev") && row(view.shown(), "Delete dev"), view.shown().join("\n"));
+  // Tab goes to the first action for the branch selected, and the keys say so.
+  assert.ok(text(view.shown()).includes("tab go to Sync with dev"), view.shown().join("\n"));
+  // The location was read before its page opened, on a waiting page of its own, not on the page it was opened from.
+  assert.ok(!view.terminal.saw(/Sync locations.*Reading the location…|Reading the location….*Sync locations/), "not on the first page");
+  await view.go(TAB, ENTER);
+  await until(() => view.terminal.saw("This computer now syncs with the branch dev. The first sync with it compares both sides again."), () => view.shown().join("\n"));
+  assert.ok(view.terminal.saw(/\[ Branch \].* [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Reading the branch… /), "said on the page while it goes");
+  assert.ok(!view.terminal.saw(/^(?!.*\[ Branch \]).*Reading the branch…/), "no waiting page");
+  assert.deepEqual(w.target().options.branch, "dev");
+  assert.deepEqual(w.target().joined, ["pi-settings"]);
+  assert.equal(w.remembered(), undefined);
+  await until(() => /dev\s+this computer, selected/.test(row(view.shown(), " dev") ?? ""), () => view.shown().join("\n"));
+  await view.close();
 });
 
-test("Pi sessions where the shell has a pi of its own, or is not zsh or bash: they sync, and the lines are shown to add", { skip: process.platform === "win32" || !existsSync("/bin/zsh") }, async () => {
-  const w = sessionsWorld([100]);
+test("a new branch from the one this computer syncs with: made at its commit in the repository, this computer goes to it and keeps what it remembered; a name taken, or one Git cannot have beside another, is said", async () => {
+  const w = gitWorld(["main", "dev"]);
+  const view = await branchPage();
+  await to(view, "New branch from main");
+  // Typed in its own row, on the page: the example in it, the tabs and the other actions in place.
+  const box = await view.go(ENTER);
+  assert.ok(/→ laptop/.test(text(box)) && text(box).includes("[ Branch ]") && row(box, "Sync now") && text(box).includes("enter submit") && /escape\S* cancel/.test(text(box)), box.join("\n"));
+  assert.ok(!text(box).includes("Name of the new branch"), "no text box of its own");
+  // Esc puts the row back, and nothing is made.
+  const back = await view.go("x", ESC);
+  assert.ok(row(back, "New branch from main") && text(back).includes("[ Branch ]"), back.join("\n"));
+  await view.go(ENTER, "dev", ENTER);
+  await until(() => view.terminal.saw("Home has a branch named dev, or a branch whose name Git cannot have beside it. Type another name."), () => view.shown().join("\n"));
+  await to(view, "New branch from main");
+  await view.go(ENTER, "dev/x", ENTER);
+  await until(() => view.terminal.saw("Home has a branch named dev/x, or a branch whose name Git cannot have beside it."), () => view.shown().join("\n"));
+  await to(view, "New branch from main");
+  await view.go(ENTER, "bad..name", ENTER);
+  await until(() => view.terminal.saw("This is not a branch name that Git accepts."), () => view.shown().join("\n"));
+  assert.deepEqual(branchesOf(w.remote), ["dev", "main"]);
+  await to(view, "New branch from main");
+  await view.go(ENTER, "laptop", ENTER);
+  await until(() => view.terminal.saw("Created the branch laptop from main. This computer now syncs with it."), () => view.shown().join("\n"));
+  assert.ok(view.terminal.saw(/\[ Branch \].* [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Creating the branch… /), "said on the page while it is made");
+  assert.ok(!view.terminal.saw(/^(?!.*\[ Branch \]).*Creating the branch/), "no waiting page");
+  assert.equal(commitOf(w.remote, "laptop"), commitOf(w.remote, "main"));
+  assert.equal(w.target().options.branch, "laptop");
+  assert.deepEqual(w.remembered(), { "settings.json": { hash: "h", rev: "r", item: "pi-settings" } }, "the same files: nothing to compare again");
+  await until(() => /laptop\s+this computer, selected/.test(row(view.shown(), "laptop") ?? ""), () => view.shown().join("\n"));
+  await view.close();
+});
+
+test("a repository with no branch to copy: New branch… makes another name this computer's branch, which the next sync makes; one on the repository is taken", async () => {
+  const w = gitWorld([]);
+  const view = await branchPage();
+  assert.match(row(view.shown(), " main ") ?? "", /main\s+this computer, made at the next sync/);
+  assert.ok(!row(view.shown(), "New branch from"), view.shown().join("\n"));
+  await to(view, "New branch");
+  await view.go(ENTER, "laptop", ENTER);
+  await until(() => view.terminal.saw("This computer now syncs with the new branch laptop. The next sync makes it."), () => view.shown().join("\n"));
+  assert.equal(w.target().options.branch, "laptop");
+  assert.deepEqual(branchesOf(w.remote), [], "nothing is made before the sync");
+  assert.equal(w.remembered(), undefined, "another branch: the first sync compares both sides");
+  await until(() => /laptop\s+this computer, made at the next sync/.test(row(view.shown(), "laptop") ?? ""), () => view.shown().join("\n"));
+  await view.close();
+  // Another computer made a branch meanwhile: a name it has is taken, and this computer stays on its own.
+  branchesIn(w.remote, ["dev", "feat/x+y"]);
+  const again = await branchPage();
+  await until(() => row(again.shown(), " dev"), () => again.shown().join("\n"));
+  await to(again, "New branch");
+  await again.go(ENTER, "dev", ENTER);
+  await until(() => again.terminal.saw("Home has a branch named dev, or a branch whose name Git cannot have beside it. Type another name."), () => again.shown().join("\n"));
+  await to(again, "New branch");
+  await again.go(ENTER, "dev/x", ENTER);
+  await until(() => again.terminal.saw("Home has a branch named dev/x, or a branch whose name Git cannot have beside it."), () => again.shown().join("\n"));
+  // Also beside a branch whose name the sync does not list.
+  await to(again, "New branch");
+  await again.go(ENTER, "feat", ENTER);
+  await until(() => again.terminal.saw("Home has a branch named feat, or a branch whose name Git cannot have beside it."), () => again.shown().join("\n"));
+  assert.equal(w.target().options.branch, "laptop");
+  await again.close();
+});
+
+test("this computer's branch deleted on another computer, in a repository left with no branch: New branch… with its name again syncs with it, not refused as deleted; also when the setting could not be saved, as it was asked for anew", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  const w = gitWorld(["main"]);
+  const first = await branchPage();
+  await first.close();
+  execFileSync("git", ["--git-dir", w.remote, "update-ref", "-d", "refs/heads/main"]);
+  const mainRow = (view) => view.shown().find((line) => /→? ?main {2}/.test(line.trim())) ?? "";
+  const failing = await branchPage();
+  await until(() => /main\s+this computer, not in the repository/.test(mainRow(failing)), () => failing.shown().join("\n"));
+  chmodSync(join(agentDir, "pi-lot-pack"), 0o500);
   try {
-    writeFileSync(w.zshrc, 'pi() { command pi "$@"; }\n');
-    const view = await opened();
-    await view.go(DOWN, ENTER);
-    await until(() => row(view.shown(), "Pi sessions"), () => view.shown().join("\n"));
-    await view.go(DOWN, ENTER);
-    await until(() => text(view.shown()).includes("This computer has 1 Pi session (1 KB)."), () => view.shown().join("\n"));
-    assert.ok(!text(view.shown()).includes("The largest"), "not for one session");
-    await view.go(TAB, ENTER);
-    await until(() => text(view.shown()).includes("Lines for your shell settings"), () => view.shown().join("\n"));
-    assert.ok(view.terminal.saw("Pi's sessions now sync with Home."), view.terminal.ui.notices.join("\n"));
-    assert.ok(says(view.shown(), `Your shell already has a pi function or alias, so nothing was added to ${w.zshrc}. To fetch sessions before Pi starts, combine yours with these lines:`), view.shown().join("\n"));
-    assert.ok(row(view.shown(), "Copy the lines"), view.shown().join("\n"));
-    assert.equal(readFileSync(w.zshrc, "utf8"), 'pi() { command pi "$@"; }\n');
-    assert.equal(w.target().sessions, true);
+    await to(failing, "New branch");
+    await failing.go(ENTER, "main", ENTER);
+    await until(() => failing.terminal.saw("That setting was not saved.") && !busy(failing), () => failing.shown().join("\n"));
+  } finally { chmodSync(join(agentDir, "pi-lot-pack"), 0o755); }
+  await failing.close();
+  const view = await branchPage();
+  await until(() => /main\s+this computer, made at the next sync/.test(mainRow(view)), () => view.shown().join("\n"));
+  await to(view, "New branch");
+  await view.go(ENTER, "main", ENTER);
+  await until(() => view.terminal.saw("This computer now syncs with the new branch main. The next sync makes it."), () => view.shown().join("\n"));
+  await until(() => /main\s+this computer, made at the next sync/.test(mainRow(view)), () => view.shown().join("\n"));
+  await to(view, "Sync now");
+  await view.go(ENTER);
+  // Not refused as the branch deleted on another computer: this computer asked for it anew.
+  await until(() => view.terminal.saw("Synced.") && !busy(view), () => view.shown().join("\n"));
+  assert.ok(!view.terminal.saw("is no longer on Home, so nothing synced"), view.shown().join("\n"));
+  await view.close();
+});
+
+test("a branch is deleted from the repository after one yes; not while another computer wrote to it since the list was read; never this computer's or the default", async () => {
+  const w = gitWorld(["main", "dev", "old"]);
+  const view = await branchPage();
+  await to(view, " dev");
+  await view.go(ENTER);
+  await until(() => row(view.shown(), "Delete dev"), () => view.shown().join("\n"));
+  // Another computer writes to dev after the list was read: a commit of its own, whatever the second.
+  const tree = execFileSync("git", ["--git-dir", w.remote, "mktree"], { input: "" }).toString().trim();
+  const written = execFileSync("git", ["--git-dir", w.remote, "-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit-tree", tree, "-p", commitOf(w.remote, "dev"), "-m", "written elsewhere"]).toString().trim();
+  execFileSync("git", ["--git-dir", w.remote, "update-ref", "refs/heads/dev", written]);
+  await to(view, "Delete dev");
+  await view.go(ENTER);
+  await until(() => text(view.shown()).includes("Delete the branch dev from Home?"), () => view.shown().join("\n"));
+  assert.ok(says(view.shown(), "Its configurations and Pi sessions are deleted from Home for every computer."), view.shown().join("\n"));
+  await view.go(ENTER);
+  await until(() => view.terminal.saw("The branch dev was not deleted because another computer wrote to it just now."), () => view.shown().join("\n"));
+  assert.ok(branchesOf(w.remote).includes("dev"));
+  // Read again, as it is now: deleted.
+  await to(view, "Delete dev");
+  await view.go(ENTER);
+  await until(() => text(view.shown()).includes("Delete the branch dev from Home?"), () => view.shown().join("\n"));
+  await view.go(ENTER);
+  await until(() => view.terminal.saw("Deleted the branch dev from Home."), () => view.shown().join("\n"));
+  assert.ok(view.terminal.saw(/\[ Branch \].* [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Deleting the branch… /), "said on the page while it goes");
+  assert.ok(!view.terminal.saw(/^(?!.*\[ Branch \]).*Deleting the branch…/), "no waiting page");
+  assert.deepEqual(branchesOf(w.remote), ["main", "old"]);
+  await until(() => !view.shown().some((line) => /^\s*(→\s+)?dev\b/.test(line)), () => view.shown().join("\n"));
+  // No would mean nothing changes.
+  await to(view, " old");
+  await view.go(ENTER);
+  await until(() => row(view.shown(), "Delete old"), () => view.shown().join("\n"));
+  await to(view, "Delete old");
+  await view.go(ENTER);
+  await until(() => text(view.shown()).includes("Delete the branch old from Home?"), () => view.shown().join("\n"));
+  await view.go(DOWN, ENTER);
+  await until(() => row(view.shown(), "Delete old"), () => view.shown().join("\n"));
+  assert.deepEqual(branchesOf(w.remote), ["main", "old"]);
+  // Another Pi window takes this computer to the branch while the question is open: it is not deleted.
+  await to(view, "Delete old");
+  await view.go(ENTER);
+  await until(() => text(view.shown()).includes("Delete the branch old from Home?"), () => view.shown().join("\n"));
+  const file = join(agentDir, "pi-lot-pack/sync.json");
+  writeFileSync(file, JSON.stringify({ v: 1, atStart: false, targets: { home: { ...w.target(), options: { url: w.remote, branch: "old" } } } }));
+  await view.go(ENTER);
+  await until(() => view.terminal.saw("The branch old was not deleted because this computer now syncs with it."), () => view.shown().join("\n"));
+  assert.deepEqual(branchesOf(w.remote), ["main", "old"]);
+  await view.close();
+});
+
+test("the branch this computer syncs with, deleted on another computer: the page says so and selects the default; a sync says so, and makes nothing again", async () => {
+  const w = gitWorld(["main", "laptop"]);
+  const file = join(agentDir, "pi-lot-pack/sync.json");
+  writeFileSync(file, JSON.stringify({ v: 1, atStart: false, targets: { home: { ...w.target(), options: { url: w.remote, branch: "laptop" } } } }));
+  // Read once, so known; then deleted elsewhere.
+  assert.ok(Array.isArray(await syncAll(agentDir, { now: new Date(Date.UTC(2026, 0, 1)), message: "test" })));
+  execFileSync("git", ["--git-dir", w.remote, "update-ref", "-d", "refs/heads/laptop"]);
+  const view = await branchPage();
+  const page = view.shown();
+  assert.ok(says(page, "The branch laptop is no longer on Home, so nothing syncs. Choose another branch or make a new one."), page.join("\n"));
+  assert.ok(page.some((line) => /laptop\s+this computer, not in the repository/.test(line)), page.join("\n"));
+  assert.match(row(page, " main "), /main\s+default, selected/);
+  assert.ok(row(page, "Sync with main"), page.join("\n"));
+  await to(view, "Sync now");
+  await view.go(ENTER);
+  await until(() => view.terminal.saw("The branch that this computer syncs with is no longer on Home, so nothing synced with it."), () => view.shown().join("\n"));
+  assert.deepEqual(branchesOf(w.remote), ["main"]);
+  await view.close();
+});
+
+test("the Sessions tab after this computer goes to another branch lists that branch's sessions", { skip: process.platform === "win32" }, async () => {
+  const w = gitWorld(["main", "dev"]);
+  const elsewhere = join(home, "elsewhere-dev");
+  rmSync(elsewhere, { recursive: true, force: true });
+  writeSession(elsewhere, "/work/dev-only", 2, { says: ["on dev"] });
+  await syncSessions({ choice: true, agentDir: elsewhere, targetId: "home", backend: gitDriver.create({ url: w.remote, branch: "dev" }, { folder: join(elsewhere, "work") }), message: "sessions" });
+  const view = await branchPage();
+  await view.go("`", "`");
+  await until(() => row(view.shown(), "Sync all Pi sessions") && !row(view.shown(), "Reading the Pi sessions"), () => view.shown().join("\n"));
+  assert.ok(!row(view.shown(), "/work/dev-only"), "main has none");
+  await view.go("`");
+  await until(() => row(view.shown(), "Each branch has its own"), () => view.shown().join("\n"));
+  await to(view, " dev");
+  await view.go(ENTER);
+  await to(view, "Sync with dev");
+  await view.go(ENTER);
+  await until(() => row(view.shown(), "Each branch has its own") && says(view.shown(), "This computer now syncs with the branch dev."), () => view.shown().join("\n"));
+  await view.go("`", "`");
+  await until(() => row(view.shown(), "/work/dev-only"), () => view.shown().join("\n"));
+  await view.close();
+});
+
+test("the branches read again and stopped with Esc: the page still says what was read before, not that nothing was read", { skip: process.platform === "win32" }, async () => {
+  const w = gitWorld(["main", "dev"]);
+  // SSH that cannot sign in while `fail` is there, and that waits until Git is stopped while `hang` is.
+  const bin = join(home, "ssh-bin");
+  mkdirSync(bin, { recursive: true });
+  const ssh = join(bin, "ssh");
+  writeFileSync(ssh, `#!/bin/sh
+if [ "$1" = -G ]; then echo 'hostname proxy.test'; exit; fi
+for last; do :; done
+if [ -e ${bin}/fail ]; then echo 'Permission denied (publickey).' >&2; exit 255; fi
+if [ -e ${bin}/hang ]; then cat > /dev/null; exit 255; fi
+exec sh -c "$last"
+`, { mode: 0o755 });
+  writeFileSync(join(bin, "fail"), "");
+  const file = join(agentDir, "pi-lot-pack/sync.json");
+  const settingsNow = JSON.parse(readFileSync(file, "utf8"));
+  settingsNow.targets.home.options.url = `git@hang-test:${w.remote}`;
+  writeFileSync(file, JSON.stringify(settingsNow));
+  const before = process.env.GIT_SSH_COMMAND;
+  process.env.GIT_SSH_COMMAND = ssh;
+  try {
+    const view = await branchPage();
+    await until(() => row(view.shown(), "The branches could not be read."), () => view.shown().join("\n"));
+    const unread = row(view.shown(), "The branches could not be read.");
+    rmSync(join(bin, "fail"));
+    writeFileSync(join(bin, "hang"), "");
+    await to(view, "Try again");
+    await view.go(ENTER);
+    await until(() => busy(view), () => view.shown().join("\n"));
+    await view.go(ESC);
+    await until(() => !busy(view), () => view.shown().join("\n"));
+    assert.equal(row(view.shown(), "The branches could not be read."), unread, view.shown().join("\n"));
+    assert.ok(!row(view.shown(), "The branches were not read."), view.shown().join("\n"));
     await view.close();
-    // Another shell: the page says so before.
-    updateConfigSessions(undefined);
-    process.env.SHELL = "/usr/local/bin/fish";
-    const again = await opened();
-    await again.go(DOWN, ENTER);
-    await until(() => row(again.shown(), "Pi sessions"), () => again.shown().join("\n"));
-    await again.go(DOWN, ENTER);
-    await until(() => text(again.shown()).includes("Your shell is fish. The lines are added for zsh and bash only. To fetch sessions before Pi starts, add a function like this one to your shell settings:"), () => again.shown().join("\n"));
-    await again.close();
-  } finally { w.restore(); }
+  } finally {
+    if (before === undefined) delete process.env.GIT_SSH_COMMAND; else process.env.GIT_SSH_COMMAND = before;
+  }
+});
+
+test("a Git location whose address in the settings Git would read as an option: its branches are not read, and the tab says so", async () => {
+  const w = gitWorld(["main"]);
+  const marker = join(home, "ran");
+  rmSync(marker, { force: true });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { ...w.target(), options: { url: `--upload-pack=touch ${marker}`, branch: "main" } } } }));
+  const view = await opened();
+  await view.go(DOWN, ENTER);
+  await until(() => says(view.shown(), "The branches could not be read."), () => view.shown().join("\n"));
+  assert.equal(existsSync(marker), false);
+  await view.close();
+});
+
+/** The location's page, on its Sessions tab once the sessions are read. */
+async function sessionsTab(options) {
+  const view = await opened(undefined, options);
+  await view.go(DOWN, ENTER);
+  await until(() => row(view.shown(), "Each branch has its own"), () => view.shown().join("\n"));
+  await view.go("`", "`");
+  await until(() => row(view.shown(), "Sync all Pi sessions") && !row(view.shown(), "Reading the Pi sessions"), () => view.shown().join("\n"));
+  return view;
+}
+
+test("the Sessions tab: the line about passwords, this project first, nothing chosen at first; Sync all chooses every project, and a project taken off turns it off and leaves the others", { skip: process.platform === "win32" }, async () => {
+  const w = sessionsWorld([]);
+  writeSession(agentDir, "/work/other", 3, { says: ["other work"] });
+  const mine = writeSession(agentDir, "/work/project", 1, { says: ["first"] });
+  const view = await sessionsTab({ cwd: "/work/project", sessionFile: mine.file });
+  // Read on the page itself, the tabs and the actions in place: no page of its own to wait on.
+  assert.ok(view.terminal.saw(/\[ Sessions \].* [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Reading the Pi sessions… .*Sync all Pi sessions.*Remove this location/), "the tab while it reads, with the turning mark");
+  assert.ok(!view.terminal.saw(/^(?!.*\[ Sessions \]).*Reading the Pi sessions/), "no waiting page");
+  const list = view.shown();
+  assert.ok(says(list, "Anyone who can read Home can read these sessions, including any passwords in them."), list.join("\n"));
+  assert.match(row(list, "/work/project"), /\[ \] \/work\/project \(this project\)\s+none/);
+  assert.match(row(list, "/work/other"), /\[ \] \/work\/other\s+none/);
+  assert.ok(list.findIndex((line) => line.includes("/work/project")) < list.findIndex((line) => line.includes("/work/other")), "this project first, though the other is later");
+  assert.match(row(list, "Sync all Pi sessions"), /\[ \] Sync all Pi sessions/);
+  assert.ok(!row(list, "With selected") && !row(list, "Stop syncing"), list.join("\n"));
+  await to(view, "Sync all Pi sessions");
+  await view.go(" ");
+  await until(() => /\[x\] \/work\/other\s+all/.test(row(view.shown(), "/work/other") ?? ""), () => view.shown().join("\n"));
+  assert.equal(w.target().sessions, true);
+  assert.match(row(view.shown(), "/work/project"), /\[x\] .*\s+all/);
+  await view.go("\x1b[Z", " ");
+  await until(() => /\[ \] \/work\/project.*\s+none/.test(row(view.shown(), "/work/project") ?? ""), () => view.shown().join("\n"));
+  assert.deepEqual(w.target().sessions, { folders: [folderOf("/work/other")], files: [] });
+  assert.match(row(view.shown(), "Sync all Pi sessions"), /\[ \] Sync all Pi sessions/);
+  assert.match(row(view.shown(), "/work/other"), /\[x\] \/work\/other\s+all/);
+  await view.close();
+});
+
+test("one session ticked in a project shows [-] on the list at once; Space then takes the whole project, and again none, which is no choice at all", { skip: process.platform === "win32" }, async () => {
+  const w = sessionsWorld([]);
+  const mine = writeSession(agentDir, "/work/project", 1, { name: "fix the bug", says: ["first"] });
+  writeSession(agentDir, "/work/project", 2, { says: ["hello  there"] });
+  const view = await sessionsTab({ cwd: "/work/project", sessionFile: mine.file });
+  await to(view, "/work/project");
+  assert.ok(text(view.shown()).includes("2 sessions: 2 on this computer, 0 on Home."), view.shown().join("\n"));
+  await view.go(ENTER);
+  await until(() => row(view.shown(), "All sessions of this project"), () => view.shown().join("\n"));
+  assert.match(row(view.shown(), "fix the bug"), /\[ \] .* fix the bug \(this session\)/);
+  await to(view, "fix the bug");
+  await view.go(" ");
+  await until(() => /\[x\].*fix the bug/.test(row(view.shown(), "fix the bug") ?? ""), () => view.shown().join("\n"));
+  await view.go(LEFT);
+  await until(() => /\[-\] \/work\/project.*\s+1 of 2/.test(row(view.shown(), "/work/project") ?? ""), () => view.shown().join("\n"));
+  assert.deepEqual(w.target().sessions, { folders: [], files: [mine.path] });
+  await view.go(" ");
+  await until(() => /\[x\] \/work\/project.*\s+all/.test(row(view.shown(), "/work/project") ?? ""), () => view.shown().join("\n"));
+  assert.deepEqual(w.target().sessions, { folders: [folderOf("/work/project")], files: [] });
+  await view.go(" ");
+  await until(() => /\[ \] \/work\/project.*\s+none/.test(row(view.shown(), "/work/project") ?? ""), () => view.shown().join("\n"));
+  assert.equal("sessions" in w.target(), false);
+  // Every session ticked one by one: [x], and its help says that new ones do not sync.
+  await view.go(ENTER);
+  await until(() => row(view.shown(), "All sessions of this project"), () => view.shown().join("\n"));
+  await to(view, "hello there");
+  await view.go(" ");
+  await to(view, "fix the bug");
+  await view.go(" ");
+  await until(() => /\[x\].*fix the bug/.test(row(view.shown(), "fix the bug") ?? ""), () => view.shown().join("\n"));
+  await view.go(LEFT);
+  await until(() => /\[x\] \/work\/project.*\s+2 of 2/.test(row(view.shown(), "/work/project") ?? ""), () => view.shown().join("\n"));
+  assert.ok(text(view.shown()).includes("New sessions of this project do not sync."), view.shown().join("\n"));
+  await view.close();
+});
+
+/** /sync continue as Pi runs it in `cwd`; `pi`: what differs from an idle Pi whose session is not kept. */
+function continued({ cwd = "/work/project", file, idle = true, hasUI = true } = {}) {
+  try { initTheme(); } catch { /* already */ }
+  const terminal = piScreen({ rows: 40, width: 110 });
+  const switched = [];
+  const ran = loaded().command.handler("continue", {
+    mode: "tui", hasUI, cwd, ui: terminal.ui, isIdle: () => idle, sessionManager: { getSessionFile: () => file },
+    switchSession: async (path) => { switched.push(path); return { cancelled: false }; },
+  });
+  return { terminal, switched, ran, shown: () => terminal.shown().map(strip), go: async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } } };
+}
+
+test("/sync continue where the location cannot be reached says why, offers to try again, and opens a session that is here", async () => {
+  mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+  const url = join(home, "continue.git");
+  rmSync(url, { recursive: true, force: true });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "git", label: "Home", options: { url, branch: "main" }, joined: [], sessions: true } } }));
+  writeSession(agentDir, "/work/project", 1, { says: ["fix the footer"] });
+  writeSession(agentDir, "/work/project", 2, { says: ["later one"] });
+  writeSession(agentDir, "/work/other", 3, { says: ["another project"] });
+  const view = continued();
+  await until(() => text(view.shown()).includes("Continue a session"), () => view.shown().join("\n"));
+  const all = text(view.shown());
+  assert.ok(all.includes("This list is possibly missing new messages. Home did not sync") || /This list is possibly missing new messages\. .*Home/.test(all), all);
+  assert.ok(all.indexOf("later one") < all.indexOf("fix the footer"), "the latest first");
+  assert.ok(!all.includes("another project") && !all.includes("(new messages)"), all);
+  // Reachable again: the line goes, and so does the offer.
+  execFileSync("git", ["init", "--bare", "--quiet", "--initial-branch=main", url]);
+  assert.ok(row(view.shown(), "Try again"), all);
+  await view.go(TAB, ENTER);
+  await until(() => row(view.shown(), "later one") && !row(view.shown(), "Try again"), () => view.shown().join("\n"));
+  await view.go(ENTER);
+  await ends(view.ran, "the command");
+  assert.equal(view.switched.length, 1);
+  assert.match(view.switched[0], /--work-project--\/2026-12-02T/);
+  // Left with Esc: nothing is opened.
+  const left = continued();
+  await until(() => row(left.shown(), "later one"), () => left.shown().join("\n"));
+  await left.go(ESC);
+  await ends(left.ran, "the command");
+  assert.deepEqual(left.switched, []);
+  const none = continued({ cwd: "/work/new" });
+  await until(() => text(none.shown()).includes("This project has no Pi sessions yet."), () => none.shown().join("\n"));
+  await none.go(ESC);
+  await ends(none.ran, "the command");
+});
+
+test("/sync continue says which session could not come here, and why", async () => {
+  sessionsWorld([]);
+  updateConfigSessions(true);
+  const { file } = writeSession(agentDir, "/work/project", 1, { says: ["fix the footer"] });
+  writeFileSync(file, readFileSync(file, "utf8").trimEnd());
+  const view = continued();
+  await until(() => text(view.shown()).includes("Continue a session"), () => view.shown().join("\n"));
+  assert.ok(says(view.shown(), "on this computer was not synced because its last line is not complete."), view.shown().join("\n"));
+  assert.ok(row(view.shown(), "Try again"));
+  await view.go(ESC);
+  await ends(view.ran, "the command");
+});
+
+test("/sync continue says why it opens no list: no screen, Pi at work, a session kept elsewhere, no location that can hold sessions", async () => {
+  const says = async (pi) => { const view = continued(pi); await ends(view.ran, "the command"); assert.deepEqual([view.terminal.opened, view.switched], [0, []]); return view.terminal.ui.notices; };
+  mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "fs", label: "Home", options: { folder: target }, joined: [] } } }));
+  assert.deepEqual(await says(), ["No sync location can hold Pi sessions. Add a Git repository or a network folder in /sync."]);
+  sessionsWorld([]);
+  assert.deepEqual(await says({ hasUI: false }), ["/sync continue needs the terminal view. This session cannot show it."]);
+  assert.deepEqual(await says({ idle: false }), ["Pi is still working. Run /sync continue when it is done."]);
+  assert.deepEqual(await says({ file: "/elsewhere/x.jsonl" }), ["Pi saves this project's sessions outside its sessions folder, so they do not sync."]);
+  // A network folder that is not connected now can still hold sessions: the list opens and says that it is not connected.
+  const share = join(home, "not-connected");
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { nas: { type: "fs", label: "NAS", options: { folder: join(share, "pi"), mount: share, share: true }, joined: [], sessions: true } } }));
+  writeSession(agentDir, "/work/project", 1, { says: ["here only"] });
+  const view = continued();
+  await until(() => row(view.shown(), "here only"), () => view.shown().join("\n"));
+  assert.ok(says(view.shown(), "NAS is not connected, so this list is possibly missing new messages."), view.shown().join("\n"));
+  await view.go(ESC);
+  await ends(view.ran, "the command");
+});
+
+test("/sync continue lists this project's sessions on a location that this computer does not sync them with; the one chosen syncs from then on, comes here and opens", async () => {
+  const w = sessionsWorld([]);
+  writeSession(agentDir, "/work/project", 1, { says: ["here only"] });
+  const elsewhere = join(home, "elsewhere");
+  rmSync(elsewhere, { recursive: true, force: true });
+  const far = writeSession(elsewhere, "/work/project", 2, { says: ["from the laptop"] });
+  writeSession(elsewhere, "/work/other", 3, { says: ["another project"] });
+  await syncSessions({ choice: true, agentDir: elsewhere, targetId: "home", backend: gitDriver.create({ url: join(home, "remote.git"), branch: "main" }, { folder: join(elsewhere, "work") }), message: "sessions" });
+  const view = continued();
+  await until(() => row(view.shown(), "from the laptop"), () => view.shown().join("\n"));
+  const all = text(view.shown());
+  assert.ok(all.indexOf("from the laptop") < all.indexOf("here only") && !all.includes("another project"), all);
+  assert.ok(all.includes("On a location that this computer does not sync it with. Gets it, syncs it from now on, and opens it here."), all);
+  await view.go(ENTER);
+  await ends(view.ran, "the command");
+  assert.deepEqual(w.target().sessions, { folders: [], files: [far.path] });
+  assert.ok(existsSync(join(agentDir, "sessions", ...far.path.split("/"))));
+  assert.equal(view.switched.length, 1);
+  assert.match(view.switched[0], /2026-12-02T/);
+});
+
+test("/sync continue: a session chosen from a location that cannot be read when it is fetched is not chosen, and its row stays to try again", async () => {
+  const w = sessionsWorld([]);
+  writeSession(agentDir, "/work/project", 1, { says: ["here only"] });
+  const elsewhere = join(home, "elsewhere");
+  rmSync(elsewhere, { recursive: true, force: true });
+  writeSession(elsewhere, "/work/project", 2, { says: ["from the laptop"] });
+  const remote = join(home, "remote.git");
+  await syncSessions({ choice: true, agentDir: elsewhere, targetId: "home", backend: gitDriver.create({ url: remote, branch: "main" }, { folder: join(elsewhere, "work") }), message: "sessions" });
+  const view = continued();
+  await until(() => row(view.shown(), "from the laptop"), () => view.shown().join("\n"));
+  // The location goes away after the list was read.
+  renameSync(remote, `${remote}.away`);
+  await view.go(ENTER);
+  await until(() => view.terminal.saw("This session could not be copied to this computer, so it was not opened. The list says why."), () => view.shown().join("\n"));
+  assert.ok(row(view.shown(), "from the laptop"), view.shown().join("\n"));
+  assert.equal("sessions" in w.target(), false, "the choice made for it went back");
+  // Back again: chosen, fetched and opened.
+  renameSync(`${remote}.away`, remote);
+  await to(view, "from the laptop");
+  await view.go(ENTER);
+  await ends(view.ran, "the command");
+  assert.equal(view.switched.length, 1);
+  assert.equal(w.target().sessions.files.length, 1);
+});
+
+test("/sync continue does not list a session deleted here, also from a location listed before the one whose pass finds that it was deleted", async () => {
+  const first = join(home, "first.git"), second = join(home, "second.git");
+  for (const url of [first, second]) { rmSync(url, { recursive: true, force: true }); execFileSync("git", ["init", "--bare", "--quiet", "--initial-branch=main", url]); }
+  mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
+  // The first location in the settings does not sync sessions with this computer; the second syncs them all.
+  writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: {
+    first: { type: "git", label: "First", options: { url: first, branch: "main" }, joined: [] },
+    second: { type: "git", label: "Second", options: { url: second, branch: "main" }, joined: [], sessions: true },
+  } }));
+  const mine = writeSession(agentDir, "/work/project", 1, { says: ["deleted later"] });
+  const elsewhere = join(home, "elsewhere-first");
+  rmSync(elsewhere, { recursive: true, force: true });
+  writeSession(elsewhere, "/work/project", 1, { says: ["deleted later"] });
+  await syncSessions({ choice: true, agentDir: elsewhere, targetId: "first", backend: gitDriver.create({ url: first, branch: "main" }, { folder: join(elsewhere, "work") }), message: "sessions" });
+  const here = (path) => existsSync(join(agentDir, "sessions", ...path.split("/")));
+  const options = { message: "test" };
+  const before = await sessionsOfProject(agentDir, folderOf("/work/project"), options, here);
+  assert.deepEqual(before.unchosen, [], "here: it opens as it is, not from First");
+  rmSync(mine.file);
+  const after = await sessionsOfProject(agentDir, folderOf("/work/project"), options, here);
+  assert.deepEqual(after.unchosen, [], "deleted here: not offered from First");
 });
 
 /** A session of Pi's in `cwd`, kept in Pi's sessions folder of `dir`: its name, if any, and the messages from the user. */
@@ -747,179 +1205,86 @@ function writeSession(dir, cwd, n, { name, says = [] } = {}) {
   return { path: `${folderOf(cwd)}/${file}`, file: join(folder, file) };
 }
 
-test("the list of Pi sessions: all of them first, then each project, this one marked; projects chosen together, and a project's sessions one by one", { skip: process.platform === "win32" }, async () => {
+test("the Sessions tab when the location cannot be read: this computer's projects as text, all or none, and Try again", { skip: process.platform === "win32" }, async () => {
   const w = sessionsWorld([]);
-  try {
-    const mine = writeSession(agentDir, "/work/project", 1, { name: "fix the bug", says: ["first"] });
-    const hello = writeSession(agentDir, "/work/project", 2, { says: ["hello  there"] });
-    writeSession(agentDir, "/work/other", 3, { says: ["other work"] });
-    // Another computer's session of a project this computer does not have, already on the location.
-    const elsewhere = join(home, "elsewhere");
-    rmSync(elsewhere, { recursive: true, force: true });
-    writeSession(elsewhere, "/work/far", 4, { says: ["far away"] });
-    await syncSessions({ choice: true, agentDir: elsewhere, targetId: "home", backend: gitDriver.create({ url: join(home, "remote.git"), branch: "main" }, { folder: join(elsewhere, "work") }), message: "sessions" });
-    updateConfigSessions(true);
-
-    const view = await opened(undefined, { cwd: "/work/project", sessionFile: mine.file });
-    await view.go(DOWN, ENTER);
-    await until(() => /Pi sessions\s+all/.test(row(view.shown(), "Pi sessions") ?? ""), () => view.shown().join("\n"));
-    await view.go(DOWN, ENTER);
-    await until(() => row(view.shown(), "/work/far"), () => view.shown().join("\n"));
-    const list = view.shown();
-    assert.match(row(list, "All Pi sessions"), /^\s*→?\s+All Pi sessions\s+on/, "a setting: no box");
-    assert.match(row(list, "/work/project"), /\[ \] \/work\/project \(this project\)\s+all/);
-    assert.match(row(list, "/work/other"), /\[ \] \/work\/other\s+all/);
-    assert.match(row(list, "/work/far"), /\[ \] \/work\/far\s+all/);
-
-    // /work/other chosen together with nothing else, and none of its sessions sync.
-    await to(view, "/work/other");
-    await view.go(" ", TAB, ENTER);
-    await until(() => row(view.shown(), "Sync no sessions of 1 project"), () => view.shown().join("\n"));
-    await to(view, "Sync no sessions of 1 project");
-    await view.go(ENTER);
-    await until(() => /\/work\/other\s+none/.test(row(view.shown(), "/work/other") ?? ""), () => view.shown().join("\n"));
-    assert.deepEqual(w.target().sessions, { folders: ["--work-far--", "--work-project--"], files: [] });
-    assert.match(row(view.shown(), "All Pi sessions"), /All Pi sessions\s+off/);
-    await to(view, "/work/far");
-    assert.ok(text(view.shown()).includes("1 session: 0 on this computer, 1 on Home."), view.shown().join("\n"));
-
-    // This project's sessions: the latest first, by name or first message, this one marked.
-    await to(view, "/work/project");
-    await view.go(ENTER);
-    await until(() => row(view.shown(), "All sessions of this project"), () => view.shown().join("\n"));
-    const sessions = view.shown();
-    assert.match(row(sessions, "All sessions of this project"), /All sessions of this project\s+on/);
-    assert.match(row(sessions, "hello there"), /\[x\] \d{4}-\d\d-\d\d \d\d:\d\d  hello there$/);
-    assert.match(row(sessions, "fix the bug"), /\[x\] .* fix the bug \(this session\)/);
-    assert.ok(sessions.findIndex((line) => line.includes("hello there")) < sessions.findIndex((line) => line.includes("fix the bug")), "the latest first");
-    await to(view, "hello there");
-    assert.ok(text(view.shown()).includes("Only on this computer. When it is chosen, it is copied to Home."), view.shown().join("\n"));
-    await view.go(ENTER);
-    await until(() => /\[ \].*hello there/.test(row(view.shown(), "hello there") ?? ""), () => view.shown().join("\n"));
-    assert.deepEqual(w.target().sessions, { folders: ["--work-far--"], files: [mine.path] });
-    assert.match(row(view.shown(), "All sessions of this project"), /\s+off/);
-    // Every session chosen again, one by one: two of two, not the whole project.
-    await view.go(ENTER);
-    await until(() => /\[x\].*hello there/.test(row(view.shown(), "hello there") ?? ""), () => view.shown().join("\n"));
-    assert.deepEqual(w.target().sessions, { folders: ["--work-far--"], files: [mine.path, hello.path] });
-    assert.match(row(view.shown(), "All sessions of this project"), /\s+off/);
-    await view.go("b");
-    await until(() => /\/work\/project.*\s+2 of 2/.test(row(view.shown(), "/work/project") ?? ""), () => view.shown().join("\n"));
-    // All of them again.
-    await to(view, "All Pi sessions");
-    await view.go(ENTER);
-    await until(() => w.target().sessions === true, () => JSON.stringify(w.target().sessions));
-    await view.close();
-  } finally { w.restore(); }
+  writeSession(agentDir, "/work/project", 1, { says: ["first"] });
+  writeSession(agentDir, "/work/other", 2, { says: ["other"] });
+  const file = join(agentDir, "pi-lot-pack/sync.json");
+  const some = (choice) => { const config = JSON.parse(readFileSync(file, "utf8")); config.targets.home.sessions = choice; writeFileSync(file, JSON.stringify(config)); };
+  some({ folders: [folderOf("/work/other")], files: [] });
+  const remote = join(home, "remote.git");
+  renameSync(remote, `${remote}.away`);
+  const view = await opened(undefined, { cwd: "/work/project" });
+  await view.go(DOWN, ENTER);
+  await until(() => row(view.shown(), "Each branch has its own"), () => view.shown().join("\n"));
+  await view.go("`", "`");
+  await until(() => row(view.shown(), "Sync all Pi sessions") && !row(view.shown(), "Reading the Pi sessions"), () => view.shown().join("\n"));
+  const list = view.shown();
+  assert.ok(says(list, "Only the sessions on this computer are listed, so you can choose all sessions or none. To choose some, choose “Try again” when Home can be read."), list.join("\n"));
+  assert.ok(says(list, "/work/project (this project): none") && says(list, "/work/other: all"), list.join("\n"));
+  assert.ok(!list.some((line) => line.includes("/work/") && (line.includes("[") || line.includes("›"))), `no box and nothing to open:\n${list.join("\n")}`);
+  assert.ok(row(list, "Sync no Pi sessions") && row(list, "Try again"), list.join("\n"));
+  await to(view, "Sync no Pi sessions");
+  await view.go(ENTER);
+  await until(() => !("sessions" in w.target()) && !row(view.shown(), "Sync no Pi sessions"), () => view.shown().join("\n"));
+  // Readable again.
+  renameSync(`${remote}.away`, remote);
+  await to(view, "Try again");
+  await view.go(ENTER);
+  await until(() => /\[ \] \/work\/other\s+none/.test(row(view.shown(), "/work/other") ?? ""), () => view.shown().join("\n"));
+  // The settings file broken while the page is open: said, never that the location was removed.
+  writeFileSync(settingsPath(agentDir), "{broken");
+  await to(view, "Sync all Pi sessions");
+  await view.go(ENTER);
+  await until(() => says(view.shown(), "cannot be read"), () => view.shown().join("\n"));
+  assert.ok(!text(view.shown()).includes("This location was removed in another Pi window."), view.shown().join("\n"));
+  await view.close();
 });
 
-test("the list of Pi sessions when the location cannot be read: this computer's are listed, and only all or none can be chosen", { skip: process.platform === "win32" }, async () => {
-  const w = sessionsWorld([]);
-  try {
-    writeSession(agentDir, "/work/project", 1, { says: ["first"] });
-    writeSession(agentDir, "/work/other", 2, { says: ["other"] });
-    updateConfigSessions(true);
-    // The repository is gone: the location cannot be read.
-    rmSync(join(home, "remote.git"), { recursive: true, force: true });
-    const view = await opened(undefined, { cwd: "/work/project" });
-    await view.go(DOWN, ENTER);
-    await until(() => /Pi sessions\s+all/.test(row(view.shown(), "Pi sessions") ?? ""), () => view.shown().join("\n"));
-    await to(view, "Pi sessions");
-    await view.go(ENTER);
-    await until(() => row(view.shown(), "/work/other"), () => view.shown().join("\n"));
-    const list = view.shown();
-    assert.ok(says(list, "Only the sessions on this computer are listed, so you can choose all sessions or none. To choose some, open this list again when Home can be read."), list.join("\n"));
-    assert.ok(!list.some((line) => line.includes("/work/") && (line.includes("[ ]") || line.includes("›"))), `no box and nothing to open:\n${list.join("\n")}`);
-    assert.ok(says(list, "/work/project (this project): all") && says(list, "/work/other: all"), `how much of each syncs:\n${list.join("\n")}`);
-    assert.equal(row(list, "With selected"), undefined);
-    await to(view, "All Pi sessions");
-    await view.go(ENTER);
-    await until(() => JSON.stringify(w.target().sessions) === JSON.stringify({ folders: [], files: [] }), () => JSON.stringify(w.target().sessions));
-    await view.close();
-  } finally { w.restore(); }
-});
-
-test("the list of Pi sessions when the location cannot be read and this computer has none: does not claim the location is empty, and distinguishes stopped session sync from a removed location", { skip: process.platform === "win32" }, async () => {
-  const w = sessionsWorld([]);
-  try {
-    updateConfigSessions(true);
-    rmSync(join(home, "remote.git"), { recursive: true, force: true });
-    const view = await opened(undefined, { cwd: "/work/project" });
-    await view.go(DOWN, ENTER);
-    await until(() => /Pi sessions\s+all/.test(row(view.shown(), "Pi sessions") ?? ""), () => view.shown().join("\n"));
-    await to(view, "Pi sessions");
-    await view.go(ENTER);
-    await until(() => says(view.shown(), "Only the sessions on this computer are listed"), () => view.shown().join("\n"));
-    const shown = text(view.shown());
-    assert.ok(shown.includes("This computer has no Pi sessions yet."), view.shown().join("\n"));
-    assert.ok(!shown.includes("There are no Pi sessions on this computer or on Home yet."), `must not claim unreadable location is empty:\n${view.shown().join("\n")}`);
-    // Turn off Pi sessions in another window while the location itself stays: toggling refreshes the page.
-    updateConfigSessions(undefined);
-    await to(view, "All Pi sessions");
-    await view.go(ENTER);
-    await until(() => says(view.shown(), "Pi's sessions no longer sync with this location. Session sync was turned off in another Pi window."), () => view.shown().join("\n"));
-    assert.ok(!text(view.shown()).includes("This location was removed in another Pi window."), view.shown().join("\n"));
-    // Corrupt sync.json while a location page is open: reports unreadable settings, never "removed".
-    writeFileSync(settingsPath(agentDir), "{broken");
-    await view.go("b");
-    await until(() => says(view.shown(), "cannot be read"), () => view.shown().join("\n"));
-    assert.ok(!text(view.shown()).includes("This location was removed in another Pi window."), view.shown().join("\n"));
-    await view.close();
-    // Without a UI, /sync also reports unreadable settings instead of "no sync location".
-    const notices = [];
-    const { command } = loaded();
-    await command.handler("", { hasUI: false, ui: { notify: (message, level) => notices.push([level, message]) } });
-    assert.equal(notices.length, 1);
-    assert.equal(notices[0][0], "warning");
-    assert.match(notices[0][1], /cannot be read/);
-  } finally { w.restore(); }
-});
-
-test("the list of Pi sessions in Pi's own dialogs: Select several offers the projects, not the setting All Pi sessions", { skip: process.platform === "win32" }, async () => {
-  const w = sessionsWorld([]);
-  try {
-    writeSession(agentDir, "/work/project", 1, { says: ["first"] });
-    writeSession(agentDir, "/work/other", 2, { says: ["other"] });
-    updateConfigSessions(true);
-    const asked = [];
-    // Each answer is the first option that starts with it; then nothing, which goes back until /sync closes.
-    const answers = ["Home", "Pi sessions", "Select several"];
-    const ui = {
-      notify: () => {},
-      // As in Pi's modes without the terminal view: a custom view draws nothing.
-      custom: async () => undefined,
-      select: async (title, options) => {
-        asked.push({ title, options });
-        const wanted = answers.shift();
-        return wanted === undefined ? undefined : options.find((option) => option.startsWith(wanted));
-      },
-    };
-    const { command } = loaded();
-    await command.handler("", { hasUI: true, cwd: "/work/project", ui });
-    const several = asked.find((one) => one.options.some((option) => option.startsWith("[ ] /work/")));
-    assert.ok(several, JSON.stringify(asked, null, 1));
-    assert.deepEqual(several.options.filter((option) => option.startsWith("[")), ["[ ] /work/other", "[ ] /work/project (this project)"]);
-    assert.equal(several.options.some((option) => option.includes("All Pi sessions")), false);
-  } finally { w.restore(); }
+test("the Sessions tab in Pi's own dialogs: a tab is a row to go to, and a project only opens", { skip: process.platform === "win32" }, async () => {
+  sessionsWorld([]);
+  writeSession(agentDir, "/work/project", 1, { says: ["first"] });
+  const asked = [];
+  const answers = ["Home", "Go to Sessions", "[ ] /work/project"];
+  const ui = {
+    notify: () => {},
+    custom: async () => undefined,
+    select: async (title, options) => {
+      asked.push({ title, options });
+      const wanted = answers.shift();
+      return wanted === undefined ? undefined : options.find((option) => option.startsWith(wanted));
+    },
+  };
+  const { command } = loaded();
+  await command.handler("", { hasUI: true, cwd: "/work/project", ui });
+  const tab = asked.find((one) => one.options.some((option) => option.includes("Sync all Pi sessions")));
+  assert.ok(tab, JSON.stringify(asked, null, 1));
+  assert.ok(tab.options.includes("[ ] /work/project (this project): none"), JSON.stringify(tab.options));
+  assert.equal(tab.options.some((option) => option.startsWith("Select several")), false);
+  assert.ok(asked.some((one) => one.options.some((option) => option.startsWith("All sessions of this project"))), "the project opened");
 });
 
 /** Moves the cursor down to the row with `wanted`, in the list or in the actions below it. */
+/** Whether the page waits for something: it takes no key then, and its keys end with "stop". */
+const busy = (view) => /escape\S* stop\s*$/.test(view.shown().join("\n").trimEnd()) || view.shown().some((line) => /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] /.test(line));
+
 async function to(view, wanted) {
+  await until(() => !busy(view), () => view.shown().join("\n"));
   for (let i = 0; i < 40; i++) {
-    if (view.shown().some((line) => line.includes("→") && line.includes(wanted))) return;
+    if (view.shown().some((line) => line.trimStart().startsWith("→") && line.includes(wanted))) return;
     await view.go(i === 20 ? TAB : DOWN);
   }
   assert.fail(`no row with ${wanted}:\n${view.shown().join("\n")}`);
 }
 
-test("a folder location on this computer offers no Pi sessions", async () => {
+test("a folder location on this computer offers no Pi sessions: no tab bar, no Sessions", async () => {
   mkdirSync(target, { recursive: true });
   mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
   writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "fs", label: "Home", options: { folder: target }, joined: [] } } }));
   const view = await opened();
   await view.go(DOWN, ENTER);
   const page = await until(() => row(view.shown(), "Remove this location") && view.shown(), () => view.shown().join("\n"));
-  assert.equal(row(page, "Pi sessions"), undefined);
+  assert.ok(!text(page).includes("Sessions") && !text(page).includes("Sync all Pi sessions") && !row(page, "Sign in again"), page.join("\n"));
   await view.close();
 });
 
@@ -930,45 +1295,6 @@ function updateConfigSessions(sessions) {
   if (sessions) config.targets.home.sessions = true; else delete config.targets.home.sessions;
   writeFileSync(file, JSON.stringify(config));
 }
-
-test("Pi starting writes the script the shell's pi runs, for itself, where a location syncs sessions; not where none does", async () => {
-  const pi = join(dirname(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")))), "dist", "cli.js");
-  const script = join(agentDir, "pi-lot-pack/sync/bin/pi-sessions");
-  const started = process.argv[1];
-  process.argv[1] = pi;
-  try {
-    mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true });
-    // Another location that does not sync sessions: one that does is enough.
-    writeFileSync(join(agentDir, "pi-lot-pack/sync.json"), JSON.stringify({ v: 1, atStart: false, targets: { home: { type: "git", label: "Home", options: { url: join(home, "none.git"), branch: "main" }, joined: [] }, spare: { type: "git", label: "Spare", options: { url: join(home, "spare.git"), branch: "main" }, joined: [] } } }));
-    const { start } = loaded();
-    const ui = { notify() {}, setStatus() {} };
-    start({ type: "session_start", reason: "startup" }, { hasUI: true, ui });
-    await stays(() => !existsSync(script), "no script without sessions");
-    updateConfigSessions(true);
-    start({ type: "session_start", reason: "startup" }, { hasUI: true, ui });
-    await until(() => existsSync(`${script}.mjs`) && existsSync(script), "the script");
-    assert.ok(readFileSync(`${script}.mjs`, "utf8").includes(JSON.stringify(join(dirname(dirname(pi)), "dist", "config.js"))));
-  } finally { process.argv[1] = started; }
-});
-
-test("the page on Pi sessions with none here, and with a largest one whose first line names no folder", { skip: process.platform === "win32" || !existsSync("/bin/zsh") }, async () => {
-  const w = sessionsWorld([3 * 1024 * 1024, 100], { unreadable: 0 });
-  try {
-    const view = await opened();
-    await view.go(DOWN, ENTER);
-    await until(() => row(view.shown(), "Pi sessions"), () => view.shown().join("\n"));
-    await view.go(DOWN, ENTER);
-    await until(() => text(view.shown()).includes("This computer has 2 Pi sessions (3.0 MB in all). The largest is 3.0 MB. They are copied"), () => view.shown().join("\n"));
-    await view.close();
-    rmSync(join(agentDir, "sessions"), { recursive: true });
-    const again = await opened();
-    await again.go(DOWN, ENTER);
-    await until(() => row(again.shown(), "Pi sessions"), () => again.shown().join("\n"));
-    await again.go(DOWN, ENTER);
-    await until(() => text(again.shown()).includes("This computer has no Pi sessions yet. They are copied"), () => again.shown().join("\n"));
-    await again.close();
-  } finally { w.restore(); }
-});
 
 // What a sync changed here, on Pi's event bus: an extension that reads its file again says so, and needs no /reload.
 const footerItem = { id: "footer", path: "pi-lot-pack/super-footer.json", kind: "file" };
@@ -1065,8 +1391,8 @@ test("/sync says on the bus what each of its syncs changed here, the round befor
   await view.go(TAB, DOWN, ENTER);
   await until(() => text(view.shown()).includes("What a sync changes"), "the preview");
   assert.deepEqual(events.sent, []);
-  await view.go("b");
-  await until(() => row(view.shown(), "Sync now"), "back on the location's page");
+  await view.go(LEFT);
+  await until(() => row(view.shown(), "Sync now") && !busy(view), "back on the location's page");
   await view.go(UP, ENTER);
   await until(() => text(view.shown()).includes("settings.json: theme changed differently on this computer and on Home."), () => view.shown().join("\n"));
   assert.deepEqual(events.sent, [{ v: 1, paths: ["pi-lot-pack/super-footer.json"] }], "the first round's change, before the question");

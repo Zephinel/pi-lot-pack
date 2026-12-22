@@ -6,13 +6,13 @@ What the [Super Footer README](../../extensions/super-footer/README.md#the-setti
 
 ![The browser settings page: a preset and how modules meet picked with a click, one color for the fill and its saturation set, how blocks end and a color set picked, a module dragged into a row from the module library, the Effects page](../../extensions/super-footer/images/web.webp)
 
-Open settings in browser on the first page, or `/super-footer web`, opens a page that shows Pi with its footer, drawn by the same code as in the terminal, in Pi's colors, in the terminal's columns, its letters smaller when the window is narrower, down to 10px, then scrolling sideways. The page draws the footer cell by cell, as a terminal does: each column is a whole number of your screen's pixels, and the shapes where blocks join and end, the context bar's blocks and dots are drawn by the page, not taken from a font. Each change is saved at once and the terminal's footer changes with it.
+Choose **Open settings in browser** on the first page, or run `/super-footer web`, to open the settings page. It renders Pi with its footer using the same code, colors and column width as your terminal. When the window is narrower, the text scales down to 10px before scrolling horizontally. The page draws the footer cell by cell, with each column aligned to whole screen pixels. Block joins, ends, context bar cells and dots are drawn directly on the canvas instead of relying on fonts. Each change saves immediately and updates your terminal footer.
 
 ## Layout
 
 ![Layout: the footer as Pi draws it, Show sample data, and the buttons that add a row](../../extensions/super-footer/images/page-layout.png)
 
-Drag a module to another place, or onto the module library to remove it. On a touch screen, hold a module or a chip for a moment, then drag it; a swipe that starts on one scrolls the page. Any row can be removed while there is more than one; its modules go out of the footer. A module dropped into a row, or a row removed, is not saved when that row changed in the terminal, in another window or in the file after the page drew it; the page says so.
+Drag a module to another place, or onto the module library to remove it. On a touch screen, hold a module or chip briefly, then drag it. Swiping from one scrolls the page. Any row can be removed when more than one row exists, which removes its modules from the footer. Dropping a module into a row or removing a row is rejected if that row changed in the terminal, another window, or the settings file since the page last drew it. The page notifies you when that happens.
 
 Rest the pointer on a module for what it shows. Tab reaches each module, and Enter or Space opens its choices.
 
@@ -27,7 +27,7 @@ Rest the pointer on a module for what it shows. Tab reaches each module, and Ent
 
 ## One module's choices
 
-Click a module for its choices in the side panel, in place of Style and Effects. Back to Style, Esc or a second click on the module brings Style back. Each choice is drawn as it would look.
+Click a module for its choices in the side panel, in place of Style and Effects. Back to Style, Esc or a second click on the module restores Style. Each choice previews how it looks.
 
 ![The choices of the context module, first part: Show, Block and Color](../../extensions/super-footer/images/page-module.png)
 
@@ -47,7 +47,7 @@ Click a module for its choices in the side panel, in place of Style and Effects.
 | **Effect** | One effect for this module, or the footer's |
 | **Format** | For a built-in module, what it shows, with its values to click in. Enter saves it |
 | **Warning thresholds** | Only for `context` and `context.bar`. Enter saves them |
-| An effect for each thinking level | Only for `thinking` |
+| **Effect for each thinking level** | Only for `thinking` |
 | **Footer effects for this module** | Each footer effect that the module's states trigger, on or off for this module |
 | **Restore this module** | Puts its own choices back to the defaults |
 
@@ -55,27 +55,27 @@ A format or a threshold that cannot be used is not saved, and the page says why.
 
 ## Style and effects
 
-Style and Effects are at the top of the side panel; the presets are at the top of the page. What a choice does is said in a box under it.
+Style and Effects are at the top of the side panel, and the presets are at the top of the page. What a choice does is said in a box under it.
 
 ![Style, first part: Fill, and Between modules with its groups Separate and Connected](../../extensions/super-footer/images/page-style.png)
 
-- **Fill** is the background behind the text. **Between modules** is how they meet, in two groups, Separate and Connected. Each choice is a tile with its name and a sample drawn in it.
-- With the pointer on a fill, a way modules meet, a block's end, a color set or a preset, the footer is drawn with it, and a click saves it. The pointer moving onto a choice shows it; the page or a list scrolled under a still pointer shows nothing new until the pointer moves.
-- A click on the choice already in use writes nothing, and a new press on a module, by any pointer, ends the one before it.
+- **Fill** is the background behind the text. **Between modules** controls how they meet, in two groups: Separate and Connected. Each choice is a tile with its name and a sample.
+- Moving the pointer over a fill, join, block end, color set or preset previews it in the footer, and clicking saves it. Scrolling the page or a list under a still pointer does not preview items until the pointer moves.
+- Clicking the active choice writes nothing. Pressing a module with any pointer ends the previous press.
 
 ![The color of the Soft fill, opened with the button on its tile](../../extensions/super-footer/images/page-fill-color.png)
 
-- The button on the Soft and the Solid tile opens the color of the fill under the tile's row, which moves up when there is no room below it: Each its own, or one of nine for every block. Opening one closes the other.
-- One color for every block has a slider each for saturation and lightness, and Restore this color. A slider that would change nothing is not shown, and a track ends where nothing more would change. While a slider is dragged the footer follows, and letting go saves once; the arrow keys move it by 1, Page Up and Page Down by 10. Another color sets both sliders back to 0.
-- A choice there also puts that fill in use, and one Undo takes back both.
+- The button on the Soft and Solid tiles opens fill color settings below the tile row (or above when space is tight): Each its own, or one of nine colors for all blocks. Opening one closes the other.
+- Picking one color for all blocks shows sliders for saturation and lightness, plus Restore this color. A slider that causes no visible change is hidden, and tracks stop where further movement changes nothing. Dragging updates the footer live and releasing saves once. Arrow keys move by 1, and Page Up and Page Down move by 10. Picking another color resets both sliders to 0.
+- Choosing a color there also activates that fill, and one Undo reverts both.
 
 ![Outer ends and Inner ends, a tile for each shape](../../extensions/super-footer/images/page-ends.png)
 
-**Outer ends** and **Inner ends** are how blocks end. They are shown only while the footer has a block.
+**Outer ends** and **Inner ends** control how blocks end. They appear only while the footer has a block.
 
 ![Colors: the moods, then a card for each color set](../../extensions/super-footer/images/page-colors.png)
 
-**Colors**: each color set is a card with a sample row drawn as the footer would be. The list can show only the color sets of one mood (Vivid, Pastel, Warm, Monochrome).
+**Colors**: each color set is a card with a live-style sample row. You can filter the list by mood (Vivid, Pastel, Warm, Monochrome).
 
 ![Effects: a switch for each effect, Blank line between rows, and Space around the text](../../extensions/super-footer/images/page-effects.png)
 
@@ -83,24 +83,24 @@ Under **Effects** are a switch for each effect, the blank line between rows and 
 
 ## Sample data
 
-While Pi is idle, the page plays a turn step by step (a tool running, waiting for the model, thinking, writing, compacting), so every effect is seen; the context fills up over the turn and starts low again after the compaction.
+While Pi is idle, the page plays a demo turn step by step (running a tool, waiting for the model, thinking, writing, compacting) so every effect is visible. The context fills across the turn and resets after compaction.
 
-A module in the preview that shows sample data, because the session has nothing for it now or because it does not run in this project, is drawn faded, so that it can be seen and placed, and its tip says which. Show sample data, beside the preview, turns these off (`sampleData`, outside every preset): the preview then shows only what the terminal shows now, without the demo turn, and moves and draws the line under the input box only while Pi works or compacts. A placed module it hides stays faded in the library, where its tip says so.
+Modules in the preview that show sample data (when the session has nothing for them or they do not run in this project) appear faded so you can place them. Their tooltip says why. **Show sample data**, beside the preview, turns sample data off (`sampleData`, outside presets). With it off, the preview matches your terminal without the demo turn, and animations run only while Pi works or compacts. A placed module hidden this way stays faded in the library, where its tooltip explains why.
 
 ## Undo
 
-Undo, at the top and in the notice after a change, takes back the page's last change, as long as nothing changed the settings since, in the terminal, in another window or in the file; Restore defaults acts at once, and can be undone.
+**Undo**, at the top and in the notice after a change, reverts the page's last change if nothing modified the settings in the terminal, another window, or the file since then. **Restore defaults** applies immediately and can be undone.
 
 ## Page theme
 
 ![The Page theme card: Auto, five light themes and five dark ones](../../extensions/super-footer/images/page-theme.png)
 
-Page theme, at the top, colors the page itself and nothing else: Peach by default, one of ten fixed themes (Candy, Mint, Peach, Sky and Rose are light; Night, Grape, Forest, Ocean and Ember are dark), or Auto, light or dark as Pi's theme is. The pointer on a theme colors the page with it, and a click saves it and leaves the card open, as `pageTheme` in the settings file, outside every preset: Restore defaults and another preset keep it. The footer, the preview and the samples keep Pi's colors in every theme.
+**Page theme**, at the top, colors only the settings page itself. It defaults to Peach, with five light themes (Candy, Mint, Peach, Sky, Rose), five dark themes (Night, Grape, Forest, Ocean, Ember), and Auto matching Pi's theme. Hovering previews a theme, and clicking saves it as `pageTheme` (outside presets) while keeping the card open. Restore defaults and switching presets keep your page theme. The footer, preview and samples always keep Pi's colors.
 
 ## The window
 
-On a wide window the side panel takes nearly half the width, and its samples go two or more to a row. There, while the footer takes no more than 3/5 of the window's height, the page itself does not scroll: the bar and the footer stay, and the library and the side panel reach down to the window's foot, each in a frame that stays where it is, its list scrolling in it. In a shorter window, and on a narrow one, the page scrolls, the footer held under the bar while it fits. A tip stays clear of what it is about, and goes as soon as the page or a panel scrolls.
+On a wide window, the side panel takes nearly half the width with two or more samples per row. When the footer uses at most 3/5 of the window height, the page itself does not scroll. The top bar and footer stay fixed while the library and side panel scroll independently. On shorter or narrower windows, the page scrolls and keeps the footer below the top bar while it fits. Tooltips stay clear of their targets and hide as soon as the page or a panel scrolls.
 
 ## Where it runs
 
-The page is served on `127.0.0.1` at a port the system picks, under a one-time token, only while it is open: it closes a minute after the last page is closed, after 30 minutes without a change, or with the session. It is not offered over SSH. Your commands are allowed on the Commands page of `/super-footer`, and `pr` and `runtime` run only in projects trusted with Pi's `/trust`; neither is on the page.
+The page runs on `127.0.0.1` on an ephemeral port under a one-time token while open. It closes one minute after the last tab closes, after 30 minutes of inactivity, or when the session ends. It is not offered over SSH, or in print and JSON mode (`pi -p`, `pi --mode json`), where Pi ends at once. Custom commands are allowed in `/super-footer` (Commands page), and `pr` and `runtime` run only in projects trusted with `/trust`. Neither setting is on the browser page.

@@ -56,7 +56,7 @@ export type Notice = { kind: "restored"; aside: string } | { kind: "copy-not-upd
 export function readAssignable(value: unknown): string[] | undefined | false {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) return false;
-  // Only from this user-level file (hard gate 6); a name never allowed on the list is not valid there (2.1).
+  // Only from this user-level file; a name never allowed on the list is not valid there.
   return value.every((name) => typeof name === "string" && /^[A-Za-z_][A-Za-z0-9_]*\*?$/.test(name) && !neverAssignable(name)) ? value as string[] : false;
 }
 

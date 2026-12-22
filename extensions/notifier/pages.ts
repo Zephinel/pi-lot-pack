@@ -442,17 +442,17 @@ export async function openNotifications(context: DialogContext, registry: Regist
       const app = notificationApp(config);
       // Shown by Rex: Rex shows no notification from the tab the user looks at.
       const inRex = showingTerminal(config) === "rex";
-      for (;;) {
-        if (inRex && !(await waitShown(words.check.rexWait(REX_WAIT / 1000), REX_WAIT))) return;
-        if (!(await notify(config, words.check.testTitle, words.check.testMessage))) { shown.notify(words.check.notSent(notificationProgram(config), isTerminalSystem(config.notificationSystem)), "warning"); return; }
+      const send = async (): Promise<boolean> => {
+        if (inRex && !(await waitShown(words.check.rexWait(REX_WAIT / 1000), REX_WAIT))) return false;
+        if (!(await notify(config, words.check.testTitle, words.check.testMessage))) { shown.notify(words.check.notSent(notificationProgram(config), isTerminalSystem(config.notificationSystem)), "warning"); return false; }
         registry.failed.delete("notification");
-        const answer = await ui.ask(() => ({ title: words.check.seenTitle, actions: [{ id: "yes", label: words.check.yes }, { id: "no", label: words.check.no }, { id: "again", label: words.check.again }] }));
-        if (answer === "again") continue;
-        if (answer === undefined) return;
-        if (!savedHere((local) => { local.checked = answer === "yes"; })) return;
-        if (answer === "no") shown.notify(inRex ? words.check.allowRex : words.check.allow(app, process.platform === "darwin"), "warning");
-        return;
-      }
+        return true;
+      };
+      if (!(await send())) return;
+      const answer = await ui.ask(() => ({ title: words.check.seenTitle, actions: [{ id: "yes", label: words.check.yes }, { id: "no", label: words.check.no }, { id: "again", label: words.check.again, again: true, act: async () => ((await send()) ? undefined : "leave") }] }));
+      if (answer !== "yes" && answer !== "no") return;
+      if (!savedHere((local) => { local.checked = answer === "yes"; })) return;
+      if (answer === "no") shown.notify(inRex ? words.check.allowRex : words.check.allow(app, process.platform === "darwin"), "warning");
     };
 
     /**

@@ -228,10 +228,11 @@ test("secrets inside an extension tool's string inputs are hidden", () => {
 
 // What is sent for a command stays within the limit the agreement names.
 test("a long chain of commands sends no more than the command item's limit", () => {
-  const chain = Array.from({ length: 200 }, (_, i) => `echo step${i}_${"x".repeat(40)}`).join(" && ");
+  const chain = Array.from({ length: 400 }, (_, i) => `echo step${i}_${"x".repeat(40)}`).join(" && ");
   const out = state.stateFor({ tool: "bash", reason: "r", level: "balanced", cwd: "/work/p",
     facts: { tool: "bash", network: false, paths: [], commands: chain.split(" && ").map((text) => ({ text, words: [] })) }, command: chain }, "go", reviewPlaces);
   const total = out.tool_call.command.length;
+  assert.ok(chain.length > SENT.command.characters, "longer than the limit");
   assert.ok(total <= SENT.command.characters + 100, `sent ${total} characters for one command`);
   assert.equal("command_parts" in out.tool_call, false, "one rendering of a command");
 });
@@ -468,7 +469,7 @@ test("the fingerprint is the same under Pi's loader (jiti) and Node", async () =
 test("the code that builds what is sent is pinned: a change to it decides whether users agree again", { skip: readsSource }, async () => {
   // When this fails: if the change sends anything more or hides less, raise REVISION in state.ts (every user agrees
   // once more); then put the new value here.
-  assert.deepEqual({ code: await codeOf(), revision: state.REVISION }, { code: "ee7af511c68c", revision: 3 });
+  assert.deepEqual({ code: await codeOf(), revision: state.REVISION }, { code: "89f4a6942df1", revision: 3 });
 });
 
 // Findings written as failing tests by the reviewer, then fixed.

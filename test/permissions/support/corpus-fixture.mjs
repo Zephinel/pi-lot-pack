@@ -2,6 +2,7 @@
 import {
   DEFAULT_CONFIG_PATHS, DEFAULT_SECRETS, DEFAULT_SECRET_EXCEPTIONS, evaluate,
 } from "../../../src/permissions/evaluate/index.ts";
+import { piFolders } from "../../../src/permissions/rules/directories.ts";
 
 // Not /home: on macOS it is a mount point, and a look at a path under it takes about 11 ms, 1,500 times longer than elsewhere.
 export const HOME = "/homes/u";
@@ -116,6 +117,8 @@ export function evaluateCorpusCase(item, level) {
   for (const folder of item.refused ?? []) rules.directories.push({ path: `${PROJECT}/${folder}`, access: "blocked" });
   // What the store adds by itself: /tmp except at strict, and the system's temporary folder to read.
   rules.directories = [...rules.directories, ...(level === "strict" ? [] : [{ path: "/tmp", access: "read-and-change", shared: true }]), { path: "/var/folders/x/T", access: "read-only", shared: true }];
+  // And the parts of Pi's own folder, to read.
+  rules.pi = { folder: "~/.pi/agent", reads: piFolders(`${HOME}/.pi/agent`, PROJECT, HOME, (path) => path) };
   const env = fakeEnvironment(PROJECT, item.temporary ?? TEMPORARY);
   return evaluate({ tool: item.tool, input }, rules, item.search === "unlisted" ? { ...env, search: { files: () => undefined, leavingOut: () => [] } } : env, info);
 }

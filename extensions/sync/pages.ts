@@ -1,11 +1,13 @@
 /**
  * The pages of /sync, drawn in one view by the shared dialogs: the main page (whether Pi syncs when it starts, the sync
- * locations), a location's page (its items, on or off for this computer), the templates, and the questions a sync asks.
- * Adding a location is a few steps, each a page that keeps what was given on it: `b` goes back one step, and Esc to
+ * locations), a location's page (in tabs: its branches, its items on or off for this computer, Pi's sessions), the
+ * templates, and the questions a sync asks.
+ * Adding a location is a few steps, each a page that keeps what was given on it: ← goes back one step, and Esc to
  * the first page, as anywhere. A computer
  * with no location yet starts there when it opens /sync.
- * Each page reads the settings file again when it draws; a location's list of items is read from the location when its
- * page opens and after each change, because reading it can take a moment.
+ * Each page reads the settings file again when it draws; a location's list of items and branches are read from the
+ * location when its page opens and after each change, and its sessions when their tab is first shown, because reading
+ * them can take a moment.
  */
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
@@ -22,20 +24,19 @@ import { chosen, loadConfig, newTargetId, updateConfig, type PendingItem, type S
 import { projectState, withAll, withProjects, withSession, type Listed } from "./choice.ts";
 import { words } from "./copy.ts";
 import { asSyncError, type Backend, type SyncErrorCode } from "./driver.ts";
-import { isBranchName } from "./drivers/git.ts";
+import { isBranchName, usableUrl, knownBranch, listBranches, type Branches } from "./drivers/git.ts";
+import { newBranch, removeBranch, startBranch, switchBranch, type Moved } from "./branches.ts";
 import { findWay, firstConnect, forgetSignIn, httpsUrlOf, isSshAlias, keepSignIn, keyPage, newKey, oneLine, readRepository, runGit, saveToken, sshAliasesOf, sshNames, sshUrlOf, tokenPage, waysThrough, waysTo, type NotReached, type Reached, type Repository } from "./drivers/git-setup.ts";
 import { realOf, refusedAt } from "./local.ts";
 import { addItem, type Item, type Manifest } from "./manifest.ts";
 import { anyCase, below, cleanPath, homePath, inHome, isOwn, joinKey, localPath, overlap, reservedKey, settingsPath } from "./paths.ts";
-import { mountOf, networkMounts, unconnected, volumeOf, type Mount } from "./mounts.ts";
+import { folderOptions, mountOf, networkMounts, unconnected, volumeOf, type Mount } from "./mounts.ts";
 import { backendFor, targetFolder } from "./registry.ts";
 import { connectShare, findServers, listShares, userOn, type Server } from "./servers.ts";
 import { report } from "./report.ts";
 import { removeFromManifest, fetchManifest, sameItem, type Answer } from "./run.ts";
 import { changeTarget, removeTarget, type Outcome, type Run } from "./service.ts";
-import { listSessions, sessionsHere, sessionsOffered, type ListedProject } from "./session-run.ts";
-import { launcherPath, refreshLauncher } from "./launcher.ts";
-import { piFunction, removeShell, setUpShell, settingsFileOf, shellOf } from "./shell.ts";
+import { holdsSessions, listSessions, type ListedProject } from "./session-run.ts";
 import { runsAsCode, TEMPLATES, type Template } from "./templates.ts";
 
 type UI = DialogContext["ui"] & {
@@ -73,6 +74,20 @@ function cloudFolders(): { label: string; path: string }[] {
   ].filter((place) => isFolder(place.path));
 }
 
+/**
+ * For /sync session where no location syncs Pi sessions yet: which of `locations` this session syncs with, with what it
+ * means to send it there. `undefined` when the user went back.
+ */
+export async function askLocation(context: DialogContext, locations: readonly { readonly id: string; readonly label: string }[]): Promise<string | undefined> {
+  const screen = hold(context as never) as unknown as { context: DialogContext; end(): void };
+  try {
+    return await dialogs(screen.context, nothingKept).ask(() => ({
+      title: `${words.session.which}\n\n${words.session.whichSecrets}`,
+      actions: locations.map((one) => ({ id: one.id, label: one.label })),
+    }));
+  } finally { screen.end(); }
+}
+
 /** Where this Pi is: its project (Pi's folder name) and its session (`<folder>/<file>`), marked in the list of sessions. */
 export interface Current { readonly folder?: string; readonly session?: string }
 
@@ -104,40 +119,39 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
       return stop.signal.aborted ? undefined : result;
     } finally { close(); }
   };
+  /** Waits on the page from which what waits was chosen; with none open in the terminal's own view, on a page of its own. */
+  const onPage = <T>(message: string, place: string, work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> =>
+    page.wait(message, work, () => waitFor(message, place, work));
 
-  /** One question with its answers; Esc and "Decide later" leave it open. */
-  const question = async (title: string, local: string, remote: string): Promise<Answer | undefined> => {
-    const answer = await page.ask(() => ({ title, actions: [{ id: "local", label: local }, { id: "remote", label: remote }, { id: "later", label: words.questions.later }] }));
-    return answer === "local" || answer === "remote" ? answer : undefined;
-  };
-
-  /** The questions of a sync, asked one after another: the answers by location and key. */
+  /**
+   * The questions of a sync, asked one after another: the answers by location and key. Esc or ← leaves the one shown and
+   * those after it open; "Decide later", the one shown.
+   */
   const askAll = async (outcomes: readonly Outcome[]): Promise<Map<string, Map<string, Answer>>> => {
-    const answers = new Map<string, Map<string, Answer>>();
     const q = words.questions;
-    for (const { id, label, result } of outcomes) {
-      if (!result?.waiting.length) continue;
-      const mine = new Map<string, Answer>();
-      const goneThere = result.waiting.filter((one) => one.held && one.do === "delete-local");
-      const goneHere = result.waiting.filter((one) => one.held && one.do === "delete-remote");
-      if (goneThere.length) {
-        const answer = await question(q.goneThere(goneThere.length, label), q.putAllBack(label, goneThere.length), q.removeAllHere(goneThere.length));
-        if (answer) for (const one of goneThere) mine.set(one.key, answer);
-      }
-      if (goneHere.length) {
-        const answer = await question(q.goneHere(goneHere.length, label), q.removeAllThere(label, goneHere.length), q.restoreAllHere(goneHere.length));
-        if (answer) for (const one of goneHere) mine.set(one.key, answer);
-      }
-      for (const one of result.waiting) {
-        if (one.held) continue;
-        const path = one.path ?? one.key;
-        const answer = one.fields ? await question(q.fields(path, label, one.fields), q.keepHereValues(one.fields.length), q.useThereValues(label, one.fields.length))
-          : one.why === "deleted-here" ? await question(q.deletedHere(path, label), q.removeThere(label), q.restoreHere)
-            : one.why === "deleted-there" ? await question(q.deletedThere(path, label), q.putBack(label), q.removeHere)
-              : await question(q.changedBoth(path, label), q.keepHere, q.useThere(label));
-        if (answer) mine.set(one.key, answer);
-      }
-      if (mine.size) answers.set(id, mine);
+    const questions = outcomes.flatMap(({ id, label, result }) => {
+      const waiting = result?.waiting ?? [];
+      const of = (about: typeof waiting, title: string, local: string, remote: string) => ({ id, keys: about.map((one) => one.key), title, local, remote });
+      const goneThere = waiting.filter((one) => one.held && one.do === "delete-local");
+      const goneHere = waiting.filter((one) => one.held && one.do === "delete-remote");
+      return [
+        ...(goneThere.length ? [of(goneThere, q.goneThere(goneThere.length, label), q.putAllBack(label, goneThere.length), q.removeAllHere(goneThere.length))] : []),
+        ...(goneHere.length ? [of(goneHere, q.goneHere(goneHere.length, label), q.removeAllThere(label, goneHere.length), q.restoreAllHere(goneHere.length))] : []),
+        ...waiting.filter((one) => !one.held).map((one) => {
+          const path = one.path ?? one.key;
+          return one.fields ? of([one], q.fields(path, label, one.fields), q.keepHereValues(one.fields.length), q.useThereValues(label, one.fields.length))
+            : one.why === "deleted-here" ? of([one], q.deletedHere(path, label), q.removeThere(label), q.restoreHere)
+              : one.why === "deleted-there" ? of([one], q.deletedThere(path, label), q.putBack(label), q.removeHere)
+                : of([one], q.changedBoth(path, label), q.keepHere, q.useThere(label));
+        }),
+      ];
+    });
+    const answers = new Map<string, Map<string, Answer>>();
+    for (const [{ id, keys }, answer] of await page.each(questions, ({ title, local, remote }) => ({ title, actions: [{ id: "local", label: local }, { id: "remote", label: remote }, { id: "later", label: q.later }] }))) {
+      if (answer === "later") continue;
+      const mine = answers.get(id) ?? new Map<string, Answer>();
+      for (const key of keys) mine.set(key, answer as Answer);
+      answers.set(id, mine);
     }
     return answers;
   };
@@ -149,7 +163,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     // after them would not say so; when that round does not end, or fails, it is all there is.
     let first: readonly Outcome[] | undefined;
     for (;;) {
-      const outcomes = await waitFor(words.sync.working, "", (signal) => syncs.run({ now: now(), message: words.commitMessage, signal, ...(only ? { only } : {}), ...(answers ? { answers } : {}) }));
+      const outcomes = await onPage(words.sync.working, "", (signal) => syncs.run({ now: now(), message: words.commitMessage, signal, ...(only ? { only } : {}), ...(answers ? { answers } : {}) }));
       if (outcomes === undefined || outcomes === "busy" || outcomes === "unusable") last = first ?? last;
       if (outcomes === undefined) { notify(words.sync.stopped, true); return; }
       if (outcomes === "busy") { notify(words.sync.busy, true); return; }
@@ -182,6 +196,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
   /** What a sync would change, as a page of text. */
   /** Resolves to `quit` when Esc on what it shows goes back to the first page. */
   const preview = async (only?: string): Promise<Acted | "quit"> => {
+    // Waited for on a page of its own: what it waits for is the page that it opens.
     const outcomes = await waitFor(words.sync.previewing, "", (signal) => syncs.run({ now: now(), message: words.commitMessage, signal, preview: true, ...(only ? { only } : {}) }));
     if (outcomes === undefined) return;
     if (outcomes === "busy") { notify(words.sync.busy, true); return; }
@@ -208,14 +223,14 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
   };
 
   /** A location's list of items, read from it, or why it could not be read. */
-  const readList = (id: string, target: TargetConfig) => waitFor(words.location.loading, target.label, async (signal): Promise<{ manifest?: Manifest; error?: SyncErrorCode | "type" | "options" }> => {
+  const fetchList = async (id: string, target: TargetConfig, signal: AbortSignal): Promise<{ manifest?: Manifest; error?: SyncErrorCode | "type" | "options" }> => {
     const read = await withBackend(id, target, (backend) => fetchManifest(backend, signal).then(({ manifest }) => ({ manifest }), (error: unknown) => ({ error: asSyncError(error).code })));
     return typeof read === "string" ? { error: read } : read;
-  });
+  };
 
   /** Removes the item `itemId` from a location's list; says what went wrong. */
   const removeFromList = async (id: string, target: TargetConfig, itemId: string): Promise<boolean> => {
-    const result = await waitFor(words.location.removing, target.label, (signal) => withBackend(id, target, (backend) => removeFromManifest(backend, itemId, signal).catch((error: unknown) => asSyncError(error).code)));
+    const result = await onPage(words.location.removing, target.label, (signal) => withBackend(id, target, (backend) => removeFromManifest(backend, itemId, signal).catch((error: unknown) => asSyncError(error).code)));
     if (result === "type" || result === "options") { notify(words.sync.failed(target.label, result), true); return false; }
     if (result === "done") return true;
     if (result === "unusable") notify(words.location.unusableList, true);
@@ -282,7 +297,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
 
   /**
    * Asks for files and folders and adds each as an item: after each, the folders open again where it
-   * was, so that the next is near; `b` or Esc there ends it. Nothing is written to the location until the next sync.
+   * was, so that the next is near; ← or Esc there ends it. Nothing is written to the location until the next sync.
    */
   const addPaths = async (id: string, list: { manifest?: Manifest }): Promise<void> => {
     for (let start = agentDir; ;) {
@@ -330,82 +345,11 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     return true;
   };
 
-  /** A page of the lines for the user's shell settings, under `why`, with a way to copy them. */
-  const linesPage = async (why: string): Promise<void> => {
-    const s = words.location.sessions;
-    const lines = piFunction(launcherPath(agentDir));
-    let copied: boolean | undefined;
-    await page.list(() => ({
-      title: s.manualTitle,
-      items: [why, ...lines.split("\n")].map((label, at) => ({ id: `line:${at}`, label })),
-      actions: [{ id: "copy", label: s.copy.label, description: s.copy.help, act: async () => { copied = await copyToClipboard(lines).then(() => true, () => false); } }],
-      ...(copied === undefined ? {} : { status: [copied ? s.copied : s.notCopied] }),
-    }));
-  };
-
-  /**
-   * Turns sessions on with the location `id`, and puts the shell's pi into the user's shell settings: where it cannot,
-   * the lines are shown for the user to add.
-   */
-  const sessionsOn = async (id: string, label: string): Promise<boolean> => {
-    const s = words.location.sessions;
-    const saved = updateConfig(agentDir, (config) => {
-      const target = config.targets[id];
-      return target ? { ...config, targets: { ...config.targets, [id]: { ...target, sessions: true as const } } } : config;
-    });
-    if (saved !== "saved") { notify(saveError(saved, s.notSaved(settingsPath(agentDir))), true); return false; }
-    await refreshLauncher(agentDir);
-    // Not stopped by Esc: what it writes, it checks and takes away itself.
-    const setting = setUpShell(launcherPath(agentDir), process.env);
-    await waitFor(s.settingUp, label, () => setting);
-    const done = await setting;
-    if (done.done === "set" || done.done === "already") { notify(s.on(label)); return true; }
-    notify(s.onWithout(label));
-    const shell = shellOf(process.env);
-    const file = shell.kind === "other" ? "" : settingsFileOf(shell, process.env);
-    await linesPage(done.done === "taken" ? s.taken(file) : done.done === "not-found" ? s.notFound(file) : done.done === "unwritable" ? s.unwritable(done.file) : s.otherShell(shell.kind === "other" ? shell.name : shell.kind));
-    return true;
-  };
-
-  /** Turns sessions off with the location `id`; with no location left that syncs them, the shell's pi goes. */
-  const sessionsOff = async (id: string, label: string): Promise<void> => {
-    const saved = updateConfig(agentDir, (config) => {
-      const target = config.targets[id];
-      if (!target) return config;
-      const { sessions: _was, ...rest } = target;
-      return { ...config, targets: { ...config.targets, [id]: rest } };
-    });
-    if (saved !== "saved") { notify(saveError(saved), true); return; }
-    const still = Object.values(loadConfig(agentDir).config.targets).some((target) => target.sessions);
-    notify(words.location.sessions.off(label, still ? [] : await removeShell(process.env).catch(() => [])));
-  };
-
-  /** The page that asks whether Pi's sessions sync with the location `id`: what goes where, and what the shell gets. */
-  const sessionsPage = async (id: string, label: string): Promise<void> => {
-    const s = words.location.sessions;
-    const here = await sessionsHere(agentDir);
-    const shell = shellOf(process.env);
-    const file = shell.kind === "other" ? undefined : settingsFileOf(shell, process.env);
-    const said = [
-      here.count ? s.here(here.count, here.bytes) : s.noneHere,
-      ...(here.largest && here.count > 1 ? [s.largest(here.largest.bytes, here.largest.cwd)] : []),
-      s.where(label),
-      s.secrets(label),
-      file ? s.shell(label, file) : s.otherShell(shell.kind === "other" ? shell.name : ""),
-      ...piFunction(launcherPath(agentDir)).split("\n"),
-    ];
-    await page.list(() => ({
-      title: s.title(label),
-      items: said.map((line, at) => ({ id: `line:${at}`, label: line })),
-      actions: [{ id: "turn-on", label: s.turnOn.label, description: s.turnOn.help(file), act: async (): Promise<Acted> => { if (await sessionsOn(id, label)) await pickPage(id); return "leave"; } }],
-    }));
-  };
-
-  /** Saves a change to which sessions sync with the location `id`, while they sync; whether it was saved. */
+  /** Saves a change to which sessions sync with the location `id`; whether it was saved. A choice of none is none. */
   const choose = (id: string, change: (choice: SessionChoice) => SessionChoice): boolean => {
     const saved = updateConfig(agentDir, (config) => {
       const target = config.targets[id];
-      return target?.sessions ? { ...config, targets: { ...config.targets, [id]: { ...target, sessions: change(target.sessions) } } } : config;
+      return target ? { ...config, targets: { ...config.targets, [id]: { ...target, sessions: change(target.sessions ?? withAll(false)) } } } : config;
     });
     if (saved !== "saved") notify(saveError(saved), true);
     return saved === "saved";
@@ -417,86 +361,19 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     const target = config.targets[id];
     return target ? { kind: "ok", target } : { kind: "removed" };
   };
-  /** Whether sessions still sync with the location `id`, or whether the settings file is unreadable, the location was removed, or session sync was turned off elsewhere. */
-  const sessionState = (id: string): { kind: "unusable" } | { kind: "removed" } | { kind: "stopped" } | { kind: "on"; choice: SessionChoice } => {
-    const state = locationState(id);
-    if (state.kind !== "ok") return state;
-    return state.target.sessions ? { kind: "on", choice: state.target.sessions } : { kind: "stopped" };
-  };
+  const goneNote = (kind: "unusable" | "removed") => (kind === "unusable" ? words.sync.unusable(settingsPath(agentDir)) : words.removed);
   const projectName = (project: ListedProject) => {
     const cwd = project.cwd?.trim();
     return `${words.location.sessions.pick.shown(cwd ? fromHome(cwd, homedir()) : project.folder)}${project.folder === current.folder ? words.location.sessions.pick.thisProject : ""}`;
-  };
-
-  /**
-   * The list that chooses which sessions sync with the location `id`: all of them, then each project, read from this
-   * computer and the location when it opens. A project opens its own sessions; several can be chosen at once. A change
-   * to some projects or sessions needs the whole list: when the location could not be read, only all or none can be
-   * chosen.
-   */
-  const pickPage = async (id: string): Promise<void> => {
-    const p = words.location.sessions.pick;
-    const first = loadConfig(agentDir).config.targets[id];
-    if (!first?.sessions) return;
-    const read = await waitFor(p.loading, first.label, (signal) => withBackend(id, first, (backend) => listSessions(agentDir, backend, signal).catch((error: unknown) => asSyncError(error).code)));
-    if (read === undefined) return;
-    if (typeof read === "string") { notify(words.sync.failed(first.label, read), true); return; }
-    const listed: Listed = new Map(read.projects.map((project) => [project.folder, project.sessions.map((one) => one.path)]));
-    const projectsOf = (rows: readonly Option[]) => rows.flatMap((row) => (row.id.startsWith("project:") ? [row.id.slice("project:".length)] : []));
-    await page.list(() => {
-      const currentState = sessionState(id);
-      if (currentState.kind !== "on") {
-        const label = currentState.kind === "unusable" ? words.sync.unusable(settingsPath(agentDir)) : currentState.kind === "removed" ? words.removed : p.stoppedElsewhere;
-        return { title: p.title(first.label), items: [{ id: currentState.kind, label }] };
-      }
-      const { choice } = currentState;
-      // Said above the keys: a row in this list can be ticked.
-      const whole = !read.error;
-      const notes = whole
-        ? (read.projects.length ? [] : [p.empty(first.label)])
-        : [p.unread(first.label, read.error!), ...(read.projects.length ? [] : [words.location.sessions.noneHere])];
-      const rows = read.projects.map((project): Option => {
-        const state = projectState(choice, project.folder, listed);
-        const value = state === "all" ? words.location.sessions.all : p.value(state, project.sessions.length);
-        return {
-          // A row that cannot be chosen is text: its value is said in it.
-          id: `project:${project.folder}`, label: whole ? projectName(project) : p.read(projectName(project), value), value,
-          ...(whole ? {
-            description: p.project(project.sessions.length, project.sessions.filter((one) => one.here).length, project.sessions.filter((one) => one.there).length, first.label),
-            opens: true,
-            act: () => projectPage(id, first.label, project, listed),
-          } : {}),
-        };
-      });
-      const batch = (on: boolean) => ({
-        id: on ? "sync-all" : "sync-none",
-        label: (picked: readonly Option[]) => (on ? p.syncAll : p.syncNone)(projectsOf(picked).length),
-        act: async (picked: readonly Option[]) => (choose(id, (now) => withProjects(now, projectsOf(picked), on, listed)) ? picked.map((row) => row.id) : []),
-      });
-      return {
-        title: p.title(first.label),
-        ...(notes.length ? { status: notes } : {}),
-        items: [
-          { id: "all", onOff: true, label: p.all.label, value: onOff(choice === true), description: p.all.help, act: () => { choose(id, () => withAll(choice !== true)); } },
-          ...rows,
-        ],
-        ...(whole ? { batch: [batch(true), batch(false)] } : {}),
-        search: true,
-        actions: [{ id: "stop", removes: true, label: p.stop.label, description: p.stop.help, act: async (): Promise<Acted> => { await sessionsOff(id, first.label); return "leave"; } }],
-      };
-    });
   };
 
   /** A project's sessions in the list: all of them, then each one, the latest first. */
   const projectPage = async (id: string, label: string, project: ListedProject, listed: Listed): Promise<void> => {
     const p = words.location.sessions.pick;
     await page.list(() => {
-      const currentState = sessionState(id);
-      if (currentState.kind !== "on") {
-        const label = currentState.kind === "unusable" ? words.sync.unusable(settingsPath(agentDir)) : currentState.kind === "removed" ? words.removed : p.stoppedElsewhere;
-        return { title: projectName(project), items: [{ id: currentState.kind, label }] };
-      }
-      const { choice } = currentState;
+      const state = locationState(id);
+      if (state.kind !== "ok") return { title: projectName(project), items: [{ id: state.kind, label: goneNote(state.kind) }] };
+      const choice = state.target.sessions ?? withAll(false);
       const whole = projectState(choice, project.folder, listed) === "all";
       return {
         title: projectName(project),
@@ -514,17 +391,58 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     });
   };
 
+  /** A location's list of items and, for a Git repository, its branches, read in one wait; `undefined` when it was stopped. */
+  type BranchesRead = { read: Branches; known: boolean } | { error: SyncErrorCode | "type" | "options" };
   /**
-   * A location's page. Just after it is added (`added`), the items already on it are turned on for this computer,
-   * except those that run as code and those outside the Pi folder, and the notice says so.
+   * `opening`: before its page opens, on a waiting page of its own: what it waits for is that page, not the one it was
+   * opened from. Afterwards on its page.
+   */
+  const readLocation = (id: string, target: TargetConfig, opening = false) => (opening ? waitFor : onPage)(words.location.loading, target.label, async (signal) => {
+    const url = target.type === "git" ? target.options.url ?? "" : undefined;
+    const folder = targetFolder(agentDir, id);
+    const [list, branches] = await Promise.all([
+      fetchList(id, target, signal),
+      url === undefined ? undefined : !usableUrl(url) ? ({ error: "options" } as BranchesRead) : Promise.all([listBranches(url, folder, signal), knownBranch(folder, String(target.options.branch ?? "main"))])
+        .then(([read, known]): BranchesRead => ({ read, known }), (error: unknown): BranchesRead => ({ error: asSyncError(error).code })),
+    ]);
+    return { list, branches };
+  });
+
+  /**
+   * A location's page, in tabs: its branches (a Git repository), its items (configurations), and Pi's sessions (where the
+   * location can hold them, or this computer chose some). Under each, the same actions: sync, preview, sign in, remove.
+   * The items and the branches are read when the page opens and after each change; the sessions when their tab is first
+   * shown. Just after the location is added (`added`), the page starts on the items, the items already on it are turned
+   * on for this computer, except those that run as code and those outside the Pi folder, and the notice says so.
    */
   const locationPage = async (id: string, added = false): Promise<void> => {
     const first = loadConfig(agentDir).config.targets[id];
     if (!first) return;
-    const list: { manifest?: Manifest; error?: SyncErrorCode | "type" | "options" } = (await readList(id, first)) ?? {};
-    const offered = await sessionsOffered(first);
-    const reread = async (target: TargetConfig) => Object.assign(list, { manifest: undefined, error: undefined }, (await readList(id, target)) ?? {});
+    /**
+     * The location's list and branches as last read: nothing when the read was stopped before the page opened. A read
+     * stopped afterwards changes nothing, so what was read before stays.
+     */
+    let lastRead = await readLocation(id, first, true);
+    const reread = async () => {
+      const target = loadConfig(agentDir).config.targets[id];
+      if (!target) return;
+      lastRead = (await readLocation(id, target)) ?? lastRead;
+    };
+    /** The branch the actions of the branches' tab are for. */
+    let picked = String(first.options.branch ?? "main");
+    /**
+     * The read of Pi's sessions here and on the location, for the location's options it was made with (`from`): `got`
+     * stays empty while it reads (`done` ends when it is in), then `stopped` or what was read. Each read writes only into
+     * its own, and only the tab that shows it is drawn again when it ends: one forgotten since writes where the page no
+     * longer looks.
+     */
+    let sessions: { from: string; stop: AbortController; done: Promise<void>; got?: { projects: readonly ListedProject[]; error?: SyncErrorCode } | { failed: SyncErrorCode | "type" | "options" } | "stopped" } | undefined;
+    /** The sessions are to be read again: the read under way, if any, is stopped. */
+    const forgetSessions = () => { sessions?.stop.abort(); sessions = undefined; };
+    /** Pi's own dialogs draw nothing again by themselves: there the sessions are read before the tab is shown. */
+    const drawsAgain = screen.context.mode === "tui" && typeof ui.custom === "function";
     if (added) {
+      const list = lastRead?.list ?? {};
       const found = list.manifest && !list.manifest.unusable ? list.manifest.items : [];
       // What another computer added outside the Pi folder, or what runs as code, waits for the user to turn it on.
       const outside = found.filter((item) => inHome(item.path));
@@ -533,24 +451,145 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
       if (on.length) setJoined(id, on, true);
       notify(found.length ? `${words.addLocation.addedShort(first.label)} ${words.addLocation.joined(on.length, first.label, code.length, outside.length)}` : words.addLocation.addedShort(first.label));
     }
-    /** Saves new options of the location; says why when they were not saved. */
-    const change = async (target: TargetConfig, options: Record<string, unknown>, fresh: boolean): Promise<boolean> => {
-      const saved = await changeTarget(agentDir, id, options, fresh);
-      if (saved === "busy") notify(words.sync.busy, true);
-      else if (saved !== "saved") notify(saveError(saved), true);
-      if (saved !== "saved") return false;
-      await reread({ ...target, options });
-      return true;
+    const t = words.location.tabs;
+    const tabs = () => {
+      const target = loadConfig(agentDir).config.targets[id];
+      return [
+        ...(first.type === "git" ? [{ id: "branch", label: t.branch }] : []),
+        { id: "files", label: t.files },
+        // Also a network folder that is not connected now: the tab says so.
+        ...(holdsSessions(target ?? first) ? [{ id: "sessions", label: t.sessions }] : []),
+      ];
     };
-    await page.list(() => {
-      const currentTarget = locationState(id);
-      if (currentTarget.kind !== "ok") {
-        return { title: first.label, items: [{ id: currentTarget.kind, label: currentTarget.kind === "unusable" ? words.sync.unusable(settingsPath(agentDir)) : words.removed }] };
+
+    /** Says why a branch was not changed. */
+    const notMoved = (target: TargetConfig, moved: Moved) => {
+      const b = words.location.branches;
+      if (moved === "busy") return words.sync.busy;
+      if (moved === "unusable") return words.sync.unusable(settingsPath(agentDir));
+      if (moved === "failed" || moved === "not-saved" || moved === "missing" || moved === "taken" || moved === "saved") return words.notSaved(settingsPath(agentDir));
+      return b.failed(words.sync.failed(target.label, moved));
+    };
+
+    const branchTab = (target: TargetConfig): { items: Option[]; actions: Option[]; cursor?: string } => {
+      const b = words.location.branches;
+      const now = String(target.options.branch ?? "main");
+      const again: Option = { id: "branches-again", label: b.again.label, description: b.again.help, act: async () => { await reread(); } };
+      const notes: Option[] = [{ id: "each", label: b.each }];
+      const branches = lastRead?.branches;
+      if (!branches || "error" in branches) {
+        notes.push({ id: "unread", label: branches ? b.unread(words.sync.failed(target.label, branches.error)) : b.stopped });
+        return { items: [...notes, { id: `branch:${now}`, label: now, value: b.value(true, false, false, undefined) }], actions: [again] };
       }
-      const { target } = currentTarget;
+      const { read, known } = branches;
+      const there = read.branches.some((one) => one.name === now);
+      if (!there && known) notes.push({ id: "gone", label: b.gone(now, target.label) });
+      if (read.others) notes.push({ id: "others", label: b.others(read.others) });
+      const names = [...(there ? [] : [now]), ...read.branches.map((one) => one.name)];
+      // The one the user selected, while it is there: worked out at each drawing, never written back, so that a drawing
+      // from a list read before a change (the page waits while it is read again) does not undo the change.
+      const selected = names.includes(picked) && !(!there && picked === now && known) ? picked : there ? now : read.default && names.includes(read.default) ? read.default : read.branches[0]?.name ?? now;
+      const rows = names.map((name): Option => {
+        const mine = name === now;
+        const missing = mine && !there ? (known ? "gone" as const : "new" as const) : undefined;
+        return {
+          id: `branch:${name}`, label: name, value: b.value(mine, name === read.default, name === selected, missing),
+          description: b.help(mine, name === selected, missing),
+          act: () => { picked = name; },
+        };
+      });
+      const chosenBranch = read.branches.find((one) => one.name === selected);
+      /** Does `work` to the branches, waiting on the page; says how it went (`said`) and reads them again. */
+      const branchWork = async <T extends string>(waiting: string, work: (signal: AbortSignal) => Promise<T>, said: (result: T) => void): Promise<Acted> => {
+        const result = await onPage(waiting, target.label, work);
+        if (result === undefined) return;
+        said(result);
+        await reread();
+      };
+      /** Says how creating `typed` from `from` went. */
+      const madeBranch = (made: Moved, typed: string, from: string) => {
+        if (made === "saved") { notify(b.created(typed, from)); picked = typed; }
+        else if (made === "taken") notify(b.taken(typed, target.label), true);
+        else if (made === "missing") notify(b.missing(from, target.label), true);
+        else if (made === "not-saved") notify(b.createdNotSaved(typed, now, settingsPath(agentDir)), true);
+        else notify(notMoved(target, made), true);
+      };
+      /** Says how going to the new branch `typed`, which the next sync makes, went. */
+      const startedBranch = (made: Exclude<Moved, "missing" | "not-saved">, typed: string) => {
+        if (made === "saved") { notify(b.started(typed)); picked = typed; }
+        else if (made === "taken") notify(b.taken(typed, target.label), true);
+        else notify(notMoved(target, made), true);
+      };
+      /**
+       * A new branch: a copy of the one selected, when it is on the repository; when it is not (the repository has no
+       * branch to copy, or this computer's is not made yet), one that the next sync makes with this computer's files.
+       */
+      const from = chosenBranch?.name;
+      const create = (typed: string): Promise<Acted> | Acted => {
+        if (!isBranchName(typed)) { notify(words.addLocation.badBranch, true); return; }
+        return from === undefined
+          ? branchWork(b.creating, (signal) => startBranch(agentDir, id, typed, signal), (made) => startedBranch(made, typed))
+          : branchWork(b.creating, (signal) => newBranch(agentDir, id, from, typed, signal), (made) => madeBranch(made, typed, from));
+      };
+      const actions: Option[] = [
+        ...(chosenBranch && selected !== now ? [{
+          id: "switch", label: b.switchTo.label(selected), description: b.switchTo.help,
+          act: async (): Promise<Acted> => {
+            const name = selected;
+            return branchWork(b.switching, (signal) => switchBranch(agentDir, id, name, signal), (moved) => {
+              if (moved === "saved") notify(words.location.branchChanged(name));
+              else notify(moved === "missing" ? b.missing(name, target.label) : notMoved(target, moved), true);
+            });
+          },
+        }] : []),
+        {
+          id: "new", label: b.create.label(from), description: b.create.help(from), opens: true,
+          // Typed in its row; then created, and the branches read again, while the page waits.
+          typed: {
+            placeholder: b.create.placeholder,
+            done: create,
+          },
+          // Pi's own dialogs have no row to type in: there it asks in Pi's text box.
+          act: async (): Promise<Acted> => {
+            const typed = (await ui.input(b.create.title(from), b.create.placeholder))?.trim();
+            if (!typed) return;
+            return create(typed);
+          },
+        },
+        ...(chosenBranch && selected !== now && selected !== read.default ? [{
+          id: "delete", label: b.remove.label(selected), description: b.remove.help, opens: true,
+          act: async (): Promise<Acted> => {
+            const name = selected;
+            const commit = chosenBranch.commit;
+            if (!(await ui.confirm(b.remove.title(name, target.label), b.remove.message(target.label)))) return;
+            return branchWork(b.deleting, (signal) => removeBranch(agentDir, id, name, commit, signal), (done) => {
+              if (done === "deleted" || done === "gone") { notify(b.deleted(name, target.label)); picked = now; }
+              else if (done === "moved") notify(b.moved(name, target.label), true);
+              else if (done === "current") notify(b.current(name), true);
+              else if (done === "busy") notify(words.sync.busy, true);
+              else if (done === "failed") notify(words.removed, true);
+              else notify(b.failed(words.sync.failed(target.label, done)), true);
+            });
+          },
+        }] : []),
+      ];
+      return { items: [...notes, ...rows], actions, cursor: `branch:${selected}` };
+    };
+
+    /** What is added here waits on the list; for each, whether the list has it already, or why it cannot take it. */
+    const pendingStates = (target: TargetConfig) => {
+      const list = lastRead?.list ?? {};
+      return (target.pending ?? []).map((item) => {
+        const same = list.manifest?.items.find((one) => one.id === item.id);
+        const there = same !== undefined && sameItem(same, item);
+        const why = !list.manifest || there ? undefined : same && same.path === item.path ? "different" as const : takenBy(list.manifest, [], [item]);
+        return { item, there, why };
+      });
+    };
+
+    const filesTab = (target: TargetConfig): { items: Option[]; actions: Option[] } => {
       const pending = target.pending ?? [];
-      // A list read with no items and none added here: a sync or a preview has nothing to do, so the page offers only
-      // adding some.
+      const list = lastRead?.list ?? {};
       const empty = Boolean(list.manifest && !list.manifest.unusable && !list.manifest.items.length && !pending.length);
       const notes: Option[] = [
         ...(list.error ? [{ id: "error", label: words.sync.failed(target.label, list.error) }] : []),
@@ -563,19 +602,12 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
         act: () => setJoined(id, [item], !target.joined.includes(joinKey(item))),
         remove: async () => {
           if (!(await ui.confirm(words.location.removeItem.title(item.path), words.location.removeItem.message(target.label)))) return;
-          if (await removeFromList(id, target, item.id)) { setJoined(id, [item], false); await reread(target); }
+          if (await removeFromList(id, target, item.id)) { setJoined(id, [item], false); await reread(); }
         },
       }));
       // Added here, for the next sync: why one would not go on the list is said on its row.
       // One already on the list as it was added (another computer put it there) is only turned on by the sync.
-      const states = pending.map((item) => {
-        const same = list.manifest?.items.find((one) => one.id === item.id);
-        const there = same !== undefined && sameItem(same, item);
-        const why = !list.manifest || there ? undefined : same && same.path === item.path ? "different" as const : takenBy(list.manifest, [], [item]);
-        return { item, there, why };
-      });
-      const adds = states.filter((state) => !state.there && !state.why).length;
-      const pendingRows = states.map(({ item, there, why }): Option => ({
+      const pendingRows = pendingStates(target).map(({ item, there, why }): Option => ({
         id: `pending:${item.id}`, label: item.path, value: there ? words.location.toTurnOn : words.location.toAdd,
         description: why ? words.location.held[why](target.label) : there ? words.location.thereHelp(target.label) : words.location.pendingHelp(target.label),
         remove: () => {
@@ -589,69 +621,114 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
           notify(saved === "saved" ? words.location.pendingRemoved(item.path) : saveError(saved), saved !== "saved");
         },
       }));
-      const sessions: Option[] = offered ? [{
-        id: "sessions", label: words.location.sessions.label, opens: true, description: words.location.sessions.help,
-        value: target.sessions === undefined ? words.off : target.sessions === true ? words.location.sessions.all : target.sessions.folders.length || target.sessions.files.length ? words.location.sessions.some : words.location.sessions.none,
-        act: () => (target.sessions ? pickPage(id) : sessionsPage(id, target.label)),
-      }] : [];
       // Also when the list could not be read now (no network): what is added waits for a sync anyway.
-      const canEdit = !list.manifest?.unusable;
+      const actions: Option[] = list.manifest?.unusable ? [] : [
+        { id: "template", label: words.location.addTemplate.label, description: words.location.addTemplate.help, opens: true, act: async (): Promise<Acted> => {
+          await page.list(() => ({
+            title: words.templates.title,
+            items: TEMPLATES.map((template): Option => ({ id: template.id, label: words.templates.names[template.id]!, description: words.templates.help[template.id]!, opens: true, act: async (): Promise<Acted> => { await templatePage(id, list, template); } })),
+          }));
+        } },
+        { id: "path", label: words.location.addPath.label, description: words.location.addPath.help, opens: true, act: async (): Promise<Acted> => { await addPaths(id, list); } },
+      ];
+      return { items: [...notes, ...rows, ...pendingRows], actions };
+    };
+
+    const sessionsTab = async (target: TargetConfig): Promise<{ items: Option[]; actions: Option[]; search?: true; waiting?: string; reading?: Promise<void> }> => {
+      const s = words.location.sessions;
+      const p = s.pick;
+      // Read for where the location is now: another branch or repository has other sessions.
+      const from = JSON.stringify(target.options);
+      const listing = (signal: AbortSignal) => withBackend(id, target, (backend) => listSessions(agentDir, backend, signal)).catch((error: unknown) => asSyncError(error).code);
+      const asRead = (got: Awaited<ReturnType<typeof listing>>) => (typeof got === "string" ? { failed: got } : got);
+      const start = async () => {
+        forgetSessions();
+        const stop = new AbortController();
+        // Read behind the page, which shows that it reads and is drawn again with what was read; in Pi's own dialogs,
+        // before the tab is shown, on the waiting screen.
+        const done: Promise<void> = drawsAgain
+          ? listing(stop.signal).then((got) => { reading.got = asRead(got); })
+          : waitFor(p.loading, target.label, listing).then((got) => { reading.got = got === undefined ? "stopped" : asRead(got); });
+        const reading: NonNullable<typeof sessions> = sessions = { from, stop, done };
+        if (!drawsAgain) await done;
+        return reading;
+      };
+      const { got, done } = sessions?.from === from ? sessions : await start();
+      const choice = target.sessions;
+      const all: Option = { id: "all", label: p.all.label, toggle: choice === true, description: p.all.help, act: () => { choose(id, () => withAll(choice !== true)); } };
+      const again: Option = { id: "sessions-again", label: p.again.label, description: p.again.help, act: forgetSessions };
+      const none: Option[] = choice && choice !== true ? [{ id: "none", label: p.none.label, description: p.none.help, act: () => { choose(id, () => withAll(false)); } }] : [];
+      const notes: Option[] = [{ id: "secrets", label: s.secrets(target.label) }];
+      if (got === undefined) return { items: notes, actions: [all], waiting: p.loading, reading: done };
+      if (got === "stopped" || "failed" in got) {
+        notes.push({ id: "unread", label: got === "stopped" ? p.stopped : words.sync.failed(target.label, got.failed) });
+        return { items: notes, actions: [all, ...none, again] };
+      }
+      const read = got;
+      // A change to some projects needs the whole list: with the location unread, only all or none.
+      const whole = !read.error;
+      if (!whole) notes.push({ id: "unread", label: p.unread(target.label, read.error!) });
+      if (!read.projects.length) notes.push({ id: "empty", label: whole ? p.empty(target.label) : s.noneHere });
+      const listed: Listed = new Map(read.projects.map((project) => [project.folder, project.sessions.map((one) => one.path)]));
+      // This project first, then the others as they came, the latest first.
+      const projects = [...read.projects].sort((a, b) => Number(b.folder === current.folder) - Number(a.folder === current.folder));
+      const rows = projects.map((project): Option => {
+        const state = projectState(choice ?? withAll(false), project.folder, listed);
+        const count = project.sessions.length;
+        const value = state === "all" ? s.all : p.value(state, count);
+        if (!whole) return { id: `project:${project.folder}`, label: p.read(projectName(project), value) };
+        return {
+          id: `project:${project.folder}`, label: projectName(project), value,
+          toggle: state === "all" || (count > 0 && state === count) ? true : state === 0 ? false : "some",
+          description: p.project(count, project.sessions.filter((one) => one.here).length, project.sessions.filter((one) => one.there).length, target.label, state !== "all" && state === count && count > 0),
+          opens: true,
+          act: () => projectPage(id, target.label, project, listed),
+          turn: (on: boolean) => { choose(id, (now) => withProjects(now, [project.folder], on, listed)); },
+        };
+      });
+      return { items: [...notes, ...rows], actions: [all, ...(whole ? [] : [...none, again])], ...(whole ? { search: true as const } : {}) };
+    };
+
+    await page.list(async (_seen, tab) => {
+      const state = locationState(id);
+      if (state.kind !== "ok") return { title: first.label, items: [{ id: state.kind, label: goneNote(state.kind) }] };
+      const { target } = state;
+      const where = target.type === "git" ? String(target.options.url ?? "") : typeof target.options.folder === "string" ? fromHome(target.options.folder, homedir()) : "";
+      const adds = pendingStates(target).filter((one) => !one.there && !one.why).length;
       const repository = target.type === "git" && typeof target.options.url === "string" ? readRepository(target.options.url) : undefined;
       const signsIn = typeof repository === "object" && repository.kind !== "local";
-      const git: Option[] = target.type !== "git" ? [] : [
-        { id: "repository", label: words.location.repository(String(target.options.url ?? "")) },
+      // The same under every tab. After a sync, what it shows is read again: another computer may have changed it.
+      const common: Option[] = [
         {
-          id: "branch", label: words.location.branch, value: String(target.options.branch ?? "main"),
-          act: async () => {
-            const typed = (await ui.input(words.location.branchTitle, words.addLocation.branchPlaceholder))?.trim();
-            if (!typed || typed === target.options.branch) return;
-            if (!isBranchName(typed)) { notify(words.addLocation.badBranch, true); return; }
-            if (await change(target, { ...target.options, branch: typed }, true)) notify(words.location.branchChanged(typed));
-          },
+          id: "sync", apart: true, label: adds ? words.syncNow.adds(adds) : words.syncNow.label, description: adds ? words.syncNow.helpAdds : words.syncNow.helpOne,
+          act: async (): Promise<Acted> => { const done = await syncNow(id); forgetSessions(); await reread(); return done; },
         },
+        { id: "preview", label: words.preview.label, description: words.preview.help, opens: true, act: async (): Promise<Acted> => { if (await preview(id) !== "quit") await reread(); } },
+        ...(signsIn ? [{ id: "sign-in", label: words.location.signInAgain.label, description: words.location.signInAgain.help, opens: true, act: async (): Promise<Acted> => {
+          const folder = targetFolder(agentDir, id);
+          // The sign-in and the URL go together: when the URL is not saved, the sign-in before comes back.
+          const restore = keepSignIn(folder);
+          const reached = await signInPage(repository as Repository, target.label, folder);
+          if (reached && reached.url !== target.options.url) {
+            const saved = await changeTarget(agentDir, id, { ...target.options, url: reached.url }, false);
+            if (saved === "busy") notify(words.sync.busy, true);
+            else if (saved !== "saved") notify(saveError(saved), true);
+            if (saved !== "saved") restore();
+          }
+          if (reached) await reread();
+        } }] : []),
+        { id: "remove", label: words.location.remove.label, description: words.location.remove.help, opens: true, act: async (): Promise<Acted> => {
+          if (!(await ui.confirm(words.location.remove.title(target.label), words.location.remove.message(target.label)))) return;
+          const removed = await removeTarget(agentDir, id);
+          if (removed === "busy") { notify(words.sync.busy, true); return; }
+          if (removed !== "removed") { notify(words.location.remove.failed(target.label, dirname(settingsPath(agentDir))), true); return; }
+          return "leave";
+        } },
       ];
-      // After a sync, the list is read again: another computer may have changed it.
-      const syncActions: Option[] = [
-        {
-          id: "sync", label: adds ? words.syncNow.adds(adds) : words.syncNow.label, description: adds ? words.syncNow.helpAdds : words.syncNow.helpOne,
-          act: async (): Promise<Acted> => { const done = await syncNow(id); await reread(target); return done; },
-        },
-        { id: "preview", label: words.preview.label, description: words.preview.help, opens: true, act: async (): Promise<Acted> => { if (await preview(id) !== "quit") await reread(target); } },
-      ];
-      return {
-        title: target.label,
-        items: [...git, ...notes, ...rows, ...pendingRows, ...sessions],
-        actions: [
-          ...(empty || pending.length ? [] : syncActions),
-          ...(canEdit ? [
-            { id: "template", label: words.location.addTemplate.label, description: words.location.addTemplate.help, opens: true, act: async (): Promise<Acted> => {
-              await page.list(() => ({
-                title: words.templates.title,
-                items: TEMPLATES.map((template): Option => ({ id: template.id, label: words.templates.names[template.id]!, description: words.templates.help[template.id]!, opens: true, act: async (): Promise<Acted> => { await templatePage(id, list, template); } })),
-              }));
-            } },
-            { id: "path", label: words.location.addPath.label, description: words.location.addPath.help, opens: true, act: async (): Promise<Acted> => { await addPaths(id, list); } },
-          ] : []),
-          // With items added here, right below the adding: one key down after adding.
-          ...(pending.length ? syncActions : []),
-          ...(signsIn ? [{ id: "sign-in", label: words.location.signInAgain.label, description: words.location.signInAgain.help, opens: true, act: async (): Promise<Acted> => {
-            const folder = targetFolder(agentDir, id);
-            // The sign-in and the URL go together: when the URL is not saved, the sign-in before comes back.
-            const restore = keepSignIn(folder);
-            const reached = await signInPage(repository as Repository, target.label, folder);
-            if (reached && reached.url !== target.options.url) { if (!(await change(target, { ...target.options, url: reached.url }, false))) restore(); }
-            else if (reached) await reread(target);
-          } }] : []),
-          { id: "remove", label: words.location.remove.label, description: words.location.remove.help, opens: true, act: async (): Promise<Acted> => {
-            if (!(await ui.confirm(words.location.remove.title(target.label), words.location.remove.message(target.label)))) return;
-            const removed = await removeTarget(agentDir, id);
-            if (removed === "busy") { notify(words.sync.busy, true); return; }
-            if (removed !== "removed") { notify(words.location.remove.failed(target.label, dirname(settingsPath(agentDir))), true); return; }
-            return "leave";
-          } },
-        ],
-      };
-    });
+      const own = tab === "branch" ? branchTab(target) : tab === "sessions" ? await sessionsTab(target) : filesTab(target);
+      return { title: words.location.title(target.label, where), ...own, actions: [...own.actions, ...common] };
+    }, { tabs, ...(added ? { tab: "files" } : {}) });
+    forgetSessions();
   };
 
   /** Why no way to a repository worked, as one sentence. */
@@ -817,8 +894,8 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     folder?: string;
     /** The network share the folder is on, as the mount table says. */
     mount?: Mount;
-    /** Where a sync checks that something is still connected before it reads or writes: the share, or a drive. */
-    guard?: string;
+    /** The drive the folder is on, when it is not on a share. */
+    volume?: string;
     name?: string;
   }
 
@@ -891,7 +968,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
   const folderStep = async (given: FolderAnswers, share?: Mount): Promise<string | undefined> => {
     const a = words.addLocation;
     let saved: string | undefined;
-    /** `false` when the picker was left with `b` or Esc. */
+    /** `false` when the picker was left with ← or Esc. */
     const choose = async (): Promise<boolean> => {
       const picked = await pickPath(screen.context, share
         ? { title: a.shareTitle(share.point), pick: "folder", start: share.point, root: share.point, placeholder: a.folderPlaceholder }
@@ -905,7 +982,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
       // even when the mount table cannot be read again. A drive connected by name is checked too: when it goes, its
       // folder would be written on this computer's own disk.
       given.mount = mountOf(picked, [...(share ? [share] : []), ...(await networkMounts())]);
-      given.guard = given.mount?.point ?? volume;
+      given.volume = volume;
       return true;
     };
     if (!given.folder && (!(await choose()) || !given.folder)) return undefined;
@@ -924,7 +1001,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
             if (!folder) { notify(a.noFolder, true); return; }
             const label = name ?? (basename(folder) || folder);
             const id = newTargetId(label, loadConfig(agentDir).config.targets);
-            const target: TargetConfig = { type: "fs", label, options: { folder, ...(given.guard ? { mount: given.guard } : {}) }, joined: [] };
+            const target: TargetConfig = { type: "fs", label, options: folderOptions(folder, given.mount, given.volume), joined: [] };
             const reached = await waitFor(a.checking, label, (signal) => withBackend(id, target, (backend) => backend.testConnection(signal)));
             if (!reached) return;
             if (typeof reached === "string") { notify(a.notAdded(label, reached), true); return; }

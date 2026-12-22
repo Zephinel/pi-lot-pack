@@ -3,8 +3,12 @@
  * a terminal (SSH keys, a credential helper), or with what this computer was given for this location only, kept in the
  * target's own folder (`secrets/`, see `signInFor`): a token, or a key for this repository. A bare copy of the branch is
  * kept in the target's own folder. A file's revision is its blob id. A batch is one commit on the branch as it was last
- * read, pushed without force: a push that is refused because another computer pushed in between changes nothing and is
- * `PRECONDITION_FAILED`.
+ * read, pushed only while the branch is still the commit read (or still not there): a push that is refused because
+ * another computer pushed in between, or deleted the branch, changes nothing and is `PRECONDITION_FAILED`.
+ *
+ * A branch this copy has read once is known (its ref stays in the copy): when it is gone from the repository, the
+ * target is `GONE`, never an empty target whose first write would make the branch again. A branch never read is new, and
+ * the first write makes it.
  *
  * Git is never allowed to ask anything (a passphrase, a password, a host key): a sync at the start of Pi has nobody who
  * answers, so a question would only make it wait for ever. What it would ask is a failure with its reason.
@@ -19,8 +23,8 @@ import { SyncError, type Backend, type Driver, type Listed, type WriteOptions } 
 const BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]+(?<![./])$/;
 /** Whether `name` is a branch name the sync takes. */
 export const isBranchName = (name: string): boolean => BRANCH.test(name);
-/** Where the branch, as last read, is kept in the bare copy. */
-const HEAD_REF = "refs/sync/head";
+/** Where a branch, as last read, is kept in the bare copy: once there, the branch is known. */
+const headRef = (branch: string) => `refs/sync/heads/${branch}`;
 
 /**
  * Git without questions, in plain English, so that what it says can be read. Git runs with no terminal (see `git`), so
@@ -110,17 +114,43 @@ export function signInFor(url: string, folder: string, own = true): { args: stri
 /** An entry of the branch. Only a plain file (`plain`) is read; a link or a submodule is listed, and reads as no file. */
 interface Blob { readonly sha: string; readonly size: number; readonly mode: string; readonly plain: boolean }
 
+/** Makes the bare copy in `folder` when there is none. */
+async function ready(folder: string, signal?: AbortSignal): Promise<void> {
+  if (existsSync(join(folder, "HEAD"))) return;
+  mkdirSync(folder, { recursive: true });
+  await git(["init", "--bare", "--quiet", folder], { signal });
+}
+
+/** Whether `said` is git saying that the branch asked for is not in the repository. */
+const noSuchBranch = (said: string) => /couldn't find remote ref/i.test(said);
+
+/** The commit of `ref` in the copy in `folder`; none when it is not there. */
+async function commitOf(folder: string, ref: string, signal?: AbortSignal): Promise<string | undefined> {
+  if (!existsSync(join(folder, "HEAD"))) return undefined;
+  try { return (await git(["--git-dir", folder, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { signal })).stdout.toString("utf8").trim() || undefined; } catch { return undefined; }
+}
+
+/**
+ * Reads `branch` of the repository at `url` into the copy in `folder`, so that it is known; its commit, or `missing`
+ * when the repository has no such branch. A known branch that is missing stays known.
+ */
+async function fetchInto(url: string, folder: string, branch: string, signal?: AbortSignal): Promise<string | "missing"> {
+  await ready(folder, signal);
+  const reach = signInFor(url, folder);
+  try {
+    await git([...reach.args, "--git-dir", folder, "fetch", "--no-tags", "--quiet", url, `+refs/heads/${branch}:${headRef(branch)}`], { env: reach.env, signal });
+  } catch (error) {
+    if (noSuchBranch((error as { said?: string }).said ?? "")) return "missing";
+    throw error;
+  }
+  return (await commitOf(folder, headRef(branch), signal))!;
+}
+
 function make(url: string, branch: string, folder: string): Backend {
   const dir = ["--git-dir", folder];
   /** The branch as last read: its commit (`null` when it has none yet) and its files. `undefined` until read. */
   let read: { head: string | null; tree: Map<string, Blob> } | undefined;
   let staged: Map<string, { sha: string } | null> | undefined;
-
-  const ready = async (signal?: AbortSignal) => {
-    if (existsSync(join(folder, "HEAD"))) return;
-    mkdirSync(folder, { recursive: true });
-    await git(["init", "--bare", "--quiet", folder], { signal });
-  };
 
   const treeOf = async (head: string | null, signal?: AbortSignal): Promise<Map<string, Blob>> => {
     const tree = new Map<string, Blob>();
@@ -135,19 +165,12 @@ function make(url: string, branch: string, folder: string): Backend {
     return tree;
   };
 
-  /** Reads the branch again. */
+  /** Reads the branch again: a branch not there yet is an empty target, one that was there and is gone is `GONE`. */
   const refresh = async (signal?: AbortSignal) => {
-    await ready(signal);
-    let head: string | null = null;
-    try {
-      const reach = signInFor(url, folder);
-      await git([...reach.args, ...dir, "fetch", "--no-tags", "--quiet", url, `+refs/heads/${branch}:${HEAD_REF}`], { env: reach.env, signal });
-      head = (await git([...dir, "rev-parse", "--verify", "--quiet", HEAD_REF], { signal })).stdout.toString("utf8").trim();
-    } catch (error) {
-      // A repository with no such branch yet is an empty target; the first push makes the branch.
-      if (!/couldn't find remote ref/i.test((error as { said?: string }).said ?? "")) throw error;
-      await git([...dir, "update-ref", "-d", HEAD_REF], { signal }).catch(() => undefined);
-    }
+    const known = await commitOf(folder, headRef(branch), signal);
+    const fetched = await fetchInto(url, folder, branch, signal);
+    if (fetched === "missing" && known) { read = undefined; throw new SyncError("GONE"); }
+    const head = fetched === "missing" ? null : fetched;
     read = { head, tree: await treeOf(head, signal) };
     return read;
   };
@@ -183,7 +206,8 @@ function make(url: string, branch: string, folder: string): Backend {
       const made = (await git([...dir, "commit-tree", tree, ...(head ? ["-p", head] : []), "-m", message], { env, signal })).stdout.toString("utf8").trim();
       try {
         const reach = signInFor(url, folder);
-        await git([...reach.args, ...dir, "push", "--quiet", url, `${made}:refs/heads/${branch}`], { env: reach.env, signal });
+        // Only while the branch is the commit read, or still not there: a branch deleted meanwhile is not made again.
+        await git([...reach.args, ...dir, "push", "--quiet", `--force-with-lease=refs/heads/${branch}:${head ?? ""}`, url, `${made}:refs/heads/${branch}`], { env: reach.env, signal });
       } catch (error) {
         // Refused: the branch moved since it was read (it is read again before the next look at it), or the repository
         // does not take writes to it (a protected branch, a hook that declines).
@@ -194,7 +218,7 @@ function make(url: string, branch: string, folder: string): Backend {
         const refused = backend && /\[rejected\]|non-fast-forward|fetch first|stale info/i.test(said);
         throw refused ? new SyncError("PRECONDITION_FAILED", said) : error;
       }
-      await git([...dir, "update-ref", HEAD_REF, made], { signal });
+      await git([...dir, "update-ref", headRef(branch), made], { signal });
       read = { head: made, tree: await treeOf(made, signal) };
       for (const [key, blob] of changes) if (blob) revs.set(key, blob.sha);
       return revs;
@@ -241,7 +265,7 @@ function make(url: string, branch: string, folder: string): Backend {
       return { bytes: new Uint8Array(stdout), rev: blob.sha };
     }),
     put: (key, bytes, options = {}) => wrap(async () => {
-      await ready(options.signal);
+      await ready(folder, options.signal);
       const sha = (await git([...dir, "hash-object", "-w", "--stdin"], { input: Buffer.from(bytes), signal: options.signal })).stdout.toString("utf8").trim();
       await stage(key, { sha }, options, !batching);
       return { rev: sha };
@@ -255,14 +279,109 @@ function make(url: string, branch: string, folder: string): Backend {
   };
 }
 
+/** The branches of a repository: each by its name and commit, and the one it starts on, when it says. */
+export interface Branches {
+  readonly branches: readonly { readonly name: string; readonly commit: string }[];
+  readonly default?: string;
+  /** How many branches have names that the sync does not take, which are not in `branches`. */
+  readonly others: number;
+}
+
+/** Every branch of the repository at `url`, whatever its name, and the one it starts on, read with what this computer signs in to it with (`folder`). */
+async function readHeads(url: string, folder: string, signal?: AbortSignal): Promise<{ all: { name: string; commit: string }[]; named?: string }> {
+  const reach = signInFor(url, folder);
+  const { stdout } = await git([...reach.args, "ls-remote", "--symref", url, "HEAD", "refs/heads/*"], { env: reach.env, signal });
+  const text = stdout.toString("utf8");
+  const named = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(text)?.[1];
+  const all = [...text.matchAll(/^([0-9a-f]+)\trefs\/heads\/(\S+)$/gm)].map(([, commit, name]) => ({ name: name!, commit: commit! }));
+  return { all, ...(named ? { named } : {}) };
+}
+
+/** The branches of the repository at `url` whose names the sync takes, read with what this computer signs in to it with (`folder`). */
+export async function listBranches(url: string, folder: string, signal?: AbortSignal): Promise<Branches> {
+  const { all, named } = await readHeads(url, folder, signal);
+  const branches = all.filter((one) => isBranchName(one.name)).sort((a, b) => a.name.localeCompare(b.name));
+  return { branches, ...(named ? { default: named } : {}), others: all.length - branches.length };
+}
+
+/** Whether `branch` was read into the copy in `folder` once: then a repository without it has deleted it. */
+export const knownBranch = async (folder: string, branch: string): Promise<boolean> => (await commitOf(folder, headRef(branch))) !== undefined;
+
+/** Reads `branch` into the copy, as a location about to sync with it does: `missing` when the repository has no such branch. */
+export async function readBranch(url: string, folder: string, branch: string, signal?: AbortSignal): Promise<"read" | "missing"> {
+  return (await fetchInto(url, folder, branch, signal)) === "missing" ? "missing" : "read";
+}
+
+/**
+ * Whether the repository has a branch named `name`, or one whose name Git cannot have beside it (`a` and `a/b`), among
+ * all its branches, also those the sync does not list: a new branch needs a name no branch has, and one there already,
+ * even at the same commit, is another's.
+ */
+export async function nameTaken(url: string, folder: string, name: string, signal?: AbortSignal): Promise<boolean> {
+  await ready(folder, signal);
+  const clash = (one: string) => one === name || one.startsWith(`${name}/`) || name.startsWith(`${one}/`);
+  return (await readHeads(url, folder, signal)).all.some((one) => clash(one.name));
+}
+
+/** Forgets that the copy in `folder` read the branch `name` once: asked for anew, a branch deleted since is made again. */
+export async function forgetBranch(folder: string, name: string, signal?: AbortSignal): Promise<void> {
+  await git(["--git-dir", folder, "update-ref", "-d", headRef(name)], { signal });
+}
+
+/**
+ * Makes the branch `name` in the repository, at the commit `from` has: `taken` when a branch has that name already, or a
+ * name that Git cannot have beside it (`a` and `a/b`); `missing` when `from` is gone.
+ */
+export async function createBranch(url: string, folder: string, from: string, name: string, signal?: AbortSignal): Promise<"created" | "taken" | "missing"> {
+  const commit = await fetchInto(url, folder, from, signal);
+  if (commit === "missing") return "missing";
+  const reach = signInFor(url, folder);
+  try {
+    if (await nameTaken(url, folder, name, signal)) return "taken";
+    await git([...reach.args, "--git-dir", folder, "push", "--quiet", `--force-with-lease=refs/heads/${name}:`, url, `${commit}:refs/heads/${name}`], { env: reach.env, signal });
+  } catch (error) {
+    const said = (error as { said?: string }).said ?? "";
+    if (error instanceof SyncError && error.code === "BACKEND" && /stale info|refname conflict|cannot lock ref|already exists/i.test(said)) return "taken";
+    throw error;
+  }
+  // Made: the copy knows it from then on. Should that fail, the next read of the branch records it all the same.
+  await git(["--git-dir", folder, "update-ref", headRef(name), commit], { signal }).catch(() => undefined);
+  return "created";
+}
+
+/**
+ * Deletes the branch `name` from the repository, only while it is at `commit`, as it was listed: `moved` when another
+ * computer wrote to it since, `gone` when it is not there any more.
+ */
+export async function deleteBranch(url: string, folder: string, name: string, commit: string, signal?: AbortSignal): Promise<"deleted" | "moved" | "gone"> {
+  await ready(folder, signal);
+  const reach = signInFor(url, folder);
+  try {
+    await git([...reach.args, "--git-dir", folder, "push", "--quiet", `--force-with-lease=refs/heads/${name}:${commit}`, url, `:refs/heads/${name}`], { env: reach.env, signal });
+  } catch (error) {
+    const said = (error as { said?: string }).said ?? "";
+    if (!(error instanceof SyncError && error.code === "BACKEND")) throw error;
+    if (/stale info/i.test(said)) return (await listBranches(url, folder, signal)).branches.some((one) => one.name === name) ? "moved" : "gone";
+    if (/\[remote rejected\]|hook declined|protected branch|deletion of the current branch/i.test(said)) throw new SyncError("REJECTED", said);
+    throw error;
+  }
+  await git(["--git-dir", folder, "update-ref", "-d", headRef(name)], { signal }).catch(() => undefined);
+  return "deleted";
+}
+
+/**
+ * Whether `url` can be given to Git as a repository's address: not empty, not read as an option, no control characters,
+ * and no sign-in written into it, which would be in the settings file and in every command line.
+ */
+export const usableUrl = (url: unknown): url is string =>
+  typeof url === "string" && url !== "" && !url.startsWith("-") && !/[\u0000-\u001f]/.test(url) && !/^https?:\/\/[^/]*@/i.test(url);
+
 export const gitDriver: Driver = {
   apiVersion: 1,
   type: "git",
   create(options, context) {
     const { url, branch = "main" } = options;
-    if (typeof url !== "string" || !url || url.startsWith("-") || /[\u0000-\u001f]/.test(url)) return "options";
-    // A sign-in written into the URL would be in the settings file and in every command line.
-    if (/^https?:\/\/[^/]*@/i.test(url)) return "options";
+    if (!usableUrl(url)) return "options";
     if (typeof branch !== "string" || !BRANCH.test(branch)) return "options";
     return make(url, branch, context.folder);
   },

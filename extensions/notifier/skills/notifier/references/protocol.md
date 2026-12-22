@@ -15,8 +15,7 @@ and they are not changed. This is for an extension that tells Notifier itself.
 | `notifier:notify` | the extension, when an event happens | see below |
 | `notifier:dialog` | the extension, before and after a dialog of its own | `{ v: 1, open: true }`, then `{ v: 1, open: false }` |
 
-A message with another `v` than `1`, or without the fields it needs, is ignored. In a declaration, an event that breaks
-a rule below is left out, and the others are taken; the debug log of Notifier says which, by its place in `events`, and why.
+A message with a `v` other than `1`, or missing required fields, is ignored. In a declaration, invalid entries are dropped while the rest load. Notifier's debug log records each dropped index in `events` and why.
 
 ### Declare
 
@@ -38,8 +37,7 @@ pi.events.emit("notifier:declare", {
 | `events[].name` | for a custom event | Its name on the `/notifier` page. Made one line of plain text, and cut to 40 characters. |
 | `events[].when` | for a custom event | The end of the question "Which sound should play when …?", such as `every task in the list is done`. Made one line of plain text, and cut to 80 characters. |
 
-- An extension declares at most 16 custom events in a session. More are left out; declaring one again does not count
-  twice.
+- An extension declares at most 16 custom events in a session. Extra events are dropped, and redeclaring an existing event does not count twice.
 - A standard event does not need a declaration to be sent. Declare it all the same: the `/notifier` page then
   shows the event as sent, not as `no extension sends it`.
 - The first time a custom event is declared, Notifier gives it the first sound no other event plays, and keeps
@@ -59,8 +57,8 @@ pi.events.emit("notifier:notify", { v: 1, event: "todo.all-done", title: "All ta
 
 - `title` and `message` are made one line of plain text: no color codes, line breaks or control characters, and cut
   to 200 characters each.
-- Each `notify` is sent, also the same event again at once: send one when the user should look, not for every step.
-  A session without a UI (`-p`, `--mode json`, or a session an extension runs in the background) sends nothing.
+- Every `notify` fires, including repeated calls for the same event. Send it when the user should look, not on every step.
+  A session without a UI (`-p`, `--mode json`, or a background extension session) sends nothing.
 - Notifier follows the user's settings for the event: its sound, desktop notification, terminal bell and command,
   whether notifications are on at all, and, in Ghostty, whether a sound or a desktop notification is held back while
   the Pi window is in front. The extension has no say in them.
@@ -81,12 +79,9 @@ try {
 }
 ```
 
-- Send `open: true` before the dialog opens, and `open: false` when it is over, also when it fails: a dialog said to be
-  open keeps every other dialog from being told as a question.
-- A page or question a command of the extension opens is a dialog of its own too: Pi runs a command also while the model
-  works, and its page would be told as a question. Send `open: true` when the command first draws one, and `open: false`
-  when the command ends. A command that draws nothing sends neither, so that a question asked meanwhile is still told.
-- Each `open: true` needs its own `open: false`; several can be open at once.
+- Send `open: true` before the dialog opens, and `open: false` when it ends, even when it fails. An open dialog keeps other dialogs from firing as `question`.
+- A page or question opened by an extension command is also a dialog. Pi can run a command while the model works, so an undeclared page fires as `question`. Send `open: true` when the command first draws a screen, and `open: false` when it ends. Commands that draw nothing send neither, so concurrent questions still notify.
+- Each `open: true` needs its own `open: false`. Several can be open at once.
 - The end of the model's run closes what was left open.
 
 ## The rules for the extension's code

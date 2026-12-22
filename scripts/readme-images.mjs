@@ -14,7 +14,7 @@
 // characters. Each picture is drawn in a process of its own, with a home folder of its own.
 import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { BACKGROUND, FOREGROUND, runsOfLine } from "./readme-runs.mjs";
@@ -65,10 +65,11 @@ const PICTURES = {
   "toolsets-page": { file: "extensions/toolsets/images/main-page.png", title: "/toolset", draw: () => drawToolsetsPage() },
   "toolsets-set": { file: "extensions/toolsets/images/set-page.png", title: "/toolset: the page of a set", draw: () => drawToolsetsPage("review") },
   "sync-page": { file: "extensions/sync/images/main-page.png", title: "/sync", draw: () => drawSyncPage() },
-  "sync-location": { file: "extensions/sync/images/location-page.png", title: "/sync: the page of a location", draw: () => drawSyncPage("pi-settings") },
+  "sync-location": { file: "extensions/sync/images/location-page.png", title: "/sync: the configurations of a location", draw: () => drawSyncPage("pi-settings", "`Configurations") },
+  "sync-branches": { file: "extensions/sync/images/branches.png", title: "/sync: the branches of a Git location", draw: () => drawSyncPage("pi-settings") },
   "sync-add": { file: "extensions/sync/images/add-location.png", title: "/sync: Add a sync location", draw: () => drawSyncPage("Add a sync location") },
-  "sync-templates": { file: "extensions/sync/images/templates.png", title: "/sync: Add from a template", draw: () => drawSyncPage("pi-settings", "Add from a template") },
-  "sync-sessions": { file: "extensions/sync/images/sessions.png", title: "/sync: Pi sessions", draw: () => drawSyncPage("pi-settings", "Pi sessions") },
+  "sync-templates": { file: "extensions/sync/images/templates.png", title: "/sync: Add from a template", draw: () => drawSyncPage("pi-settings", "`Configurations", "Add from a template") },
+  "sync-sessions": { file: "extensions/sync/images/sessions.png", title: "/sync: the Pi sessions of a location", draw: () => drawSyncPage("pi-settings", "`Sessions") },
   "sync-sign-in": { file: "extensions/sync/images/sign-in.png", title: "/sync: Sign in again", draw: () => drawSyncPage("pi-settings", "Sign in again") },
   "sync-question": { file: "extensions/sync/images/question.png", title: "/sync: a file changed on both sides", draw: () => drawSyncPage("Dropbox", "Sync now") },
 };
@@ -366,7 +367,8 @@ async function drawToolsetsPage(open) {
 }
 
 /**
- * The page of /sync with a Git repository and a folder, or the page that `rows`, chosen one after the other, lead to. The
+ * The page of /sync with a Git repository and a folder, or the page that `rows`, chosen one after the other, lead to (a
+ * row that starts with ` is the tab of that name, gone to with `). The
  * repository is one in the picture's own home folder, which Git reaches under a sample address; nothing reaches the
  * network. Its list and files are written as a sync writes them.
  */
@@ -399,6 +401,9 @@ async function drawSyncPage(...rows) {
     const added = await addToList(driver.create(options, { folder: join(home, "writer") }), list);
     if (added !== "done") throw new Error(`the list was not written: ${added}`);
   }
+  // A second branch, which another computer made.
+  const main = execFileSync("git", ["--git-dir", bare, "rev-parse", "refs/heads/main"], { encoding: "utf8" }).trim();
+  execFileSync("git", ["--git-dir", bare, "update-ref", "refs/heads/laptop", main]);
   mkdirSync(dirname(settingsPath(agentDir)), { recursive: true });
   // The same file, different on both sides: what a sync asks about.
   writeFileSync(join(agentDir, "keybindings.json"), '{ "app.clear": "ctrl+l" }\n');
@@ -417,7 +422,7 @@ async function drawSyncPage(...rows) {
   session("/home/you/dev/app", 2, "fix the login test");
   session("/home/you/dev/site", 3, "write the release notes");
   writeFileSync(settingsPath(agentDir), JSON.stringify({ v: 1, atStart: true, targets: {
-    "pi-settings": { type: "git", label: "pi-settings", options: { url, branch: "main" }, joined: items.map((item) => item.id).filter((id) => id !== "pi-agents"), ...(rows.includes("Pi sessions") ? { sessions: true } : {}) },
+    "pi-settings": { type: "git", label: "pi-settings", options: { url, branch: "main" }, joined: items.map((item) => item.id).filter((id) => id !== "pi-agents"), ...(rows.includes("`Sessions") ? { sessions: { folders: [], files: [`${folderOf("/home/you/dev/app")}/${basename(mine)}`] } } : {}) },
     dropbox: { type: "fs", label: "Dropbox", options: { folder: dropbox }, joined: ["pi-keybindings"] },
   } }));
   let command;
@@ -427,7 +432,16 @@ async function drawSyncPage(...rows) {
   for (const row of rows) {
     // The repository is out of reach from here on: the page that helps to sign in is shown.
     if (row === "Sign in again") gitConfig(join(home, "gone.git"));
-    await choose(terminal, row);
+    if (row.startsWith("`")) {
+      const tab = `[ ${row.slice(1)} ]`;
+      for (let moves = 0; !plainLines(terminal).some((line) => line.includes(tab)); moves++) {
+        if (moves > 4) throw new Error(`no tab ${tab}:\n${plainLines(terminal).join("\n")}`);
+        terminal.press("`");
+        await wait(50);
+      }
+      await until(() => !/Reading[^.]*…/.test(plainLines(terminal).join(" ")), `the tab ${tab}`);
+      await wait(100);
+    } else await choose(terminal, row);
   }
   return drawn();
 }

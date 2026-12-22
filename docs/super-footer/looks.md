@@ -10,106 +10,48 @@ These are a preset's: each preset, and Custom, has its own (see [presets](../../
 
 ## Blocks and colors
 
-- `glyphs`: the shapes of joins and ends need Nerd Font characters, else the blocks stay separate and the ends are flat. It is
-  outside the presets, `auto` by default: on in Ghostty, WezTerm and kitty, which bring the symbols, or when a Nerd Font is installed (not counted over
-  SSH); set `nerd` or `unicode` when the guess is wrong.
-- `fill`: what stands behind the text: `text` (nothing), `soft` (a tint) or `solid` (the color in full).
-  Left out, only connected modules have a block: a tint on a dark terminal, full on a light one. `default` is as left
-  out, for the presets that come with a fill. With `text`, an item among connected ones keeps thin round ends in a Nerd Font when both `ends` are `round`
-  (none with other ends) and does not join. A module can have its own (`block` in `styles`). A background at the terminal's left or
-  right edge (a block, the context bar's track) keeps one column clear, as many terminals stretch it over their margin. A tint's text reads on any terminal; how
-  far the tint stands out from the background is a guess, as Pi does not give extensions that color.
-- Each module has a color role: the directory, version control, what runs, the model, the cost, the cache, success,
-  warning, error, or none. Red is only for errors. Two items that touch never share a color: the second takes another
-  shade, and no item sinks into the background.
-- `fillColor`: the blocks' color, whatever the join: `{ "color": "blue", "saturation": -20, "lightness": 10 }`, each optional.
-  `color` is `own` (default), each block in its own color, or one of the nine colors for every block, as the color set
-  draws it. `saturation` and `lightness` move only such a shared color. They go from
-  -100 to 100 and move it from there: lightness 60% of the way to black or white at its ends, saturation all the way to
-  gray or to the strongest color of that lightness. Gray has no saturation. A side that would change nothing that can be
-  seen counts as 0, and the page's slider ends there. The color may be moved as near the background as you like; the
-  letters always read at 4.5:1. On a tint the letters keep each module's own color, on a full block they
-  are black or white. Where two blocks in it touch, every second one is a little lighter or darker, so the edge between
-  them is seen; separate ones are all in the one color. A module whose color you chose keeps that color, or a shade of it where it
-  touches a block too much like it.
+- `glyphs`: join and end shapes need Nerd Font characters, or blocks stay separate and ends stay flat. This setting is outside presets and defaults to `auto`. Auto turns Nerd Fonts on in Ghostty, WezTerm and kitty (which ship the symbols), or when a Nerd Font is installed (not detected over SSH). Set `nerd` or `unicode` when the guess is wrong.
+- `fill`: what stands behind the text: `text` (nothing), `soft` (a tint) or `solid` (the full color). When omitted, only connected modules have a block (a tint on a dark terminal, solid on a light one). `default` behaves the same for presets that ship with a fill. With `text`, an item among connected ones keeps thin round ends in a Nerd Font when both `ends` are `round` (none with other ends) and does not join. A module can set its own block via `block` in `styles`. A background at the terminal's left or right edge (a block or the context bar's track) leaves one column clear because many terminals stretch it over their margin. Tint text stays readable on any terminal. How much the tint stands out from the background is an estimate because Pi does not expose that color.
+- Each module has a color role: directory, version control, activity, model, cost, cache, success, warning, error, or none. Red is only for errors. Adjacent items never share a color: the second takes another shade, and no item blends into the background.
+- `fillColor`: the blocks' color for any join, `{ "color": "blue", "saturation": -20, "lightness": 10 }` (each field optional). `color` is `own` (default, each block in its own color) or one of the nine colors from the active color set. `saturation` and `lightness` adjust only that shared color, from -100 to 100. Lightness moves up to 60% toward black or white, and saturation moves to gray or to the strongest color at that lightness. Gray has no saturation. A direction that causes no visible change counts as 0, and the page slider stops there. You can move the color as close to the background as you like, and text still reads at 4.5:1. On a tint, text keeps each module's color. On a solid block, text is black or white. When two blocks in this color touch, every second block shifts lighter or darker to show the edge. Separate blocks share the exact same color. A module with a chosen color keeps it, or shifts shade when touching a similar block.
 
 ## Between modules and at the ends
 
-- `join`: what is between two modules next to each other.
-  - Separate, with or without blocks: `space` (default; two columns between texts, one beside a block), or a sign:
-    `line` (`│`), `dashed` (`┊`), `dot` (`·`), `bullet` (`•`), `slash` (`/`), `angle` (`›` on the left, `‹` on the
-    right) or `bar` (`|`).
-  - Connected, their blocks touch: `flat` at a straight edge, or `round`, `slant`, `arrow`, `flame`, `pixel`, `wave` or
-    `honeycomb`, the first block's edge in that shape on the next one's color (on the right side the mirror, but for the
-    last four, two columns wide). `flat` draws in any font. A
-    module with no block is not connected.
-- `ends`: the shape of a block's two ends, each set alone: `{ "outer": "fade", "inner": "arrow" }`. `outer` is the end
-  toward the screen's edge, `inner` the one toward the middle: `flat`, `round` (default), `arrow` (points away from the
-  block), `slant-up` (longer at the top), `slant-down` (longer at the bottom) or `fade` (`░▒▓`, `▓▒░`). Connected blocks
-  have ends only at the outer sides of their strip; separate ones have both. `flat` and `fade`
-  draw in any font. Powerline is the `arrow` join with `outer` `flat`, `inner` `arrow` and a
-  `solid` fill.
+- `join`: what sits between two adjacent modules.
+  - Separate, with or without blocks: `space` (default: two columns between text, one beside a block), or a sign: `line` (`│`), `dashed` (`┊`), `dot` (`·`), `bullet` (`•`), `slash` (`/`), `angle` (`›` on the left, `‹` on the right) or `bar` (`|`).
+  - Connected, where blocks touch: `flat` at a straight edge, or `round`, `slant`, `arrow`, `flame`, `pixel`, `wave` or `honeycomb`. The first block's edge uses that shape on the next block's color (mirrored on the right side, except the last four, which are two columns wide). `flat` draws in any font. A module with no block is not connected.
+- `ends`: the shape of a block's two ends, set independently: `{ "outer": "fade", "inner": "arrow" }`. `outer` faces the screen's edge and `inner` faces the middle: `flat`, `round` (default), `arrow` (points away from the block), `slant-up` (longer at the top), `slant-down` (longer at the bottom) or `fade` (`░▒▓`, `▓▒░`). Connected blocks have ends only at the outer sides of their strip. Separate blocks have both. `flat` and `fade` draw in any font. Powerline uses the `arrow` join with `outer` `flat`, `inner` `arrow` and a `solid` fill.
 
 ## Color sets
 
-- `palette`: `studio` (default, tuned by hand), `mist` (quiet), `pi` (studio with the hues of Pi's theme), `neon` (strong),
-  `ember` (warm), `graphite` (gray with one accent), `phosphor` (one hue), or one of ten published terminal schemes:
-  `catppuccin`, `tokyo-night`, `github`, `one-half`, `gruvbox`, `rose-pine`, `nord`, `dracula`, `solarized`,
-  `kanagawa`. Each has a dark and a light variant, and the one for Pi's theme is used. Every text reads at
-  4.5:1 at least on what it is drawn on. The schemes come from the iTerm2-Color-Schemes collection, `dracula`, `solarized` and
-  `kanagawa` from their authors, each under its own licence (MIT or Apache-2.0), named in `palettes.ts`. They are as
-  published, but for four bright colors of `solarized`, which are its text grays there and its accents here.
+- `palette`: `studio` (default, tuned by hand), `mist` (quiet), `pi` (studio with the hues of Pi's theme), `neon` (strong), `ember` (warm), `graphite` (gray with one accent), `phosphor` (one hue), or one of ten published terminal schemes: `catppuccin`, `tokyo-night`, `github`, `one-half`, `gruvbox`, `rose-pine`, `nord`, `dracula`, `solarized`, `kanagawa`. Each has a dark and a light variant, matching Pi's theme. Every text reads at 4.5:1 or higher on its background. The schemes come from the iTerm2-Color-Schemes collection (`dracula`, `solarized` and `kanagawa` from their authors), each under its own license (MIT or Apache-2.0), named in `palettes.ts`. They match the published colors, except four bright colors of `solarized` (text grays there, accents here).
 
 ## Space
 
-- `rowGap` (default `true`): a blank line between two rows. While another extension shows a page or a question, the
-  footer and the rows above the input box make room for it. Under Super Footer's own page they stay, to show each
-  change: the page gives up the lines they need, and only on a screen too short for that are they drawn without blank
-  lines and, where two rows stand together, without fills, so pills never touch. A pill fills its whole line, as its
-  round ends and arrows do, so two rows of pills always touch without a blank line; a taller terminal line does not
-  part them. `padding` (0 to 2, default 1): spaces on each side of an
-  item's text. How tall each line is belongs to the terminal (its line height setting), not to the footer.
+- `rowGap` (default `true`): adds a blank line between rows. While another extension shows a page or question, the footer and rows above the input box make room for it. Under Super Footer's own page they stay visible to show each change. The page yields lines to them, and only on very short screens are they drawn without blank lines and without fills on adjacent rows so pills never touch. A pill fills its full line (as round ends and arrows do), so two rows of pills touch without a blank line. A taller terminal line does not separate them.
+- `padding` (0 to 2, default 1): spaces on each side of each item's text. Line height belongs to your terminal, not the footer.
 
 ## Effects
 
-- `effects`: each effect on or off by itself, on the browser page:
+- `effects`: each effect toggles on or off independently on the browser page:
   - `rainbow`: thinking levels `high` and above appear in rainbow colors.
-  - `flow`: the rainbow flows while Pi works in blue, violet, pink and orange, there and back; once round in 6 seconds at `xhigh` and for a module's own `flow`, 12 at `high`, 3 at `max`.
+  - `flow`: the rainbow flows while Pi works in blue, violet, pink and orange, cycling back and forth. One cycle takes 6 seconds at `xhigh` (and for a module's own `flow`), 12 seconds at `high`, and 3 seconds at `max`.
   - `shimmer`: a light passes over running tools and the `writing` status.
-  - `breath`: the `waiting for the model` and `compacting` statuses fade in and out, and while Pi compacts, so do `context`, `context.bar` and `context.left`.
-  - `border`: the lines above and below the input box flow through the whole rainbow, one way with no seam, while Pi works (keeping Pi's working status in the top line), and are Pi's own at rest. Pi has one input box for all extensions: Super Footer draws the line on the one there, another extension's too (its prompt and keys stay its own; a label it writes on its border lines stays), and draws it again when another extension puts in its own later. Pi can only add the line by building the input box again, which moves the cursor to the end and loses undo, so it is added only while the input box is empty, once each time it is empty, and never over a draft; after a few trades with an extension that does the same, it waits a while.
-  The context bar is green, yellow and red by place. The effects are in the text; a breath fades the whole pill. Text reads at 4.5:1 at rest and at 3:1 at least while it moves. Of the lights and breaths the footer gives, one moves at a time; the rainbow flows beside it, and an effect a module has of its own moves alongside. Nothing moves faster than every 80 ms, and only while Pi works and only with true color. `NO_COLOR` turns all color off.
+  - `breath`: the `waiting for the model` and `compacting` statuses fade in and out. While Pi compacts, `context`, `context.bar` and `context.left` also breathe.
+  - `border`: while Pi works, the lines above and below the input box flow continuously through the rainbow (keeping Pi's working status in the top line). At rest, they use Pi's normal borders. Because Pi has one input box for all extensions, Super Footer draws the border on whichever input box is active, including another extension's (keeping its prompt, keys and border labels). It reapplies the border if another extension installs a new box later. Because Pi adds the border by rebuilding the input box (which moves the cursor to the end and clears undo), Super Footer applies it only when the input box is empty, never over a draft. After several exchanges with another extension doing the same, it pauses briefly.
+  The context bar is green, yellow and red by threshold. Effects color the text, and breath fades the whole pill. Text reads at 4.5:1 or higher at rest and 3:1 or higher while moving. Among footer lights and breaths, only one moves at a time. The rainbow flows beside it, and a module's own effect moves alongside. Nothing moves faster than every 80 ms, only while Pi works, and only with true color. `NO_COLOR` turns all color off.
 
   ![The moving effects: a light over a running tool, the thinking level and the line under the input box flowing, a breath while Pi waits or compacts](../../extensions/super-footer/images/effects.webp)
 
 ## One module's own settings
 
-- `styles`: a module's own settings, for example `{ "git.status": { "format": "{branch}[ +{staged}][ ~{modified}]",
-  "text": "accent", "bold": true } }`.
-  - `block`: `text`, `soft` or `solid`, this module's own over `fill`.
-  - `effect` (`none`, `rainbow`, `flow`, `shimmer`, `breath`): drawn with the switches off and not stilled by another
-    one; it still moves only while Pi works.
-  - `color`: one of `red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `pink`, `gray`, a darker or lighter tone of one of these
-    (`blue-deep`, `blue-light`), which follows the theme and the palette as the color does, a color of Pi's
-    theme (`accent`, `success`, `warning`, `error`, `muted`, `dim`, `text`, which change with the theme), or any color
-    as `#rrggbb`. It is the module's block, with the letters set to read at 4.5:1;
-    where the module has none it is not drawn (use `text`). It wins over the colors of states, such as the counts of `git.status`, the checks of `pr` or a
-    context past its warning line; with no color chosen, or after Restore this module, the states
-    have their colors again. A rainbow or flowing rainbow uses its own colors instead, while it is drawn: a solid block is then deep, so no state colors it, and a soft one keeps its tint.
-  - `text`: the letters' color, from the same choices, drawn as chosen even where it reads badly. `bold: true`
-    makes the letters bold; a colored solid block is bold already.
-  - `format` (built-in modules only): what the module shows in place of its full text. `{name}` is one of the
-    module's values (the browser page lists them with a name in words and what each shows now; a wrong name is told with the list); text in `[ ]` shows only when a
-    value in it is not empty or 0; `\` before `{ } [ ] \` writes the character. Its shorter forms stay its own, and a
-    format with nothing to show hides the module.
-  - `effects` (`thinking`: `rainbow`, `flow`; `activity`: `shimmer`, `breath`; `context`, `context.bar`,
-    `context.left`: `breath`): the footer's effects for this module alone, each `true` or `false`, such as
-    `{ "shimmer": false }`; one not set is as `effects` has it. One set `true` is drawn whatever `effects` says and is not
-    stilled by another moving one. A module's own `effect`, or a level's in `levels`, applies instead.
-  - `warn` and `error` (`context`, `context.bar`): from what percent the number and the bar's cells turn yellow and red,
-    70 and 90 by default. `levels` (`thinking`): an effect for a thinking level, such as `{ "high": "none", "low":
-    "shimmer" }`; with none, high and above have a rainbow that flows while Pi works. A module's own `effect`
-    applies to every level instead.
-  The join, the ends and the color of the fill are the whole footer's. Restore this module on the browser page takes all
-  of a module's settings back; Restore defaults takes back the whole preset. Custom goes back to how it started, with
-  the changes it brought from a preset (kept in `start`).
+- `styles`: a module's own settings, for example `{ "git.status": { "format": "{branch}[ +{staged}][ ~{modified}]", "text": "accent", "bold": true } }`.
+  - `block`: `text`, `soft` or `solid`, overriding `fill` for this module.
+  - `effect` (`none`, `rainbow`, `flow`, `shimmer`, `breath`): drawn even when footer switches are off, and not paused by another effect. It still moves only while Pi works.
+  - `color`: one of `red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `pink`, `gray`, a tone (`blue-deep`, `blue-light`), a Pi theme color (`accent`, `success`, `warning`, `error`, `muted`, `dim`, `text`), or `#rrggbb`. It sets the module's block color with text reading at 4.5:1 or higher. Without a block, it is not drawn (use `text` instead). It overrides state colors such as `git.status` counts, `pr` checks, and context warnings. Clearing the color or choosing Restore this module restores state colors. A rainbow or flowing rainbow uses its own colors while drawn: a solid block turns deep with no state color, and a soft block keeps its tint.
+  - `text`: the text color, using the same choices, drawn as chosen even if hard to read. `bold: true` draws bold text (colored solid blocks are already bold).
+  - `format` (built-in modules only): customizes what the module displays. `{name}` inserts a module value (the browser page lists each value with its name and current output, and errors list valid names). Text in `[ ]` appears only when a value inside is not empty or 0. Prefix `{ } [ ] \` with `\` to show the literal character. Short forms stay independent, and a format producing empty text hides the module.
+  - `effects` (`thinking`: `rainbow`, `flow` / `activity`: `shimmer`, `breath` / `context`, `context.bar`, `context.left`: `breath`): toggles footer effects for this module alone (`true` or `false`, such as `{ "shimmer": false }`). Omitted keys follow `effects`. Any key set to `true` runs regardless of `effects` and is not paused by another effect. A module's own `effect` or a thinking level's `levels` entry takes precedence.
+  - `warn` and `error` (`context`, `context.bar`): percentages where the number and bar cells turn yellow and red (defaults: 70 and 90).
+  - `levels` (`thinking`): sets an effect per thinking level, such as `{ "high": "none", "low": "shimmer" }`. Without an entry, `high` and above use a flowing rainbow while Pi works. A module's own `effect` applies to every level instead.
+  The join, ends and fill color apply to the whole footer. On the browser page, Restore this module clears a module's custom settings, and Restore defaults resets the whole preset. Custom returns to its initial state, keeping the changes it started with (stored in `start`).

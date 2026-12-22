@@ -1,11 +1,13 @@
 // Rules and AuditLog at their interfaces, on temporary directories.
 import assert from "node:assert/strict";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import fsPromises, { appendFile, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { quick } from "../support/pace.mjs";
 import { askedWaits } from "../support/another-window.mjs";
 
+import { ruleCounts } from "../../src/permissions/allowed-counts.ts";
 import { createAuditLog } from "../../src/permissions/audit-log.ts";
 import { directoryRisk, tooBroad } from "../../src/permissions/rules/directories.ts";
 import { readSettings, writeSettings } from "./support/settings.mjs";
@@ -547,7 +549,6 @@ test("audit log: batches, trims paths, writes each entry to the file of its day,
   await log.flush();
   assert.deepEqual((await readdir(directory)).sort(), ["log.2026-10-20.jsonl", "log.2026-10-21.jsonl"]);
   assert.deepEqual(summaries(await log.latest(10)), ["late", "a", "b"]);
-  assert.deepEqual(summaries(await log.history()), ["late", "a", "b"]);
 
   const blocked = join(await temporary("plp-log-"), "file");
   await writeFile(blocked, "x");
@@ -601,7 +602,6 @@ test("audit log: the latest entries and a count since a time read across days, a
   assert.deepEqual(summaries(await log.latest(2)), ["day18", "today"]);
   assert.deepEqual(summaries(await log.latest(10)), ["day12", "day18", "today"]);
   assert.equal(await log.countSince(dayAt(18)), 2);
-  assert.equal((await log.history()).length, 3);
 
   const blocked = join(await temporary("plp-log-"), "file");
   await writeFile(blocked, "x");
@@ -624,16 +624,189 @@ test("audit log: the latest entries and a count since a time read across days, a
   assert.equal(await healed.countSince(dayAt(19)), 2);
 });
 
-// A day's file may grow large; reading it must not pass its entries as one call's arguments.
-test("audit log: a day with 130,000 entries is read for the latest entries, a count and the history", async () => {
+/** The log as another process finds it now, for what the kept counts are compared with. */
+const countsOf = async (log) => [await log.countSince(dayAt(1)), (await log.forCounts()).map((entry) => entry.id)];
+const answered = (day, id, extra = {}) => logEntry(dayAt(day), `command ${id}`, { id, by: "user", answer: "once", ...extra });
+async function logFolder() {
   const directory = join(await temporary("plp-log-"), "permission-runtime");
   await mkdir(directory, { recursive: true });
-  const line = (n) => `${JSON.stringify(logEntry(dayAt(20, n % 60), `e${n}`))}\n`;
+  const file = (day) => join(directory, `log.2026-10-${day}.jsonl`);
+  const line = (day, id, extra) => `${JSON.stringify(answered(day, id, extra))}\n`;
+  const log = createAuditLog({ directory, now: () => Date.parse(dayAt(20)) });
+  /** The same answer as a process that has read nothing yet gives. */
+  const right = async (why) => {
+    const counts = await countsOf(log);
+    assert.deepEqual(counts, await countsOf(createAuditLog({ directory })), why);
+    return counts;
+  };
+  return { directory, file, line, log, right };
+}
+/** The bytes read from each file from now on. */
+function readBytes(t, opens = () => {}) {
+  const read = [];
+  const real = fsPromises.open;
+  t.mock.method(fsPromises, "open", async (path, ...rest) => {
+    await opens(path);
+    const handle = await real(path, ...rest);
+    const reads = handle.read.bind(handle);
+    handle.read = async (...args) => { const got = await reads(...args); read.push([basename(String(path)), got.bytesRead]); return got; };
+    return handle;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  return read;
+}
+
+// The main page counts a week of decisions each time it is shown, and the habits all of them after each answer: read
+// whole each time, that made every page change late and held Pi up.
+test("audit log: the counts read a line once, and nothing while nothing changed, whoever wrote it", async (t) => {
+  const { file, line, log } = await logFolder();
+  for (const day of [18, 19, 20]) await writeFile(file(day), line(day, `day${day}`));
+  const read = readBytes(t);
+  assert.equal(await log.countSince(dayAt(19)), 2);
+  assert.deepEqual(read.map(([name]) => name), ["log.2026-10-20.jsonl", "log.2026-10-19.jsonl"], "only the days asked for, the newest first");
+  assert.deepEqual((await log.forCounts()).map((entry) => entry.id), ["day18", "day19", "day20"]);
+  read.length = 0;
+  assert.equal(await log.countSince(dayAt(18)), 3);
+  assert.equal((await log.forCounts()).length, 3);
+  assert.deepEqual(read, [], "nothing changed, nothing read");
+  // Another Pi adds a decision, and this one another: those lines only.
+  const theirs = line(20, "theirs");
+  await appendFile(file(20), theirs);
+  assert.equal(await log.countSince(dayAt(19)), 3);
+  assert.deepEqual(read, [["log.2026-10-20.jsonl", Buffer.byteLength(theirs)]]);
+  log.record(logEntry(dayAt(20), "ours"));
+  assert.equal(await log.countSince(dayAt(19)), 4);
+  assert.equal(await log.countSince(dayAt(20)), 3, "by the time of each, not by its file");
+});
+
+test("audit log: the counts are those of a new reading, whatever happened to the files", async () => {
+  const { file, line, right } = await logFolder();
+  assert.deepEqual(await right("no file yet"), [0, []]);
+  await writeFile(file(19), line(19, "a") + line(19, "b"));
+  assert.deepEqual(await right(), [2, ["a", "b"]]);
+  // A line another Pi is still writing, cut inside a letter of more than one byte.
+  const half = Buffer.from(line(20, "é中"));
+  const cut = half.indexOf(Buffer.from("中")) + 1;
+  await writeFile(file(20), Buffer.concat([Buffer.from(line(20, "c")), half.subarray(0, cut)]));
+  assert.deepEqual(await right("half a line"), [3, ["a", "b", "c"]]);
+  await appendFile(file(20), half.subarray(cut));
+  assert.deepEqual(await right("its other half"), [4, ["a", "b", "c", "é中"]]);
+  await appendFile(file(20), `not a line of the log\n${line(20, "d")}`);
+  assert.deepEqual(await right("a line that cannot be read"), [5, ["a", "b", "c", "é中", "d"]]);
+  await writeFile(file(19), line(19, "e"));
+  assert.deepEqual(await right("shorter"), [4, ["e", "c", "é中", "d"]]);
+  // Another file in its place that is longer: its first lines are not those read.
+  await writeFile(`${file(19)}.new`, line(19, "f") + line(19, "g") + line(19, "h"));
+  await rename(`${file(19)}.new`, file(19));
+  assert.deepEqual(await right("replaced"), [6, ["f", "g", "h", "c", "é中", "d"]]);
+  // The same length, written over.
+  const { mtimeMs } = await stat(file(19));
+  await writeFile(file(19), line(19, "f") + line(19, "x") + line(19, "h"));
+  await utimes(file(19), new Date(mtimeMs + 5000), new Date(mtimeMs + 5000));
+  assert.deepEqual(await right("written over"), [6, ["f", "x", "h", "c", "é中", "d"]]);
+  // Each of what tells a file from itself, alone: another file of the same length and time, and the same one grown at the same time.
+  const before = await stat(file(19));
+  const again = () => utimes(file(19), before.atime, before.mtime);
+  await again();
+  await right();
+  await writeFile(`${file(19)}.new`, line(19, "f") + line(19, "y") + line(19, "h"));
+  await rename(`${file(19)}.new`, file(19));
+  await again();
+  assert.deepEqual(await right("another file, as long and as old"), [6, ["f", "y", "h", "c", "é中", "d"]]);
+  await appendFile(file(19), line(19, "j"));
+  await again();
+  assert.deepEqual(await right("grown, as old"), [7, ["f", "y", "h", "j", "c", "é中", "d"]]);
+  await rm(file(19));
+  assert.deepEqual(await right("a day taken away"), [3, ["c", "é中", "d"]]);
+  await writeFile(file(19), line(19, "i"));
+  assert.deepEqual(await right("and back"), [4, ["i", "c", "é中", "d"]]);
+});
+
+test("audit log: counts asked for at once read a file once; one that cannot be read gives what it gave, and is tried again", async (t) => {
+  const { file, line, log } = await logFolder();
+  await writeFile(file(20), line(20, "a"));
+  let fails = false;
+  const read = readBytes(t, () => { if (fails) throw Object.assign(new Error("too many open files"), { code: "EMFILE" }); });
+  assert.deepEqual(await Promise.all([log.countSince(dayAt(20)), log.countSince(dayAt(19)), log.forCounts().then((entries) => entries.length)]), [1, 1, 1]);
+  assert.equal(read.length, 1);
+  await appendFile(file(20), line(20, "b"));
+  fails = true;
+  assert.equal(await log.countSince(dayAt(20)), 1);
+  fails = false;
+  assert.equal(await log.countSince(dayAt(20)), 2);
+  // A day never read yet that cannot be read counts nothing, and does not stop the others.
+  await writeFile(file(19), line(19, "c"));
+  fails = true;
+  assert.equal(await log.countSince(dayAt(19)), 2);
+  fails = false;
+  assert.equal(await log.countSince(dayAt(19)), 3);
+});
+
+test("audit log: the habits get the answers of the user and the calls a rule of theirs let through, the hidden rule of an answer included", async () => {
+  const { log } = await logFolder();
+  log.record(logEntry(dayAt(20), "default"));
+  // The file keeps no rule that holds an argument; the answer still counts as read, or it would be counted apart for ever.
+  const offered = [{ kind: "command", prefix: ["./deploy", "--token", "x"] }];
+  const answer = log.record(logEntry(dayAt(20, 1), "once", { by: "user", answer: "once", offered }));
+  const through = log.record(logEntry(dayAt(20, 2), "through", { by: "rule", allowedBy: ["r1"] }));
+  const overruled = log.record(logEntry(dayAt(20, 3), "asked", { by: "user", answer: "deny", outcome: "deny", overruled: ["r1"] }));
+  const entries = await log.forCounts();
+  assert.deepEqual(entries.map((entry) => entry.id), [answer.id, through.id, overruled.id]);
+  assert.deepEqual([...ruleCounts(entries)], [["r1", { allowed: 1, asked: 1, last: "asked", lastTime: dayAt(20, 3) }]]);
+});
+
+test("audit log: a file that comes in pieces is read whole; one whose reading fails halfway gives what it gave, and is closed", async (t) => {
+  const { file, line, right, log } = await logFolder();
+  await writeFile(file(20), line(20, "a"));
+  let fails = false, left = 0;
+  const real = fsPromises.open;
+  t.mock.method(fsPromises, "open", async (...args) => {
+    const handle = await real(...args);
+    left++;
+    const [read, close] = [handle.read.bind(handle), handle.close.bind(handle)];
+    handle.read = (bytes, offset, length, position) => { if (fails && position > 0) throw new Error("EIO"); assert.ok(offset + length <= bytes.length); return read(bytes, offset, Math.min(length, 50), position); };
+    handle.close = () => { left--; return close(); };
+    return handle;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  assert.deepEqual(await right(), [1, ["a"]]);
+  await appendFile(file(20), line(20, "b") + line(20, "c"));
+  fails = true;
+  assert.deepEqual(await countsOf(log), [1, ["a"]]);
+  fails = false;
+  assert.deepEqual(await right(), [3, ["a", "b", "c"]]);
+  assert.equal(left, 0, "every file opened is closed");
+});
+
+test("audit log: of what could not be written, the decisions since the time count, once", async () => {
+  const directory = join(await temporary("plp-log-"), "permission-runtime");
+  await writeFile(directory, "x");
+  const log = createAuditLog({ directory });
+  log.record(logEntry(dayAt(18), "before"));
+  const lost = log.record(logEntry(dayAt(20), "lost"));
+  log.record({ kind: "session", time: dayAt(20), session: "s", commit: "abc" });
+  await log.flush();
+  assert.equal(log.summary().lost, 3);
+  assert.equal(await log.countSince(dayAt(19)), 1);
+  // A write can fail after some of it reached the file: the line is there, and lost too.
+  await rm(directory);
+  await mkdir(directory);
+  await writeFile(join(directory, "log.2026-10-20.jsonl"), `${JSON.stringify(lost)}\n`);
+  assert.equal(await log.countSince(dayAt(19)), 1);
+});
+
+// A day's file may grow large; reading it must not pass its entries as one call's arguments.
+test("audit log: a day with 130,000 entries is read for the latest entries and for the counts", async () => {
+  const directory = join(await temporary("plp-log-"), "permission-runtime");
+  await mkdir(directory, { recursive: true });
+  const line = (n) => `${JSON.stringify(logEntry(dayAt(20, n % 60), `e${n}`, { by: "user", answer: "once" }))}\n`;
   await writeFile(join(directory, "log.2026-10-20.jsonl"), Array.from({ length: 130000 }, (_, n) => line(n)).join(""));
   const log = createAuditLog({ directory, now: () => Date.parse(dayAt(20)) });
   assert.equal((await log.latest(30)).length, 30);
   assert.equal(await log.countSince(dayAt(19)), 130000);
-  assert.equal((await log.history()).length, 130000);
+  assert.equal((await log.forCounts()).length, 130000);
 });
 
 test("an allow counted while the count file is still being read is kept, with the file's counts", async () => {

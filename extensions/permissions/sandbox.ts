@@ -20,7 +20,7 @@ import type { Decision, PathFact, Rules } from "../../src/permissions/evaluate/t
 import { coordinatorOf, noteKeepers, type Hold, type SandboxCoordinator, type SharedNote } from "../../src/permissions/sandbox/coordinator.ts";
 import { filterEnvironment, secretKind } from "../../src/permissions/sandbox/environment.ts";
 import { createReadOnlyFilter } from "../../src/permissions/sandbox/network.ts";
-import { alwaysOutside, blockedBy, neverOpened, notAboutTheCommand, protectionsUnder, READ_ONLY_CLOSES, readOnlyHolds, sandboxAllows, sandboxConfig, writesRemote, xcrunCache, type Literal, type SandboxConfig } from "../../src/permissions/sandbox/policy.ts";
+import { alwaysOutside, blockedBy, neverOpened, notAboutTheCommand, protectionsUnder, READ_ONLY_CLOSES, readOnlyHolds, sandboxAllows, sandboxConfig, untranslatable, writesRemote, xcrunCache, type Literal, type SandboxConfig } from "../../src/permissions/sandbox/policy.ts";
 import { programsOnPath, secretsProfile, STORED_LOGINS } from "../../src/permissions/sandbox/secrets.ts";
 import { CACHES, RECOMMENDED_SITES, SITE_GROUPS, groupsFor } from "../../src/permissions/sandbox/sites.ts";
 import { holdsAsSeen, type Write } from "../../src/permissions/storage/document.ts";
@@ -47,10 +47,13 @@ export interface SandboxBackend {
   askCallbackDenyReason?: boolean;
 }
 
+/** What the guide got so far: its answers, and the variables ticked in the list that was left before Continue, which answer nothing yet. */
+export type GuideAnswers = Partial<SandboxSettings> & { ticked?: readonly string[] };
+
 /**
  * `keep`: variables put back (8.6). `writable`: caches a sandboxed command may write, such as `~/.npm` (16.1).
- * `domains`: sites the user allowed always. `outside`: commands that always run outside it (sb-07). `groups`: groups
- * of sites (8.5); `allSites`: the full recommended list. `sshAgent`: the SSH agent's socket is open (sb-05). `guided`: the
+ * `domains`: sites the user allowed always. `outside`: commands that always run outside it. `groups`: groups
+ * of sites; `allSites`: the full recommended list. `sshAgent`: the SSH agent's socket is open. `guided`: the
  * guide was gone through (8.4). `inPass`: commands still run in it in You Shall Pass, which asks nothing. User-level only.
  */
 export interface SandboxSettings {
@@ -284,7 +287,7 @@ export function createSandbox(options: SandboxOptions) {
   /**
    * What the gate decided about a call, for when it runs: one verdict per call, given once and used once, and only in
    * the run it was given in.
-   * - `taken`: let through because it runs in the sandbox; it never runs outside it, whatever starts or stops later (scope table 12).
+   * - `taken`: let through because it runs in the sandbox; it never runs outside it, whatever starts or stops later.
    * - `outside`: a push and the like allowed by a rule, the user or Approve for me; the sandbox's network only reads.
    * - `writes`: writes outside the sandbox's folders the user allowed; that call's sandbox lets them through.
    */
@@ -297,7 +300,7 @@ export function createSandbox(options: SandboxOptions) {
   const give = (id: string, verdict: Verdict) => { if (!verdicts.has(id)) verdicts.set(id, verdict); };
   /**
    * Whether a call runs outside the sandbox once allowed: the model asked for it, the user listed its command
-   * (sb-07), or it writes to a remote in a way this knows. Judged in full as without the sandbox.
+   * or it writes to a remote in a way this knows. Judged in full as without the sandbox.
    */
   /** Whether a call writes, as its command shows, where the sandbox never lets it: the protected configuration and the package's own list. */
   /** A file is opened with its folder; a folder too broad to trust keeps only the file open. */
@@ -329,7 +332,7 @@ export function createSandbox(options: SandboxOptions) {
     return { read: now.health === "ok" ? parseSettings(now.document.sandbox) : { enabled: false }, broken: now.health !== "ok" };
   };
   /**
-   * The settings as saved now: another session may have changed them (BG-2, review BH). They are small and read whole at
+   * The settings as saved now: another session can change them at any time. They are small and read whole at
    * each decision, judged again only when the text changed, so judging a call stays synchronous. The switch is this
    * session's, as it was started or saved here.
    */
@@ -364,7 +367,7 @@ export function createSandbox(options: SandboxOptions) {
     // A cache that is really the home folder, a folder around it or one with keys, written so by hand, is left out,
     // judged as the sandbox will take it.
     const extra = (writable ?? []).filter((path) => !tooBroad(asTaken(path), asTaken("~")));
-    const { untranslatable, closedInShared, ...config } = sandboxConfig(options.rules(), { home: options.home, scratch: directory, writable: extra, resolve: (path) => resolveAbsolute(path, env), temporary: [tmpdir(), "/tmp"].map((path) => resolveAbsolute(path, env)), ...(userTemp ? { userTemp: resolveAbsolute(userTemp, env) } : {}) });
+    const { closedInShared, ...config } = sandboxConfig(options.rules(), { home: options.home, scratch: directory, writable: extra, resolve: (path) => resolveAbsolute(path, env), temporary: [tmpdir(), "/tmp"].map((path) => resolveAbsolute(path, env)), ...(userTemp ? { userTemp: resolveAbsolute(userTemp, env) } : {}) });
     // The groups of sites, the full list and the sites the user allowed always, from their own file. Whose they are for is `siteList`'s to say.
     const current = fresh();
     const sites = [...(current.groups ?? []).flatMap((group) => SITE_GROUPS[group]?.sites ?? []), ...(current.allSites ? RECOMMENDED_SITES : []), ...(current.domains ?? [])];
@@ -376,11 +379,13 @@ export function createSandbox(options: SandboxOptions) {
       // Literally, as the package spells them: `/tmp/claude` and its `/private` twin are both on its list.
       config.filesystem.denyWrite = [...config.filesystem.denyWrite, ...READ_ONLY_CLOSES.map((path) => ({ path: path.startsWith("~/") ? join(options.home, path.slice(2)) : path, literal: true as const }))];
     }
-    // The SSH agent's socket, when the user opened it (sb-05).
+    // The SSH agent's socket, when the user opened it.
     const agent = environment().SSH_AUTH_SOCK;
     if (current.sshAgent && agent) (config.network as { allowUnixSockets?: string[] }).allowUnixSockets = [agent];
-    return { config, untranslatable, closedInShared };
+    return { config, closedInShared };
   };
+  /** The protections of the rules now that the sandbox cannot hold. */
+  const notHeld = () => untranslatable(options.rules(), options.home);
   const environment = () => options.environment?.() ?? process.env;
   /** What the package gets: the configuration, and the network layer. TLS is ended in the package, so every request is seen. */
   const packageConfig = (config: SandboxConfig) => ({
@@ -440,9 +445,10 @@ export function createSandbox(options: SandboxOptions) {
    * Whether a running sandbox would take this question over, as `takes` judges it: what a question may offer for the
    * session, and what the folders answered for the session allow where none runs.
    */
-  const wouldTake = (decision: Decision, command: string, network = true) => (network || (!decision.facts.network && ![decision.reason, ...(decision.also ?? [])].includes("network-command")))
-    && sandboxAllows(decision, options.rules().level, command)
-    && !alwaysOutside(command, fresh().outside ?? []) && !writesClosed(decision.facts.paths) && !configFor(scratch, fresh().writable).untranslatable.length;
+  // `held`: a sandbox runs the command, which keeps the network to reading and stops writes to protected configuration.
+  const wouldTake = (decision: Decision, command: string, held: boolean) => (held || (!decision.facts.network && ![decision.reason, ...(decision.also ?? [])].includes("network-command")))
+    && sandboxAllows(decision, options.rules().level, command, held)
+    && !alwaysOutside(command, fresh().outside ?? []) && !writesClosed(decision.facts.paths) && !notHeld().length;
   /** Whether a command here runs with the secrets closed: on macOS, without the sandbox mode, not in You Shall Pass. */
   const closesSecrets = () => darwin() && !live() && !passing() && !notClosed;
   /**
@@ -552,7 +558,7 @@ export function createSandbox(options: SandboxOptions) {
         const reported = () => sandbox.getSandboxViolationStore().getViolationsForCommand(commandId).map((item) => item.line ?? "").filter((line) => line && !notAboutTheCommand(line));
         try {
           // pip checks certificates through a macOS service the sandbox keeps closed; with its own bundle it works (8.7). The user's own setting wins.
-          // With the SSH agent opened, ssh is told where its socket is (sb-05).
+          // With the SSH agent opened, ssh is told where its socket is.
           const keep = [...(at.keep ?? []), ...(at.sshAgent ? ["SSH_AUTH_SOCK"] : [])];
           const { env, removed } = filterEnvironment({ PIP_USE_DEPRECATED: "legacy-certs", ...environment(), ...run.env }, { cwd: where, keep });
           const { config, closedInShared } = configFor(at.directory, at.writable);
@@ -578,7 +584,7 @@ export function createSandbox(options: SandboxOptions) {
           const custom: Custom = { filesystem, credentials: { envVars: removed.map((name) => ({ name, mode: "deny" as const })) } };
           // The shell set in Pi runs the command inside the sandbox too, not only the wrapper.
           // The system's temporary folder is read only here: TMPDIR is /tmp, which commands may change. zsh
-          // makes a here-document's file from TMPPREFIX, not TMPDIR: it goes there too (A/B run 2).
+          // makes a here-document's file from TMPPREFIX, not TMPDIR: it goes there too.
           // The package sends git's ssh through its proxy, which asks about the site and then refuses the tunnel,
           // because the network here reads only. Without that route, git over ssh fails at once, as ssh does,
           // instead of asking a question that no answer can help. The package sets these after any variable it removes.
@@ -631,7 +637,7 @@ export function createSandbox(options: SandboxOptions) {
     const shared: Share = coordinatorOf(from);
     if (allOffline(shared)) return from.askCallbackDenyReason ? { allow: false, reason: toModel.readOnlySiteRefused } : false;
     if (shared.whileRunning.has(key) || forSession.has(key)) return true;
-    // Allowed always is what is saved now: another session may have taken a site back (BG-2).
+    // Allowed always is what is saved now: another session can remove a site at any time.
     if (readSettings().read.domains?.includes(key)) return true;
     const refuse = (reason: string) => (from.askCallbackDenyReason ? { allow: false as const, reason } : false);
     // You Shall Pass asks nothing: the model is told how to reach the site outside the sandbox.
@@ -643,7 +649,7 @@ export function createSandbox(options: SandboxOptions) {
     if (answer === "once") shared.whileRunning.add(key);
     else if (answer === "session") forSession.add(key);
     else if (answer === "always") {
-      // Added to the file as it is now, not to this session's copy of it, which may hold a site taken back since (BG-2).
+      // Added to the file as it is now, not to this session's copy of it, which can hold a removed site.
       // Not saved: it holds for the session all the same, and the user is told.
       if (saveSettings({ add: { domains: [key] } }) !== "saved") { forSession.add(key); options.onSaveFailed?.(); }
     }
@@ -742,11 +748,11 @@ export function createSandbox(options: SandboxOptions) {
     return started;
   }
 
-  /** Closes the sandbox; `drain`: after the commands running in it, which finish there (sb-15). */
+  /** Closes the sandbox; `drain`: after the commands running in it, which finish there. */
   function stop(drain = false): Promise<void> {
     ++latest;
     ready = false;
-    // Turning off, the owner stops the guests taking new calls over at once; what runs finishes in the sandbox (BG-1).
+    // Turning off, the owner stops the guests taking new calls over at once; what runs finishes in the sandbox.
     hold?.closeSoon();
     return inTurn(async () => {
       if (drain) await share?.idle();
@@ -771,12 +777,12 @@ export function createSandbox(options: SandboxOptions) {
       if (options.readOnly?.()) {
         if (!readOnlyHolds(decision)) return false;
       } else {
-        if (!sandboxAllows(decision, options.rules().level, command)) return false;
-        // To run outside, it is judged as without the sandbox (test sb-07).
+        if (!sandboxAllows(decision, options.rules().level, command, true)) return false;
+        // To run outside, it is judged as without the sandbox.
         if (asked || alwaysOutside(command, fresh().outside ?? []) || writesClosed(decision.facts.paths)) return false;
       }
       // A protection the sandbox cannot hold (a pattern of the user's own): the usual questions come instead.
-      if (configFor(scratch, fresh().writable).untranslatable.length) return false;
+      if (notHeld().length) return false;
       give(id, { taken: true });
       return true;
     },
@@ -813,7 +819,7 @@ export function createSandbox(options: SandboxOptions) {
     /** Why a call chosen to run in the sandbox for the session cannot run in it, for the model. */
     whyNotRun(): Told {
       if (live() && paused()) return text.sandbox.pausedReason;
-      if (live() && configFor(scratch, fresh().writable).untranslatable.length) return text.sandbox.heldReason(configFor(scratch, fresh().writable).untranslatable);
+      if (live() && notHeld().length) return text.sandbox.heldReason(notHeld());
       return live() ? text.sandbox.cannotHold : failure ?? text.sandbox.gone;
     },
     /** Forgetting what was allowed for this session: the commands and sites allowed ask again, and a sandbox turned on goes as the file says. */
@@ -857,10 +863,10 @@ export function createSandbox(options: SandboxOptions) {
     holds: (ownBash: boolean) => live() && ownBash && !bypassed(),
     /** Until the user's next message. */
     pause(): void { pausedAt = options.message(); },
-    state: () => ({ enabled: settings.enabled, forSession: session.on, inPass: inPass(), inPassForSession: session.inPass !== undefined, usedInPass: usedInPass(), folders: session.folders, broken: (fresh(), broken), ready: live(), failure, paused: paused(), available: (options.platform ?? process.platform) === "darwin", untranslatable: live() ? configFor(scratch, fresh().writable).untranslatable : [] }),
-    // The page shows what the file holds now, also what another session changed (BG-2).
+    state: () => ({ enabled: settings.enabled, forSession: session.on, inPass: inPass(), inPassForSession: session.inPass !== undefined, usedInPass: usedInPass(), folders: session.folders, broken: (fresh(), broken), ready: live(), failure, paused: paused(), available: (options.platform ?? process.platform) === "darwin", untranslatable: live() ? notHeld() : [] }),
+    // The page shows what the file holds now, including what another session changed.
     settings: () => fresh(),
-    /** What sandboxed commands may change and reach, for the model (sb-10); nothing while it is not running. */
+    /** What sandboxed commands can change and reach, for the model; nothing while it is not running. */
     boundary(): { writable: string[]; domains: string[] } | undefined {
       const limit = options.readOnly?.();
       if (!live() || (bypassed() && !limit)) return undefined;
@@ -883,12 +889,12 @@ export function createSandbox(options: SandboxOptions) {
     },
     /**
      * Saves a change to the user's sandbox file and applies it at once: what a command may write is worked out for each
-     * command; the sites and sockets are handed to the running sandbox, whose commands keep going (sb-14).
+     * command; the sites and sockets are handed to the running sandbox, whose commands keep going.
      */
     async update(edit: SandboxEdit, since?: SandboxSeen): Promise<Saved> {
       const saved = saveSettings(edit, since);
       if (saved === "changed") return saved;
-      // A site allowed always that is taken back is asked about again, this session too (dom-10), saved or not.
+      // A site allowed always that is removed is asked about again, this session too, saved or not.
       for (const domain of edit.remove?.domains ?? []) forSession.delete(domain);
       // A choice saved ends one for this session; one that could not be saved holds for this session.
       if (edit.inPass !== undefined) { if (saved === "saved") delete session.inPass; else session.inPass = edit.inPass; }
@@ -910,8 +916,8 @@ export function createSandbox(options: SandboxOptions) {
     // Not listed: the working folders, TMPDIR (the sandbox sets its own) and the SSH agent's socket (it has its own row).
     // Only a value merely random-looking is kept out without being asked about (see `secretKind`).
     secretNames: (): string[] => { const env = environment(); return filterEnvironment(env, { cwd: "" }).removed.filter((name) => !["PWD", "OLDPWD", "TMPDIR", "SSH_AUTH_SOCK"].includes(name) && secretKind(name, env[name] ?? "", true) !== "random").sort(); },
-    /** Answers the guide got before it was stopped: kept for this Pi, not saved (sb-13). */
-    guideAnswers: {} as Partial<SandboxSettings>,
+    /** What the guide got before it was stopped: kept for this Pi, not saved. */
+    guideAnswers: {} as GuideAnswers,
     /** Saves the switch and applies it at once: on starts the sandbox for this session, off closes it after the running commands. */
     async save(enabled: boolean, since?: SandboxSeen): Promise<boolean | "changed"> {
       const saved = saveSettings({ enabled }, since);

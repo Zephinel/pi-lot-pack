@@ -32,7 +32,7 @@ export function rulesFor(request: AskRequest, choice: Choice): { scope: Scope; r
 /**
  * What an answer may do follows from the question shown, here and nowhere else: an answer
  * that allows is one of the options shown; a no, in any of its ways, can always be given, as the prompt always offers
- * it. One not given by the user allows once or says no, and never makes a rule (hard gate 7). Any other answer is
+ * it. One not given by the user allows once or says no, and never makes a rule. Any other answer is
  * none: the next responder is asked.
  */
 export const NO: ReadonlySet<Answer["choice"]> = new Set(["deny", "deny-stop", "cancel"]);
@@ -55,7 +55,7 @@ const objectOf = (decision: Decision) => JSON.stringify([decision.facts.paths.ma
 /**
  * Whether an answer that allows still does what its question said, judged again when it is given: the decision
  * is made then. The tool, what the call reaches and whether it runs in the sandbox are the same; a rule
- * saved meanwhile does not undo the answer, unless it is a secret the call reaches (hard gate 1); the question has not
+ * saved meanwhile does not undo the answer, unless it is a secret the call reaches; the question has not
  * become another one (a warning, a protected file); and what a remembering answer stores is still offered, or less of
  * it. Rules that changed elsewhere do not matter: the user is not asked again for them.
  */

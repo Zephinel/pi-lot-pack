@@ -4,7 +4,7 @@
 
 [Install](#install) · [What it copies](#what-it-copies) · [Supported shortcuts](#supported-shortcuts) · [Clipboard programs and remote sessions](#clipboard-programs-and-remote-sessions) · [Commands](#commands) · [Files](#files) · [Limits](#limits) · [Development checks](#development-checks)
 
-`copy-shortcut` is a separate extension of Pi-lot Pack, not part of the permission extension. It only registers the shortcut and copies; turning it off, or a failure in it, changes no decision of the permission extension.
+`copy-shortcut` is a separate extension of Pi-lot Pack, not part of the permission extension. It only registers the shortcut and copies. Turning it off, or a failure in it, never affects permission decisions.
 
 ## Install
 
@@ -21,12 +21,12 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 
 ## Supported shortcuts
 
-- **Form**: one or more modifiers (`ctrl`, `alt`, `shift`, `super`; the aliases `control`, `option`, `cmd`, `command` work, and the order is made `ctrl+alt+shift+super+<key>`) and one key.
+- **Form**: one or more modifiers (`ctrl`, `alt`, `shift`, `super`, with aliases `control`, `option`, `cmd`, `command` normalized to `ctrl+alt+shift+super+<key>`) and one key.
 - **Character keys**: letters, digits and ASCII punctuation (such as `ctrl+alt+y`).
 - **Special keys**: `enter`, `return`, `space`, `tab`, `backspace`, `delete`, `insert`, `clear` (only `ctrl+clear` or `shift+clear`), `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`.
 - **Refused**:
   - Function keys (`f1`–`f12`), `meta`, and `escape` with modifiers.
-  - A shortcut that Pi keeps for itself (`PI_RESERVED`, such as `app.interrupt`, `app.clear`, `tui.select.confirm`): the notice says it is already one of Pi's keys and nothing changed. Otherwise Pi would skip it at load without a word.
+  - A shortcut that Pi keeps for itself (`PI_RESERVED`, such as `app.interrupt`, `app.clear`, `tui.select.confirm`): the notice says it is already one of Pi's keys and nothing changed. Otherwise Pi skips it at load without a word.
 
 ## Clipboard programs and remote sessions
 
@@ -37,7 +37,7 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 | Linux / Android | `termux-clipboard-set` (Termux) → `wl-copy` (Wayland) → `xclip -selection clipboard` → `xsel --clipboard --input` |
 | A remote session (`SSH_CONNECTION` / `SSH_CLIENT` / `MOSH_CONNECTION`), or when the local programs fail | The OSC 52 terminal clipboard sequence, in addition or instead (at most 100,000 bytes encoded) |
 
-One copy may take 5,000 ms in all, and each program gets what is left of it. A new copy, or the end of the session (`session_shutdown`), stops the copy before it at once.
+One copy can take up to 5,000 ms in total, and each program gets the remaining time. A new copy, or the end of the session (`session_shutdown`), stops the copy before it at once.
 
 ## Commands
 

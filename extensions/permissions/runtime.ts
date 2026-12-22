@@ -3,11 +3,12 @@
  * The factory reads no file; rules load when a session starts.
  */
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
+import { resolve as absolute } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
   createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition,
-  type ExtensionAPI, type ExtensionContext,
+  getAgentDir, getPackageDir, type ExtensionAPI, type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 
 import { createAssignableCounts } from "../../src/permissions/assignable-counts.ts";
@@ -16,7 +17,7 @@ import { createCatalog, schemaHash } from "../../src/permissions/catalog.ts";
 import { commitOf } from "../../src/permissions/commit.ts";
 import { zoneOf } from "../../src/permissions/evaluate/paths.ts";
 import type { Environment } from "../../src/permissions/evaluate/types.ts";
-import { skillReads } from "../../src/permissions/rules/directories.ts";
+import { piPackage, skillReads } from "../../src/permissions/rules/directories.ts";
 import { createRulesStore, findProjectRoot } from "../../src/permissions/rules/store.ts";
 import { layoutOf } from "../../src/permissions/storage/layout.ts";
 import { createSettingsStore, type Notice } from "../../src/permissions/storage/settings.ts";
@@ -63,6 +64,8 @@ const EVENTS = { question: `${SOURCE}:question` } as const;
 export interface PermissionsOptions {
   /** The folder that holds this extension's own (`permissions/`). Default: `<agent dir>/pi-lot-pack`. */
   runtimeDir?: string;
+  /** Pi's own folder. Default: the one Pi says, which reads `PI_CODING_AGENT_DIR` first. */
+  piFolder?: string;
   home?: string;
   /** Where programs keep temporary files. Default: the system's, and `/tmp`. */
   temporary?: readonly string[];
@@ -90,7 +93,8 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   // The saved settings, one document for the rules and the sandbox. What happened to the copy is told once.
   const settings = createSettingsStore(layout, (notice: Notice) => current?.ui?.notify(notice.kind === "restored" ? text.settings.restored(fromHome(layout.copy, home), fromHome(notice.aside, home)) : text.settings.copyNotUpdated(fromHome(layout.copy, home)), "warning"));
   // /tmp is read and change, the system's temporary folder read only, both shared with other programs.
-  const rules = createRulesStore({ runtimeDir, home, settings, shared: options.shared ?? { change: ["/tmp"], read: [options.temporary?.[0] ?? tmpdir()] } });
+  const rules = createRulesStore({ runtimeDir, home, settings, shared: options.shared ?? { change: ["/tmp"], read: [options.temporary?.[0] ?? tmpdir()] },
+    pi: { folder: absolute(options.piFolder ?? getAgentDir()), package: () => piPackage(getPackageDir()) } });
   const log = createAuditLog({ directory: layout.logs });
   const footer = listenForFooter(pi);
   /**
@@ -155,7 +159,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     readOnly: () => capability(current?.sessionManager, "readOnly")?.(),
     ...options.sandbox,
   });
-  // Allows of calls asked about only because of a variable outside the whitelist, by name (scope table 2.1).
+  // Allows of calls asked about only because of a variable outside the whitelist, by name.
   const assignableCounts = createAssignableCounts(layout.variables);
   const places = (project: string) => ({ home, project, user: userName, host: hostname() });
   const userName = (() => { try { return userInfo().username; } catch { return ""; } })();
@@ -253,7 +257,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   const ownBash = () => isOwnBash(pi.getAllTools().find((tool) => tool.name === "bash"));
   /**
    * Pi copies its tools when it prepares a request, after `turn_start`: a bash registered later in the turn is not the
-   * one the model's reply runs (A/B run 7, 2c). So the model's call goes into the sandbox only when this bash was Pi's
+   * one the model's reply runs. So the model's call goes into the sandbox only when this bash was Pi's
    * at the start of the turn and still is. Before the first turn nothing was copied yet. A call another tool made
    * (codemode) runs with the tools Pi has when it is made: it is judged on the bash Pi has now.
    */
@@ -524,7 +528,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     releaseTyping = context.hasUI ? watchTyping(context.ui) : () => undefined;
     hidden.learn(context.cwd);
     lent.bind(context.sessionManager);
-    // Before anything waits: Pi awaits this handler before its first request, which then has this bash (A/B run 7, 2c).
+    // Before anything waits: Pi awaits this handler before its first request, which then has this bash.
     sandbox.preload(context.cwd);
     releaseSubagents();
     releaseSubagents = requireInSubagents(context.sessionManager.getSessionId(), "pi-permissions", new URL("./index.ts", import.meta.url));
@@ -570,7 +574,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   });
   // What is still queued when the run ends was not delivered (an aborted run hands it back to the editor).
   pi.on("agent_end", () => { messages.runEnded(); sandbox.runEnded(); gate.runEnded(); notes.clear(); });
-  // The model is told where sandboxed commands may write and which sites they may read (sb-10), once the sandbox has started.
+  // The model is told where sandboxed commands can write and which sites they can read, once the sandbox has started.
   pi.on("before_agent_start", (event) => {
     loadedSkills = skillReads(event.systemPromptOptions?.skills ?? [], home, (options.environment?.(home) ?? environmentFor(home, home)).realpath);
     // From the start and whatever happens later: its place in a request never moves, so a provider's cached prefix stays.

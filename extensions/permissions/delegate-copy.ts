@@ -48,7 +48,7 @@ const count = (n: number) => n.toLocaleString("en");
 const SENT_WORDS: Record<SentItem, readonly string[]> = {
   message: [`your latest message (up to ${count(SENT.message.characters)} characters)`],
   command: [`for a command, the whole command (up to ${count(SENT.command.characters)} characters)`],
-  extension: ["for a tool from an extension, where it comes from, its description and its inputs, shortened"],
+  extension: [`for a tool from an extension, where it comes from, its description (shortened) and its inputs (up to ${count(SENT.extension.value)} characters each)`],
   paths: ["the paths of the files and folders that the step uses", "for Pi's own file tools, only the paths, never the file contents"],
   call: ["the name of the tool, whether the step uses the network, why Pi asks, and how strict your permission settings are"],
 };
@@ -75,6 +75,7 @@ export const NO_ANSWER: Record<string, string> = {
   failed: "the request to the model failed",
   invalid: "the model's answer could not be read",
   destructive: "this tool is marked as one that can delete or overwrite data",
+  "too-long": "the command is too long to send in full",
 };
 /** What Approve for me found, by the question it flagged, as the user reads it. */
 export const FOUND: Record<string, string> = {
@@ -152,7 +153,7 @@ export const delegateText = {
       `Standard keys for ${list(services)}, private keys and JWT tokens are hidden everywhere, including in your message. A hidden value keeps only its first two and last two characters. A key written in a different way is sent.`,
       "",
       "No file is read to send its contents. The rest of the conversation and your rules are not sent.",
-      "If there is no latest message, or the message only says to continue, nothing is sent and Pi asks you.",
+      `If there is no latest message, the message only says to continue, or a command is longer than ${count(SENT.command.characters)} characters, nothing is sent and Pi asks you.`,
       "The service possibly charges for each question. You can see each answer in /permissions → Recent decisions.",
     ].join("\n"),
     agree: "Let it answer",

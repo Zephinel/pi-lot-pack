@@ -19,7 +19,7 @@ import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { readDelegate, type DelegateSettings } from "../delegate/settings.ts";
-import { DEFAULT_CONFIG_PATHS, DEFAULT_SECRETS, DEFAULT_SECRET_EXCEPTIONS } from "../evaluate/defaults.ts";
+import { builtInConfigPaths, builtInSecrets, DEFAULT_SECRET_EXCEPTIONS } from "../evaluate/defaults.ts";
 import type { CommandRule, DirectoryRule, Level, Rules } from "../evaluate/types.ts";
 import { DEFAULT_ASSIGNABLE, neverAssignable } from "../evaluate/variables.ts";
 import { documentOf, entryId, save, type NotSaved, type Write } from "../storage/document.ts";
@@ -27,6 +27,7 @@ import { createKept, type DocumentWrite, type Seen as KeptSeen, type Written } f
 import { layoutOf } from "../storage/layout.ts";
 import { createSettingsStore, readAssignable, type Health, type Notice, type SettingsStore } from "../storage/settings.ts";
 import { isRecord } from "../storage/shapes.ts";
+import { piFolders } from "./directories.ts";
 import { mergeToolRules, readBucket, unreachable, type Bucket, type Change, type ChangeResult, type RuleInput, type Scope, type StoredToolRule } from "./model.ts";
 
 export { mergeToolRules, toolRuleApplies } from "./model.ts";
@@ -71,7 +72,7 @@ export interface Snapshot {
   session: Readonly<Bucket>;
   /** The approve-for-me delegate's settings. */
   delegate: DelegateSettings;
-  /** The names an assignment may set without changing the judgement (scope table 2.1); the default list unless the user changed it. */
+  /** The names an assignment can set without changing the judgement. Uses the default list unless the user changed it. */
   assignable: readonly string[];
   /** The level saved, when the session uses another one. */
   savedLevel: Level;
@@ -140,6 +141,11 @@ export interface RulesStoreOptions {
    * folder takes their place.
    */
   shared?: { change: readonly string[]; read: readonly string[] };
+  /**
+   * Pi's own folder, absolute, and the folders of Pi itself. Their readable parts are built in, read only at every level,
+   * and the built-in protections follow the folder. Without it nothing of Pi's is open, and `~/.pi/agent` is protected.
+   */
+  pi?: { folder: string; package?: () => readonly string[] };
   /** The saved settings, shared with the sandbox. Default: those under `runtimeDir`. */
   settings?: SettingsStore;
   /** What the user is told about the copy of the settings. */
@@ -242,6 +248,8 @@ export function createRulesStore(options: RulesStoreOptions): RulesStore {
     const own = new Set(directories.map((directory) => real(directory.path)));
     for (const path of options.shared?.change ?? []) if (effective !== "strict" && !own.has(real(path))) directories.push({ path, access: "read-and-change", shared: true });
     for (const path of options.shared?.read ?? []) if (!own.has(real(path))) directories.push({ path, access: "read-only", shared: true });
+    const pi = options.pi && { folder: homeRelative(options.pi.folder), reads: [...piFolders(real(options.pi.folder), context.cwd, real(options.home), real), ...(options.pi.package?.() ?? []).map(real)] };
+    const builtIn = builtInSecrets(pi?.folder);
     const tools = [...global.tools, ...project.tools, ...session.tools];
     const time = now();
     const expiring = global.expiring ?? [];
@@ -250,9 +258,10 @@ export function createRulesStore(options: RulesStoreOptions): RulesStore {
     const rules: Rules = {
       level: session.level ?? savedLevel,
       directories,
-      secrets: [...new Set([...DEFAULT_SECRETS, ...(global.secrets ?? [])])],
+      ...(pi ? { pi } : {}),
+      secrets: [...new Set([...builtIn, ...(global.secrets ?? [])])],
       secretExceptions: [...new Set([...DEFAULT_SECRET_EXCEPTIONS, ...lasting.map((item) => item.pattern), ...(global.exceptions ?? [])])],
-      configPaths: [...DEFAULT_CONFIG_PATHS, `${options.runtimeDir}/**`],
+      configPaths: [...builtInConfigPaths(pi?.folder), `${options.runtimeDir}/**`],
       configExceptions: [...(global.files ?? []), ...(project.files ?? []), ...(session.files ?? [])],
       commands: [...global.commands.map((item) => ({ ...item, id: idOf("global", item) })), ...project.commands.map((item) => ({ ...item, id: idOf("project", item) })), ...session.commands.map((item) => ({ ...item, id: idOf("session", item) }))],
       tools: mergeToolRules(tools),
@@ -268,7 +277,7 @@ export function createRulesStore(options: RulesStoreOptions): RulesStore {
       ...(bucket.expiring ?? []).map((item) => ({ scope, rule: { type: "exception" as const, pattern: item.pattern, expiresAt: item.expiresAt }, until: item.at })),
     ];
     const entries: RuleEntry[] = [
-      ...DEFAULT_SECRETS.map((pattern) => ({ scope: "built-in" as const, rule: { type: "secret" as const, pattern } })),
+      ...builtIn.map((pattern) => ({ scope: "built-in" as const, rule: { type: "secret" as const, pattern } })),
       ...DEFAULT_SECRET_EXCEPTIONS.map((pattern) => ({ scope: "built-in" as const, rule: { type: "exception" as const, pattern } })),
       ...from("global", global), ...from("project", project), ...from("session", session),
     ];

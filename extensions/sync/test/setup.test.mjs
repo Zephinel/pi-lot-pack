@@ -11,7 +11,7 @@ import { temporarySync } from "../../../test/support/temporary.mjs";
 import { KEY, secretsIn, signInFor, TOKEN, URL_FILE } from "../drivers/git.ts";
 import { findWay, firstConnect, forgetSignIn, httpsUrlOf, isSshAlias, keepSignIn, keyPage, newKey, readRepository, saveToken, sshAliasesOf, sshHostNames, tokenPage, waysThrough, waysTo } from "../drivers/git-setup.ts";
 import { mounted } from "../drivers/fs.ts";
-import { mountOf, readMounts, unconnected, volumeOf } from "../mounts.ts";
+import { folderOptions, mountOf, readMounts, unconnected, volumeOf } from "../mounts.ts";
 import { runsAsCode } from "../templates.ts";
 
 test("what is typed is read as a repository: GitHub's short form and web links, SSH, HTTPS on other servers, a folder", () => {
@@ -309,4 +309,13 @@ test("a volume folder that links to this computer's disk is connected; an empty 
   assert.equal(await unconnected(join(root, "Macintosh HD")), false, "as a Mac's /Volumes/Macintosh HD");
   assert.equal(await unconnected(join(root, "empty")), true);
   assert.equal(await unconnected(join(root, "missing")), true);
+});
+
+test("a folder location is saved with where it is checked to be connected, and whether it is on a network share", () => {
+  const share = { source: "//sam@nas/pi", point: "/Volumes/pi", type: "smbfs" };
+  assert.deepEqual(folderOptions("/Volumes/pi/sync", share, "/Volumes/pi"), { folder: "/Volumes/pi/sync", mount: "/Volumes/pi", share: true });
+  assert.deepEqual(folderOptions("/Volumes/usb/sync", undefined, "/Volumes/usb"), { folder: "/Volumes/usb/sync", mount: "/Volumes/usb" }, "a drive: checked, not a share");
+  assert.deepEqual(folderOptions("/Users/me/sync", undefined, undefined), { folder: "/Users/me/sync" });
+  // A share mounted below a drive's folder: the share is checked.
+  assert.deepEqual(folderOptions("/Volumes/usb/nas/sync", { ...share, point: "/Volumes/usb/nas" }, "/Volumes/usb"), { folder: "/Volumes/usb/nas/sync", mount: "/Volumes/usb/nas", share: true });
 });

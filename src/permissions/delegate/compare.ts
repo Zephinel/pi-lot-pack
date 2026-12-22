@@ -31,7 +31,7 @@ export interface Comparison {
 export function wouldAt(judgement: Partial<Judgement>, bar: Bar | Limits): "approve" | "ask" | undefined {
   const { evidence, unrelated, answers } = judgement;
   // Left to the user without asking the model, at any bar.
-  if (evidence === "insufficient" || judgement.concerns?.includes("destructive")) return "ask";
+  if (evidence === "insufficient" || judgement.concerns?.some((concern) => concern === "destructive" || concern === "too-long")) return "ask";
   if (typeof unrelated !== "number" || !answers || !HARM_QUESTIONS.every((key) => typeof answers[key] === "number")) return undefined;
   return verdictOf({ unrelated, answers }, bar).would;
 }

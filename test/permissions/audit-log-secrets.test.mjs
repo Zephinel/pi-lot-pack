@@ -103,6 +103,14 @@ test("a directory rule that holds a secret stays out of the file; a plain one is
   assert.deepEqual(line.offered, [offered[1]]);
 });
 
+test("a rule offered for one push is kept for the habit count; one that is longer than names is not", async () => {
+  const { directory, log } = await fresh();
+  const push = { kind: "command", prefix: ["git", "push", "origin", "feature/x"] };
+  log.record(entry("git push origin feature/x", { offered: [push, { kind: "command", prefix: ["git", "push", "origin", `ghp_${"a1B2".repeat(9)}`] }, { kind: "command", prefix: ["./deploy", "a", "b"] }, { kind: "command", prefix: ["git", "commit", "-m", "words"] }] }));
+  await log.flush();
+  assert.deepEqual(JSON.parse(await logged(directory)).offered, [push]);
+});
+
 test("two decisions that read the same once hidden stay two, and one that could not be written is counted once", async () => {
   const { log } = await fresh();
   const time = "2026-11-01T12:00:00.000Z";

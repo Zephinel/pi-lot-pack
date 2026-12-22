@@ -27,6 +27,7 @@ test.beforeEach(() => { rmSync(file, { force: true }); rmSync(local, { force: tr
 const DOWN = "\x1b[B";
 const ENTER = "\r";
 const ESC = "\x1b";
+const LEFT = "\x1b[D";
 const SPACE = " ";
 const strip = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "");
 const saved = () => JSON.parse(readFileSync(file, "utf8"));
@@ -133,8 +134,8 @@ test("an event's sound is chosen from every sound, those made for it first; choo
   await go(ENTER);
   assert.equal(saved().events.complete.tone, "knock");
   await until(() => readFileSync(played, "utf8").endsWith("/sounds/knock.wav"), "the chosen sound played");
-  assert.match(row(await go("b"), "Permission question"), /Permission question\s+Knock in use/);
-  assert.match(row(await go("b"), "Sound to play"), /Sound to play\s+Knock/);
+  assert.match(row(await go(LEFT), "Permission question"), /Permission question\s+Knock in use/);
+  assert.match(row(await go(LEFT), "Sound to play"), /Sound to play\s+Knock/);
   await close();
 });
 
@@ -444,9 +445,9 @@ test("the preset event an extension sends and its own events are one row for tha
   // Its desktop notification turned off here is turned off under Preset events too.
   await view.go(ENTER, DOWN, DOWN, SPACE);
   assert.equal(saved().events.subagent_complete.notification, false);
-  const back = await view.go("b");
+  const back = await view.go(LEFT);
   assert.match(row(back, "Subagent finished"), /Subagent finished\s+Bubble\s+›?\s*$/);
-  assert.match(row(await view.go("b"), "Subagent finished"), /Subagent finished · extension\s+Bubble\s+›?\s*$/);
+  assert.match(row(await view.go(LEFT), "Subagent finished"), /Subagent finished · extension\s+Bubble\s+›?\s*$/);
   await view.close();
 });
 
@@ -501,7 +502,7 @@ test("choosing a sound another event plays asks first; No keeps the sound, Yes t
   assert.equal(saved().events?.complete?.tone, undefined, "No keeps the sound");
   await view.go(ENTER, ENTER);
   assert.equal(saved().events.complete.tone, "trombone");
-  assert.match(row(view.shown(), "Sad trombone"), /Sad trombone\s+in use, also Error/);
+  assert.match(row(view.shown(), "Sad trombone"), /Sad trombone\s+in use \(and Error\)/);
   await view.close();
 });
 
@@ -535,7 +536,7 @@ test("a sound is imported from a path, named, chosen for the event and played; Y
   assert.ok(!picked.join(" ").includes("Press Enter to play it."), picked.join("\n"));
   const soundFile = join(folder, "notifier-sounds/door-bell.wav");
   assert.ok(existsSync(soundFile));
-  await view.go("b", "b");
+  await view.go(LEFT, LEFT);
   const yours = await view.go("\t", ENTER);
   assert.match(row(yours, "door-bell"), /door-bell\s+Pi finished/);
   assert.ok(yours.join(" ").includes(words.yourSounds.soundHelp), yours.join("\n"));

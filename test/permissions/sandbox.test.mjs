@@ -1,4 +1,4 @@
-// The sandbox trial (scope table section 12): which variables reach the sandbox, which questions it
+// Sandbox integration: which variables reach the sandbox, which questions it
 // takes over, and what its configuration lets a command touch.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -6,13 +6,14 @@ import { endsAfter, settled, stays, tick, until } from "../support/time.mjs";
 
 import { evaluate } from "../../src/permissions/evaluate/index.ts";
 import { createReadOnlyFilter } from "../../src/permissions/sandbox/network.ts";
-import { BASIC_DOMAINS, alwaysOutside, neverOpened, sandboxAllows, sandboxConfig, writesRemote, xcrunCache } from "../../src/permissions/sandbox/policy.ts";
+import { text } from "../../extensions/permissions/copy.ts";
+import { BASIC_DOMAINS, alwaysOutside, neverOpened, sandboxAllows, sandboxConfig, untranslatable, writesRemote, xcrunCache } from "../../src/permissions/sandbox/policy.ts";
 import { HOME, PROJECT, fakeEnvironment, rulesFor } from "./support/corpus-fixture.mjs";
 import { layoutOf, putSandbox, readSandbox, readSettings, writeSettings } from "./support/settings.mjs";
 import { settingsText } from "../../src/permissions/storage/settings.ts";
 import { DEFAULT_SECRETS } from "../../src/permissions/evaluate/index.ts";
 
-// Synthetic values only (scope table 8.6).
+// Synthetic values only.
 const TOKEN = "ghp_0123456789abcdefABCDEF0123456789abcd";
 
 const allows = (command, level = "balanced", extra = {}) => {
@@ -33,9 +34,9 @@ test("section 12: the questions the sandbox takes over", () => {
 });
 
 test("section 12: the questions it leaves to the user", () => {
-  // Strict never lets the sandbox decide (Q9).
+  // Strict never lets the sandbox decide.
   assert.equal(allows("npm test", "strict"), false);
-  // A push stays a question (sb-04); adding a package, a download and other network commands go to the sandbox,
+  // A push stays a question; adding a package, a download and other network commands go to the sandbox,
   // whose network layer lets them read and not write.
   assert.equal(allows("git push"), false);
   assert.equal(allows("for r in origin; do git push $r; done"), false);
@@ -54,7 +55,7 @@ test("section 12: the questions it leaves to the user", () => {
   assert.equal(allows("ls src"), false);
 });
 
-test("sb-04: a push, a publish or a remote delete is known wherever it is written, and keeps the question", () => {
+test("a push, a publish or a remote delete is known wherever it is written, and keeps the question", () => {
   // Wrappers, runners, inline shells, options before the subcommand, loops, inline programs, a line that cannot be read.
   for (const command of [
     "git push", "timeout 60 git push", "rtk git push", "for r in origin; do git push \"$r\"; done", "bash -c 'git push'", "git -C . push",
@@ -139,12 +140,12 @@ test("literal paths resolved as the default mode does; the user's own patterns a
   assert.ok(shown(config.filesystem.denyWrite).includes("=/work/target/project/.git/config") && shown(config.filesystem.denyWrite).includes(`=${HOME}/.pi/agent`));
   // A concrete path of the user's own goes over; a pattern of the user's own does not, and is reported.
   assert.ok(shown(config.filesystem.denyRead).includes("=/opt/vault/token"));
-  assert.deepEqual(config.untranslatable, ["credentials.json", "~/keys/*.pem"]);
+  assert.deepEqual(untranslatable(rules, HOME), ["credentials.json", "~/keys/*.pem"]);
   assert.ok(!shown(config.filesystem.denyRead).some((entry) => entry.includes("credentials.json") || entry.includes(".pem")));
   // No exception is used inside the sandbox: none can reopen anything.
   assert.deepEqual(config.filesystem.allowRead, []);
   // With the built-in rules alone, everything is handed over.
-  assert.deepEqual(sandboxConfig(rulesFor("balanced"), { home: HOME, scratch: "/tmp" }).untranslatable, []);
+  assert.deepEqual(untranslatable(rulesFor("balanced"), HOME), []);
 });
 
 test("A/B run: only the known lines that are not about the command are left out of the violations", async () => {
@@ -181,7 +182,7 @@ test("section 12: the sandbox's configuration comes from the user's rules", () =
   assert.ok(denied.includes("=/tmp/.git/config"));
   assert.ok(!denied.some((entry) => entry.includes("/tmp/**") || entry.includes("/tmp/.pi")));
   assert.ok(!denied.some((entry) => entry.startsWith("/**/")), "no protection anywhere");
-  assert.deepEqual(config.untranslatable, []);
+  assert.deepEqual(untranslatable(rules, HOME), []);
   assert.ok(shown(config.filesystem.denyRead).includes("=/work/private"));
   assert.ok(shown(config.filesystem.denyRead).includes("/**/.env"));
   assert.deepEqual(config.network.allowedDomains, [...BASIC_DOMAINS]);
@@ -189,7 +190,7 @@ test("section 12: the sandbox's configuration comes from the user's rules", () =
   const caches = sandboxConfig(rules, { home: HOME, scratch: "/tmp", writable: ["~/.npm", "/opt/cache"] });
   assert.ok(shown(caches.filesystem.allowWrite).includes(`=${HOME}/.npm`));
   assert.ok(shown(caches.filesystem.allowWrite).includes("=/opt/cache"));
-  // Scope table 8.7: npm's logs open with ~/.npm (the trial kept them closed until the guide existed, section 12).
+  // npm's logs open with ~/.npm.
   assert.ok(!shown(caches.filesystem.denyWrite).includes(`=${HOME}/.npm/_logs`), "ticking ~/.npm opens its logs");
   assert.equal(BASIC_DOMAINS.length, 16);
 });
@@ -202,7 +203,7 @@ test("sandboxed commands can keep temporary files in /tmp at every level, strict
   assert.equal(evaluate({ tool: "write", input: { path: "/tmp/x.txt", content: "x" } }, rulesFor("strict"), fakeEnvironment(), { builtin: true }).kind, "deny");
 });
 
-// --- The trial in a scripted Pi, with a stand-in for the sandbox package (scope table 12). ---
+// --- Scripted Pi sandbox runs, with a stand-in for the sandbox package. ---
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -296,10 +297,10 @@ test("switch on: Pi's bash is replaced, judged as Pi's own, and the sandbox take
   assert.match(pi.ui.status.get("permissions") ?? "", /sandbox on/);
 });
 
-test("switch on: what still asks, and strict that never lets the sandbox decide (Q9)", async () => {
+test("switch on: what still asks, and strict that never lets the sandbox decide", async () => {
   const { pi } = await trial();
   await pi.bash("git push");
-  assert.equal(pi.ui.selects.length, 1, "a push asks (sb-04)");
+  assert.equal(pi.ui.selects.length, 1, "a push asks");
   const strict = await trial({ level: "strict" });
   const blocked = await strict.pi.bash("npm test");
   assert.equal(blocked?.block, true);
@@ -314,7 +315,7 @@ test("the command runs wrapped, with TMPDIR set, secret-looking variables left o
     const result = await tool.execute("call-1", { command: "npm test" }, undefined, undefined, pi.context);
     assert.equal(runs.length, 1);
     // The system's temporary folder is read only in the sandbox: TMPDIR is the one commands may change. zsh
-    // makes a here-document's file from TMPPREFIX, not TMPDIR (A/B run 2): it goes there too.
+    // makes a here-document's file from TMPPREFIX, not TMPDIR: it goes there too.
     assert.equal(backend.wrapped[0].command, `export TMPDIR='${box.temporary}' TMPPREFIX='${box.temporary}/zsh'; unset GIT_SSH_COMMAND SRT_SSH_PROXY_COMMAND; npm test`);
     assert.ok(shown(backend.wrapped[0].custom.filesystem.allowWrite).includes(`=${box.temporary}`));
     assert.equal(backend.wrapped[0].options.commandText, "npm test");
@@ -325,7 +326,7 @@ test("the command runs wrapped, with TMPDIR set, secret-looking variables left o
     assert.equal(runs[0].env.PLP_TEST_TOKEN, undefined, "a token is not passed in");
     // Withheld inside the sandbox too, where the package would otherwise build values from the host's.
     assert.ok(backend.wrapped[0].custom.credentials.envVars.some((item) => item.name === "PLP_TEST_TOKEN" && item.mode === "deny"));
-    // pip checks certificates through a macOS service the sandbox closes; its own bundle works (scope table 8.7).
+    // pip checks certificates through a macOS service the sandbox closes; its own bundle works.
     assert.equal(runs[0].env.PIP_USE_DEPRECATED, "legacy-certs");
     const output = result.content.map((part) => part.text ?? "").join("");
     assert.match(output, /file-write-create \/work\/outside\/x/);
@@ -364,7 +365,7 @@ test("what the sandbox takes over does not follow what the delegate may answer",
   assert.equal(allows("for f in src/*.ts; do wc -l $f; done"), true);
 });
 
-test("sb-02: a call let through for the sandbox does not run on the host once the sandbox is gone", async () => {
+test("a call let through for the sandbox does not run on the host once the sandbox is gone", async () => {
   const { pi, runs } = await trial();
   assert.equal(await pi.bash("npm test"), undefined);
   await pi.permissions.sandbox.stop();
@@ -372,7 +373,7 @@ test("sb-02: a call let through for the sandbox does not run on the host once th
   assert.equal(runs.length, 0);
 });
 
-test("sb-01: the sandbox does not start: the status says why, and the usual rules decide", async () => {
+test("the sandbox does not start: the status says why, and the usual rules decide", async () => {
   const { pi } = await trial({ fails: "sandbox-exec missing" });
   assert.match(pi.ui.status.get("permissions") ?? "", /sandbox not running \(sandbox-exec missing\)/);
   await pi.bash("npm test");
@@ -460,7 +461,7 @@ test("session offer, not on macOS: the same questions offer to allow, for this s
   assert.doesNotMatch(pi.ui.status.get("permissions") ?? "", /this session/);
   await pi.bash("make build");
   assert.equal(pi.ui.selects.length, 4, "asked again");
-  // Strict never lets it decide (Q9), and offers nothing for it.
+  // Strict never lets it decide, and offers nothing for it.
   const strict = await trial({ on: false, platform: "linux", level: "strict" });
   assert.equal((await strict.pi.bash(LOCAL))?.block, true);
 });
@@ -767,7 +768,7 @@ test("a question's log line says how long the user took", async () => {
   assert.equal(typeof lastLog(pi).waited, "number");
 });
 
-test("the page switch takes effect at once, on and off, and is saved (sb-11, sb-15)", async () => {
+test("the page switch takes effect at once, on and off, and is saved", async () => {
   const { pi, box, backend } = await trial({ on: false });
   assert.equal(pi.registered.length, 1);
   await pi.page("", "Sandbox", "Sandbox: off");
@@ -786,7 +787,7 @@ test("the page switch takes effect at once, on and off, and is saved (sb-11, sb-
   assert.deepEqual(readSandbox(box.runtimeDir).enabled, false);
 });
 
-test("sb-15: switched off while a command runs, the command finishes in the sandbox; the sandbox closes after it", async () => {
+test("switched off while a command runs, the command finishes in the sandbox; the sandbox closes after it", async () => {
   const box = await machine();
   await switchedOn(box);
   const backend = fakeBackend();
@@ -819,7 +820,7 @@ test("without the sandbox the model is told secrets are closed; with it, or in Y
   assert.equal(await told((await trial({ on: false, platform: "linux" })).pi), undefined);
 });
 
-test("sb-10: the model is told where sandboxed commands may write and which sites they may read; not when the sandbox is off or failed", async () => {
+test("the model is told where sandboxed commands can write and which sites they can read; not when the sandbox is off or failed", async () => {
   const section = async (pi) => {
     const event = { prompt: "x", systemPrompt: "", systemPromptOptions: { cwd: pi.context.cwd, sections: {} } };
     await pi.fire("before_agent_start", event);
@@ -903,7 +904,7 @@ test("macOS, the real package: the shell set in Pi runs the command inside the s
   } finally { await pi.permissions.sandbox.stop(); }
 });
 
-test("macOS, the real package, A/B run 2: a here-document works under bash and zsh (zsh's temporary file is not in TMPDIR by default)", { skip: realSkip || !existsSync("/bin/zsh") }, async () => {
+test("macOS, the real package: a here-document works under bash and zsh (zsh's temporary file is not in TMPDIR by default)", { skip: realSkip || !existsSync("/bin/zsh") }, async () => {
   for (const shellPath of ["/bin/bash", "/bin/zsh"]) {
     const box = await machine();
     await switchedOn(box);
@@ -1111,6 +1112,13 @@ test("a protection of the user's own that the sandbox cannot hold: no question i
   pi.ui.answer = () => undefined;
   await pi.command("");
   assert.match(pi.ui.status.get("permissions") ?? "", /cannot enforce rule for credentials\.json/);
+  // A call that was to run in it is told the same; where none runs, that it does not run.
+  assert.deepEqual(pi.permissions.sandbox.whyNotRun(), text.sandbox.heldReason(["credentials.json"]));
+  const box = await machine();
+  await trusting(box);
+  const without = await startPi(box);
+  await without.permissions.rules.apply({ kind: "add", scope: "global", rule: { type: "secret", pattern: "credentials.json" } });
+  assert.deepEqual(without.permissions.sandbox.whyNotRun(), text.sandbox.gone);
 });
 
 test("after the user says no, the sandbox takes nothing over until their next message; the status says so", async () => {
@@ -1148,10 +1156,12 @@ test("brackets and braces are literal in the default mode, so a concrete path wi
   const config = sandboxConfig(rules, { home: HOME, scratch: "/tmp" });
   assert.ok(shown(config.filesystem.denyRead).includes("=/opt/keys/token[old].json"));
   assert.ok(shown(config.filesystem.denyRead).includes("=/opt/keys/token{backup}.json"));
-  assert.deepEqual(config.untranslatable, ["~/keys/*.pem", "credentials.json", "/opt/keys/?.json"]);
+  assert.deepEqual(untranslatable(rules, HOME), ["~/keys/*.pem", "credentials.json", "/opt/keys/?.json"]);
   // A home folder with such characters in its name does not make the built-in rules untranslatable.
   const odd = sandboxConfig(rulesFor("balanced"), { home: "/homes/u[work]{x}", scratch: "/tmp" });
-  assert.deepEqual(odd.untranslatable, []);
+  assert.deepEqual(untranslatable(rulesFor("balanced"), "/homes/u[work]{x}"), []);
+  // The home folder itself, and all that is in it, is a path too.
+  assert.deepEqual(untranslatable(rulesFor("balanced", "read-and-change", { secrets: ["~/**", "~"] }), HOME), []);
   assert.ok(shown(odd.filesystem.denyRead).includes("=/homes/u[work]{x}/.ssh"));
 });
 
@@ -1425,7 +1435,7 @@ test("macOS, the real package: a request that would write is refused with the re
   }
 });
 
-test("sb-01, sb-11: switched on in the page where it cannot start: the note and the status say why; switching on twice starts it once more, cleanly", async () => {
+test("switched on in the page where it cannot start: the note and the status say why; switching on twice starts it once more, cleanly", async () => {
   const failed = await trial({ on: false, fails: "no sandbox here" });
   await failed.pi.page("", "Sandbox", "Sandbox: off");
   assert.equal(failed.pi.ui.notices.at(-1).message, "Sandbox on, but it is not running (no sandbox here).");
@@ -1463,7 +1473,7 @@ test("a site not on the list is asked about on the spot; for this session, it is
   ]);
   assert.equal(await ask({ host: "example.org", port: 443 }), true);
   assert.equal(pi.ui.selects.length, 1, "not asked again");
-  // The model is told it may now read from it (sb-10), and the log has the answer with how long it took.
+  // The model is told it can now read from it, and the log has the answer with how long it took.
   const event = { prompt: "x", systemPrompt: "", systemPromptOptions: { cwd: pi.context.cwd, sections: {} } };
   await pi.fire("before_agent_start", event);
   assert.match(event.systemPromptOptions.sections.sandbox, /example\.org/);
@@ -1568,7 +1578,7 @@ test("always that cannot be saved still holds for the session, and the user is t
   } finally { await chmod(folder, 0o700); }
 });
 
-test("sb-07: a command the user lists to run outside the sandbox matches only when every part is it, as written", () => {
+test("a command the user lists to run outside the sandbox matches only when every part is it, as written", () => {
   for (const command of ["docker build .", "docker compose up -d && docker ps", "docker"]) assert.equal(alwaysOutside(command, ["docker"]), true, command);
   assert.equal(alwaysOutside("docker compose up", ["docker compose"]), true);
   for (const command of [
@@ -1589,7 +1599,7 @@ async function outsideTrial(extra = {}) {
 }
 const output = (result) => result.content.map((part) => part.text ?? "").join("");
 
-test("sb-07: a command listed while the question is open was not asked about as outside: it stays in the sandbox", async () => {
+test("a command listed while the question is open was not asked about as outside: it stays in the sandbox", async () => {
   const box = await machine();
   await trusting(box);
   const file = box.runtimeDir;
@@ -1606,7 +1616,7 @@ test("sb-07: a command listed while the question is open was not asked about as 
   assert.equal(backend.wrapped?.length ?? backend.wraps?.length, 1, "in the sandbox, as the question said");
 });
 
-test("sb-07: a listed command is judged in full as without the sandbox, and runs outside it", async () => {
+test("a listed command is judged in full as without the sandbox, and runs outside it", async () => {
   const { pi, backend } = await outsideTrial();
   // Not taken over by the sandbox: asked as in the default mode, and the question says where it runs.
   assert.equal(await pi.bash("docker build ."), undefined);
@@ -1688,7 +1698,7 @@ test("the model may ask to run a command outside the sandbox; it is judged in fu
   assert.equal(await pi.call("bash", { command: "echo out", outsideSandbox: true }, "call-o"), undefined);
   assert.match(output(await tool.execute("call-o", { command: "echo out", outsideSandbox: true }, undefined, undefined, pi.context)), /out/);
   assert.equal(backend.wrapped.length, 0);
-  // The next call without it is in the sandbox again (sb-06).
+  // The next call without it is in the sandbox again.
   assert.equal(await pi.call("bash", { command: "echo in" }, "call-i"), undefined);
   await tool.execute("call-i", { command: "echo in" }, undefined, undefined, pi.context);
   assert.equal(backend.wrapped.length, 1);
@@ -1715,7 +1725,7 @@ test("at strict, asking to run outside is refused as any question is; with the s
   assert.doesNotMatch(linux.pi.ui.selects.at(-1)?.title ?? "", /outside the sandbox|passwords and keys/, "where nothing is closed, there is no outside");
 });
 
-// B5: the guide (scope table 8.4) and the sandbox's own page.
+// The guide and the sandbox's own page.
 async function guideTrial({ platform = "darwin", environment = () => ({ PATH: "/usr/bin", GH_TOKEN: TOKEN }), files = ["go.mod"], caches = [".npm"], mode } = {}) {
   const box = await machine();
   await trusting(box);
@@ -1728,7 +1738,7 @@ async function guideTrial({ platform = "darwin", environment = () => ({ PATH: "/
   return { box, pi, backend, saved };
 }
 
-test("sb-11: the guide asks only what applies here, and turns the sandbox on once confirmed", async () => {
+test("the guide asks only what applies here, and turns the sandbox on once confirmed", async () => {
   const { pi, backend, box, saved } = await guideTrial();
   // The main page, three questions, and the main page again: the cache folders are a choice of the last one.
   const titles = (await pi.page("", "Sandbox", "Yes", "Hide it", "Turn it on")).map((item) => item.title.split("\n")[0]);
@@ -1763,54 +1773,89 @@ test("sb-11: the guide asks only what applies here, and turns the sandbox on onc
   assert.equal((await plain.saved()).enabled, true);
 });
 
-test("sb-11, on the screen: b ends the choice of variables and the guide goes on; Esc there goes to the first page, saving nothing and keeping what was chosen", async () => {
+test("on the screen: only Continue answers the choice of variables; left with ← or Esc, it is asked again with what was ticked", async () => {
   const { piScreen } = await import("./support/pi-screen.mjs");
   const { initTheme } = await import("@earendil-works/pi-coding-agent");
   try { initTheme(); } catch { /* already */ }
+  const LEFT = "\x1b[D";
   const plain = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "");
-  const onScreen = async () => {
-    const trial = await guideTrial({ mode: "tui" });
-    const terminal = piScreen();
-    trial.pi.ui.custom = Object.assign((factory, options) => terminal.ui.custom(factory, options), { whole: true });
-    const text = () => terminal.shown().map(plain).join(" ").replace(/\s+/g, " ");
-    const at = (pattern) => until(() => !terminal.editorShown && pattern.test(text()), () => `${pattern}: ${text()}`);
-    const visit = trial.pi.command("");
-    await at(/→ /);
-    // Down to the Sandbox row of the main page.
-    for (let row = 0; row < 40 && !/→ Sandbox/.test(text()); row++) { terminal.press("\x1b[B"); await settled(); }
-    terminal.press("\r");
-    await at(/package sites/);
-    terminal.press("\r"); // Yes
-    await at(/Should commands in the sandbox see it\?/);
-    terminal.press("\x1b[B", "\r"); // Choose whether to allow it
-    await at(/Variables that commands in the sandbox can see/);
-    // Inside the main page: b goes on with the guide, and Esc to the first page, each said in the keys.
-    assert.ok(/b next/.test(text()) && /first page/.test(text()), text());
-    terminal.press("\r"); // GH_TOKEN: allowed
-    await at(/\[x\] GH_TOKEN/);
-    return { ...trial, terminal, text, at, visit };
-  };
+  const trial = await guideTrial({ mode: "tui" });
+  const terminal = piScreen();
+  trial.pi.ui.custom = Object.assign((factory, options) => terminal.ui.custom(factory, options), { whole: true });
+  const answers = trial.pi.permissions.sandbox.guideAnswers;
+  const text = () => terminal.shown().map(plain).join(" ").replace(/\s+/g, " ");
+  const at = (pattern) => until(() => !terminal.editorShown && pattern.test(text()), () => `${pattern}: ${text()}`);
+  const question = /Should commands in the sandbox see it\?/;
+  const list = /Variables that commands in the sandbox can see/;
+  const visit = trial.pi.command("");
+  await at(/→ /);
+  // Down to the Sandbox row of the main page.
+  for (let row = 0; row < 40 && !/→ Sandbox/.test(text()); row++) { terminal.press("\x1b[B"); await settled(); }
+  terminal.press("\r");
+  await at(/package sites/);
+  terminal.press("\r"); // Yes
+  await at(question);
+  terminal.press("\x1b[B", "\x1b[C"); // Choose whether to allow it: → opens it
+  await at(list);
+  assert.ok(/← back/.test(text()) && /first page/.test(text()) && /Continue/.test(text()), text());
+  terminal.press("\r"); // GH_TOKEN: allowed
+  await at(/\[x\] GH_TOKEN/);
 
-  const goesOn = await onScreen();
-  goesOn.terminal.press("b");
-  await goesOn.at(/Turn the sandbox on\?/);
-  goesOn.terminal.press("\r"); // Turn it on
-  await goesOn.at(/Permissions/);
-  assert.deepEqual((await goesOn.saved()).keep, ["GH_TOKEN"]);
-  goesOn.terminal.press("\x1b");
-  await goesOn.visit;
+  // ← goes back to the question, which is not answered.
+  terminal.press(LEFT);
+  await at(question);
+  assert.equal(answers.keep, undefined);
+  terminal.press("\x1b[B", "\r");
+  await at(/\[x\] GH_TOKEN/);
 
-  const home = await onScreen();
-  home.terminal.press("\x1b");
-  await home.at(/→ Sandbox/);
-  assert.ok(!/Turn the sandbox on\?/.test(home.text()), home.text());
-  assert.equal(("sandbox" in readSettings(home.box.runtimeDir)), false, "nothing saved");
-  assert.deepEqual(home.pi.permissions.sandbox.guideAnswers.keep, ["GH_TOKEN"], "what was chosen is kept for the next time");
-  home.terminal.press("\x1b");
-  await home.visit;
+  // Esc goes to the first page: nothing saved, and the guide starts from the same question next time, not the first one.
+  terminal.press("\x1b");
+  await at(/→ Sandbox/);
+  assert.equal(answers.keep, undefined);
+  assert.equal(("sandbox" in readSettings(trial.box.runtimeDir)), false, "nothing saved");
+  terminal.press("\r");
+  await at(question);
+  terminal.press("\x1b[B", "\r");
+  await at(/\[x\] GH_TOKEN/);
+
+  terminal.press("\t", "\r"); // Continue
+  await at(/Turn the sandbox on\?/);
+  // Answered: left here, the guide goes on from the last question.
+  terminal.press(LEFT);
+  await at(/→ Sandbox/);
+  terminal.press("\r");
+  await at(/Turn the sandbox on\?/);
+  terminal.press("\r"); // Turn it on
+  await at(/Permissions/);
+  assert.deepEqual((await trial.saved()).keep, ["GH_TOKEN"]);
+  assert.deepEqual(answers, {}, "nothing is left of the guide");
+
+  // The same list among the settings has no Continue: each switch is saved at once.
+  await at(/→ Sandbox/);
+  terminal.press("\r");
+  await at(/Sandbox: folders and sites/);
+  for (let row = 0; row < 40 && !/→ Password and key/.test(text()); row++) { terminal.press("\x1b[B"); await settled(); }
+  terminal.press("\r");
+  await at(/\[x\] GH_TOKEN/);
+  assert.doesNotMatch(text(), /Continue/);
+  terminal.press("\x1b");
+  await at(/→ Sandbox/);
+  terminal.press("\x1b");
+  await visit;
 });
 
-test("sb-12: where the sandbox cannot run, the page says so and nothing is saved", async () => {
+test("what was ticked and left does not count when all of them are hidden after it", async () => {
+  const { pi, saved } = await guideTrial();
+  // Without a screen: Back leaves the list as ← does, and the question is asked again.
+  const titles = (await pi.page("", "Sandbox", "Yes", "Choose whether", "GH_TOKEN", "Back", "Hide it", "Turn it on")).map((item) => item.title.split("\n")[0]);
+  assert.equal(titles.filter((title) => /Should commands in the sandbox see it/.test(title)).length, 2, titles.join(" | "));
+  assert.deepEqual((await saved()).keep ?? [], []);
+  const chosen = await guideTrial();
+  await chosen.pi.page("", "Sandbox", "Yes", "Choose whether", "GH_TOKEN", "Continue", "Turn it on");
+  assert.deepEqual((await chosen.saved()).keep, ["GH_TOKEN"]);
+});
+
+test("where the sandbox cannot run, the page says so and nothing is saved", async () => {
   const { pi, box } = await guideTrial({ platform: "linux" });
   const [main] = await pi.page("", "Sandbox");
   assert.ok(main.options.includes("Sandbox: macOS only"));
@@ -1818,7 +1863,7 @@ test("sb-12: where the sandbox cannot run, the page says so and nothing is saved
   assert.equal(("sandbox" in readSettings(box.runtimeDir)), false);
 });
 
-test("sb-13: stopped halfway, nothing takes effect; the answers given are kept, and the guide goes on from there", async () => {
+test("stopped halfway, nothing takes effect; the answers given are kept, and the guide goes on from there", async () => {
   const { pi, saved, box } = await guideTrial();
   await pi.page("", "Sandbox", "No");
   assert.equal(("sandbox" in readSettings(box.runtimeDir)), false);
@@ -1840,7 +1885,7 @@ async function onPage() {
   return trialled;
 }
 
-test("sb-14: one thing changed on the sandbox's page changes only that, at once", async () => {
+test("one thing changed on the sandbox's page changes only that, at once", async () => {
   const { pi, backend, saved } = await onPage();
   const before = await saved();
   const rules = JSON.stringify(pi.permissions.rules.current().rules);
@@ -1867,7 +1912,7 @@ test("8.5: sites by group and the full list, which first says what it lets out; 
   // A group off.
   await pi.page("", "Sandbox", "Sites", "Go");
   assert.deepEqual((await saved()).groups, []);
-  // dom-10: a site allowed always, taken back, is asked about again.
+  // A site allowed always, removed, is asked about again.
   pi.ui.answer = pick("Always allow");
   assert.equal(await backend.initialized.at(-1).ask({ host: "example.org", port: 443 }), true);
   await pi.page("", "Sandbox", "Sites", "example.org", "Remove");
@@ -1878,10 +1923,10 @@ test("8.5: sites by group and the full list, which first says what it lets out; 
   assert.equal(pi.ui.selects.length, asked + 1);
 });
 
-test("8.6, sb-05, sb-07: variables let in, the SSH agent, commands that run outside, all from the user's own file", async () => {
+test("variables let in, the SSH agent, commands that run outside, all from the user's own file", async () => {
   const sock = "/tmp/plp-agent.sock";
   const { pi, backend, saved, box } = await guideTrial({ environment: () => ({ PATH: "/usr/bin", GH_TOKEN: TOKEN, SSH_AUTH_SOCK: sock }) });
-  await pi.page("", "Sandbox", "Yes", "Choose", "GH_TOKEN", "Done", "Turn it on");
+  await pi.page("", "Sandbox", "Yes", "Choose", "GH_TOKEN", "Continue", "Turn it on");
   assert.deepEqual((await saved()).keep, ["GH_TOKEN"]);
   assert.equal(backend.initialized.at(-1).config.network.allowUnixSockets, undefined, "no socket by default");
   await pi.page("", "Sandbox", "SSH agent");
@@ -1900,7 +1945,7 @@ test("8.6, sb-05, sb-07: variables let in, the SSH agent, commands that run outs
   await pi.page("", "Sandbox", "Commands that run outside", "Select several…", "[ ] docker compose", "[ ] terraform", "Remove selected (2)");
   assert.deepEqual((await saved()).outside, ["gh"]);
   await pi.page("", "Sandbox", "Commands that run outside", "gh", "Remove");
-  // dom-06, sb-09: a sandbox file in the project widens nothing.
+  // A sandbox file in the project widens nothing.
   await mkdir(join(box.project, ".pi"), { recursive: true });
   await writeFile(join(box.project, ".pi", "sandbox.json"), JSON.stringify({ domains: ["*"], writable: ["/"], outside: ["sh"] }));
   await writeFile(join(box.project, "sandbox.json"), JSON.stringify({ domains: ["*"] }));
@@ -1911,7 +1956,7 @@ test("8.6, sb-05, sb-07: variables let in, the SSH agent, commands that run outs
   assert.ok(!shown(config.filesystem.allowWrite).includes("=/"));
 });
 
-test("sb-14: a cache folder typed on the page: a relative one is under the home folder, as shown; one too broad is refused as when trusting", async () => {
+test("a cache folder typed on the page: a relative one is under the home folder, as shown; one too broad is refused as when trusting", async () => {
   const { pi, saved, box } = await onPage();
   pi.ui.typed.push("Library/Caches/thing");
   await pi.page("", "Sandbox", "Cache folders", "Add a folder");
@@ -1931,7 +1976,7 @@ test("a cache folder is written from the home folder the page was given, not the
   assert.ok((await saved()).writable.includes("~/Library/Caches/given"), JSON.stringify((await saved()).writable));
 });
 
-// B6: coverage (scope table 8.3) and the boundaries on the real package.
+// Coverage and boundaries on the real package.
 test("8.3: another extension's bash in its place: the status says the sandbox is not in use, and the model is not told of it", async () => {
   const { pi } = await trial();
   pi.tools = pi.tools.map((tool) => (tool.name === "bash" ? { ...tool, sourceInfo: { source: "other", path: "/x/other/index.ts" } } : tool));
@@ -1954,7 +1999,7 @@ test("8.3: what the user types with ! is not the extension's, and file tools are
   assert.equal(pi.ui.selects.length, asked + 1, "asked, as without the sandbox");
 });
 
-test("sb-06: of two calls at once, only the one that asked runs outside the sandbox", async () => {
+test("of two calls at once, only the one that asked runs outside the sandbox", async () => {
   const box = await machine();
   await switchedOn(box);
   const backend = fakeBackend();
@@ -1984,7 +2029,7 @@ async function realSandbox(extra = {}) {
   return { box, pi, run };
 }
 
-test("macOS, the real package, sb-03: stopped halfway, the command ran once; what it did before stays, the stopped write did not happen, the result names it; no rerun", { skip: realSkip }, async () => {
+test("macOS, the real package: stopped halfway, the command ran once; what it did before stays, the stopped write did not happen, the result names it; no rerun", { skip: realSkip }, async () => {
   const { box, pi, run } = await realSandbox();
   try {
     await writeFile(join(box.project, "partial.sh"), `echo started >> '${box.project}/count.txt'\necho x > '${box.outside}/stopped.txt'\necho after\n`);
@@ -2010,7 +2055,7 @@ test("macOS, the real package, 8.3: a background process still in the sandbox af
   } finally { await pi.permissions.sandbox.stop(); }
 });
 
-test("macOS, the real package, sb-05: sockets are closed; with the SSH agent opened, only its socket connects", { skip: realSkip || !existsSync("/usr/bin/python3") }, async () => {
+test("macOS, the real package: sockets are closed; with the SSH agent opened, only its socket connects", { skip: realSkip || !existsSync("/usr/bin/python3") }, async () => {
   const { createServer } = await import("node:net");
   const {  } = await import("node:fs");
   // Socket paths are short on macOS: a folder of their own under /tmp.
@@ -2050,7 +2095,7 @@ test("macOS, the real package: git over ssh fails at once in the sandbox, with n
   } finally { await pi.permissions.sandbox.stop(); }
 });
 
-test("macOS, the real package, sb-05: with the SSH agent on, git signs a commit with a key that only the agent holds; with it off, it cannot", { skip: realSkip }, async () => {
+test("macOS, the real package: with the SSH agent on, git signs a commit with a key that only the agent holds; with it off, it cannot", { skip: realSkip }, async () => {
   // Socket paths are short on macOS: a folder of their own under /tmp.
   const folder = temporarySync("plp-sign-", { short: true });
   const agent = join(folder, "agent.sock");
@@ -2086,7 +2131,7 @@ test("macOS, the real package, sb-05: with the SSH agent on, git signs a commit 
 });
 
 // Fourth A/B run (RESULT-4): what it showed.
-test("A/B run 4: options that change nothing about what git or npm does are read past; a push behind any option is still found", () => {
+test("options that change nothing about what git or npm does are read past; a push behind any option is still found", () => {
   for (const command of [
     "git --no-pager diff", "rtk git --no-pager log --oneline -5", "git -C sub status", "git -c color.ui=always log", "git -P show HEAD", "git --git-dir=.git --work-tree=. status",
     "npm --silent test", "npm --prefix . test", "npm -w pkg run build", "pnpm -C pkg test", "git --no-pager log && git commit -m x",
@@ -2097,7 +2142,7 @@ test("A/B run 4: options that change nothing about what git or npm does are read
   ]) assert.equal(writesRemote(command), true, command);
 });
 
-test("A/B run 4, scope table 8.7: npm's logs are writable when the user let commands change ~/.npm", () => {
+test("npm's logs are writable when the user let commands change ~/.npm", () => {
   const where = { home: HOME, scratch: "/tmp" };
   const closed = sandboxConfig(rulesFor("balanced", "read-and-change"), where).filesystem.denyWrite.map((entry) => entry.path ?? entry);
   assert.ok(closed.includes(`${HOME}/.npm/_logs`));
@@ -2106,7 +2151,7 @@ test("A/B run 4, scope table 8.7: npm's logs are writable when the user let comm
   assert.ok(open.includes(`${HOME}/.claude/debug`), "the other one stays closed");
 });
 
-test("A/B run 4, sb-05: the guide lists neither TMPDIR (the sandbox sets its own) nor the SSH agent's socket (it has its own row); with the agent opened, ssh finds it", async () => {
+test("the guide lists neither TMPDIR (the sandbox sets its own) nor the SSH agent's socket (it has its own row); with the agent opened, ssh finds it", async () => {
   const sock = "/tmp/plp-agent-b.sock";
   const { pi, backend } = await guideTrial({ environment: () => ({ PATH: "/usr/bin", GH_TOKEN: TOKEN, TMPDIR: "/var/folders/78/z10bb9_518n7wwshmy7y32sh0000gn/T/", SSH_AUTH_SOCK: sock }) });
   await pi.page("", "Sandbox", "Yes", "Hide it", "Turn it on");
@@ -2741,7 +2786,7 @@ test("saving another setting keeps this session's switch, as the sandbox runs; o
 // Seventh A/B run, 2c: a subagent's curl reached a site not on the list, with no question. Pi copies its tools when it
 // prepares a request, and a session prompted at once (a subagent, `pi -p`) prepared its first one before this extension
 // registered its bash: the gate saw this bash, Pi ran its own, outside the sandbox.
-test("A/B run 7, 2c: this bash is the one the turn runs from the start, so switched on mid-turn the sandbox takes the turn's calls over at once", async () => {
+test("this bash is the one the turn runs from the start, so switched on mid-turn the sandbox takes the turn's calls over at once", async () => {
   const box = await machine();
   await trusting(box);
   const backend = fakeBackend();
@@ -2758,7 +2803,7 @@ test("A/B run 7, 2c: this bash is the one the turn runs from the start, so switc
   await pi.permissions.sandbox.stop();
 });
 
-test("A/B run 7, 2c: the bash is registered in session_start before anything waits, not as the extension loads, switch on or off", async () => {
+test("the bash is registered in session_start before anything waits, not as the extension loads, switch on or off", async () => {
   const backend = fakeBackend();
   const on = await machine();
   await switchedOn(on);
@@ -2778,7 +2823,7 @@ test("A/B run 7, 2c: the bash is registered in session_start before anything wai
   assert.equal(plain.registered.length, 1);
 });
 
-test("macOS, real Pi and the real package, A/B run 7, 2c: a session prompted at once runs its first reply's bash in the sandbox", { skip: realSkip }, async () => {
+test("macOS, real Pi and the real package: a session prompted at once runs its first reply's bash in the sandbox", { skip: realSkip }, async () => {
   const { createServer } = await import("node:http");
   const { realpath } = await import("node:fs/promises");
   const pi = await import("@earendil-works/pi-coding-agent");
@@ -2854,7 +2899,7 @@ test("a question that ends because Pi stopped the call does not pause the sandbo
 
 // Review of 2c (Astra): Pi runs a call another tool made (codemode) with the tools as they are when it is made, not as
 // they were copied for the turn's request; such a call is judged on the bash Pi has now.
-test("A/B run 7, 2c review: a call made by another tool runs the bash Pi has now: switched on mid-turn, it goes into the sandbox, and an allowed request to run outside runs outside", async () => {
+test("a call made by another tool runs the bash Pi has now: switched on mid-turn, it goes into the sandbox, and an allowed request to run outside runs outside", async () => {
   const box = await machine();
   await trusting(box);
   const backend = fakeBackend();

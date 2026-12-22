@@ -453,7 +453,8 @@ function pi(statuses = new Map([["caveman", "caveman level: FULL"]])) {
   const file = join(agentDir, "pi-lot-pack", "super-footer.json");
   return {
     ctx, notices, opened, record, file,
-    run: (args) => commands.get("super-footer").handler(args, ctx),
+    /** `over`: what this run's context has instead. */
+    run: (args, over = {}) => commands.get("super-footer").handler(args, { ...ctx, ...over }),
     write: (text) => { mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true }); writeFileSync(file, text); },
     saved: () => JSON.parse(readFileSync(file, "utf8")),
     /** The file's text as it is, or undefined when there is none. */
@@ -509,6 +510,20 @@ test("over SSH the page is not offered: /super-footer web says why", async () =>
   await commands.get("super-footer").handler("web", { mode: "tui", ui: { notify: (text, level) => notices.push([text, level]) }, cwd: agentDir });
   assert.deepEqual(notices, [[words.web.remote, "warning"]]);
   rmSync(agentDir, { recursive: true, force: true });
+});
+
+test("without a UI the page is not offered, as it would close with Pi at once: /super-footer web says why and opens no browser", async () => {
+  const host = pi();
+  try {
+    for (const mode of ["print", "json"]) {
+      const notices = [];
+      await host.run("web", { mode, hasUI: false, ui: { notify: (text, level) => notices.push([text, level]) } });
+      assert.deepEqual([notices, host.opened], [[[words.web.noScreen, "warning"]], []], mode);
+    }
+    // Where Pi stays open, also without a terminal view, the page is offered.
+    await host.run("web", { mode: "rpc" });
+    assert.equal(host.opened.length, 1);
+  } finally { host.end(); }
 });
 
 test("a color the user chose wins over the colors of states in a pill, and is not drawn with no pill; Restore this module brings the states back", () => {

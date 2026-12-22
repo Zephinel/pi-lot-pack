@@ -1,6 +1,6 @@
 /**
  * Choosing a file or folder by going through the folders, instead of typing its path. Each folder is a list of
- * its own, opened from the one before it in the same view (`dialog.ts`): `b` goes back to the folder before, with the
+ * its own, opened from the one before it in the same view (`dialog.ts`): ← goes back to the folder before, with the
  * cursor on the folder it came from, and what was typed to search one folder is not carried into the next; Esc goes
  * back to the first page, as it does anywhere. A path can still be typed (Go to), as a terminal gives it when a file is dragged in.
  * Where a folder can be chosen, one can be made in the folder shown, and is chosen then.
@@ -101,7 +101,7 @@ export async function pickPath(context: Context, picking: Picking): Promise<stri
 
   /**
    * A folder's own list, opened from the list of `from`. Resolves to `leave` once a path is chosen in it or in one
-   * opened from it. `..` to the folder it was opened from goes back to that list, as `b` does, so that `b` never
+   * opened from it. `..` to the folder it was opened from goes back to that list, as ← does, so that ← never
    * opens again a folder the user went up from.
    */
   const open = async (folder: string, from?: string): Promise<Acted> => {
@@ -116,7 +116,7 @@ export async function pickPath(context: Context, picking: Picking): Promise<stri
       const read = opened ?? await readFolder(folder, files);
       opened = undefined;
       const entries = read?.entries ?? [];
-      // Gone up with `..`: the cursor is on the folder it came from, as it is after `b`.
+      // Gone up with `..`: the cursor is on the folder it came from, as it is after ←.
       const cameFrom = from !== undefined && dirname(from) === folder ? entries.find((entry) => entry.folder && join(folder, entry.name) === from) : undefined;
       const cursorOn = cameFrom ?? entries[0];
       const notes: Option[] = !read ? [{ id: "unreadable", label: words.pick.unreadable(fromHome(folder, home)) }]
@@ -139,7 +139,7 @@ export async function pickPath(context: Context, picking: Picking): Promise<stri
           : { id: "type", label: words.pick.typePath, description: words.pick.typeHelp, opens: true, act: () => typedHere(folder) },
         ...(picking.pick === "file" || !read ? [] : [{ id: "new", label: words.pick.newFolder, description: words.pick.newFolderHelp, act: () => makeFolder(folder) }])],
       };
-    // b goes back one folder; in the first, back to the page, as it does anywhere.
+    // ← goes back one folder; in the first, back to the page that opened this, if one did.
     }, from === undefined ? {} : { back: words.pick.previous });
     return chosen === undefined ? undefined : "leave";
   };

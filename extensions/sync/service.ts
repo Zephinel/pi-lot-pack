@@ -6,14 +6,14 @@
 import { rm } from "node:fs/promises";
 
 import type { Failure } from "./copy.ts";
-import { asSyncError } from "./driver.ts";
-import { loadConfig, updateConfig } from "./config.ts";
+import { asSyncError, type Backend } from "./driver.ts";
+import { chosen, loadConfig, updateConfig } from "./config.ts";
 import { joinKey } from "./paths.ts";
 import { backendFor, targetFolder } from "./registry.ts";
 import { loadState, saveState } from "./state.ts";
 import { syncTarget, withRunLock, type Answer, type SyncResult } from "./run.ts";
-import { forgetSessionTarget, sessionsOffered, syncSessions, type SessionResult } from "./session-run.ts";
-import { publishBatch, type Found } from "./staging.ts";
+import { deletedHere, forgetSessionTarget, sessionsOffered, sessionsThere, syncSessions, type SessionResult } from "./session-run.ts";
+import { describeSession, type Described } from "./sessions.ts";
 import type { Mount } from "./mounts.ts";
 
 export interface Outcome {
@@ -36,7 +36,7 @@ export interface SyncAllOptions {
   readonly preview?: boolean;
   readonly signal?: AbortSignal;
   /** The network shares mounted now, for a test to give; read from the system otherwise. */
-  readonly mounts?: () => Promise<readonly Mount[]>;
+  readonly mounts?: (signal?: AbortSignal) => Promise<readonly Mount[]>;
 }
 
 /** A sync with the agent folder that says on Pi's event bus which files it changed here (`index.ts`). */
@@ -61,9 +61,9 @@ export async function syncAll(agentDir: string, options: SyncAllOptions): Promis
         });
         if (result.settled?.length) settle(agentDir, id, result.settled);
         const error = result.listUnusable ? "list" : result.error;
-        const sessions = target.sessions && !options.preview && await sessionsOffered(target, options.mounts)
-          ? await syncSessions({ agentDir, targetId: id, backend, message: options.message, choice: target.sessions, stage: true, ...(options.signal ? { signal: options.signal } : {}) })
-            .catch((failure: unknown): SessionResult => ({ pushed: [], fetched: [], conflicts: [], problems: [], error: asSyncError(failure).code }))
+        const sessions = target.sessions && !options.preview && await sessionsOffered(target, options.mounts, options.signal)
+          ? await syncSessions({ agentDir, targetId: id, backend, message: options.message, choice: target.sessions, ...(options.signal ? { signal: options.signal } : {}) })
+            .catch((failure: unknown): SessionResult => ({ pushed: [], brought: [], conflicts: [], problems: [], error: asSyncError(failure).code }))
           : undefined;
         outcomes.push({ id, label: target.label, result, ...(error ? { error } : {}), ...(sessions ? { sessions } : {}) });
       } catch (error) {
@@ -81,57 +81,137 @@ export interface PushOptions {
   readonly signal?: AbortSignal;
 }
 
-/**
- * Pushes the sessions of `folders` to each location this computer syncs sessions with: the sessions pass alone, not the
- * items'. What a location could not take waits for the next push. `busy` when another sync runs; `failed` when a
- * location did not take them (one that cannot be reached, or cannot hold sessions now, such as a network folder not
- * connected).
- */
-export async function pushSessions(agentDir: string, folders: readonly string[], options: PushOptions): Promise<"busy" | "done" | "failed"> {
-  // A settings file that syncs no sessions takes no lock: a push follows every turn.
-  if (!Object.values(loadConfig(agentDir).config.targets).some((target) => target.sessions)) return "done";
-  return withRunLock(agentDir, async () => {
-    let failed = false;
-    for (const [id, target] of Object.entries(loadConfig(agentDir).config.targets)) {
-      if (!target.sessions) continue;
-      if (!await sessionsOffered(target)) { failed = true; continue; }
-      const backend = backendFor(agentDir, id, target);
-      if (typeof backend === "string") { failed = true; continue; }
-      try {
-        // What failed is pushed with the next.
-        const result = await syncSessions({ agentDir, targetId: id, backend, message: options.message, choice: target.sessions, folders, stage: true, ...(options.signal ? { signal: options.signal } : {}) }).catch(() => undefined);
-        if (!result || result.error) failed = true;
-      } finally {
-        await backend.dispose?.().catch(() => undefined);
-      }
-    }
-    return failed ? "failed" as const : "done" as const;
-  });
+/** What a pass of some projects' sessions did with one location: why it did not sync, or all the pass says. */
+export interface Exchanged {
+  readonly label: string;
+  readonly error?: Failure | "unconnected";
+  readonly sessions?: SessionResult;
 }
 
 /**
- * Fetches the sessions of `folders` for the step before Pi starts: the sessions pass with each location this computer
- * syncs sessions with (what this computer has more of is pushed too), and what the locations have more of in one batch
- * (`staging.ts`), whose id it gives; none when no location syncs sessions. Waits while another sync runs: the one who
- * runs it decides how long. A location that fails gives nothing to the batch.
+ * Syncs the sessions of `folders` with each location this computer syncs sessions with: the sessions pass alone, not
+ * the items'. `busy` when another sync runs, after waiting for it when `wait`. What a location could not take waits for
+ * the next pass.
  */
-export async function fetchSessions(agentDir: string, folders: readonly string[], options: { readonly message: string }): Promise<string | undefined | "busy"> {
-  if (!Object.values(loadConfig(agentDir).config.targets).some((target) => target.sessions)) return undefined;
+export async function exchangeSessions(agentDir: string, folders: readonly string[], options: PushOptions, wait?: { signal?: AbortSignal }): Promise<"busy" | readonly Exchanged[]> {
+  // A settings file that syncs no sessions takes no lock: a push follows every turn.
+  if (!Object.values(loadConfig(agentDir).config.targets).some((target) => target.sessions)) return [];
   return withRunLock(agentDir, async () => {
-    const found: Found[] = [];
+    const exchanged: Exchanged[] = [];
     for (const [id, target] of Object.entries(loadConfig(agentDir).config.targets)) {
-      if (!target.sessions || !await sessionsOffered(target)) continue;
+      if (!target.sessions) continue;
+      const { label } = target;
+      if (!await sessionsOffered(target, undefined, options.signal)) { exchanged.push({ label, error: "unconnected" }); continue; }
       const backend = backendFor(agentDir, id, target);
-      if (typeof backend === "string") continue;
+      if (typeof backend === "string") { exchanged.push({ label, error: backend }); continue; }
       try {
-        const result = await syncSessions({ agentDir, targetId: id, backend, message: options.message, choice: target.sessions, folders }).catch(() => undefined);
-        if (result) found.push({ targetId: id, staged: result.fetched });
+        const sessions = await syncSessions({ agentDir, targetId: id, backend, message: options.message, choice: target.sessions, folders, ...(options.signal ? { signal: options.signal } : {}) });
+        exchanged.push({ label, sessions, ...(sessions.error ? { error: sessions.error } : {}) });
+      } catch (error) {
+        exchanged.push({ label, error: asSyncError(error).code });
       } finally {
         await backend.dispose?.().catch(() => undefined);
       }
     }
-    return publishBatch(agentDir, found);
-  }, true);
+    return exchanged;
+  }, wait);
+}
+
+/** A session of a project on a location that this computer does not sync it with: where it is, and what it shows, when it is not here. */
+export interface Unchosen {
+  /** `<folder>/<file>`. */
+  readonly path: string;
+  /** The locations that have it and do not sync it with this computer. */
+  readonly ids: readonly string[];
+  /** What a list shows of it, read from a location; none when this computer has it. */
+  readonly described?: Described;
+}
+
+const textOf = new TextDecoder();
+
+/**
+ * For /sync continue: syncs the sessions of the project `folder` with each location this computer syncs some sessions
+ * with, as `exchangeSessions` does, and lists the project's sessions on each location that can hold sessions which this
+ * computer does not sync with it, except those deleted here. `busy` when another sync still runs after waiting for it.
+ */
+export async function sessionsOfProject(agentDir: string, folder: string, options: PushOptions, here: (path: string) => boolean): Promise<"busy" | { exchanged: readonly Exchanged[]; unchosen: readonly Unchosen[] }> {
+  return withRunLock(agentDir, async () => {
+    const exchanged: Exchanged[] = [];
+    /** What each location has of the project and does not sync with this computer, with its backend, open until the end. */
+    const there: { id: string; backend: Backend; found: [string, string][] }[] = [];
+    try {
+      for (const [id, target] of Object.entries(loadConfig(agentDir).config.targets)) {
+        const { label } = target;
+        if (!await sessionsOffered(target, undefined, options.signal)) { if (target.sessions) exchanged.push({ label, error: "unconnected" }); continue; }
+        const backend = backendFor(agentDir, id, target);
+        if (typeof backend === "string") { exchanged.push({ label, error: backend }); continue; }
+        try {
+          if (target.sessions) {
+            const sessions = await syncSessions({ agentDir, targetId: id, backend, message: options.message, choice: target.sessions, folders: [folder], ...(options.signal ? { signal: options.signal } : {}) });
+            exchanged.push({ label, sessions, ...(sessions.error ? { error: sessions.error } : {}) });
+          }
+          const found = [...await sessionsThere(backend, folder, options.signal)].filter(([path]) => !(target.sessions && chosen(target.sessions, path)));
+          there.push({ id, backend, found });
+        } catch (error) {
+          exchanged.push({ label, error: asSyncError(error).code });
+          await backend.dispose?.().catch(() => undefined);
+        }
+      }
+      // Read once every pass above has recorded what was deleted here since the last one.
+      const deleted = await deletedHere(agentDir);
+      const unchosen = new Map<string, { ids: string[]; described?: Described }>();
+      for (const { id, backend, found } of there) {
+        for (const [path, key] of found) {
+          // Only those not here: one here opens as it is, and choosing it changes nothing on a location.
+          if (deleted.has(path) || here(path)) continue;
+          const one = unchosen.get(path) ?? { ids: [] };
+          one.ids.push(id);
+          if (!one.described) {
+            const got = await backend.get(key, options.signal).catch(() => null);
+            if (got) one.described = describeSession(textOf.decode(got.bytes));
+          }
+          unchosen.set(path, one);
+        }
+      }
+      return { exchanged, unchosen: [...unchosen].map(([path, one]) => ({ path, ...one })) };
+    } finally {
+      for (const { backend } of there) await backend.dispose?.().catch(() => undefined);
+    }
+  }, { ...(options.signal ? { signal: options.signal } : {}) });
+}
+
+/**
+ * For /sync continue: fetches the session `path` (`<folder>/<file>`) from the locations `ids`, as a pass that syncs it
+ * alone would, and changes no choice: the caller chooses it once it is here. `busy` when another sync still runs after
+ * waiting for it.
+ */
+export async function fetchSession(agentDir: string, ids: readonly string[], path: string, options: PushOptions): Promise<"busy" | readonly Exchanged[]> {
+  const folder = path.slice(0, path.indexOf("/"));
+  return withRunLock(agentDir, async () => {
+    const exchanged: Exchanged[] = [];
+    for (const [id, target] of Object.entries(loadConfig(agentDir).config.targets)) {
+      if (!ids.includes(id)) continue;
+      const { label } = target;
+      if (!await sessionsOffered(target, undefined, options.signal)) { exchanged.push({ label, error: "unconnected" }); continue; }
+      const backend = backendFor(agentDir, id, target);
+      if (typeof backend === "string") { exchanged.push({ label, error: backend }); continue; }
+      try {
+        const sessions = await syncSessions({ agentDir, targetId: id, backend, message: options.message, choice: { folders: [], files: [path] }, folders: [folder], ...(options.signal ? { signal: options.signal } : {}) });
+        exchanged.push({ label, sessions, ...(sessions.error ? { error: sessions.error } : {}) });
+      } catch (error) {
+        exchanged.push({ label, error: asSyncError(error).code });
+      } finally {
+        await backend.dispose?.().catch(() => undefined);
+      }
+    }
+    return exchanged;
+  }, { ...(options.signal ? { signal: options.signal } : {}) });
+}
+
+/** The pass after a turn (`push.ts`): `failed` when a location did not take the sessions. */
+export async function pushSessions(agentDir: string, folders: readonly string[], options: PushOptions): Promise<"busy" | "done" | "failed"> {
+  const done = await exchangeSessions(agentDir, folders, options);
+  return done === "busy" ? done : done.some((one) => one.error) ? "failed" : "done";
 }
 
 /**
@@ -194,20 +274,23 @@ export async function removeTarget(agentDir: string, id: string): Promise<"remov
  * files it synced, so its first sync compares both sides as a new location's does. `busy` when a sync runs.
  */
 export async function changeTarget(agentDir: string, id: string, options: Readonly<Record<string, unknown>>, fresh: boolean): Promise<"saved" | "busy" | "unusable" | "failed"> {
-  return withRunLock(agentDir, async () => {
-    const { config, unusable } = loadConfig(agentDir);
-    if (unusable) return "unusable" as const;
-    if (!config.targets[id]) return "failed" as const;
-    if (fresh) {
-      const state = await loadState(agentDir);
-      const { [id]: _forgotten, ...targets } = state.targets;
-      await saveState(agentDir, { targets });
-      await forgetSessionTarget(agentDir, id);
-    }
-    const saved = updateConfig(agentDir, (latest) => {
-      const target = latest.targets[id];
-      return target ? { ...latest, targets: { ...latest.targets, [id]: { ...target, options } } } : latest;
-    });
-    return saved === "saved" ? "saved" as const : saved;
-  }).catch(() => "failed" as const);
+  return withRunLock(agentDir, () => retarget(agentDir, id, options, fresh)).catch(() => "failed" as const);
+}
+
+/** `changeTarget`, for one that holds the lock already. */
+export async function retarget(agentDir: string, id: string, options: Readonly<Record<string, unknown>>, fresh: boolean): Promise<"saved" | "unusable" | "failed"> {
+  const { config, unusable } = loadConfig(agentDir);
+  if (unusable) return "unusable";
+  if (!config.targets[id]) return "failed";
+  if (fresh) {
+    const state = await loadState(agentDir);
+    const { [id]: _forgotten, ...targets } = state.targets;
+    await saveState(agentDir, { targets });
+    await forgetSessionTarget(agentDir, id);
+  }
+  const saved = updateConfig(agentDir, (latest) => {
+    const target = latest.targets[id];
+    return target ? { ...latest, targets: { ...latest.targets, [id]: { ...target, options } } } : latest;
+  });
+  return saved === "saved" ? "saved" : saved;
 }

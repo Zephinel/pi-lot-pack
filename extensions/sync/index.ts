@@ -11,7 +11,7 @@
  * from another computer waits for Pi's next start.
  *
  * `/sync session`, and its key, add this session to the sessions that sync with each location that syncs Pi sessions,
- * then send it at once.
+ * then send it at once. Where no location syncs any yet, they ask once which location to sync it with.
  *
  * Each sync that changed files here says which on Pi's event bus (`protocol.ts`), from the one place that runs a sync:
  * the page gets it, and has no other.
@@ -19,20 +19,20 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 
-import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import { registerCommand } from "../shared/command.ts";
-import { withSession } from "./choice.ts";
-import { chosen, loadConfig, updateConfig } from "./config.ts";
+import { withAll, withSession } from "./choice.ts";
+import { chosen, loadConfig, updateConfig, type SessionChoice } from "./config.ts";
 import { words } from "./copy.ts";
 import { CHANGED, createHandled, HANDLES, HELLO, VERSION, type ChangedMessage, type Handled } from "./protocol.ts";
 import { report } from "./report.ts";
 import { settingsPath } from "./paths.ts";
-import { refreshLauncher } from "./launcher.ts";
 import { deadlineAfter, folderOfFile, processPusher, retryAfter, type Pusher } from "./push.ts";
 import { changedPaths, pushSessions, summary, syncAll, type Outcome, type Run } from "./service.ts";
 import { folderOf } from "./sessions.ts";
-import { stagedFor } from "./staging.ts";
+import { holdsSessions } from "./session-run.ts";
+import { arrivedIn, opened } from "./place.ts";
 
 const SOURCE = "sync";
 /** The status line of Pi's sessions. */
@@ -43,6 +43,10 @@ const RETRY_MS = 5_000;
 const QUIT_MS = 3_000;
 /** The key of `/sync session`: not one of Pi's own, nor of another extension of this package. */
 const SESSION_KEY = "ctrl+alt+s";
+/** The key that continues the session the hint names; chosen as the one above. */
+const CONTINUE_KEY = "ctrl+alt+c";
+/** The hint under the input box that another computer went on with a session of this project. */
+const HINT = "sync-continue";
 
 const pusher = (): Pusher => processPusher({
   push: (folders, signal) => pushSessions(getAgentDir(), folders, { message: words.commitMessage, signal }),
@@ -57,23 +61,32 @@ function changed(ctx: { sessionManager: { getSessionFile(): string | undefined }
 
 interface Context {
   hasUI?: boolean;
-  ui: { notify(message: string, type?: "info" | "warning"): void; setStatus?(key: string, text: string | undefined): void };
+  ui: { notify(message: string, type?: "info" | "warning"): void; setStatus?(key: string, text: string | undefined): void; setWidget?: ExtensionContext["ui"]["setWidget"]; theme?: ExtensionContext["ui"]["theme"] };
 }
 
-type SessionContext = Context & { sessionManager: { getSessionFile(): string | undefined } };
+type SessionContext = Context & { sessionManager: { getSessionFile(): string | undefined; getEntry?(id: string): unknown } };
+
+/** Whether something was said in this session since it was opened here, and the session the hint under the input box names now. */
+interface Here { spoken: boolean; hint?: string | undefined; /** How often the status was asked for: only the last is shown. */ asked: number }
 
 /**
- * The status line of Pi's sessions: a push not done first, then a newer session of this project waiting in the staging.
- * Set only while `live` says that the session of `ctx` is still the one shown.
+ * The status line of Pi's sessions: a push not done first, then that another computer went on with a session of this
+ * project. Until something was said here, a hint under the input box says the latter instead, with the key. Neither
+ * where Pi does not sync when it starts. Set only while `live` says that the session of `ctx` is still the one shown.
  */
-async function sessionsStatus(ctx: SessionContext, live: () => boolean): Promise<void> {
+async function sessionsStatus(ctx: SessionContext, live: () => boolean, here: Here): Promise<void> {
   try {
+    const asked = ++here.asked;
     const state = pusher().state;
     const folder = folderOfFile(getAgentDir(), ctx.sessionManager.getSessionFile());
-    const text = state === "failed" ? words.status.pushFailed
-      : state === "waiting" ? words.status.pushWaiting
-        : folder && await stagedFor(getAgentDir(), folder) ? words.status.newerSession : undefined;
-    if (live()) ctx.ui.setStatus?.(SESSIONS, text);
+    const { atStart, targets } = loadConfig(getAgentDir()).config;
+    const syncs = atStart && Object.values(targets).some((target) => target.sessions);
+    const came = folder && syncs ? await arrivedIn(getAgentDir(), folder) : undefined;
+    if (!live() || here.asked !== asked) return;
+    here.hint = here.spoken ? undefined : came?.path;
+    ctx.ui.setStatus?.(SESSIONS, state === "failed" ? words.status.pushFailed : state === "waiting" ? words.status.pushWaiting : came && here.spoken ? words.status.newerSession : undefined);
+    const hint = came && !here.spoken ? words.continue.hint(words.location.sessions.pick.when(came.time), came.title, CONTINUE_KEY) : undefined;
+    ctx.ui.setWidget?.(HINT, hint === undefined ? undefined : [ctx.ui.theme?.fg("dim", hint) ?? hint], { placement: "belowEditor" });
   } catch { /* a session without a status line, or one that ended */ }
 }
 
@@ -104,16 +117,28 @@ async function syncThisSession(ctx: SessionContext): Promise<void> {
   const path = `${folder}/${basename(file)}`;
   const { config, unusable } = loadConfig(agentDir);
   if (unusable) { ctx.ui.notify(words.sync.unusable(settingsPath(agentDir)), "warning"); return; }
-  if (!Object.values(config.targets).some((target) => target.sessions)) { ctx.ui.notify(words.session.off, "warning"); return; }
+  // With no location that syncs sessions yet, the user says which one, once: the session is not sent anywhere unasked.
+  let only: string | undefined;
+  if (!Object.values(config.targets).some((target) => target.sessions)) {
+    // A network folder that is not connected now is offered too: its push then says that it is not connected.
+    const offered = Object.entries(config.targets).filter(([, target]) => holdsSessions(target)).map(([id, target]) => ({ id, label: target.label }));
+    if (!offered.length) { ctx.ui.notify(words.session.nowhere, "warning"); return; }
+    if (!ctx.hasUI) { ctx.ui.notify(words.session.off, "warning"); return; }
+    const { askLocation } = await import("./pages.ts");
+    only = await askLocation(ctx as never, offered);
+    if (only === undefined) return;
+  }
+  const takes = (id: string, target: { sessions?: SessionChoice }) => (only === undefined ? target.sessions !== undefined : id === only);
   // Made on the file as it is now; the locations it was not chosen with yet, by name. A session already chosen, alone or
   // with its project or all sessions, leaves the choice as it is, so no list of sessions is needed, and nothing is written.
   const added: string[] = [];
-  const saved = Object.values(config.targets).every((target) => !target.sessions || chosen(target.sessions, path)) ? "saved" : updateConfig(agentDir, (now) => ({
+  const saved = Object.entries(config.targets).every(([id, target]) => !takes(id, target) || chosen(target.sessions ?? withAll(false), path)) ? "saved" : updateConfig(agentDir, (now) => ({
     ...now,
     targets: Object.fromEntries(Object.entries(now.targets).map(([id, target]) => {
-      if (!target.sessions || chosen(target.sessions, path)) return [id, target];
+      const choice = target.sessions ?? withAll(false);
+      if (!takes(id, target) || chosen(choice, path)) return [id, target];
       added.push(target.label);
-      return [id, { ...target, sessions: withSession(target.sessions, path, true, new Map()) }];
+      return [id, { ...target, sessions: withSession(choice, path, true, new Map()) }];
     })),
   }));
   if (saved === "unusable") { ctx.ui.notify(words.sync.unusable(settingsPath(agentDir)), "warning"); return; }
@@ -125,12 +150,19 @@ async function syncThisSession(ctx: SessionContext): Promise<void> {
   else ctx.ui.notify(pushed === "busy" ? words.session.busy(added) : words.session.failed(added), "warning");
 }
 
+/** The session is open: what came of it is told of no more, where this Pi read it. */
+async function openedHere(ctx: SessionContext): Promise<void> {
+  try {
+    const file = ctx.sessionManager.getSessionFile();
+    const folder = folderOfFile(getAgentDir(), file);
+    if (folder && file) await opened(getAgentDir(), `${folder}/${basename(file)}`, (entry) => ctx.sessionManager.getEntry?.(entry) !== undefined);
+  } catch { /* a session that ended */ }
+}
+
 async function atStart(ctx: Context, run: Run, handled: Handled): Promise<void> {
   const agentDir = getAgentDir();
   const { config, unusable } = loadConfig(agentDir);
   if (unusable) { status(ctx, "failed", handled); return; }
-  // The script the shell's pi runs before Pi starts, for this Pi: an update of Pi removes the one before.
-  if (Object.values(config.targets).some((target) => target.sessions)) void refreshLauncher(agentDir);
   if (!config.atStart || !Object.keys(config.targets).length) return;
   try {
     const outcomes = await run({ now: new Date(), message: words.commitMessage });
@@ -158,7 +190,7 @@ export default function sync(pi: ExtensionAPI): void {
     description: words.commandHelp,
     // A whole choice offers nothing: with a list open, Pi's editor takes Enter to fill in the choice, not to run the command.
     getArgumentCompletions: (prefix: string) => {
-      const offered = ([["now", words.nowHelp], ["session", words.sessionHelp]] as const)
+      const offered = ([["now", words.nowHelp], ["session", words.sessionHelp], ["continue", words.continueHelp]] as const)
         .filter(([value]) => value.startsWith(prefix) && value !== prefix)
         .map(([value, description]) => ({ value, label: value, description }));
       return offered.length ? offered : null;
@@ -167,6 +199,14 @@ export default function sync(pi: ExtensionAPI): void {
       const agentDir = getAgentDir();
       if (args.trim() === "session") {
         await syncThisSession(ctx as SessionContext);
+        await refresh?.();
+        return;
+      }
+      if (args.trim() === "continue") {
+        const go = named;
+        named = undefined;
+        const { continueSession } = await import("./continue.ts");
+        await continueSession(ctx as ExtensionCommandContext, agentDir, go);
         await refresh?.();
         return;
       }
@@ -212,6 +252,17 @@ export default function sync(pi: ExtensionAPI): void {
     },
   });
 
+  let here: Here = { spoken: false, asked: 0 };
+  // Only a command can open another session: the key runs it, for the session the hint names.
+  let named: string | undefined;
+  pi.registerShortcut?.(CONTINUE_KEY as never, {
+    description: words.continueHelp,
+    handler: () => {
+      named = here.hint;
+      pi.sendUserMessage("/sync continue", { expandPromptTemplates: true });
+    },
+  });
+
   // The sessions status line of this session, with its own ctx only: Pi replaces it on `/new`, `/resume` and the like.
   // Set again after each push and each sync.
   let refresh: (() => Promise<void>) | undefined;
@@ -219,11 +270,18 @@ export default function sync(pi: ExtensionAPI): void {
   pi.on?.("session_start", (event, ctx) => {
     if (!ctx.hasUI) return;
     unwatch?.();
-    // Only while this is the session: a sync at the start, or the staging read, can end after it.
-    const again: () => Promise<void> = refresh = () => sessionsStatus(ctx, () => refresh === again);
+    // Only while this is the session: a sync at the start, or the read of what came, can end after it.
+    const mine: Here = here = { spoken: false, asked: 0 };
+    const again: () => Promise<void> = refresh = () => sessionsStatus(ctx, () => refresh === again, mine);
     unwatch = pusher().watch(() => void again());
-    void again();
+    void openedHere(ctx).then(again);
     if (event.reason === "startup") void atStart(ctx, run, handled).then(again);
+  });
+  pi.on?.("before_agent_start", () => {
+    if (here.spoken) return;
+    here.spoken = true;
+    here.hint = undefined;
+    void refresh?.();
   });
   pi.on?.("turn_end", (_event, ctx) => changed(ctx));
   pi.on?.("agent_settled", (_event, ctx) => changed(ctx));

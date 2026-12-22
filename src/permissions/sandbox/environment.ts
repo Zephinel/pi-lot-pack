@@ -1,5 +1,5 @@
 /**
- * Which environment variables a sandboxed command gets (scope table 8.6). A variable is left out
+ * Which environment variables a sandboxed command gets. A variable is left out
  * when it looks like a secret by the rules of envops (github.com/reorx/envops, `display_value` and
  * `looks_like_secret`), in the same order, kept in `src/redact`: a URL is judged as a URL only. envops masks
  * part of a value for display; here a variable it would mask any part of is left out whole.

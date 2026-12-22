@@ -1,5 +1,5 @@
 /**
- * Sites for the sandbox (scope table 8.5). The full recommended list is GitLab Duo's, as its public page had it when
+ * Sites for the sandbox. The full recommended list is GitLab Duo's, as its public page had it when
  * taken (https://docs.gitlab.com/user/duo_agent_platform/environment_sandbox/, "Turn on allowed domains");
  * it does not follow the page: taking a new copy is a change of its own. The groups a project's files suggest are
  * taken from that list. Data only.
@@ -41,7 +41,7 @@ export const RECOMMENDED_SITES: readonly string[] = [
   "www.json-schema.org", "json.schemastore.org", "www.schemastore.org", "*.modelcontextprotocol.io",
 ];
 
-/** The groups of sites a project's files suggest (scope table 8.5), each found by a file in the project's root: a name, or an ending. */
+/** The groups of sites a project's files suggest, each found by a file in the project's root: a name, or an ending. */
 export const SITE_GROUPS: Readonly<Record<string, { files: readonly string[]; sites: readonly string[] }>> = table({
   go: { files: ["go.mod"], sites: ["proxy.golang.org", "sum.golang.org", "index.golang.org", "golang.org", "www.golang.org", "goproxy.io", "pkg.go.dev"] },
   java: { files: ["pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"], sites: ["maven.org", "repo.maven.org", "central.maven.org", "repo1.maven.org", "jcenter.bintray.com", "gradle.org", "www.gradle.org", "services.gradle.org", "plugins.gradle.org", "kotlin.org", "www.kotlin.org", "spring.io", "repo.spring.io"] },

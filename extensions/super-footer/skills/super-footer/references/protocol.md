@@ -30,7 +30,7 @@ What Super Footer does with an item:
 
 - It removes color codes, links, line breaks and invisible characters from the text, and draws it in the tone given.
 - It draws an item at most 32 columns wide.
-- It applies updates of one id at most every 250 ms; the last one counts. Sending the same text again does nothing.
+- It applies updates of one id at most every 250 ms, keeping the latest update. Sending the same text again does nothing.
 - It shows at most 32 items. Items that do not fit the width are hidden and counted as `+n`.
 - Items go where the settings put `*` (the second row's right side by default), after the status texts of other
   extensions. The user can place an item elsewhere by naming its id in a row (`references/settings.md`).

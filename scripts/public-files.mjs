@@ -67,7 +67,10 @@ export function publishedFiles(root) {
 export const INTERNAL = [
   ["a decision number", /\bD-?\d{1,3}\b|\b[Dd]ecisions?\s+#?\d{1,3}\b/],
   ["an audit finding", /\bA-\d{2}\b/],
-  ["a section of the plan", /\bplan\.md\b|\bplan (?:section )?\d+(?:\.\d+)*\b/i],
+  ["a section of the plan", /\bplan\.md\b|\bplan (?:section |line )?\d+(?:\.\d+)*\b/i],
+  ["a scope table reference", /\bscope table\s+(?:section\s+)?\d+(?:\.\d+)*\b/i],
+  ["an internal requirement id", /(?<![a-z0-9-])(?:sb-\d{2}|rdy-\d{2}|dom-\d{2}|st-\d{2}|BG-\d+|Q\d{1,2})\b/],
+  ["an internal test or gate reference", /\b(?:A\/B run\s+\d+|hard gate\s+\d+)\b/i],
   ["a section of the design", /\bdesign \d+(?:\.\d+)*\b|\bdesign\.md\b|\bdesign board\b|\bthe board's\b/i],
   ["a development document", /\bdocs\/(?:permissions|roadmap|history|super-footer|adr|reviews?|decisions|log|tui|wording|review-queue|README)\b|\b(?:tui|wording|decisions|principles|review-guide|round-2-scope|review-queue)\.md\b|\bAGENTS\.md\b|\bCURRENT_STAGE\b/],
   ["the roadmap", /\broadmap\b|路线图/i],
@@ -82,6 +85,9 @@ export const DATA = [
   ["test/permissions/corpus/delegate.jsonl", /"upload": "plan\.md"/],
   // The tunes of the notifier's sounds name their notes: "D4" is a pitch.
   ["scripts/notifier-sounds.mjs", /["']D\d["']/],
+  // Pi reads a file of this name in its own folder.
+  ["src/permissions/rules/directories.ts", /"AGENTS\.md"/],
+  ["test/permissions/pi-folders.test.mjs", /"AGENTS\.md"/],
 ];
 
 const COMMENT = /^\s*(?:\/\/|\*|\/\*|#)/;

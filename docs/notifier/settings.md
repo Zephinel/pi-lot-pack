@@ -1,6 +1,6 @@
 # Notifier: settings
 
-What the [Notifier README](../../extensions/notifier/README.md#files) sums up, in full. The file is `~/.pi/agent/pi-lot-pack/notifier.json`; every key is optional.
+What the [Notifier README](../../extensions/notifier/README.md#files) sums up, in full. The file is `~/.pi/agent/pi-lot-pack/notifier.json`, and every key is optional.
 
 [Settings for everything](#settings-for-everything) · [Settings for one event](#settings-for-one-event-eventsevent) · [Template variables](#template-variables) · [Sounds and the command hook](#sounds-and-the-command-hook)
 
@@ -10,17 +10,17 @@ The defaults are in [`notifier-config.ts`](../../extensions/notifier/notifier-co
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `enabled` | boolean | `true` | Everything on or off; when `false`, there is no notification, sound, bell or command hook, but `/notifier` still works |
+| `enabled` | boolean | `true` | Everything on or off. When `false`, there is no notification, sound, bell or command hook, while `/notifier` still works |
 | `sound` | boolean | `true` | Play the sound of an event by default |
 | `notification` | boolean | `true` | Send a desktop notification by default |
 | `bell` | boolean | `false` | Ring the terminal bell by default |
-| `notificationSystem` | string | `"auto"` | How a desktop notification is sent: `"ghostty"` or `"rex"` (an OSC 777 sequence that the terminal of that name shows; sent also where Pi cannot tell the terminal, such as over SSH or in tmux; Rex shows it only from a tab you are not looking at, with Settings → Notifications → Terminal notifications on), `"terminal-notifier"`, `"osascript"`, `"auto"` (`osascript` on macOS), `"none"` |
-| `whenInFront` | object | `{ sound: true, notification: false }` | Whether a sound plays and a desktop notification is shown while the Pi window is in front. Read in Ghostty only, which reports when another app or another tab is in front (focus reporting, `CSI ? 1004 h`); not in tmux, nor in other terminals, where nothing is held back (Rex reports it for its tabs and panes only, not for other apps). The bell and the command hook are not held back. In Pi's regular mode (`tuiMode` not `fullscreen`) the reports stay on while Pi is suspended or hands the terminal to an editor, so those can receive them |
-| `minDuration` | number | `0` | How many milliseconds Pi must have run before a notification is sent |
-| `soundCommand` | string | not set | Your own sound player (`~/` and `$HOME/` are expanded); the sound file is its first argument |
+| `notificationSystem` | string | `"auto"` | How desktop notifications are sent: `"ghostty"` or `"rex"` (OSC 777, even over SSH or in tmux. Rex notifies only unfocused tabs when Settings → Notifications → Terminal notifications is on), `"terminal-notifier"`, `"osascript"`, `"auto"` (`osascript` on macOS), or `"none"` |
+| `whenInFront` | object | `{ sound: true, notification: false }` | Controls sounds and desktop notifications while Pi is focused. Supported in Ghostty only (`CSI ? 1004 h`, not in tmux or other terminals). Rex reports focus only for its own tabs and panes, not other apps. Bells and command hooks are never suppressed. In non-fullscreen Pi (`tuiMode` not `fullscreen`), focus reports stay on when Pi suspends or hands the terminal to an editor, so those can receive them |
+| `minDuration` | number | `0` | How many milliseconds Pi must run before a notification is sent |
+| `soundCommand` | string | not set | Your own sound player (`~/` and `$HOME/` are expanded). The sound file is passed as the first argument |
 | `command` | object | `{ enabled: false, path: "", args: [], minDuration: 0 }` | The command hook |
-| `titles` / `messages` | object | the [Events table](../../extensions/notifier/README.md#events) of the guide | Titles or messages in place of the defaults, by event |
-| `events` | object | the table below | Channels, sound, title and message, by event: `complete`, `error`, `question`, `permission`, `subagent_complete`, or another extension's `<extension>.<name>`; another key is ignored |
+| `titles` / `messages` | object | the [Events table](../../extensions/notifier/README.md#events) of the guide | Titles or messages replacing the defaults, by event |
+| `events` | object | the table below | Channels, sound, title and message per event (`complete`, `error`, `question`, `permission`, `subagent_complete`, or `<extension>.<name>`). Unknown keys are ignored |
 | `showProjectName` / `showSessionTitle` | boolean | `false` | Kept for older settings files |
 | `debug` | boolean | `false` | Write `~/.pi/agent/pi-lot-pack/notifier.debug.log` (never to the terminal) |
 
@@ -31,7 +31,7 @@ A custom event (`<extension>.<name>`) is written here by the notifier the first 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
 | `sound` | boolean | `true` | Play a sound for this event |
-| `tone` | string | `complete`: `kalimba`, `subagent_complete`: `bubble`, `error`: `trombone`, `permission`: `trill`, `question`: `hum`; a custom event: see [Sounds](#sounds-and-the-command-hook) | Which sound this event plays: the name of any sound that comes with the notifier, also one made for another event, or `imported:<name>` for one you imported |
+| `tone` | string | `complete`: `kalimba`, `subagent_complete`: `bubble`, `error`: `trombone`, `permission`: `trill`, `question`: `hum` (custom events: see [Sounds](#sounds-and-the-command-hook)) | Sound played for this event: any built-in sound name (including one made for another event), or `imported:<name>` for an imported sound |
 | `notification` | boolean | `true` | Send a desktop notification for this event |
 | `bell` | boolean | `false` | Ring the terminal bell for this event |
 | `command` | boolean | `false` | Run the command hook for this event (`command.enabled` must be `true` too) |
@@ -58,7 +58,7 @@ A custom event (`<extension>.<name>`) is written here by the notifier the first 
 
 ## Sounds and the command hook
 
-- **Sounds**: 28 sounds come with the notifier, in [`extensions/notifier/sounds/<name>.wav`](../../extensions/notifier/sounds), several made for each event; `events.<event>.tone` chooses one, as `Sound to play` on an event's page does. The names, by the event they were made for:
+- **Sounds**: 28 sounds come with the notifier in [`extensions/notifier/sounds/<name>.wav`](../../extensions/notifier/sounds), grouped by event. Set `events.<event>.tone` or use `Sound to play` on an event's page to choose one. The names, by the event they were made for:
 
   | Made for | Sounds |
   |---|---|
@@ -68,8 +68,8 @@ A custom event (`<extension>.<name>`) is written here by the notifier the first 
   | `permission` | `knock`, `bell`, `trill`, `pulse`, `harp` |
   | `question` | `hum`, `piano`, `sonar`, `whistle`, `marimba`, `vibes` |
 
-  A custom event gets, the first time it is declared, the first sound in the order of this table, then your imported sounds, that no event plays; with every one taken, `kalimba`.
+  When a custom event is declared for the first time, it takes the first unused sound in this table, then your imported sounds, falling back to `kalimba`.
 
-  They are made from sine waves, noise and a plucked-string model by [`scripts/notifier-sounds.mjs`](../../scripts/notifier-sounds.mjs), in this repository and under its licence. The player is the `soundCommand` setting, else the `PI_NOTIFY_SOUND_CMD` environment variable, else `afplay` on macOS. On another system with no player set, the `/notifier` page shows the sound as `not available`. The sounds of events play one after another in each Pi window: each starts half a second after the one before it ends. A player that does not end is waited for 5 seconds at most. Two Pi windows can still play at the same time. A sound chosen on the page plays at once.
-- **Imported sounds**: `Import a sound` on the page asks for a file, chosen by going through the folders from Downloads (or typed under `Type a path`, where dragging the file into the terminal gives its path), then for a name: words of lowercase letters and digits, joined by one `-` each, at most 24 characters, the file's name by default. On macOS any file `afconvert` reads is taken (WAV, AIFF, MP3, M4A, CAF, FLAC); elsewhere a WAV file only. It must be at most 20 MB and 5 seconds long, and not silent. It is saved as a 32 kHz, 16-bit, one-channel WAV, as loud as the sounds that come with the notifier, in `~/.pi/agent/pi-lot-pack/notifier-sounds/<name>.wav`; the file it came from is not read again. `Your sounds` on the page plays and removes them; an event that played a removed sound plays its own again (a custom event: the first sound no event plays). A file put into that folder by hand is listed only when it is such a WAV.
-- **Command hook**: runs only with `command.enabled: true`, a `command.path`, and `events.<event>.command: true` for the event (and after `command.minDuration`). `~/` and `$HOME/` are expanded in `command.path`, and template variables in each of `command.args`. A command that does not start is ignored without a notice and written to the debug log.
+  They are generated from sine waves, noise and a plucked-string model by [`scripts/notifier-sounds.mjs`](../../scripts/notifier-sounds.mjs), under this repository's license. The player is `soundCommand`, else `PI_NOTIFY_SOUND_CMD`, else `afplay` on macOS. On systems without a player, `/notifier` marks Sound as `not available`. Event sounds play one after another in each Pi window, separated by half a second, waiting at most 5 seconds per player process. Two Pi windows can still play simultaneously. Previewing a sound on the page plays immediately.
+- **Imported sounds**: `Import a sound` lets you browse from Downloads (or use `Type a path`, where dragging a file inserts its path) and choose a name (lowercase letters and digits separated by single `-`, up to 24 characters, defaulting to the filename). On macOS, any format `afconvert` reads is accepted (WAV, AIFF, MP3, M4A, CAF, FLAC). Elsewhere, only WAV is accepted. Files must be at most 20 MB, at most 5 seconds long, and not silent. Each sound is normalized and saved as a 32 kHz, 16-bit, mono WAV in `~/.pi/agent/pi-lot-pack/notifier-sounds/<name>.wav`. The source file is not read again. Use `Your sounds` to play or remove imported sounds. Removing a sound restores each event's default (or the first unused sound for custom events). Hand-placed files appear only if they match that WAV format.
+- **Command hook**: runs only with `command.enabled: true`, a `command.path`, and `events.<event>.command: true` for the event (after `command.minDuration`). `~/` and `$HOME/` are expanded in `command.path`, and template variables in each item of `command.args`. A command that fails to start is ignored without a notice and logged to the debug log.

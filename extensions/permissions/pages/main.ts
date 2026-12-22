@@ -9,7 +9,7 @@ import type { ToolIdentity } from "../../../src/permissions/catalog.ts";
 import type { Investigation } from "../../../src/investigation/store.ts";
 import type { RuleDecision } from "../../../src/permissions/evaluate/types.ts";
 import { neverAssignable } from "../../../src/permissions/evaluate/variables.ts";
-import { allowChangesNothing, typedPrefix } from "../../../src/permissions/evaluate/commands.ts";
+import { allowChangesNothing, namesOnePush, typedPrefix } from "../../../src/permissions/evaluate/commands.ts";
 import { ruleKey, ruleOf, stillFor, type StoredToolRule } from "../../../src/permissions/rules/model.ts";
 import { mergeToolRules, toolRuleApplies, type Change, type RuleEntry, type RuleInput, type RulesStore, type Scope, type Seen as RulesSeen } from "../../../src/permissions/rules/store.ts";
 import { LEVEL_CHOICES, text } from "../copy.ts";
@@ -45,7 +45,7 @@ export interface PageDependencies {
   delegateSpent?: () => Spent;
   /** Looks at tools' code; without it the pages offer none. */
   look?: LookDependencies;
-  /** How often a name outside the list of variables was allowed; removing a name starts it again (scope table 2.1). */
+  /** How often a name outside the list of variables was allowed; removing a name starts it again. */
   assignable?: { reset(name: string): void };
   /** The sandbox (16.1): its row opens its guide or its page. Absent, the page has no row for it. */
   sandbox?: SandboxControl;
@@ -257,7 +257,10 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
   const idle = (rule: { prefix?: readonly string[] }) => rule.prefix !== undefined && allowChangesNothing(rule.prefix);
   /** The decisions for such a rule: no Allow where it would do nothing, and the title says why. */
   const choicesFor = (rule: { prefix?: readonly string[] }, act?: (decision: RuleDecision) => () => Promise<Acted>) => decisionChoices(act).filter((item) => item.id !== "allow" || !idle(rule));
-  const titleFor = (rule: { prefix?: readonly string[] }, title: string) => (idle(rule) ? `${title}\n\n${page.commands.cannotAllow}` : title);
+  const titleFor = (rule: { prefix?: readonly string[] }, title: string) => {
+    const note = idle(rule) ? page.commands.cannotAllow : rule.prefix && namesOnePush(rule.prefix) ? page.commands.allowsOnePush : undefined;
+    return note ? `${title}\n\n${note}` : title;
+  };
 
   /** How an allow rule fared in the log: none for another rule, or one the log does not name as overruled. */
   const fared = (entry: RuleEntry) => (entry.rule.type === "command" && entry.rule.decision === "allow" && entry.id !== undefined ? dependencies.ruleCount?.(entry.id) : undefined);
@@ -292,12 +295,9 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
           const prefix = typedPrefix(typed);
           if (!prefix) return void context.ui.notify(page.commands.notOneCommand(typed), "warning");
           // One question: which decision, for this project unless the row above them says otherwise.
-          for (let where: "project" | "global" = "project"; ;) {
-            const picked = await ui.ask(() => ({ title: titleFor({ prefix }, page.commands.startingWith(prefix.join(" "))), items: choicesFor({ prefix }), actions: [{ id: "where", label: where === "project" ? page.commands.inProject : page.commands.everywhere }] }));
-            if (picked === "where") { where = where === "project" ? "global" : "project"; continue; }
-            if (picked) await addRule({ kind: "add", scope: where, rule: { type: "command", prefix, decision: picked as RuleDecision } });
-            return;
-          }
+          let where: "project" | "global" = "project";
+          const picked = await ui.ask(() => ({ title: titleFor({ prefix }, page.commands.startingWith(prefix.join(" "))), items: choicesFor({ prefix }), actions: [{ id: "where", label: where === "project" ? page.commands.inProject : page.commands.everywhere, again: true, act: () => { where = where === "project" ? "global" : "project"; } }] }));
+          if (picked) await addRule({ kind: "add", scope: where, rule: { type: "command", prefix, decision: picked as RuleDecision } });
         } },
         { id: "variables", label: page.commands.variables(rules.current().assignable.length), opens: true, act: variables },
       ],
@@ -321,7 +321,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
     }; });
   }
 
-  /** The list of variables a command may set without a question (scope table 2.1): the default names and the user's, all removable. */
+  /** The list of variables a command can set without a question: the default names and the user's, all removable. */
   async function variables(): Promise<void> {
     // Names taken away, from what the list showed; the count of each starts again.
     const remove = async (names: readonly string[], seen: Seen): Promise<Acted> => {
@@ -688,24 +688,23 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
    * version. Resolves to whether the settings can be used now.
    */
   async function recovery(): Promise<boolean> {
-    for (;;) {
-      await rules.checkStale(true);
+    const words = text.settings;
+    const done = (worked: boolean) => context.ui.notify(worked ? words.recovered : words.notRecovered, worked ? "info" : "warning");
+    await ui.ask(() => {
       const why = rules.current().paused;
-      if (!why) return true;
-      const words = text.settings;
-      const done = (worked: boolean) => context.ui.notify(worked ? words.recovered : words.notRecovered, worked ? "info" : "warning");
-      const picked = await ui.ask(() => ({
+      if (!why) return undefined;
+      return {
         title: `${words.pageTitle}\n\n${words.paused(why)}`,
         actions: [
-          ...(why !== "newer" && rules.backupUsable() ? [{ id: "backup", label: words.restore, description: words.restoreHelp, act: () => done(rules.recover("backup")) }] : []),
-          ...(why !== "newer" ? [{ id: "again", label: words.startAgain, description: words.startAgainHelp, act: async (): Promise<Acted> => {
+          ...(why !== "newer" && rules.backupUsable() ? [{ id: "backup", label: words.restore, description: words.restoreHelp, again: true as const, act: () => done(rules.recover("backup")) }] : []),
+          ...(why !== "newer" ? [{ id: "again", label: words.startAgain, description: words.startAgainHelp, again: true as const, act: async () => {
             if (await ui.ask(() => ({ title: words.startAgainSure, actions: [{ id: "yes", label: page.yes }, { id: "no", label: page.no }] })) === "yes") done(rules.recover("again"));
           } }] : []),
           { id: "close", label: page.close },
         ],
-      }));
-      if (picked !== "backup" && picked !== "again") return false;
-    }
+      };
+    });
+    return !rules.current().paused;
   }
   if (!await recovery()) return;
   if (start === "round") { if (lookPages) await decideRound(context, ui, lookPages, (offers, seen) => store(offers, false, seen)); return; }

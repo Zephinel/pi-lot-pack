@@ -154,7 +154,7 @@ test("the log names the overruled rules only for a question the user answered on
 
 test("calls recorded after the log was read count at once, and the latest question asked names the last command", async () => {
   const history = [{ time: "t", tool: "bash", outcome: "deny", by: "user", decision: "confirm", reason: "r", summary: "git push --force", overruled: ["a"] }];
-  const habits = createHabits({ history: async () => history }, { identify: () => undefined }, async () => {});
+  const habits = createHabits({ forCounts: async () => history }, { identify: () => undefined }, async () => {});
   habits.count();
   await habits.counted();
   assert.deepEqual(habits.ruleCount("a"), { allowed: 0, asked: 1, last: "git push --force", lastTime: "t" });
@@ -184,7 +184,7 @@ test("calls recorded after the log was read count at once, and the latest questi
 test("a call recorded while the log is read counts once, whether another write put it in the file before the reading ended or not", async () => {
   const file = [];
   let began, release;
-  const log = { history: () => new Promise((resolve) => { began(); release = () => resolve([...file]); }) };
+  const log = { forCounts: () => new Promise((resolve) => { began(); release = () => resolve([...file]); }) };
   const habits = createHabits(log, { identify: () => undefined }, async () => {});
   const reading = () => { const started = new Promise((resolve) => { began = resolve; }); habits.count(); return started; };
   const allowed = (id, summary) => ({ id, time: "t", tool: "bash", reason: "r", outcome: "allow", decision: "allow", by: "rule", allowedBy: ["a"], summary });
@@ -223,6 +223,9 @@ test("the question says which allow rule held, and that it still asks; a refusal
   const { pi, asked } = await asking([["git push", "allow"]]);
   await pi.bash("git push --force");
   assert.equal(asked.at(-1).overruled, text.prompt.overruled('rule for commands starting with "git push"', true));
+  const narrow = await asking([["git push origin main", "allow"]]);
+  await narrow.pi.bash("git push origin main > ~/.zshrc");
+  assert.equal(narrow.asked.at(-1).overruled, text.prompt.overruled('rule for the command "git push origin main"', false), "a rule for one push is named as what it covers");
   await pi.bash("git fetch origin");
   assert.equal(asked.at(-1).overruled, undefined, "a question about a command no allow rule held for says nothing of one");
   const noScreen = await machine();

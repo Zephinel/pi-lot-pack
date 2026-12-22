@@ -25,7 +25,7 @@ const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 
 
 export type Category = QuestionCategory;
 /**
- * `scripts`: allow a directory's scripts in this project; `assignable`: allow once and put the names on the list of variables (scope table 2.1).
+ * `scripts`: allow a directory's scripts in this project; `assignable`: allow once and put the names on the list of variables.
  * `sandbox`: allow, and turn the sandbox on for this session; `folders`: where no sandbox can run, allow, and for this session
  * every command the sandbox would have run unasked.
  */
@@ -67,7 +67,7 @@ export const WHY: Record<Reason, string> = {
 /**
  * Why Pi asks, from the reason and what the call does: a command asked about only for the
  * settings it starts with names them, and a call outside the user's folders says whether it reads or changes there.
- * `facts.complex`: why the line was not understood; a parser failure is named as such (scope table 7).
+ * `facts.complex`: why the line was not understood; a parser failure is named as such.
  */
 export const why = (reason: Reason, facts?: Partial<Pick<Facts, "complex" | "settings" | "paths">>): string => {
   if (reason === "complex-shell" && facts?.complex === UNREADABLE) return "The command could not be read, so what it does is not clear.";
@@ -302,7 +302,7 @@ export function remembered(suggestion: Suggestion | undefined, more: readonly Su
 
 /** `more`: what else the same command line needs; the answer that remembers covers all of it, listed by `remembered`. */
 /** `look`: the tool has been allowed one call at a time again and again, and a look at its code may tell what rule fits. */
-/** `variables`: names this question is asked about only because of, each allowed twice before (scope table 2.1). */
+/** `variables`: names this question is asked about only because of, each allowed twice before. */
 /** `session`: what the question offers for the rest of the session in place of a rule. */
 export function options(category: Category, suggestion: Suggestion | undefined, files: readonly string[] = [], more: readonly Suggestion[] = [], alternatives: readonly Suggestion[] = [], look = false, variables: readonly string[] = [], session?: SessionOffer): { choice: Choice; label: string }[] {
   const plain = baseOptions(category, suggestion, files, more);
@@ -349,7 +349,7 @@ export const HELP = [
   "",
   "/permissions: what is set now",
   "/permissions help: this text",
-  "/permissions level <pass|relaxed|balanced|strict> [--session] [--yes]: set the permission mode. Pass is You Shall Pass, which runs everything without asking, after you confirm once",
+  "/permissions level <pass|relaxed|balanced|strict> [--session] [--yes]: set the permission mode. pass is You Shall Pass, which runs everything without asking (after you confirm once)",
   "/permissions pass-sandbox [on|off] [--session]: run commands in the sandbox in You Shall Pass, or not. Without on or off, it switches between on and off",
   "/permissions trust [path] [--read-only]: let Pi work in a folder without asking you",
   "/permissions untrust [path]: remove a folder that you added with trust",
@@ -377,7 +377,10 @@ export function statusText(snapshot: Snapshot, written: AuditLogSummary, forSess
   const level = snapshot.sessionLevel ? `${said(snapshot.sessionLevel)} for this session (saved: ${said(snapshot.savedLevel)})` : said(rules.level);
   const lines = [`Permission mode: ${level}`];
   if (snapshot.paused) lines.push(text.settings.paused(snapshot.paused));
-  lines.push("Folders:", ...(rules.directories.length ? rules.directories.map((item) => `  ${item.path}  ${ACCESS[item.access]}`) : ["  none"]));
+  const folders = rules.directories.map((item) => `  ${item.path}  ${ACCESS[item.access]}`);
+  // What is open of Pi's own is one line, not one for each of its folders.
+  if (rules.pi?.reads.length) folders.push(`  Pi's own files and earlier sessions in this folder  ${ACCESS["read-only"]}`);
+  lines.push("Folders:", ...(folders.length ? folders : ["  none"]));
   lines.push(`Rules: ${rules.commands.length} for commands, ${rules.tools.length} for tools`);
   const granted = [
     ...session.directories.map((item) => `  folder ${item.path} (${ACCESS[item.access]})`),
@@ -699,6 +702,8 @@ export const text = {
       notOneCommand: (typed: string) => `${typed} cannot be used as a rule. Type how one command starts, without variables, redirections or signs that join commands, such as && and |.`,
       // Where Allow is not among the choices.
       cannotAllow: "You can choose Ask or Deny, but not Allow. An allow rule has no effect on these commands because they are dangerous, or too complex to tell what they do.",
+      // On the page of a rule for a push that names its branch, or one typed so.
+      allowsOnePush: "Allow covers only this command, with nothing after it. Ask and Deny cover every command that starts with it.",
       noEffect: (decision: string) => `${decision} (no effect)`,
       // An allow rule that, in the log, held only for commands that Pi still asked about.
       stillAsked: (decision: string) => `${decision} (asked every time it matched)`,
@@ -707,7 +712,7 @@ export const text = {
       notAllowed: (count: number) => (count === 1 ? "1 rule did not change because an allow rule has no effect on its commands." : `${count} rules did not change because an allow rule has no effect on their commands.`),
       inProject: "Change where it applies (now: this project)",
       everywhere: "Change where it applies (now: all projects)",
-      // Scope table 2.1: names a command may set in front of it (`CI=1 npm test`) without a question for them.
+      // Names a command can set in front of it (`CI=1 npm test`) without a question for them.
       variables: (count: number) => `Environment variables a command can start with (${count})`,
       variablesTitle: "Environment variables a command can start with\n\nA command can start with environment variables, such as “CI=1 npm test”. These variables do not trigger a permission question on their own. Other variable names still trigger a question.",
       addVariable: "Add a variable…", variableInput: "Environment variable name, for example: CI", variableInvalid: (name: string) => `${name} is not a valid variable name. Use letters, digits and _, and do not start with a digit.`, variableNever: (name: string) => `${name} can change how programs run, so you cannot add it here. When Pi asks about a command that sets ${name}, you can allow that exact command once.`,

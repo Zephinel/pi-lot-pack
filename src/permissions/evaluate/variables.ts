@@ -15,7 +15,7 @@
 export const LOADS = /^(?:PATH|IFS|ENV|BASH_ENV|BASH_FUNC_\w+|SHELLOPTS|BASHOPTS|PROMPT_COMMAND|ZDOTDIR|LD_\w+|DYLD_\w+|GIT_\w+|HOME|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|PAGER|MANPAGER|EDITOR|VISUAL|LESS\w*|MORE|RIPGREP_CONFIG_PATH|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PYTHONUSERBASE|PERL5OPT|PERL5LIB|PERLLIB|RUBYOPT|RUBYLIB)$/;
 
 /**
- * The default whitelist (Q1): names that change output, logging or mode, not which program runs or what it
+ * The default whitelist: names that change output, logging or mode, not which program runs or what it
  * loads. `LC_*` matches `LC_` followed by capitals and underscores. The user may remove and add names (2.1).
  */
 export const DEFAULT_ASSIGNABLE: readonly string[] = [

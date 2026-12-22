@@ -110,7 +110,7 @@ export interface GateDependencies {
    * `coming`: the question is shown next; until then it only waits, and the screen is not kept for it.
    */
   screen?: (context: GateContext) => { context: GateContext; end(): void; coming?(): void };
-  /** The sandbox trial: whether it takes this question over, so the call runs in the sandbox unasked (scope table 12). Must answer at once. */
+  /** Whether the sandbox takes this question over, so the call runs in the sandbox unasked. Must answer at once. */
   sandbox?: (decision: Decision, event: GateEvent) => boolean;
   /** What a question may offer for the rest of the session in place of a rule. Must answer at once. */
   sessionOffer?: (decision: Decision, event: GateEvent) => SessionOffer | undefined;
@@ -138,7 +138,7 @@ export interface GateDependencies {
   onDenied?: (event: GateEvent) => void;
   /** How often the user allowed what this suggestion covers one call at a time, as the log shows. Must answer at once. */
   habit?: (suggestion: Suggestion, project: string) => number;
-  /** Allows of calls asked about only because of variables outside the whitelist, by name (scope table 2.1). */
+  /** Allows of calls asked about only because of variables outside the whitelist, by name. */
   assignable?: { count(name: string): number; add(names: readonly string[]): void };
 }
 
@@ -341,7 +341,7 @@ export function createGate(dependencies: GateDependencies) {
     // One answer serves calls that would store the same rule, and run on the same side of the sandbox: a question
     // that did not say "outside" does not let a call run outside.
     // The model's ask about a refused call is a question of its own.
-    // Runs of one script differ by their arguments, which the rule leaves out: each is a question of its own (hard gate 4).
+    // Runs of one script differ by their arguments, which the rule leaves out: each is a question of its own.
     const oneRun = [suggestion, ...(more ?? [])].some((item) => item?.kind === "command" && namesScript(item.prefix)) ? [wholeSummary(event, decision.facts)] : [];
     // Nor does an answer for the session serve a call it was not offered for.
     const forSession = request.options.find((option) => option.choice === "sandbox" || option.choice === "folders")?.choice ?? "";
@@ -621,7 +621,7 @@ export function createGate(dependencies: GateDependencies) {
     check,
     /**
      * Whether the user allowed this call when asked because what its search reads could not be listed. Once per call:
-     * every other search that cannot be listed when it goes on is blocked (hard gate 1).
+     * every other search that cannot be listed when it goes on is blocked.
      */
     unseenAllowed(id: string): boolean { return unseen.delete(id); },
     /**

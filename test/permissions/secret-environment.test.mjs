@@ -1,4 +1,4 @@
-// Which variables are kept out of the sandbox (scope table 12): the rules of src/redact applied to a name and its value.
+// Which variables are kept out of the sandbox: the rules of src/redact applied to a name and its value.
 // Fast and pure: in the mutation runs' tests, where the sandbox's own file is not, for they are what tests the
 // detection of random-looking values. Moved here from sandbox.test.mjs.
 import assert from "node:assert/strict";
@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { filterEnvironment } from "../../src/permissions/sandbox/environment.ts";
 
-// Synthetic values only (scope table 8.6).
+// Synthetic values only.
 const TOKEN = "ghp_0123456789abcdefABCDEF0123456789abcd";
 
 test("env-01..07: what envops would mask is left out of the sandbox", () => {

@@ -4,10 +4,12 @@
 //    buttons actually shown).
 // 3. A text fence over every user-facing copy file so a new string added later cannot reintroduce banned forms.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+
+import { PUBLIC_DOCS } from "../../scripts/public-files.mjs";
 
 import { ANSWERED, WHY, options, text, title, why } from "../../extensions/permissions/copy.ts";
 import { FOUND, LOOK_ENDED, NO_ANSWER, delegateText } from "../../extensions/permissions/delegate-copy.ts";
@@ -43,7 +45,9 @@ const BANNED = [
   { name: "tongue-twister: known to only read", pattern: /\bknown to only read\b/i },
   { name: "stale reference to deleted Layout page or old Style panel effects", pattern: /\b(?:Layout page|Style panel (?:effect|setting))\b/i },
   { name: "phrasal verb 'take ... out of' (use remove ... from)", pattern: /\btak(?:e|es|ing|en)\b[^.!?]{0,25}\bout of\b/i },
-  { name: "non-native trailing ', also of/the/in/for/those' (use ', including')", pattern: /,\s+also\s+(?:of|the|in|for|those)\b/i },
+  { name: "non-native trailing ', also ...' (use ', including' or 'even')", pattern: /,\s+also\s+(?:a|an|one|those|the|in|on|of|for|when|while|across|not|its)\b/i },
+  { name: "wordy passive 'Nothing was changed' (use 'Nothing changed')", pattern: /\bNothing was changed\b/ },
+  { name: "non-native 'can lack' or 'could not come here'", pattern: /\b(?:can lack|could not come here)\b/i },
   { name: "banned synonym (always ask / refuse / approval / stop allowing / never allow / ask first / never run)", pattern: /\b(always ask|refuse[ds]?|needs your approval|stop allowing|never allow|ask first|never run)\b/i },
   { name: "Pi acting as the extension", pattern: /\bPi (allowed|blocked|decided|saved|sends|keeps|replaces|removed|closed|could not (save|read|write|copy|import|close))\b|\bHow should Pi notify\b/ },
   { name: "internal extension leak", pattern: /\b(an extension use it|pi-notifier is)\b/i },
@@ -56,7 +60,7 @@ const BANNED = [
   { name: "internal 'sync' acting as questioner", pattern: /\bsync asks\b/i },
   { name: "comma before because", pattern: /, because\b/i },
   { name: "semicolon chain", pattern: /;/ },
-  { name: "double punctuation", pattern: /\.\.(?!\.)|\.\)\.|!\.|\?\./ },
+  { name: "double punctuation", pattern: /\.\.(?![./])|\.\)\.|!\.|\?\./ },
 ];
 
 const NO_SECOND_PERSON = [{ name: "second person in model/chat reason", pattern: /\byou(?:r|rs|rself|rselves|'re|'ve|'ll|'d)?\b/i }];
@@ -229,6 +233,7 @@ test("wording: WHY and BECAUSE cover the exact same Reason set and every rendere
   for (const how of ["strict", "rule", "no-ui"]) {
     for (const rule of [
       ruleFor({ prefix: ["git", "push"] }),
+      ruleFor({ prefix: ["git", "push", "origin", "main"], decision: "allow" }),
       ruleFor({ exact: "rm -rf /tmp/x" }),
       ruleFor({ scripts: "/work/scripts" }, "/work"),
     ]) {
@@ -376,10 +381,24 @@ test("wording: parameterized copy functions render whole sentences across edge v
     checkText(syncWords.session.failed(added), `sync.session.failed(${added.length})`);
   }
   for (const count of [1, 2]) {
-    checkText(syncWords.location.sessions.pick.syncAll(count), `sync.pick.syncAll(${count})`);
-    checkText(syncWords.location.sessions.pick.syncNone(count), `sync.pick.syncNone(${count})`);
-    checkText(syncWords.location.sessions.pick.project(count, 1, count, "Repo"), `sync.pick.project(${count})`);
+    for (const each of [false, true]) checkText(syncWords.location.sessions.pick.project(count, 1, count, "Repo", each), `sync.pick.project(${count},${each})`);
+    checkText(syncWords.location.branches.others(count), `sync.branches.others(${count})`);
   }
+  const branches = syncWords.location.branches;
+  for (const missing of [undefined, "gone", "new"]) {
+    for (const mine of [false, true]) {
+      for (const picked of [false, true]) {
+        checkText(branches.help(mine, picked, missing), `sync.branches.help(${mine},${picked},${missing})`);
+        if (mine || picked || missing) checkText(branches.value(mine, false, picked, missing), `sync.branches.value(${mine},${picked},${missing})`, RENDERED_SHAPE);
+      }
+    }
+  }
+  assert.equal(branches.value(false, false, false, undefined), "", "a branch that is nothing of these has no value");
+  assert.equal(branches.value(true, true, true, undefined), "this computer, default, selected");
+  for (const text of [branches.gone("dev", "Repo"), branches.missing("dev", "Repo"), branches.created("dev", "main"), branches.taken("dev", "Repo"), branches.createdNotSaved("dev", "main", "/x/sync.json"),
+    branches.remove.title("dev", "Repo"), branches.remove.message("Repo"), branches.deleted("dev", "Repo"), branches.moved("dev", "Repo"), branches.create.title("main")]) checkText(text, "sync.branches");
+  assert.equal(syncWords.location.title("Home", ""), "Home");
+  assert.equal(syncWords.location.title("Home", "git@host:a/b.git"), "Home  git@host:a/b.git");
   checkText(syncWords.location.sessions.pick.unread("Repo", "NETWORK"), "sync.pick.unread");
   for (const side of ["local", "remote"]) {
     for (const why of ["link", "unreadable"]) {
@@ -397,12 +416,6 @@ test("wording: parameterized copy functions render whole sentences across edge v
     checkText(sharedWords.pick.badFolderName(bad), `shared.pick.badFolderName(${JSON.stringify(bad)})`, RENDERED_SHAPE);
   }
   assert.match(sharedWords.pick.badFolderName(""), /^That cannot be a folder name/);
-  for (const cwd of [undefined, "", "   ", "/work/app"]) {
-    checkText(syncWords.location.sessions.largest(2048, cwd), `sync.sessions.largest(${JSON.stringify(cwd)})`, RENDERED_SHAPE);
-  }
-  assert.equal(syncWords.location.sessions.largest(2048, ""), "The largest is 2 KB.");
-  assert.equal(syncWords.location.sessions.largest(2048, "   "), "The largest is 2 KB.");
-  assert.equal(syncWords.location.sessions.largest(2048, "/work/app"), "The largest is 2 KB, from /work/app.");
   for (const empty of [undefined, "", "   "]) {
     assert.equal(toolsetWords.page.key(empty), "Shortcut: none");
     assert.equal(toolsetWords.page.instructions(empty), "Instructions for Pi: none");
@@ -413,9 +426,6 @@ test("wording: parameterized copy functions render whole sentences across edge v
   assert.equal(syncWords.location.sessions.pick.sessionLabel(undefined, "", false), "(no messages)");
   assert.equal(syncWords.location.sessions.pick.sessionLabel(undefined, "   ", true), "(no messages) (this session)");
   assert.match(syncWords.location.sessions.pick.sessionLabel(Date.UTC(2026, 11, 18, 12, 0), "fix tests", true), /  fix tests \(this session\)$/);
-  checkText(syncWords.location.sessions.pick.stoppedElsewhere, "sync.pick.stoppedElsewhere", RENDERED_SHAPE);
-  assert.equal(syncWords.location.sessions.here(1, 2048), "This computer has 1 Pi session (2 KB).");
-  assert.equal(syncWords.location.sessions.here(2, 2048), "This computer has 2 Pi sessions (2 KB in all).");
   assert.ok(
     notifierWords.adapters.notLoadedHelp("todo", "yours").includes(`“${notifierWords.connect.sameAs("todo")}”`),
     "notLoadedHelp must quote the exact sameAs button label",
@@ -783,11 +793,168 @@ test("wording fence: no user-facing copy file introduces banned phrasing", { ski
   assert.equal(visibleText, "", `index.html leaks visible UI text outside copy.ts: ${visibleText}`);
 });
 
-test("colors are spelled the American way, in words, names and settings alike", { skip: readsSource }, () => {
-  const files = ["extensions", "src", "scripts", "test"].flatMap((root) => readdirSync(root, { recursive: true }).map((name) => join(root, String(name))))
+test("colors are spelled the American way across code and tests", { skip: readsSource }, () => {
+  const codeFiles = ["extensions", "src", "scripts", "test"].flatMap((root) => readdirSync(root, { recursive: true }).map((name) => join(root, String(name))))
     .filter((file) => /\.(ts|js|mjs|css|html|md)$/.test(file) && !file.includes("node_modules") && file !== join("test", "permissions", "wording.test.mjs"));
-  const found = files.flatMap((file) => readFileSync(file, "utf8").split("\n").flatMap((line, at) =>
+  const found = codeFiles.flatMap((file) => readFileSync(file, "utf8").split("\n").flatMap((line, at) =>
     // grep's own option, which the permission core must know under both spellings.
     /colour|\bgrey\b/i.test(line.replaceAll("--color --colour", "")) ? [`${file}:${at + 1}: ${line.trim().slice(0, 80)}`] : []));
   assert.deepEqual(found, []);
+});
+
+const DOC_BANNED = [
+  { name: "ambiguous modal 'may' (use 'can' or 'possibly')", pattern: /(?<!\b\d{1,2}\s)\bmay\b(?!\s+(?:\d{1,2}\b|20\d\d\b))/i },
+  { name: "future/conditional tense (would/will)", pattern: /\b(would|will)\b/i },
+  { name: "non-native preposition 'on /<command>' (use 'in /<command>')", pattern: /\bon\s+(?:`?\/(?:permissions|toolset|notifier|super-footer|sync|copy-shortcut))\b/ },
+  { name: "non-native trailing ', also ...' (use ', including' or 'even')", pattern: /,\s+also\s+(?:a|an|one|those|the|in|on|of|for|when|while|across|not|its)\b/i },
+  { name: "phrasal verb (go through / going through / take back / go back to)", pattern: /\b(?:go(?:ing)? through|takes?\s+(?:[^.!?]{0,30}\s+)?back|go(?:es)? back to)\b/i },
+  { name: "British spelling (use American English)", pattern: /\b(?:licences?|recognis(?:e[ds]?|ing)|modelled|modelling|behaviour|cancelling|labelled|colour|grey)\b/i },
+  { name: "comma before because", pattern: /, because\b/i },
+  { name: "semicolon chain", pattern: /;/ },
+  { name: "double punctuation", pattern: /\.\.(?![./])|\.\)\.|!\.|\?\./ },
+];
+
+/** Replaces CommonMark inline code spans of any backtick delimiter length (including `` ` ``) with `code`. */
+function stripInlineCode(line) {
+  return line.replace(/(`+)(?!`)(?:(?!\1).)+?\1(?!`)/g, "code").replace(/&(?:#\d+|#x[\da-fA-F]+|[a-zA-Z][\w-]*);/g, "entity");
+}
+
+/** Strips fenced code blocks, inline code spans, HTML entities, and Markdown link targets so prose rules never fire on code or URLs. */
+function stripMarkdownCode(markdown) {
+  const out = [];
+  let inFence = false;
+  for (const line of markdown.split("\n")) {
+    if (/^\s*```/.test(line)) { inFence = !inFence; out.push(""); continue; }
+    out.push(inFence ? "" : stripInlineCode(line).replace(/!?\[([^\]]*)\]\([^)]+\)/g, "$1"));
+  }
+  return out;
+}
+
+/** Extracts prose lines from JSDoc blocks (/** ... *\/), skipping fenced code examples inside JSDoc. */
+function extractJsDocProse(source) {
+  const out = [];
+  const lines = source.split("\n");
+  let inBlock = false;
+  let inFence = false;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    if (!inBlock) {
+      const start = raw.indexOf("/**");
+      if (start === -1) continue;
+      const end = raw.indexOf("*/", start + 3);
+      if (end !== -1) {
+        const text = raw.slice(start + 3, end).trim();
+        if (text) out.push([i + 1, stripInlineCode(text)]);
+      } else {
+        inBlock = true;
+        inFence = false;
+        const text = raw.slice(start + 3).trim();
+        if (text) out.push([i + 1, stripInlineCode(text)]);
+      }
+    } else {
+      const end = raw.indexOf("*/");
+      const segment = (end === -1 ? raw : raw.slice(0, end)).replace(/^\s*\*\s?/, "").trim();
+      if (end !== -1) inBlock = false;
+      if (/^```/.test(segment)) { inFence = !inFence; continue; }
+      if (!inFence && segment) out.push([i + 1, stripInlineCode(segment)]);
+    }
+  }
+  return out;
+}
+
+test("wording fence: published docs follow plain wording, American spelling, and UI label truth", { skip: readsSource }, () => {
+  // Seeded-fault self-test: every doc rule must fail on its defect class, and valid dates/entities/double-backticks must not fool it.
+  for (const [sample, expected] of [
+    ["Settings may be edited.", /ambiguous modal/],
+    ["The command would fail.", /future\/conditional/],
+    ["Change settings on /permissions.", /on \/<command>/],
+    ["Syncs all items, also a hidden one.", /trailing ', also/],
+    ["Undo takes back the last change.", /phrasal verb/],
+    ["Each palette keeps its licence.", /British spelling/],
+    ["It stopped, because of an error.", /comma before because/],
+    ["First clause; second clause.", /semicolon chain/],
+    ["Done (see note.).", /double punctuation/],
+    ["Press `` ` `` and settings may drift.", /ambiguous modal/],
+  ]) {
+    const [cleaned] = stripMarkdownCode(sample);
+    assert.ok(DOC_BANNED.some((rule) => rule.pattern.test(cleaned) && expected.test(rule.name)), `seeded fault missed: ${sample}`);
+  }
+  for (const allowed of ["Released on 15 May 2026.", "Updated in May 2026.", "Use A &amp; B."]) {
+    const [cleaned] = stripMarkdownCode(allowed);
+    assert.equal(DOC_BANNED.some((rule) => rule.pattern.test(cleaned)), false, `false positive on: ${allowed}`);
+  }
+
+  const extensionReadmes = readdirSync("extensions")
+    .map((name) => join("extensions", name, "README.md"))
+    .filter((file) => existsSync(file));
+  const skillRefs = readdirSync("extensions", { recursive: true })
+    .map((name) => join("extensions", String(name)))
+    .filter((file) => /\/skills\/[^/]+\/references\/[^/]+\.md$/.test(file));
+  const topDocs = ["THIRD_PARTY_NOTICES.md", "public/README.md", "public/CONTRIBUTING.md", "public/SECURITY.md", "public/CHANGELOG.md", "README.md", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md"]
+    .filter((file) => existsSync(file));
+  const docs = [...new Set([...PUBLIC_DOCS.filter((file) => existsSync(file)), ...extensionReadmes, ...skillRefs, ...topDocs])].sort();
+  assert.ok(docs.length >= 17, `expected published docs, found ${docs.length}`);
+
+  const violations = [];
+  for (const file of docs) {
+    const lines = stripMarkdownCode(readFileSync(file, "utf8"));
+    lines.forEach((line, index) => {
+      for (const rule of DOC_BANNED) {
+        if (rule.pattern.test(line)) violations.push(`${file}:${index + 1} [${rule.name}]: ${line.trim().slice(0, 100)}`);
+      }
+    });
+  }
+  assert.deepEqual(violations, []);
+
+  // Truth-to-UI check: bold table labels in settings pages and extension guides must match actual copy literals (not comments).
+  const literalsOf = (...paths) => paths
+    .flatMap((p) => extractLiterals(readFileSync(p, "utf8")))
+    .map((literal) => literal.toLowerCase());
+  const labelChecks = [
+    ["docs/permissions/settings-page.md", literalsOf("extensions/permissions/copy.ts", "extensions/permissions/sandbox-copy.ts", "extensions/permissions/delegate-copy.ts", "extensions/permissions/rules-copy.ts")],
+    ["docs/super-footer/settings-page.md", literalsOf("extensions/super-footer/copy.ts")],
+    ["extensions/permissions/README.md", literalsOf("extensions/permissions/copy.ts", "extensions/permissions/sandbox-copy.ts", "extensions/permissions/delegate-copy.ts", "extensions/permissions/rules-copy.ts")],
+    ["extensions/notifier/README.md", literalsOf("extensions/notifier/copy.ts")],
+    ["extensions/sync/README.md", literalsOf("extensions/sync/copy.ts")],
+  ];
+  const labelDrift = [];
+  for (const [doc, literals] of labelChecks) {
+    if (!existsSync(doc)) continue;
+    let checked = 0;
+    readFileSync(doc, "utf8").split("\n").forEach((line, index) => {
+      const match = /^\|\s*\*\*([^*]+)\*\*\s*\|/.exec(line);
+      if (!match) return;
+      checked++;
+      const label = match[1].trim().toLowerCase();
+      if (!literals.some((literal) => literal === label || literal.startsWith(`${label} `) || literal.startsWith(`${label}…`))) {
+        labelDrift.push(`${doc}:${index + 1}: documented label "${match[1].trim()}" not found in copy literals`);
+      }
+    });
+    assert.ok(checked > 0, `${doc} must match at least one UI label row`);
+  }
+  assert.deepEqual(labelDrift, []);
+});
+
+test("wording fence: public protocol and shared capability doc comments follow plain wording", { skip: readsSource }, () => {
+  // Seeded-fault self-test: extractJsDocProse checks JSDoc prose while skipping fenced code blocks inside JSDoc.
+  const sampleDoc = "/**\n * Extensions may copy this.\n * ```ts\n * const x = 1; // ignored\n * ```\n */\nexport const v = 1;\n";
+  const sampleLines = extractJsDocProse(sampleDoc);
+  assert.equal(sampleLines.length, 1);
+  assert.ok(DOC_BANNED.some((rule) => rule.pattern.test(sampleLines[0][1])));
+
+  const apiFiles = [
+    "extensions/notifier/protocol.ts",
+    "extensions/super-footer/protocol.ts",
+    "extensions/sync/protocol.ts",
+    "extensions/shared/capabilities.ts",
+  ];
+  const violations = [];
+  for (const file of apiFiles) {
+    for (const [lineNo, prose] of extractJsDocProse(readFileSync(file, "utf8"))) {
+      for (const rule of DOC_BANNED) {
+        if (rule.pattern.test(prose)) violations.push(`${file}:${lineNo} [${rule.name}]: ${prose.slice(0, 100)}`);
+      }
+    }
+  }
+  assert.deepEqual(violations, []);
 });

@@ -175,7 +175,7 @@ test("the main page keeps its keys in view on a 24-line screen", async () => {
   const lines = component.render(60).map(strip);
   assert.ok(lines.length <= roomOf({ terminal: { rows: 24 } }), lines.join("\n"));
   assert.ok(lines.some((line) => line.includes("Row 9")), "every row in view");
-  assert.ok(lines.some((line) => line.includes("back")), "and the keys");
+  assert.ok(lines.some((line) => line.includes("close")), "and the keys");
 });
 
 test("from the third time a call is allowed one at a time, its question says how often", async () => {

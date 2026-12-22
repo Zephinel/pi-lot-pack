@@ -115,7 +115,7 @@ export async function kept(box) {
     if (content === undefined) continue;
     try {
       const document = JSON.parse(content);
-      // The variable list the settings do not hold is the default one (scope table 2.1).
+      // The variable list the settings do not hold is the default one.
       if (name === "settings" && document.assignable === undefined) document.assignable = DEFAULT_ASSIGNABLE;
       walk(name, [], document);
     } catch { places.set(JSON.stringify([name]), content); }

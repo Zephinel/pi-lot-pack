@@ -1,10 +1,10 @@
 # Notifier
 
-**Sends a desktop notification, plays a sound, rings the terminal bell or runs a command of yours when Pi finishes, an error stops Pi or Pi asks you something. Any other extension's events can be notifications too: `/skill:notifier` has Pi, or another agent such as Claude Code or Codex, read the extension's code and write the adapter that connects it.**
+**Sends a desktop notification, plays a sound, rings the terminal bell or runs a command when Pi finishes, stops with an error, or asks you something. `/skill:notifier` lets Pi or another agent (such as Claude Code or Codex) read any other extension's code and write an adapter for its events.**
 
 [Install](#install) · [Events](#events) · [Events of other extensions](#events-of-other-extensions) · [The settings page](#the-settings-page) · [Commands](#commands) · [Files](#files) · [For other extensions](#for-other-extensions) · [Limits](#limits) · [Development checks](#development-checks) · [Events and the page in full](../../docs/notifier/reference.md) · [Every setting](../../docs/notifier/settings.md)
 
-Notifier is a separate extension of Pi-lot Pack and depends on no other extension, nor does any depend on it, the permission extension included: each says its own events on Pi's event bus, and an adapter tells the notifier which are notifications. Turning notifications off, or a failure to send one, changes no question, allow or refusal of the permission extension (`extensions/permissions/`).
+Notifier is a standalone Pi-lot Pack extension with no dependencies on other extensions. Each extension emits events on Pi's event bus, and adapters map them to notifications. Turning notifications off, or a delivery failure, never affects permission decisions (`extensions/permissions/`).
 
 ## Install
 
@@ -25,13 +25,13 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 | `subagent_complete` | A subagent of an extension finished | Bubble | `{title}` | `{message}{timestampSuffix}` |
 | `<extension>.<name>` | An event another extension declared | The first sound that no event plays | `{title}` | `{message}{timestampSuffix}` |
 
-The first time a sound plays on a computer when Pi finishes or stops because of an error, the chat says which sound it was and what it means. It also says that `/notifier` plays the sound of each event and changes it. It is said once on each computer. The sound of a question or a permission question is not explained, because its dialog can cover the chat.
+The first time a sound plays on a computer when Pi finishes or stops because of an error, the chat says which sound it was and what it means. It also says that `/notifier` plays the sound of each event and changes it. It is said once on each computer. The sound of a question or a permission question is not explained because its dialog can cover the chat.
 
 `complete` and `error` are sent when Pi's run is over, and a session without a UI sends nothing. When each event is sent, and what its text leaves out: [when each event is sent](../../docs/notifier/reference.md#when-each-event-is-sent).
 
 ## Events of other extensions
 
-Extensions emit events of their own on Pi's event bus. An **adapter**, a JSON file for each extension, says which of them are which notifications. Pi-lot Pack comes with the adapters of its own extensions; yours are in `~/.pi/agent/pi-lot-pack/notifier-adapters/<extension>.json`.
+Extensions emit events of their own on Pi's event bus. An **adapter**, a JSON file for each extension, says which of them are which notifications. Pi-lot Pack comes with the adapters of its own extensions. Yours are in `~/.pi/agent/pi-lot-pack/notifier-adapters/<extension>.json`.
 
 To connect an extension, choose it under `Connect your extensions` on the `/notifier` page, and have Pi or another agent write its adapter. Run `/reload` to use it.
 
@@ -70,10 +70,10 @@ Under Pi's agent folder (`~/.pi/agent` unless Pi is configured otherwise):
 
 | File | Holds |
 |---|---|
-| `pi-lot-pack/notifier.json` | The settings. It may be a symbolic link, into a folder you sync for example; a save follows the link and updates its target |
+| `pi-lot-pack/notifier.json` | The settings. Can be a symbolic link (for example, into a synced folder). Saving follows the link and updates its target |
 | `pi-lot-pack/notifier-local.json` | What is true of this computer only. Do not sync it |
 | `pi-lot-pack/notifier-adapters/` | Your adapters, one JSON file for each extension |
-| `pi-lot-pack/notifier-sounds/` | The sounds you imported. Import and remove them on `/notifier` |
+| `pi-lot-pack/notifier-sounds/` | The sounds you imported. Import and remove them in `/notifier` |
 | `pi-lot-pack/notifier.debug.log` | The debug log, with `"debug": true` in the settings |
 
 A usual `notifier.json` for Ghostty:
@@ -97,9 +97,9 @@ A usual `notifier.json` for Ghostty:
 
 Every setting, the template variables of titles and messages, sounds and the command hook: [settings](../../docs/notifier/settings.md).
 
-`notifier-local.json` holds what is true of this computer only: whether you saw the test notification, in which terminals the question about sending through them was answered, the extensions you marked as not needed or connected by an adapter with another name, the adapters already said to work, and whether the first sound was explained. The templates of the sync extension do not name it; a sync item of your own that holds the whole `pi-lot-pack` folder takes it to the other computer.
+`notifier-local.json` stores machine-specific state: test notification results, terminal-notification prompt answers, extensions marked as not needed or linked to a renamed adapter, adapters confirmed working, and whether the first sound was explained. Sync's templates exclude it, though a custom sync item covering the whole `pi-lot-pack` folder still copies it.
 
-With `"debug": true`, the log goes only to `~/.pi/agent/pi-lot-pack/notifier.debug.log` (at 5 MB it becomes `.old-<timestamp>-<pid>`; about 15 MB of old logs are kept in all):
+With `"debug": true`, the log goes only to `~/.pi/agent/pi-lot-pack/notifier.debug.log` (rotating at 5 MB to `.old-<timestamp>-<pid>`, keeping up to about 15 MB of old logs):
 
 ```bash
 tail -n 120 ~/.pi/agent/pi-lot-pack/notifier.debug.log

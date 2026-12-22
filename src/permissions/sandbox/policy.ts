@@ -1,5 +1,5 @@
 /**
- * The sandbox trial (scope table section 12): which questions a sandbox may take over, and what the
+ * Sandbox policy: which questions a sandbox can take over, and what the
  * sandbox lets a command touch. Pure: no disk, no sandbox; the extension runs it.
  */
 import { DEFAULT_CONFIG_PATHS, TRUSTED_ONLY } from "../evaluate/defaults.ts";
@@ -7,7 +7,7 @@ import { parseShell } from "../evaluate/shell.ts";
 import type { Decision, Level, Reason, Rules } from "../evaluate/types.ts";
 import { table } from "../evaluate/table.ts";
 
-/** The basic tier of domains (scope table 8.5), after bike4mind's default list. */
+/** The basic tier of domains, after bike4mind's default list. */
 export const BASIC_DOMAINS: readonly string[] = [
   "registry.npmjs.org", "*.npmjs.org", "registry.yarnpkg.com",
   "pypi.org", "*.pypi.org", "files.pythonhosted.org",
@@ -17,21 +17,21 @@ export const BASIC_DOMAINS: readonly string[] = [
 ];
 
 /** Questions a sandbox may answer: the program has no rule, the line cannot be read, or it reaches the network. */
-const TAKEN_OVER: ReadonlySet<Reason> = new Set(["no-command-rule", "complex-shell", "network-command"]);
+const TAKEN_OVER: ReadonlySet<Reason> = new Set(["no-command-rule", "complex-shell", "network-command", "outside-directories"]);
 /**
  * What the other parts of the same line may also be asked about, for the sandbox to take the question over: those it
  * holds, folders included, whose writes it judges by the paths below. A rule of the user's that asks, protected
  * configuration or a guess at a protected file keep the question (the sandbox's own list,
  * not the delegate's).
  */
-const PARTS_TAKEN_OVER: ReadonlySet<Reason> = new Set([...TAKEN_OVER, "outside-directories", "readonly-directory"]);
+const PARTS_TAKEN_OVER: ReadonlySet<Reason> = new Set([...TAKEN_OVER, "readonly-directory"]);
 
 const base = (word: string) => word.slice(word.lastIndexOf("/") + 1);
 
 const PUBLISHES = new Set(["publish", "unpublish", "deprecate", "dist-tag", "owner", "access", "team", "org", "token", "adduser", "add-user", "login", "star", "unstar", "hook", "trust"]);
 /**
  * Programs that write to a remote, with the subcommands that do; `true`: any use (remote access, the forges'
- * tools). An option before the subcommand may hide one (`git -C . push`), so it counts as one (test sb-04).
+ * tools). An option before the subcommand can hide one (`git -C . push`), so it counts as one.
  */
 const REMOTE_WRITES: Record<string, ReadonlySet<string> | true> = table({
   git: new Set(["push", "send-email", "svn"]),
@@ -44,7 +44,7 @@ const REMOTE_WRITES: Record<string, ReadonlySet<string> | true> = table({
 const CONTAINERS = new Set(["docker", "podman", "buildah", "nerdctl", "helm", "skopeo"]);
 
 /**
- * Options before the subcommand that change nothing about what is done, read past to find the subcommand (A/B run 4):
+ * Options before the subcommand that change nothing about what is done, read past to find the subcommand:
  * those that stand alone, and those that take a value (`-C dir`, `--prefix=dir`). Any other option may hide one, and
  * counts as one; so does git's `-c alias.…`, which can make any word a push.
  */
@@ -109,7 +109,7 @@ export function neverOpened(path: string): boolean {
 }
 
 /**
- * Whether a call runs outside the sandbox because the user listed its command so (sb-07): every part is one of
+ * Whether a call runs outside the sandbox because the user listed its command so: every part is one of
  * `entries` (a command and the words it starts with), as written, as Claude Code's `excludedCommands` are matched.
  * A line not fully read, an assignment in front, a redirect, a part in a subshell or a substitution: it stays in.
  */
@@ -122,22 +122,27 @@ export function alwaysOutside(command: string, entries: readonly string[]): bool
     && prefixes.some((words) => words.every((word, index) => part.words[index] === word)));
 }
 
+/** Whether what a line that cannot be read names keeps the question with the user. */
+const keepsQuestion = (facts: Decision["facts"], holdsWrites: boolean) => facts.mentionsProtected !== undefined && !(holdsWrites && facts.mentionsProtected === "readable");
+
 /**
  * Whether a sandbox takes over this question: the call runs in the sandbox without asking. Strict
- * never lets it (Q9). Everything decided before a question (secrets, refusals, dangerous commands)
+ * never lets it. Everything decided before a question (secrets, refusals, dangerous commands)
  * is out of reach, being no question.
  * `text`: the command as written, for what a line that cannot be read keeps out of its parts.
+ * `holdsWrites`: the system itself stops the command from writing to protected configuration. Only then does a line
+ * that names readable parts of Pi's own folder go through, or a program that runs in one; a caller that does not say so gets the question.
  */
-export function sandboxAllows(decision: Decision, level: Level, text = ""): boolean {
+export function sandboxAllows(decision: Decision, level: Level, text = "", holdsWrites = false): boolean {
   if (level === "strict" || decision.kind !== "ask" || decision.facts.tool !== "bash") return false;
   if (!TAKEN_OVER.has(decision.reason) || (decision.also ?? []).some((reason) => !PARTS_TAKEN_OVER.has(reason))) return false;
   // A protected name is in a line that cannot be read.
-  if (decision.facts.mentionsProtected) return false;
+  if (keepsQuestion(decision.facts, holdsWrites)) return false;
   const { facts } = decision;
   // A removal in /tmp is the user's to allow, whatever else the line does: the sandbox would let it through.
   if (facts.paths.some((path) => path.removes && path.shared)) return false;
   for (const path of facts.paths) {
-    if (path.zone === "trusted") continue;
+    if (path.zone === "trusted" || (path.runs && holdsWrites)) continue;
     if (path.zone === "readonly" && path.access !== "write") continue;
     return false;
   }
@@ -155,12 +160,12 @@ export function sandboxAllows(decision: Decision, level: Level, text = ""): bool
  * to be careful (`PathFact.unsure`): any of them may be what it reads, also when the user's rule lets it run. A hidden read in a line with no path is a known limit, as in the normal sandbox.
  */
 export function readOnlyHolds(decision: Decision): boolean {
-  if (decision.kind !== "ask" || decision.facts.tool !== "bash" || decision.facts.mentionsProtected) return false;
+  if (decision.kind !== "ask" || decision.facts.tool !== "bash" || keepsQuestion(decision.facts, true)) return false;
   const reasons = [decision.reason, ...(decision.also ?? [])];
   if (!reasons.every((reason) => PARTS_TAKEN_OVER.has(reason))) return false;
   // A line not fully read: any of its paths may be read.
   const unread = reasons.includes("complex-shell");
-  const read = decision.facts.paths.filter((path) => path.access !== "write" || path.unsure || unread);
+  const read = decision.facts.paths.filter((path) => !path.runs && (path.access !== "write" || path.unsure || unread));
   return decision.facts.commands.length > 0 && read.every((path) => path.zone === "trusted" || path.zone === "readonly");
 }
 
@@ -266,27 +271,43 @@ export function protectionsUnder(rules: Rules, root: string, temporary: boolean,
   });
 }
 
+const atHome = (value: string, home: string) => (value === "~" ? home : value.startsWith("~/") ? `${home}/${value.slice(2)}` : value);
+
 /**
- * What a sandboxed command may touch, from the user's rules only (sb-09), and the protections it cannot hand
- * over. Rather than translating one pattern language into another, which was tried and cannot be made to
+ * The path a protection names: a folder and everything in it (`~/.ssh/**`), or a single path, are a literal path to the
+ * package. Nothing for a pattern of the user's own. Judged on the rule as written, so that the home folder's own name
+ * never makes it a pattern.
+ */
+function pathOf(pattern: string, home: string): string | undefined {
+  const written = pattern.endsWith("/**") ? pattern.slice(0, -3) : pattern;
+  return atHome(written, home).startsWith("/") && !PATTERN.test(written) ? written : undefined;
+}
+
+/** The rules' protected configuration but for the built-in protections that hold in any folder. */
+const ownConfig = (rules: Rules) => { const built = anywhere(rules); return rules.configPaths.filter((pattern) => !built.includes(pattern)); };
+
+/**
+ * The protections the sandbox cannot be given (`sandboxConfig` leaves them out). Told by the rules alone, without the
+ * disk, so it is asked anew wherever it is needed.
+ */
+export const untranslatable = (rules: Rules, home: string): string[] =>
+  [...new Set([...rules.secrets, ...ownConfig(rules)].filter((pattern) => !FIXED[pattern] && pathOf(pattern, home) === undefined))];
+
+/**
+ * What a sandboxed command can touch, from the user's rules only, without the protections it cannot hand
+ * over (`untranslatable`). Rather than translating one pattern language into another, which was tried and cannot be made to
  * agree, the sandbox gets resolved literal paths and the few fixed patterns above, as community
  * implementations do. A protection that is a pattern of the user's own is not handed over: while one exists the
  * sandbox takes no question over. Exceptions are not used inside the sandbox.
  */
-export function sandboxConfig(rules: Rules, where: Where): SandboxConfig & { untranslatable: string[]; closedInShared: string[] } {
-  const home = (value: string) => (value === "~" ? where.home : value.startsWith("~/") ? `${where.home}/${value.slice(2)}` : value);
+export function sandboxConfig(rules: Rules, where: Where): SandboxConfig & { closedInShared: string[] } {
   const resolve = where.resolve ?? ((path: string) => path);
   // As zoneOf does: `~` opened, then from the root (`~user/x` is `/~user/x` there too), links followed.
-  const literal = (value: string): Literal => { const path = home(value); return { path: resolve(path.startsWith("/") ? path : `/${path}`), literal: true }; };
-  const untranslatable: string[] = [];
+  const literal = (value: string): Literal => { const path = atHome(value, where.home); return { path: resolve(path.startsWith("/") ? path : `/${path}`), literal: true }; };
   const protection = (pattern: string): Entry[] => {
     if (FIXED[pattern]) return [FIXED[pattern]];
-    // A folder and everything in it (`~/.ssh/**`), or a single path: both are a literal path to the package.
-    // Judged on the rule as written, so that the home folder's own name never makes it a pattern.
-    const written = pattern.endsWith("/**") ? pattern.slice(0, -3) : pattern;
-    if (home(written).startsWith("/") && !PATTERN.test(written)) return [literal(written)];
-    untranslatable.push(pattern);
-    return [];
+    const path = pathOf(pattern, where.home);
+    return path === undefined ? [] : [literal(path)];
   };
   const directories = (access: "read-and-change" | "blocked") => rules.directories.filter((item) => item.access === access).map((item) => literal(item.path));
   const unique = (entries: Entry[]) => [...new Map(entries.map((entry) => [typeof entry === "string" ? entry : `literal:${entry.path}`, entry])).values()];
@@ -296,8 +317,7 @@ export function sandboxConfig(rules: Rules, where: Where): SandboxConfig & { unt
   const npmOpen = (where.writable ?? []).some((path) => literal(path).path === literal("~/.npm").path);
   const roots = [...directories("read-and-change"), literal(where.scratch), ...(where.writable ?? []).map(literal)].map((entry) => entry.path);
   const temporary = new Set([literal(where.scratch).path, ...(where.temporary ?? []).map((path) => literal(path).path)]);
-  const built = anywhere(rules);
-  const config = [...rules.configPaths.filter((pattern) => !built.includes(pattern)).flatMap(protection), ...roots.flatMap((root) => protectionsUnder(rules, root, temporary.has(root), [...temporary].some((folder) => folder.startsWith(`${root}/`))))];
+  const config = [...ownConfig(rules).flatMap(protection), ...roots.flatMap((root) => protectionsUnder(rules, root, temporary.has(root), [...temporary].some((folder) => folder.startsWith(`${root}/`))))];
   // A read-only folder inside a shared one (/tmp) stays closed, as in the default mode, where the shared rule gives way
   // to it (zoneOf); no folder of the user's that may be changed holds it.
   const shared = rules.directories.filter((item) => item.shared && item.access === "read-and-change").map((item) => literal(item.path).path);
@@ -316,7 +336,6 @@ export function sandboxConfig(rules: Rules, where: Where): SandboxConfig & { unt
       denyRead: unique([...secrets, ...directories("blocked")]),
       allowRead: [],
     },
-    untranslatable: [...new Set(untranslatable)],
     closedInShared: closedInShared.map((entry) => entry.path),
   };
 }

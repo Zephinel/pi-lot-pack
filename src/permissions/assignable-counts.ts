@@ -1,6 +1,6 @@
 /**
  * How many times the user allowed a call that was asked about only because of a variable outside the
- * assignment whitelist, by name (scope table 2.1). From the third such question the prompt offers to put the
+ * assignment whitelist, by name. From the third such question the prompt offers to put the
  * name on the list. Kept on this computer, beside the suggestions; removing a name from the list starts it
  * again from 0. A count that cannot be read or written is 0: it only decides whether an option is offered.
  */

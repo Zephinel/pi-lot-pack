@@ -9,6 +9,7 @@ import test, { after } from "node:test";
 import { ends, later as byTimers, nextTurn, settled, tick, until as waitUntil } from "../support/time.mjs";
 
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { createReadToolDefinition } from "@earendil-works/pi-coding-agent";
 
 import { dependencyDir, findOperations, lsOperations, packageDirOf, readOperations } from "../../src/investigation/scope.ts";
 import { text } from "../../extensions/permissions/copy.ts";
@@ -400,7 +401,7 @@ test("11: with no ticked tool to use as suggested, the action is not offered and
 
 test("11: Use the suggestions for selected, one at a time: each result's page in turn; what is left stays a suggestion", async () => {
   const pi = await readTwo();
-  const shown = await pi.page("tools", "Select several…", "[ ] blob_tool", "[ ] frob_tool", "Use the suggestions for selected (2)…", "Review them one by one", "Always allow blob_tool", "Back");
+  const shown = await pi.page("tools", "Select several…", "[ ] blob_tool", "[ ] frob_tool", "Use the suggestions for selected (2)…", "Review them one by one", "Always allow blob_tool", "Later");
   const pages = shown.filter((dialog) => / read the code of (blob|frob)_tool on /.test(dialog.title)).map((dialog) => dialog.title.match(/code of (\w+) on/)[1]);
   assert.deepEqual(pages, ["blob_tool", "frob_tool"]);
   assert.deepEqual(stored(pi).map((entry) => [entry.rule.tool, entry.rule.decision]), [["blob_tool", "allow"]]);
@@ -411,7 +412,7 @@ test("11: Use the suggestions for selected, one at a time: each result's page in
 // though only one was decided. What is decided loses its tick; what is left keeps it.
 test("11: Use the suggestions for selected, one at a time, one left: only the tool decided loses its tick", async () => {
   const pi = await readTwo();
-  const shown = await pi.page("tools", "Select several…", "[ ] blob_tool", "[ ] frob_tool", "Use the suggestions for selected (2)…", "Review them one by one", "Always allow blob_tool", "Back", "Select several…");
+  const shown = await pi.page("tools", "Select several…", "[ ] blob_tool", "[ ] frob_tool", "Use the suggestions for selected (2)…", "Review them one by one", "Always allow blob_tool", "Later", "Select several…");
   assert.deepEqual(stored(pi).map((entry) => entry.rule.tool), ["blob_tool"]);
   const again = shown.filter((dialog) => dialog.options.some((option) => /^\[[x ]\] /.test(option))).at(-1);
   assert.deepEqual(again.options.filter((option) => option.startsWith("[x] ")).map((option) => option.split(" ")[1]), ["frob_tool"], again.options.join("\n"));
@@ -683,6 +684,34 @@ test("13 in the terminal: a tool's own choices hold a look at its code, apart be
   assert.ok(list.options.some((option) => /^frob_tool +not set · reading its code$/.test(option)), list.options.join("\n"));
   release();
   await pi.permissions.investigations.settled();
+});
+
+test("scope: a file that is not there fails as not there, so Pi's read tries its other spellings; a path that may not be read stays refused", async () => {
+  const box = await machine();
+  const dir = await extensionPackage(box);
+  await writeFile(join(dir, "src", "it\u2019s.md"), "CURLY-SENTINEL");
+  // A link to nothing is there, as for Pi's own tools: its other spelling is not read in its place.
+  await writeFile(join(dir, "src", "gone\u2019s.md"), "OTHER-SPELLING");
+  await symlink(join(dir, "nowhere"), join(dir, "src", "gone's.md"));
+  // Links that point out: whether a place out there is there is not told either.
+  await symlink(box.outside, join(dir, "src", "out"));
+  await symlink(join(box.outside, "nothing-here"), join(dir, "src", "dangling"));
+  const scope = { roots: [dir], secret: (path) => /\/\.env$/.test(path), refused: (path) => `${path}: refused` };
+  const read = readOperations(scope);
+  await assert.rejects(read.access(join(dir, "src", "missing.ts")), { code: "ENOENT" });
+  await assert.rejects(read.access(join(dir, "src", "new", "deeper", "missing.ts")), { code: "ENOENT" });
+  await assert.rejects(read.access(join(dir, "src", "index.ts", "x")), { code: "ENOTDIR" });
+  // Outside, secret by its name, left out, or behind a link that points out: refused whether or not it is there.
+  for (const path of [join(box.outside, "missing.txt"), join(dir, ".env"), join(dir, "src", ".env"), join(dir, "node_modules", "missing.js"), join(dir, "src", "linked.txt"), join(dir, "src", "gone's.md"),
+    join(dir, "src", "out", "missing.txt"), join(dir, "src", "out", "a.txt"), join(dir, "src", "dangling"), join(dir, "src", "dangling", "x"), join(dir, "node_modules", "new", "x.js")]) {
+    await assert.rejects(read.access(path), (error) => error.code === undefined && /refused/.test(error.message), path);
+  }
+  // Pi's own read tool, with these operations, finds the name the model wrote with a straight apostrophe.
+  const tool = createReadToolDefinition(dir, { operations: readOperations(scope) });
+  const found = await tool.execute("read", { path: "src/it's.md" }, undefined, undefined, undefined);
+  assert.match(found.content[0].text, /CURLY-SENTINEL/);
+  await assert.rejects(tool.execute("read", { path: "src/gone's.md" }, undefined, undefined, undefined), /refused/);
+  await assert.rejects(tool.execute("read", { path: join(box.outside, "a.txt") }, undefined, undefined, undefined), /refused/);
 });
 
 // Each finding as the combination that showed it.
@@ -2599,6 +2628,84 @@ test("a real compaction counts as silence: a summary that never answers ends the
   assert.equal(answered.waiting, 1);
 });
 
+test("← on one of several results goes back to the tools, not to the next result, and decides nothing", async () => {
+  const { pi, answer, until, gone, press, read, to, choose, page, screen } = await liveRound(["aaa", "bbb"]);
+  void pi.command("tools");
+  await read("aaa_tool", "bbb_tool");
+  answer("aaa_tool");
+  answer("bbb_tool");
+  // The window of the round, then the live view, left.
+  await until(/Accept all 2 suggestions/);
+  press("\x1b");
+  await gone(/Accept all 2 suggestions/);
+  press("\x1b");
+  await until(page);
+  for (const name of ["aaa_tool", "bbb_tool"]) {
+    await to(new RegExp(`\\] ${name}`));
+    if (!screen().includes(`[x] ${name}`)) press(" ");
+    await until(new RegExp(`\\[x\\] ${name}`));
+  }
+  await choose(/With selected/);
+  await until(/Choose what to do with the selected/);
+  await choose(/Use the suggestions for selected/);
+  await until(/Review them one by one/);
+  await choose(/Review them one by one/);
+  await until(/Always allow aaa_tool/);
+  assert.match(screen(), /←\/escape\/ctrl\+c back/);
+  press("\x1b[D");
+  await until(/Always allow bbb_tool|^[─\s]*Tools from extensions/);
+  assert.match(screen(), page);
+  assert.equal(stored(pi).length, 0);
+});
+
+test("the window after a round: what a result or the question before a look opens goes back to it with ←, and says so", async () => {
+  const { pi, answer, until, gone, press, read, choose, screen } = await liveRound(["aaa", "bbb"]);
+  void pi.command("tools");
+  await read("aaa_tool", "bbb_tool");
+  answer("aaa_tool");
+  answer("bbb_tool");
+  await until(/Accept all 2 suggestions/);
+  press("\x1b");
+  await gone(/Accept all 2 suggestions/);
+  press("\x1b");
+  await until(/Tools from extensions/);
+  press("\x1b");
+  await until(/^\s*$/);
+  // From the editor: no list is open under the window.
+  pi.ui.press("\x1b[119;6u");
+  await until(/Review them one by one/);
+  assert.match(screen(), /escape\/ctrl\+c close/);
+  await choose(/Review them one by one/);
+  await until(/Always allow aaa_tool/);
+  await choose(/Change which inputs are file paths/);
+  await until(/Which inputs of aaa_tool are file paths/);
+  assert.match(screen(), /←\/escape\/ctrl\+c back/);
+  press("\x1b[D");
+  await until(/Always allow aaa_tool/);
+  await choose(/Read it again/);
+  await until(/Read it with the current model/);
+  await choose(/another model/);
+  await until(/Which model/);
+  assert.match(screen(), /←\/escape\/ctrl\+c back/);
+  press("\x1b[D");
+  await until(/Read it with the current model/);
+});
+
+test("the question before a model reads a tool's code, opened from the tools, goes back to them with ←", async () => {
+  const { pi, until, press, to, choose, page, screen } = await liveRound(["aaa", "bbb"]);
+  void pi.command("tools");
+  await until(page);
+  for (const name of ["aaa_tool", "bbb_tool"]) { await to(new RegExp(`\\[ \\] ${name}`)); press(" "); await until(new RegExp(`\\[x\\] ${name}`)); }
+  await choose(/With selected/);
+  await until(/Choose what to do with the selected/);
+  await choose(/Let a model read the code of the selected tools/);
+  await until(/Read them with the current model/);
+  assert.match(screen(), /←\/escape\/ctrl\+c back/);
+  press("\x1b[D");
+  await until(page);
+  assert.doesNotMatch(screen(), /Reading the code/);
+});
+
 test("reviewed one by one, what was left undecided still waits; what was decided does not", async () => {
   const { pi, answer, until, press, read, choose, key, page, screen, pause } = await liveRound(["aaa", "bbb"]);
   void pi.command("tools");
@@ -2607,9 +2714,9 @@ test("reviewed one by one, what was left undecided still waits; what was decided
   answer("bbb_tool");
   await until(/Accept all 2 suggestions/);
   await choose(/Review them one by one/);
-  // The first result left with Esc, the second accepted.
+  // The first result left for later, the second accepted.
   await until(/Always allow aaa_tool/);
-  press("\x1b");
+  await choose(/Later/);
   await until(/Always allow bbb_tool/);
   await choose(/Always allow bbb_tool/);
   await pause();

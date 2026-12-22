@@ -10,9 +10,9 @@ import { fromSystem } from "../system-error.ts";
 
 /**
  * Why the model would leave a question to the user. `destructive`: the tool's annotations say it may delete or overwrite
- * data, so nothing is sent and the user answers.
+ * data, so nothing is sent and the user answers. `too-long`: the command would be cut, so the same.
  */
-export type Concern = "unsure" | "harm" | "insufficient" | "unavailable" | "timeout" | "failed" | "invalid" | "destructive";
+export type Concern = "unsure" | "harm" | "insufficient" | "unavailable" | "timeout" | "failed" | "invalid" | "destructive" | "too-long";
 
 const probability = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 const record = (value: unknown): Record<string, unknown> | undefined => (typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined);

@@ -3,14 +3,14 @@
 // on the clock: the later try and the deadline are given by the test.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
 import { temporarySync } from "../../../test/support/temporary.mjs";
-import { settled } from "../../../test/support/time.mjs";
+import { settled, until } from "../../../test/support/time.mjs";
 import { updateConfig } from "../config.ts";
 import { gitDriver } from "../drivers/git.ts";
 import { createPusher, deadlineAfter, folderOfFile, retryAfter } from "../push.ts";
@@ -357,6 +357,7 @@ function world({ sessions = true, others = {} } = {}) {
     return {
       dir,
       write: (fileText, path = PATH) => { const file = join(dir, "sessions", ...path.split("/")); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, fileText); },
+      read: () => readFileSync(join(dir, "sessions", ...PATH.split("/")), "utf8"),
       sync: () => syncSessions({ choice: true, agentDir: dir, targetId: "home", backend: gitDriver.create(options, { folder: join(dir, "work") }), message: "sessions" }),
     };
   };
@@ -388,8 +389,8 @@ test("two turns that both found another sync running are still pushed once it en
   waiting[0]();
   assert.equal(await running[1], "done");
   const got = await b.sync();
-  assert.deepEqual(got.fetched.map((one) => one.path), [PATH]);
-  assert.match(got.fetched[0].text, /"id":"a2"/);
+  assert.deepEqual(got.brought.map((one) => one.path), [PATH]);
+  assert.match(b.read(), /"id":"a2"/);
 });
 
 test("a push takes no lock where no location syncs sessions, and pushes only the folders asked for", async () => {
@@ -460,8 +461,8 @@ test("Pi's turns and settled runs mark the session's folder; only quitting pushe
   assert.ok(flushes[0] instanceof Promise);
 });
 
-test("the status line says where the pushes stand, and that a newer session of this project from another computer waits for the next pi -c", async () => {
-  const { stageForPi } = await import("../staging.ts");
+test("the status line says where the pushes stand, and a hint names the session of this project another computer went on with, until something is said here", async () => {
+  const { keepArrived } = await import("../place.ts");
   const { words } = await import("../copy.ts");
   const listeners = new Set();
   const fake = { state: undefined, mark: () => undefined, flush: () => Promise.resolve(), watch: (listener) => { listeners.add(listener); return () => listeners.delete(listener); } };
@@ -470,17 +471,46 @@ test("the status line says where the pushes stand, and that a newer session of t
   const { default: sync } = await import("../index.ts");
   sync({ registerCommand: () => undefined, on: (event, handler) => handlers.set(event, handler), events: { on() {}, emit() {} } });
   const shown = [];
+  const hints = [];
   const file = join(getAgentDir(), "sessions", FOLDER, "2026-12-01T00-00-00-000Z_x.jsonl");
-  const ctx = (session = file, hasUI = true) => ({ hasUI, ui: { notify: () => undefined, setStatus: (key, value) => { if (key === "sync-sessions") shown.push(value); } }, sessionManager: { getSessionFile: () => session } });
-  const pushEnds = async (state) => { fake.state = state; for (const listener of listeners) listener(); await settle(); };
+  // Here as a pass puts it: the file, with its time, and that it came.
+  const comes = async (path) => {
+    const at_ = join(getAgentDir(), "sessions", ...path.split("/"));
+    mkdirSync(dirname(at_), { recursive: true });
+    writeFileSync(at_, text(a1, a2));
+    utimesSync(at_, new Date(at(2)), new Date(at(2)));
+    await keepArrived(getAgentDir(), { path, end: "a2", time: at(2), title: "fix the footer", split: false });
+  };
+  const targets = { home: { type: "git", label: "Home", options: { url: "none", branch: "main" }, joined: [], sessions: true } };
+  updateConfig(getAgentDir(), (config) => ({ ...config, atStart: true, targets }));
+  const ctx = (session = file, hasUI = true) => ({ hasUI, ui: { notify: () => undefined, setStatus: (key, value) => { if (key === "sync-sessions") shown.push(value); }, setWidget: (key, lines, options) => { assert.deepEqual([key, options], ["sync-continue", { placement: "belowEditor" }]); hints.push(lines?.[0]); } }, sessionManager: { getSessionFile: () => session, getEntry: (id) => (id === "a2" ? {} : undefined) } });
+  /** Does `work`, and waits until the status, which is read from files first, was set again after it: the hint is set with it. */
+  const redrawn = async (work) => { const before = shown.length; work(); await until(() => shown.length > before, "the status set again"); };
+  const pushEnds = (state) => redrawn(() => { fake.state = state; for (const listener of listeners) listener(); });
 
-  handlers.get("session_start")({ type: "session_start", reason: "resume" }, ctx());
-  await settle();
+  await redrawn(() => handlers.get("session_start")({ type: "session_start", reason: "resume" }, ctx()));
   assert.deepEqual(shown, [undefined], "nothing waits, nothing pushed yet");
-  await stageForPi(getAgentDir(), { targetId: "home", staged: [{ path: `${folderOf("/work/other")}/2026-12-01T00-00-00-000Z_${ID}.jsonl`, text: text(header(ID, "/work/other"), a1), latest: at(1), against: null }] });
+  await comes(`${folderOf("/work/other")}/2026-12-01T00-00-00-000Z_${ID}.jsonl`);
   await pushEnds("pushed");
-  assert.equal(shown.at(-1), undefined, "a newer session of another project");
-  await stageForPi(getAgentDir(), { targetId: "home", staged: [{ path: `${FOLDER}/2026-12-01T00-00-00-000Z_${ID}.jsonl`, text: text(header(), a1, a2), latest: at(2), against: null }] });
+  assert.equal(hints.at(-1), undefined, "a session of another project");
+  await comes(PATH);
+  await pushEnds("pushed");
+  assert.match(hints.at(-1), /^Newer session from another computer, 2026-(11-30|12-01) \d\d:\d\d: fix the footer \(ctrl\+alt\+c to continue\)$/);
+  assert.equal(shown.at(-1), undefined, "said once");
+  updateConfig(getAgentDir(), (config) => ({ ...config, targets: {} }));
+  await pushEnds("pushed");
+  assert.equal(hints.at(-1), undefined, "no location syncs sessions now");
+  updateConfig(getAgentDir(), (config) => ({ ...config, targets }));
+  updateConfig(getAgentDir(), (config) => ({ ...config, atStart: false }));
+  await pushEnds("pushed");
+  assert.equal(hints.at(-1), undefined, "Sync when Pi starts is off");
+  updateConfig(getAgentDir(), (config) => ({ ...config, atStart: true }));
+  await pushEnds("pushed");
+  assert.ok(hints.at(-1));
+  await redrawn(() => handlers.get("before_agent_start")());
+  assert.deepEqual([hints.at(-1), shown.at(-1)], [undefined, words.status.newerSession], "something was said: the status line keeps it");
+  // The turn writes the session open here, which is then the newer one.
+  writeFileSync(file, "");
   await pushEnds("pushed");
   assert.equal(shown.at(-1), words.status.newerSession);
   await pushEnds("waiting");
@@ -488,10 +518,15 @@ test("the status line says where the pushes stand, and that a newer session of t
   await pushEnds("failed");
   assert.equal(shown.at(-1), words.status.pushFailed);
 
+  // Opened here, it is no longer one that came.
+  fake.state = "pushed";
+  await redrawn(() => handlers.get("session_start")({ type: "session_start", reason: "resume" }, ctx(join(getAgentDir(), "sessions", ...PATH.split("/")))));
+  assert.deepEqual([hints.at(-1), shown.at(-1)], [undefined, undefined]);
+
   // A session kept elsewhere has no project here; another session start watches with its own ctx only.
   handlers.get("session_shutdown")({ type: "session_shutdown", reason: "new" }, ctx());
   assert.equal(listeners.size, 0, "a session that ended no longer watches");
-  handlers.get("session_start")({ type: "session_start", reason: "new" }, ctx("/elsewhere/--x--/y.jsonl"));
+  await redrawn(() => handlers.get("session_start")({ type: "session_start", reason: "new" }, ctx("/elsewhere/--x--/y.jsonl")));
   await pushEnds("pushed");
   assert.equal(shown.at(-1), undefined);
   assert.equal(listeners.size, 1);
@@ -501,6 +536,7 @@ test("the status line says where the pushes stand, and that a newer session of t
   handlers.get("session_start")({ type: "session_start", reason: "new" }, ctx(file, false));
   assert.equal(listeners.size, 0);
 
+  updateConfig(getAgentDir(), (config) => ({ ...config, atStart: false }));
   // A session that ends before its status is read, or before the sync at its start ends, gets none; a session whose
   // ctx Pi no longer serves throws nothing out.
   const late = [];
@@ -511,8 +547,11 @@ test("the status line says where the pushes stand, and that a newer session of t
   assert.deepEqual(late, []);
   const stale = { hasUI: true, ui: { notify: () => undefined, setStatus: () => { throw new Error("stale"); } }, sessionManager: { getSessionFile: () => { throw new Error("stale"); } } };
   handlers.get("session_start")({ type: "session_start", reason: "resume" }, stale);
-  await pushEnds("failed");
+  fake.state = "failed";
+  for (const listener of listeners) listener();
+  await settle();
   handlers.get("session_shutdown")({ type: "session_shutdown", reason: "new" }, stale);
+  rmSync(join(getAgentDir(), "sessions"), { recursive: true });
 });
 
 test("/sync now tries the failed folders again after its sync, also with no location, but not when a location that syncs sessions failed in it", async () => {
@@ -549,9 +588,10 @@ test("/sync session and its key add this session to the sessions that sync with 
   const keys = new Map();
   const { default: sync } = await import("../index.ts");
   sync({ registerCommand: (_name, options) => { command = options; }, registerShortcut: (key, options) => keys.set(key, options), on: () => undefined, events: { on() {}, emit() {} } });
-  assert.deepEqual([...keys.keys()], ["ctrl+alt+s"]);
+  assert.deepEqual([...keys.keys()], ["ctrl+alt+s", "ctrl+alt+c"]);
+  assert.equal(keys.get("ctrl+alt+c").description, words.continueHelp);
   assert.equal(keys.get("ctrl+alt+s").description, words.sessionHelp);
-  assert.deepEqual(command.getArgumentCompletions("").map((one) => one.value), ["now", "session"]);
+  assert.deepEqual(command.getArgumentCompletions("").map((one) => one.value), ["now", "session", "continue"]);
   assert.deepEqual(command.getArgumentCompletions("s").map((one) => one.value), ["session"]);
   assert.equal(command.getArgumentCompletions("session"), null, "a whole choice offers nothing");
 
@@ -571,9 +611,29 @@ test("/sync session and its key add this session to the sessions that sync with 
 
   await command.handler("session", ctx(undefined));
   await keys.get("ctrl+alt+s").handler(ctx("/elsewhere/--x--/y.jsonl"));
-  updateConfig(getAgentDir(), (config) => ({ ...config, targets: { plain: targets.plain } }));
+  // No location that can hold sessions; and one that can, with no screen to ask on.
+  updateConfig(getAgentDir(), (config) => ({ ...config, targets: { here: { type: "fs", label: "Here", options: { folder: join(temporarySync("sync-push-here-"), "f") }, joined: [] } } }));
   await command.handler("session", ctx(file));
-  assert.deepEqual(said.splice(0), [[words.session.notSaved, "warning"], [words.session.elsewhere, "warning"], [words.session.off, "warning"]]);
+  // A folder on a drive, whose mount point is kept as a share's is: not offered.
+  const drive = temporarySync("sync-push-drive-");
+  mkdirSync(join(drive, "usb", "pi"), { recursive: true });
+  updateConfig(getAgentDir(), (config) => ({ ...config, targets: { usb: { type: "fs", label: "USB", options: { folder: join(drive, "usb", "pi"), mount: join(drive, "usb") }, joined: [] } } }));
+  await command.handler("session", ctx(file));
+  // A network share that is not connected now is offered (here with no screen to ask on), as Git is.
+  updateConfig(getAgentDir(), (config) => ({ ...config, targets: { nas: { type: "fs", label: "NAS", options: { folder: join(drive, "nas", "pi"), mount: join(drive, "nas"), share: true }, joined: [] } } }));
+  await command.handler("session", { ...ctx(file), hasUI: false });
+  updateConfig(getAgentDir(), (config) => ({ ...config, targets: { plain: targets.plain } }));
+  await command.handler("session", { ...ctx(file), hasUI: false });
+  assert.deepEqual(said.splice(0), [[words.session.notSaved, "warning"], [words.session.elsewhere, "warning"], [words.session.nowhere, "warning"], [words.session.nowhere, "warning"], [words.session.off, "warning"], [words.session.off, "warning"]]);
+  // With none that syncs sessions yet, the user is asked which, once, with what it means; going back changes nothing.
+  const asked = [];
+  const asking = (answer) => ({ ...ctx(file), ui: { ...ctx(file).ui, select: async (title, options) => { asked.push([title, options]); return answer; } } });
+  await command.handler("session", asking(undefined));
+  assert.deepEqual(asked.splice(0), [[`${words.session.which}\n\n${words.session.whichSecrets}`, ["Plain"]]]);
+  assert.deepEqual([said.splice(0), loadConfig(getAgentDir()).config.targets.plain.sessions], [[], undefined]);
+  await command.handler("session", asking("Plain"));
+  assert.deepEqual(said.splice(0), [[words.session.nextTurn(["Plain"]), "info"]]);
+  assert.deepEqual(loadConfig(getAgentDir()).config.targets.plain.sessions, { folders: [], files: [path] });
 
   // Not written yet: chosen, and the turn that writes it sends it.
   updateConfig(getAgentDir(), (config) => ({ ...config, targets }));
@@ -610,7 +670,7 @@ test("/sync session and its key add this session to the sessions that sync with 
   const release = await holdRunLock(getAgentDir());
   await command.handler("session", ctx(file));
   await release();
-  updateConfig(getAgentDir(), (config) => ({ ...config, targets: { gone: { type: "git", label: "Gone", options: { url: join(temporarySync("sync-push-session-gone-"), "missing.git"), branch: "main" }, joined: [], sessions: { folders: [], files: [] } } } }));
+  updateConfig(getAgentDir(), (config) => ({ ...config, targets: { gone: { type: "git", label: "Gone", options: { url: join(temporarySync("sync-push-session-gone-"), "missing.git"), branch: "main" }, joined: [], sessions: { folders: [], files: [path] } } } }));
   await command.handler("session", ctx(file));
-  assert.deepEqual(said.splice(0), [[words.session.busy([]), "warning"], [words.session.failed(["Gone"]), "warning"]]);
+  assert.deepEqual(said.splice(0), [[words.session.busy([]), "warning"], [words.session.failed([]), "warning"]]);
 });

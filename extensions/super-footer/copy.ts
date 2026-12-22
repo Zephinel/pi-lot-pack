@@ -211,6 +211,7 @@ export const words = {
     notOpened: (url: string) => `Super Footer could not open your browser. Open ${url} to change the footer there.`,
     failed: "Super Footer could not start its settings page in the browser.",
     remote: "The settings page in the browser works only when Pi runs on this computer, not over SSH. Use /super-footer here.",
+    noScreen: "The settings page in the browser closes when Pi ends, so this session cannot show it. Open Pi, then run /super-footer web.",
     title: "Super Footer",
     input: "Type a message",
     custom: "Custom",
@@ -273,14 +274,14 @@ export const words = {
     join: "Between modules",
     joinHelp: "What is between two modules next to each other.",
     joinGroups: { separate: "Separate", connected: "Connected" },
-    connectedHelp: "The backgrounds of two modules touch. With Text only, modules stay separate. Shapes need a Nerd Font. Flat shows in any font.",
+    connectedHelp: "The backgrounds of two modules touch. With Text only, modules stay separate. Shapes need a Nerd Font. Flat appears in any font.",
     joinNames: {
       space: "Space", line: "Line", dashed: "Dashed line", dot: "Dot", bullet: "Bullet", slash: "Slash", angle: "Angle", bar: "Bar",
       flat: "Flat", round: "Round", slant: "Slant", arrow: "Arrow", flame: "Flame", pixel: "Pixel", wave: "Wave", honeycomb: "Honeycomb",
     } satisfies Record<import("./skins.ts").Join, string>,
     endsOf: { outer: "Outer ends", inner: "Inner ends" } satisfies Record<import("./skins.ts").EndSide, string>,
     endsHelp: {
-      outer: "The end of each block facing the edge of the screen. Blocks that touch have ends only on their outer sides. Shapes need a Nerd Font. Without one, they are flat. Flat and Fade show in any font.",
+      outer: "The end of each block facing the edge of the screen. Blocks that touch have ends only on their outer sides. Shapes need a Nerd Font. Without one, they are flat. Flat and Fade appear in any font.",
       inner: "The end of each block facing the middle of the screen.",
     } satisfies Record<import("./skins.ts").EndSide, string>,
     /** The slants by their longer side: one end is the mirror of the other, so `/` at one is `\\` at the other. */
@@ -318,7 +319,7 @@ export const words = {
     bold: "Bold",
     boldHelp: "Show this module's text in bold.",
     format: "Format",
-    formatHelp: "What this module shows. Click a value below to add it, or type it in { }. Text in [ ] shows only when a value inside is not empty or 0. Put \\ before { } [ ] or \\ to show the character itself. Press Enter to save, or clear the field to use the default format.",
+    formatHelp: "What this module shows. Click a value below to add it, or type it in { }. Text in [ ] appears only when a value inside is not empty or 0. Put \\ before { } [ ] or \\ to show the character itself. Press Enter to save, or clear the field to use the default format.",
     formatEmpty: "Default format",
     /** What each value of a format is, by module, on its button beside `{name}` (`{left}` said nothing). */
     valueNames: {

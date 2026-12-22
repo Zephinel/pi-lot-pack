@@ -37,7 +37,7 @@ const VIEWS = new Set([
 const SCREEN = "extensions/shared/screen.ts";
 /** What Pi's main package gives that draws nothing. Anything else from it counts as drawing, until it is added here. */
 const NOT_DRAWING = new Set([
-  "VERSION", "parseSkillBlock", "createBashToolDefinition", "createLocalBashOperations", "getShellConfig", "getAgentDir",
+  "VERSION", "parseSkillBlock", "createBashToolDefinition", "createLocalBashOperations", "getShellConfig", "getAgentDir", "getPackageDir",
   "createAgentSession", "createExtensionRuntime", "defineTool", "ModelRuntime", "ProjectTrustStore", "SessionManager", "SettingsManager",
   "createEditToolDefinition", "createFindToolDefinition", "createGrepToolDefinition", "createLsToolDefinition", "createReadToolDefinition", "createWriteToolDefinition",
 ]);
@@ -106,6 +106,43 @@ test("an extension's question, list or text box goes through hold", () => {
   for (const file of extensionFiles.filter((name) => !name.startsWith("extensions/permissions/") && !name.startsWith("extensions/shared/"))) {
     assert.equal(usesPiDialog(code(file)), false, `${file} opens Pi's own dialog. Use it from the context of hold`);
   }
+});
+
+/**
+ * Questions a page asks in a loop of its own, in the loop or in a function of the same file that it calls. The shared
+ * component asks again (`again`) and one after another (`each`), so that it knows where leaving one goes and the keys say it.
+ */
+const askedInLoops = (source) => {
+  /** Where the bracket opened at `at` closes. */
+  const closes = (at) => { let deep = 0; for (let i = at; i < source.length; i++) { if ("([{".includes(source[i])) deep++; else if (")]}".includes(source[i]) && --deep === 0) return i; } return source.length; };
+  /** What runs from `at`: a block, or up to the end of the statement. */
+  const body = (at) => {
+    const start = at + source.slice(at).search(/\S/);
+    if (source[start] === "{") return source.slice(start, closes(start) + 1);
+    let i = start;
+    for (; i < source.length && !";)]}".includes(source[i]); i++) if ("([{".includes(source[i])) i = closes(i);
+    return source.slice(start, i);
+  };
+  const functions = new Map();
+  for (const found of source.matchAll(/\bfunction (\w+)(?:<[^(]*>)?\(/g)) { const end = closes(found.index + found[0].length - 1); functions.set(found[1], body(source.indexOf("{\n", end))); }
+  for (const found of source.matchAll(/\bconst (\w+) = (?:async )?\(/g)) {
+    const end = closes(found.index + found[0].length - 1);
+    const arrow = /^(?:: [^=]*(?:=> [^=]*)?)? => /.exec(source.slice(end + 1));
+    if (arrow) functions.set(found[1], body(end + 1 + arrow[0].length));
+  }
+  const asks = (text, seen = new Set()) => /\.ask\(/.test(text) || [...text.matchAll(/(?<![.\w])(\w+)\(/g)].some(([, name]) => functions.has(name) && !seen.has(name) && asks(functions.get(name), seen.add(name)));
+  return [...source.matchAll(/(?<![.\w])(?:for(?: await)?|while) \(/g)]
+    .filter((found) => asks(body(closes(found.index + found[0].length - 1) + 1)))
+    .map((found) => source.slice(0, found.index).split("\n").length);
+};
+
+test("no page asks its questions in a loop of its own", () => {
+  const pages = extensionFiles.filter((file) => !file.startsWith("extensions/shared/") && /from "[^"]*shared\/dialog\.ts"/.test(readFileSync(file, "utf8")));
+  assert.ok(pages.length > 5, pages.join());
+  assert.deepEqual(pages.flatMap((file) => askedInLoops(readFileSync(file, "utf8")).map((line) => `${file}:${line}`)), []);
+  assert.deepEqual(askedInLoops("for (;;) {\n if (await ui.ask(a)) break; }"), [1]);
+  assert.deepEqual(askedInLoops("const one = async () => { await ui.ask(a); };\nfor (const x of y) await one(x);"), [2]);
+  assert.deepEqual(askedInLoops("await ui.each(y, a); for (const x of y) save(x);"), []);
 });
 
 test("what the user reads comes from a copy file", { skip: readsSource }, () => {

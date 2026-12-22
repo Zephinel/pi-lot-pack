@@ -45,7 +45,7 @@ test("the question, the options and the keys stay however long the text is", () 
   for (let step = 0; step < 12; step++) {
     const shown = screen();
     assert.ok(shown.split("\n").length <= roomOf({ terminal: { rows: 24 } }), shown);
-    for (const part of ["Agree?", "Let it answer", "Cancel", "back", "scroll"]) assert.ok(shown.includes(part), `${part} in:\n${shown}`);
+    for (const part of ["Agree?", "Let it answer", "Cancel", "close", "scroll"]) assert.ok(shown.includes(part), `${part} in:\n${shown}`);
     view.handleInput("\x1b[6~");
   }
   assert.match(screen(), /line 40/);
@@ -110,7 +110,7 @@ test("a switch is a box, and Space and Enter both choose it", async () => {
 test("keys that do not fit on one line break between two keys, never inside what one does", () => {
   const { screen } = open("Pick", ["alpha"], ["Go to…"], { back: "back one folder", inside: true });
   const lines = screen().split("\n");
-  for (const key of ["enter choose", "b back one folder", "escape/ctrl+c first page"]) assert.ok(lines.some((line) => line.includes(key)), `${key}:\n${screen()}`);
+  for (const key of ["enter choose", "← back one folder", "escape/ctrl+c first page"]) assert.ok(lines.some((line) => line.includes(key)), `${key}:\n${screen()}`);
   assert.ok(lines.every((line) => line.length <= 80), screen());
 });
 
@@ -238,7 +238,7 @@ const onScreen = async () => {
   return { terminal, notices, shown, dialogs: (seen) => dialogs({ mode: "tui", ui }, { fresh: async () => undefined, seen }) };
 };
 
-test("b goes back one page and Esc to the first at once, each said in the keys; a question's Esc only closes it; on the first page Esc closes", async () => {
+test("← goes back one page and Esc to the first at once, each said in the keys; a question's Esc only closes it; on the first page Esc closes", async () => {
   const { terminal, shown, dialogs } = await onScreen();
   const page = dialogs(() => undefined);
   const drawn = [];
@@ -249,19 +249,19 @@ test("b goes back one page and Esc to the first at once, each said in the keys; 
   const visit = page.list(() => { drawn.push("First"); return { title: "First", items: [{ id: "second", label: "Open second", opens: true, act: second }] }; });
   const on = (title) => until(() => shown().includes(title), title);
   await on("First");
-  assert.ok(!shown().includes("b back") && !shown().includes("first page"), shown());
+  assert.ok(!shown().includes("←") && !shown().includes("first page") && shown().includes("ctrl+c close"), shown());
   terminal.press("\r");
   await on("Second");
   terminal.press("\r");
   await on("Third");
-  assert.ok(shown().includes("b back") && shown().includes("first page"), shown());
+  assert.ok(shown().includes("← back") && shown().includes("first page"), shown());
   terminal.press("\r");
   await on("Sure?");
   terminal.press("\x1b");
   await until(() => answers.length === 1, "the question closed");
   assert.equal(answers[0], undefined);
   await on("Third");
-  terminal.press("b");
+  terminal.press("\x1b[D");
   await on("Second");
   terminal.press("\r");
   await on("Third");
@@ -271,6 +271,29 @@ test("b goes back one page and Esc to the first at once, each said in the keys; 
   assert.deepEqual(drawn.slice(before), ["First"], "Second is not shown on the way");
   terminal.press("\x1b");
   await visit;
+});
+
+test("← on a question goes back to the list that opened it, choosing nothing; on one that no list opened it does nothing, and Esc says close", async () => {
+  const { terminal, shown, dialogs } = await onScreen();
+  const page = dialogs(() => undefined);
+  const did = [];
+  const ask = () => page.ask(() => ({ title: "Sure?", actions: [{ id: "yes", label: "Yes", act: () => { did.push("yes"); } }] }));
+  const on = (title) => until(() => shown().includes(title), title);
+  const visit = page.list(() => ({ title: "First", items: [{ id: "ask", label: "Ask", opens: true, act: async () => { did.push(await ask()); } }] }));
+  await on("First");
+  terminal.press("\x1b[C");
+  await on("Sure?");
+  assert.ok(shown().includes("←/escape/ctrl+c back"), shown());
+  terminal.press("\x1b[D");
+  await on("First");
+  assert.deepEqual(did, [undefined]);
+  terminal.press("\x1b");
+  await visit;
+  const alone = ask();
+  await on("Sure?");
+  assert.ok(shown().includes("escape/ctrl+c close") && !shown().includes("←"), shown());
+  terminal.press("\x1b[D", "\r");
+  assert.equal(await alone, "yes", "← left it open for Enter");
 });
 
 test("Esc to the first page does not show a list that a page opens after the one it opened ended", async () => {
@@ -292,6 +315,88 @@ test("Esc to the first page does not show a list that a page opens after the one
   assert.ok(!drawn.includes("Again"), drawn.join(", "));
   terminal.press("\x1b");
   await visit;
+});
+
+test("a question asked again once what it opened is done: what it opens goes back to it with ← and says so, also where no list is open; then it closes as any other", async () => {
+  const { terminal, shown, dialogs } = await onScreen();
+  const page = dialogs(() => undefined);
+  const on = (title) => until(() => shown().includes(title), title);
+  const inner = [];
+  let visits = 0;
+  const visit = page.ask(() => ({ title: `Asked after ${visits}`, actions: [
+    { id: "list", label: "A list", again: true, act: async () => { visits++; inner.push(await page.list(() => ({ title: "The list", items: [{ id: "x", label: "x", act: () => undefined }] }))); } },
+    { id: "question", label: "A question", again: true, act: async () => { visits++; inner.push(await page.ask(() => ({ title: "The other", actions: [{ id: "yes", label: "Yes" }] }))); } },
+    { id: "last", label: "Last", act: async () => { inner.push(await page.ask(() => ({ title: "The end", actions: [{ id: "yes", label: "Yes" }] }))); } },
+  ] }));
+  await on("Asked after 0");
+  assert.match(shown(), /escape\/ctrl\+c close/);
+  terminal.press("\r");
+  await on("The list");
+  assert.match(shown(), /←\/escape\/ctrl\+c back/);
+  terminal.press("\x1b[D");
+  await on("Asked after 1");
+  terminal.press("\x1b[B");
+  terminal.press("\r");
+  await on("The other");
+  assert.match(shown(), /←\/escape\/ctrl\+c back/);
+  terminal.press("\x1b");
+  await on("Asked after 2");
+  // Nothing shows again after this one: it closes, and ← does nothing.
+  terminal.press("\x1b[B");
+  terminal.press("\x1b[B");
+  terminal.press("\r");
+  await on("The end");
+  assert.match(shown(), /escape\/ctrl\+c close/);
+  assert.ok(!shown().includes("←"), shown());
+  terminal.press("\x1b[D");
+  await stays(() => shown().includes("The end"), "← closed it");
+  terminal.press("\r");
+  assert.equal(await visit, "last");
+  assert.deepEqual(inner, [undefined, undefined, "yes"]);
+});
+
+test("the same question about several things: one that is gone is passed, and going back ends them with the answers given", async () => {
+  const { terminal, shown, dialogs } = await onScreen();
+  const on = (title) => until(() => shown().includes(title), title);
+  const asked = [];
+  const answers = dialogs(() => undefined).each(["a", "gone", "b", "c", "d"], (one) => { asked.push(one); return one === "gone" ? undefined : { title: `About ${one}`, actions: [{ id: "yes", label: "Yes" }, { id: "later", label: "Later" }] }; });
+  await on("About a");
+  terminal.press("\r");
+  await on("About b");
+  terminal.press("\x1b[B");
+  terminal.press("\r");
+  await on("About c");
+  terminal.press("\x1b");
+  assert.deepEqual([...await answers], [["a", "yes"], ["b", "later"]]);
+  assert.ok(!asked.includes("d"));
+});
+
+// In Pi each extension loads its own copy of the shared files; here the copy is another module of the same file.
+test("a question that another extension asks from a page's list goes back to that list with ←", async () => {
+  const { piScreen } = await import("./support/pi-screen.mjs");
+  const { hold } = await import("../../extensions/shared/screen.ts");
+  const mine = await import("../../extensions/shared/dialog.ts");
+  const other = await import("../../extensions/shared/dialog.ts?another-extension");
+  assert.notEqual(mine.dialogs, other.dialogs, "two copies");
+  const terminal = piScreen();
+  const shown = () => (terminal.frames.at(-1)?.lines ?? []).map(strip).join("\n");
+  const kept = { fresh: async () => undefined, seen: () => undefined };
+  const page = hold({ mode: "tui", ui: terminal.ui });
+  const answers = [];
+  const visit = mine.dialogs(page.context, kept).list(() => ({ title: "Page", items: [{ id: "ask", label: "Ask", opens: true, act: async () => {
+    const flow = hold(page.context);
+    try { answers.push(await other.dialogs(flow.context, kept).ask(() => ({ title: "Sure?", actions: [{ id: "yes", label: "Yes" }] }))); } finally { flow.end(); }
+  } }] }));
+  await until(() => shown().includes("Ask"), "the page");
+  terminal.press("\r");
+  await until(() => shown().includes("Sure?"), "the question");
+  assert.match(shown(), /←\/escape\/ctrl\+c back/);
+  terminal.press("\x1b[D");
+  await until(() => answers.length === 1 && shown().includes("Ask"), "the page again");
+  assert.deepEqual(answers, [undefined]);
+  terminal.press("\x1b");
+  await visit;
+  page.end();
 });
 
 test("Esc to the first page does not ask again a question that a list it opened ended; the question opens its list again after", async () => {
@@ -326,7 +431,7 @@ test("Esc to the first page does not ask again a question that a list it opened 
   await on("Result");
   terminal.press("\r");
   await on("Inner");
-  terminal.press("b");
+  terminal.press("\x1b[D");
   await on("Result");
   terminal.press("\x1b");
   await on("Second");
@@ -411,7 +516,7 @@ test("on 24 rows the main page keeps its groups, ten rows, its help and its keys
   const { screen } = open("Permissions", items, [], { groups: items.map((_, i) => (i % 3 ? undefined : `Group ${i}`)).map((group, i) => (i < 9 ? group : undefined)), descriptions: items.map(() => "What it is for."), columns: items.map((item) => [item, "x"]) });
   const lines = screen().split("\n");
   assert.ok(lines.length <= roomOf({ terminal: { rows: 24 } }), screen());
-  for (const part of ["Group 0", "Group 6", "Row 9", "What it is for.", "back"]) assert.ok(screen().includes(part), `${part}:\n${screen()}`);
+  for (const part of ["Group 0", "Group 6", "Row 9", "What it is for.", "close"]) assert.ok(screen().includes(part), `${part}:\n${screen()}`);
 });
 
 test("the wait in the live view does not draw itself in a loop", async () => {
@@ -570,7 +675,7 @@ test("on every screen size a list draws its keys once, keeps the cursor's row, a
 test("on 24 rows the main page keeps its groups with a line of its own above them", () => {
   const items = Array.from({ length: 10 }, (_, i) => `Row ${i}`);
   const { screen } = open("Permissions\nFor this session only: Strict mode", items, [], { groups: items.map((_, i) => (i % 3 || i === 9 ? undefined : `Group ${i}`)), descriptions: items.map(() => "What it is for."), columns: items.map((item) => [item, "x"]) });
-  for (const part of ["Group 0", "Group 3", "Group 6", "Row 9", "back"]) assert.ok(screen().includes(part), `${part}:\n${screen()}`);
+  for (const part of ["Group 0", "Group 3", "Group 6", "Row 9", "close"]) assert.ok(screen().includes(part), `${part}:\n${screen()}`);
 });
 
 test("a list without groups gives up its blank lines before its help: on 24 rows the help stays whole", () => {
@@ -578,7 +683,7 @@ test("a list without groups gives up its blank lines before its help: on 24 rows
   const { screen } = open(`Title\n${Array.from({ length: 4 }, (_, i) => `line ${i}`).join("\n")}`, items, [], { descriptions: items.map((_, i) => `Help for item ${i} that says what it is.`) });
   const lines = screen().split("\n");
   assert.ok(lines.length <= roomOf({ terminal: { rows: 24 } }), screen());
-  for (const part of ["Title", "line 3", "item 4", "Help for item 0 that says what it is.", "back"]) assert.ok(screen().includes(part), `${part}:\n${screen()}`);
+  for (const part of ["Title", "line 3", "item 4", "Help for item 0 that says what it is.", "close"]) assert.ok(screen().includes(part), `${part}:\n${screen()}`);
   assert.doesNotMatch(screen(), /…/, "nothing cut");
 });
 
@@ -588,7 +693,7 @@ test("a text longer than a scrolling one shows is counted the same at every step
   void showList({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows: 24 } }, plain, {}, resolve); }) }, `Title\n${Array.from({ length: 6 }, (_, i) => `line ${i}`).join("\n")}`, items, [], { descriptions: items.map((_, i) => `Help for item ${i} that says what it is.`) });
   const lines = view.render(40).map(strip);
   assert.ok(lines.length <= roomOf({ terminal: { rows: 24 } }), lines.join("\n"));
-  for (const part of ["Title", "line 5", "item 1", "Help for item 0", "back"]) assert.ok(lines.join("\n").includes(part), `${part}:\n${lines.join("\n")}`);
+  for (const part of ["Title", "line 5", "item 1", "Help for item 0", "close"]) assert.ok(lines.join("\n").includes(part), `${part}:\n${lines.join("\n")}`);
 });
 
 test("a text that is shown whole says no line numbers and no key to scroll", () => {
@@ -686,7 +791,7 @@ test("groups have a blank line between them where the screen has room, and give 
   assert.equal(tall[tall.indexOf("Group 0") - 1], "", "and under the title");
   const short = open("Permissions", items, [], options, 24).screen().split("\n");
   assert.ok(short.length <= roomOf({ terminal: { rows: 24 } }), short.join("\n"));
-  for (const part of ["Group 0", "Group 6", "Row 9", "back"]) assert.ok(short.join("\n").includes(part), part);
+  for (const part of ["Group 0", "Group 6", "Row 9", "close"]) assert.ok(short.join("\n").includes(part), part);
 });
 
 // What is too close together, on every kind of screen. Blank lines part what differs, as Pi's selector does.
@@ -729,9 +834,18 @@ test("a row that opens a page ends in ›, an item, an action or one for the tic
   assert.doesNotMatch(row("Stop reading"), /›/);
   assert.doesNotMatch(screen(), /…/);
   assert.ok(screen().split("\n").every((line) => line.length <= 80));
-  assert.match(screen(), /enter open/, "on a row that opens");
+  assert.match(screen(), /enter\/→ open/, "on a row that opens");
   view.handleInput("\x1b[B");
   assert.match(screen(), /enter choose/, "on one that does not");
+});
+
+test("on a screen with room for a few lines only, the row with the cursor stays in view, also where the keys hold an arrow", () => {
+  const items = Array.from({ length: 12 }, (_, index) => `item ${index}`);
+  for (const rows of [9, 10, 11, 12]) {
+    const { screen } = open("Rules", items, Array.from({ length: 8 }, (_, index) => `act ${index}`), { opens: items.map(() => true), inside: true }, rows);
+    assert.match(screen(), /→ item 0/, `${rows} rows:\n${screen()}`);
+    assert.match(screen(), /enter\/→ open/, `${rows} rows:\n${screen()}`);
+  }
 });
 
 test("in Pi's own dialog, which has no such mark, the words keep their dots", async () => {

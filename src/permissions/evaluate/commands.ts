@@ -7,7 +7,7 @@ import { looksLikePath, writtenAsPath } from "./paths.ts";
 import { onlySafeSetOptions, runnerOf, runsCode } from "./programs.ts";
 import { homeReading, parseShell, unmark, type SimpleCommand } from "./shell.ts";
 import {
-  INLINE_FLAGS, isKnownProgram, LISTS_ARGUMENTS, namesOneScript, namesScript, NETWORK,
+  INLINE_FLAGS, isKnownProgram, LISTS_ARGUMENTS, namesOnePush, namesOneScript, namesScript, NETWORK,
   NO_PATH_READONLY, PACKAGE_MANAGERS, PATTERN_THEN_PATHS, READS_ARGUMENTS, SCRIPT_RUNNERS,
   scriptAtStart, SHELLS, WRITES_ARGUMENTS,
 } from "./script-names.ts";
@@ -15,7 +15,7 @@ import type { Access, CommandRule, RuleDecision } from "./types.ts";
 import { table } from "./table.ts";
 
 export { changesShell, PATH_STATE, runnerOf, type RunnerUse } from "./programs.ts";
-export { isKnownProgram, namesOneScript, namesScript, scriptAtStart };
+export { isKnownProgram, namesOnePush, namesOneScript, namesScript, scriptAtStart };
 
 export type CommandKind = "readonly" | "file" | "network" | "dangerous" | "wrapper" | "inline-code" | "unknown";
 
@@ -59,7 +59,7 @@ const DECLARES: Record<string, RegExp> = table({ export: /^$/, unset: /^-v$/, de
 const WRAPPERS = new Set(["env", "xargs", "nohup", "time", "nice", "timeout", "exec", "command", "builtin", "watch", "eval", "source", "."]);
 
 /**
- * The one entry for shells (scope table 5): a script file run (with options that change nothing about what
+ * The one entry for shells: a script file run (with options that change nothing about what
  * runs), an inline program (`-c`), or anything else. A word after the script is the script's, not the shell's.
  */
 const SHELL_OPTIONS: Record<string, { letters: string; long: readonly string[]; names: readonly string[] }> = table({
@@ -108,7 +108,8 @@ const ALWAYS_DANGEROUS = new Set(["sudo", "sudoedit", "doas", "su", "pkexec", "r
 /** Patterns for text we could not parse. Mirrors the structured checks below. */
 const RAW_DANGEROUS = [
   /\brm\s+(?:\S+\s+)*?(?:-[A-Za-z]*[rR]|--recursive)/, /(?<![\w.-])(?:sudo|sudoedit|doas|pkexec|runuser|systemd-run|nsenter)(?![\w.-])/, /\bchmod\s+(?:-R|\S*7[0-7]7\b)/, /\bchown\s+-R/,
-  /\bgit\s+reset\s+(?:\S+\s+)*--hard/, /\bgit\s+clean\s+\S*f/, /\bgit\s+push\b.*(?:--force|\s-f\b)/,
+  /\bgit\s+reset\s+(?:\S+\s+)*--hard/, /\bgit\s+clean\s+\S*f/,
+  /\bgit\s+push\b.*(?:--force|--m[iro]*(?![\w-])|\s-[^\s\-o]*f)/, /\bgit\s+push\b[^;&|\n]*\s["']?\+\S/,
   /\bfind\b.*\s-(?:delete|exec|execdir|ok)\b/, /\|\s*(?:sh|bash|zsh)\b/, /\bdd\s+if=/, /\bmkfs/,
   /with administrator privileges/,
   // Short common words: only where they stand as a command, at the start of the text, after a shell operator, or as a
@@ -397,7 +398,9 @@ function dangerous(command: string, args: readonly string[], piped: boolean): bo
     const [sub, ...rest] = operands(args);
     if (sub === "reset") return args.includes("--hard");
     if (sub === "clean") return hasShort(args, "f") || args.includes("--force");
-    if (sub === "push") return args.some((word) => word === "-f" || word.startsWith("--force") || word.startsWith("+"));
+    // `-f` also stands among other short options (`-uf`), up to `-o`, which takes the rest as its value. `--mirror` makes the
+    // remote the same as here, by force and by deleting; git takes it cut short, and has no other option that starts so.
+    if (sub === "push") return args.some((word) => /^-[^-o]*f/.test(word) || word.startsWith("--force") || (word.length > 2 && "--mirror".startsWith(word)) || word.startsWith("+"));
     // `git restore` puts back files in the work tree, and their changes are lost, unless it is told only to take them out of
     // the next commit. `git checkout <name>` names a branch as often as a file: only `--` or `.` say it is files.
     const unstages = (args.includes("--staged") || hasShort(args, "S")) && !args.includes("--worktree") && !hasShort(args, "W");
@@ -542,7 +545,7 @@ export function unknownRunner(words: readonly string[], asked: readonly (readonl
   return undefined;
 }
 
-/** The script a command runs: `tests/run.sh …`, or a shell given a script file (scope table 5). */
+/** The script a command runs: `tests/run.sh …`, or a shell given a script file. */
 export function scriptOf(simple: SimpleCommand): string | undefined {
   const entry = shellEntry(simple);
   if (entry) return entry.kind === "script" ? entry.script : undefined;
@@ -582,7 +585,7 @@ export function analyzeCommand(simple: SimpleCommand, depth = 0): CommandAnalysi
     if (carriesDangerous(args, simple.piped)) return { ...none, kind: "dangerous" };
     return { ...none, opaque: "a shell with options that are not followed", paths: args.filter(looksLikePath).map(guess) };
   }
-  // `test -f a`, `[ -d src ]`, `[[ -e x ]]`: a unary file test only looks at a name (Q10); any other test is not followed.
+  // `test -f a`, `[ -d src ]`, `[[ -e x ]]`: a unary file test only looks at a name; any other test is not followed.
   if (command === "test" || command === "[") {
     const operandsOf = command === "[" ? (args.at(-1) === "]" ? args.slice(0, -1) : undefined) : args;
     const test = operandsOf && (operandsOf[0] === "!" ? operandsOf.slice(1) : operandsOf);
@@ -760,6 +763,9 @@ export function suggestPrefix(words: readonly string[], whole = false): string[]
   // `npm run build` is remembered as itself: `npm run` alone would cover every script of the project, which is any code
   // its package.json names (Codex never suggests it).
   if (SCRIPT_RUNNERS.has(command) && second === "run" && third && !third.startsWith("-")) return [first, second, third];
+  // A push that names its branch is remembered as itself: `git push` alone also covers one that deletes a branch. Only
+  // where each word is a plain name: a rule is saved, and an address or an option can hold a password.
+  if (namesOnePush(words) && words.every((word) => /^[\w./:-]+$/.test(word))) return [...words];
   return MULTI_COMMAND.has(command) && second && !second.startsWith("-") ? [first, second] : [first];
 }
 
@@ -814,11 +820,12 @@ export function matchCommandRules(rules: readonly CommandRule[], words: readonly
   return strongestRule(matchingRules(rules, words, line).map((rule) => rule.decision));
 }
 
-/** The rules that hold for a command: an exact rule by the line, a prefix rule by the words. */
+/** The rules that hold for a command: an exact rule by the line, a prefix rule by the words it starts with. */
 export function matchingRules(rules: readonly CommandRule[], words: readonly string[], line: string): CommandRule[] {
   return rules.filter((rule) => (rule.exact !== undefined
     ? rule.exact.trim() === line.trim()
-    : rule.scripts === undefined && rule.prefix !== undefined && rule.prefix.length > 0 && rule.prefix.every((word, index) => words[index] === word)));
+    : rule.scripts === undefined && rule.prefix !== undefined && rule.prefix.length > 0 && rule.prefix.every((word, index) => words[index] === word)
+      && (rule.decision !== "allow" || words.length === rule.prefix.length || !namesOnePush(rule.prefix))));
 }
 
 /** Of several rules' decisions, the most careful: deny, then ask, then allow. */

@@ -245,7 +245,7 @@ test("a call the user allowed, refused again by Approve for me, goes straight to
   assert.match(shown[1].title, /You allowed this call earlier\. “Allow for this session” stops this question\./);
   assert.match(shown[1].title, /did not allow this because it possibly changes the system/);
   assert.equal(registry.calls.length, 1, "the same call is judged once");
-  // Each run is still shown (hard gate 4), and "no" holds.
+  // Each run is still shown, and "no" holds.
   assert.deepEqual(pi.permissions.log.recent().at(-1).by, "user");
 });
 
@@ -262,6 +262,28 @@ test("the same holds when the yes was lost on the way: another input on the call
   late.pi.fire("message_start", { message: { role: "user", content: "also check staging", timestamp: 1 } });
   assert.equal(await late.pi.call("bash", { command }, "b"), undefined);
   assert.equal(late.shown.length, 2);
+});
+
+// The model words its reason anew each time it makes the call again, and the user was asked twice about one call.
+test("the reason the model gives the user is no part of the call: the yes applies whatever it says; how the call runs is", async () => {
+  const command = "python3 scripts/check.py", input = { command, outsideSandbox: true, outsideReason: "The check needs the keychain." };
+  for (const [again, asked] of [
+    [{ ...input, outsideReason: "It reads the keychain, which the sandbox closes." }, 1],
+    [{ command, outsideSandbox: true }, 1],
+    [{ ...input, timeout: 120 }, 2],
+    [{ command }, 2],
+  ]) {
+    const { pi, shown, ask } = await refusing(() => ({ no_system: 0.9 }), "Allow once");
+    assert.equal((await pi.call("bash", input, "a"))?.block, true);
+    await ask("a");
+    assert.equal(await pi.call("bash", again, "b"), undefined, JSON.stringify(again));
+    assert.equal(shown.length, asked, JSON.stringify(again));
+  }
+  // Another tool's input of that name is part of what it does.
+  const { pi, ask } = await refusing(() => ({ no_outside: 0.9 }), "Allow once");
+  await pi.call("write", { path: "/x/note.txt", content: "a", outsideReason: "one" }, "a");
+  await ask("a");
+  assert.equal((await pi.call("write", { path: "/x/note.txt", content: "a", outsideReason: "two" }, "b"))?.block, true);
 });
 
 test("a no to that question takes the yes back: the next refusal goes to the model again", async () => {

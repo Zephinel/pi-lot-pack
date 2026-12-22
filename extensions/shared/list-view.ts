@@ -1,14 +1,14 @@
 /**
  * A list in the terminal, drawn like Pi's own selector: what is listed, a blank line, then
- * what can be done. There is no Back row: `b` goes back one list and Esc to the first, and the keys say so. A list may let the
+ * what can be done. There is no Back row: ← goes back one list and Esc to the first, and the keys say so. → opens the row the cursor is on. A list may let the
  * user tick several items with Space and act on them at once, and may be narrowed by typing. Like the other views,
  * this file may import UI modules; its callers do not.
  *
  * It never draws more lines than the screen has room for (`frame.ts`): the title, the rows and the keys stay, and the text
  * between them scrolls. What is picked is told by its place.
  */
-import { DynamicBorder, keyHint, rawKeyHint } from "@earendil-works/pi-coding-agent";
-import { Container, CURSOR_MARKER, decodeKittyPrintable, getKeybindings, Input, matchesKey, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { DynamicBorder, keyHint, keyText, rawKeyHint } from "@earendil-works/pi-coding-agent";
+import { Container, CURSOR_MARKER, decodeKittyPrintable, getKeybindings, Input, Loader, matchesKey, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { words } from "./copy.ts";
 import { onStop } from "./stop.ts";
 import { frame, LEAST, roomOf as screenRoom } from "./frame.ts";
@@ -22,7 +22,20 @@ import { said as saidBefore } from "./screen.ts";
  */
 export interface BatchChoice { label: string; unusable?: string }
 
+/** One of the tabs of a page. */
+export interface Tab { id: string; label: string }
+
+/** Whether a row is on; `some`: it stands for several things, and only some of them are. */
+export type Toggle = boolean | "some";
+export const boxOf = (toggle: Toggle) => (toggle === "some" ? "[-]" : toggle ? "[x]" : "[ ]");
+
 export interface ListOptions {
+  /**
+   * The tabs of the page, in order, and the one shown: a line under the title names them, and ` picks the next, round the
+   * end. With fewer than two there is nothing to choose between, and the line is not drawn.
+   */
+  tabs?: readonly Tab[];
+  tab?: string;
   /**
    * What can be done with the ticked items, given by their place. Given, and with more than one item, items can be
    * ticked with Space; these actions are drawn from the start, dimmed while nothing is ticked, so the page does not move
@@ -42,14 +55,16 @@ export interface ListOptions {
   keys?: readonly string[];
   /**
    * `/` opens a search: typing then narrows the list to the items that contain what was typed, and Esc closes it.
-   * Until then the letters are keys of their own (`j`, `k`, `b`, `d`, `f`, `p`).
+   * Until then the letters are keys of their own (`j`, `k`, `d`, `f`, `p`).
    */
   search?: boolean;
   /**
-   * A list opened from another on its page: `b` goes back one list, and Esc back to the first one, as `{ quit: true }`.
-   * On a first list (without it) both close it.
+   * A list opened from another on its page: ← goes back one list, and Esc back to the first one, as `{ quit: true }`.
+   * On a first list (without it) Esc closes it, and ← does nothing.
    */
   inside?: boolean;
+  /** A question opened from a list: ← and Esc both go back to that list, with nothing chosen. */
+  question?: boolean;
   /**
    * The row the cursor starts on: the one opened last, when the list is shown again; by its place, as
    * what is picked is, since two may read alike. One beyond the list goes to its last item.
@@ -74,10 +89,19 @@ export interface ListOptions {
     items(): readonly string[]; keys?(): readonly string[]; actions?(): readonly string[]; stateOf?(): readonly (string | undefined)[];
     /** Lines about what just happened, drawn above the keys, such as how a look ended. */
     status?(): readonly string[];
+    tabs?(): readonly Tab[];
     on(update: () => void): () => void;
   };
+  /**
+   * Told how to end this showing for the page to be read and shown again, the cursor on the row it is on: for a page
+   * whose rows change by themselves in more than their words (sessions read behind it); returns the way to stop.
+   */
+  again?: (go: () => void) => () => void;
   /** For each item that switches something on or off, whether it is on: drawn as a box; Space or Enter picks it. */
-  toggles?: readonly (boolean | undefined)[];
+  toggles?: readonly (Toggle | undefined)[];
+  /** Rows with a box that also open a page: Space gives `turn`, and Enter opens the page. */
+  turns?: readonly (boolean | undefined)[];
+  actionTurns?: readonly (boolean | undefined)[];
   /** Rows that are a setting with on and off: no box, and Space turns them as Enter does. */
   switches?: readonly (boolean | undefined)[];
   /** For each item, the heading of the group it starts; a short screen leaves the headings out. */
@@ -89,7 +113,9 @@ export interface ListOptions {
   opens?: readonly (boolean | undefined)[];
   actionOpens?: readonly (boolean | undefined)[];
   /** The same as `toggles` and `descriptions`, for the actions: a row is one thing wherever it stands. */
-  actionToggles?: readonly (boolean | undefined)[];
+  actionToggles?: readonly (Toggle | undefined)[];
+  /** For each action, whether it starts a block of its own, set apart by a blank line; Tab stops at each block. */
+  actionApart?: readonly (boolean | undefined)[];
   actionDescriptions?: readonly (string | undefined)[];
   /** On a short screen the rows scroll before the help gives way: a page whose rows mean little without it. */
   helpFirst?: boolean;
@@ -113,28 +139,57 @@ export interface ListOptions {
   /** For each item, whether the key for hearing it works; `onPlay` is told its key, and the list stays (a sound to try). */
   playable?: readonly (boolean | undefined)[];
   onPlay?: (key: string) => void;
-  /** What `b` does here, in the keys, where it is not going back one page (one folder, say). */
+  /** What ← does here, in the keys, where it is not going back one page (one folder, say). */
   back?: string;
   /** How an item is drawn, with the theme's colors (what was blocked stands out). Searching and picking use the label as it is. */
   style?: (item: string, paint: (color: string, text: string) => string) => string;
   /** Lines under the title for the page's width, drawn again on every frame (a live preview). */
   header?: (width: number) => readonly string[];
+  /**
+   * For each action that takes one short value typed in its own row, the example shown there while nothing is typed:
+   * Enter makes the row a text field, Enter again gives what was typed, Esc puts the row back.
+   */
+  actionTyped?: readonly (string | undefined)[];
+  /** The page waits for something: nothing can be chosen, the tabs can be gone through, and Esc stops what it waits for. */
+  busy?: true;
+  /** What the page is reading meanwhile, drawn under the title with Pi's turning mark until the list closes. */
+  waiting?: string;
   /** Stops what asked, such as the turn the first-run guide asks in: the list closes as Esc closes it. */
   signal?: AbortSignal;
 }
 /**
  * What was picked, by its place (a row is not known by its words, which two may share): an
  * item of `items`, an action of `actions`, or an action for the ticked items, with which ones by their place in `items`.
+ * `turn`: with Space, on a row that Enter opens. `tab`: the tab to show next, and the row (`at`) the cursor was on.
  */
-export type Picked = { item: number; key: string } | { remove: string } | { action: number } | { batch: number; chosen: number[]; keys: string[] } | { quit: true } | undefined;
+export type Picked = { item: number; key: string; turn?: true } | { remove: string } | { action: number; turn?: true; text?: string } | { tab: string; at?: { key: string } | { action: number } | { batch: number } } | { again: true; at?: { key: string } | { action: number } | { batch: number } } | { batch: number; chosen: number[]; keys: string[] } | { quit: true } | { stop: true } | undefined;
+
+/**
+ * The row to go to from `selected` (-1: on none) for the block after the one it is in, or before it (`step` -1), round
+ * the ends. A block is what blank lines set apart on the page; `starts` has the first row of each, in order.
+ */
+export function nextBlock(starts: readonly number[], selected: number, step: 1 | -1): number {
+  const at = selected < 0 && step < 0 ? 0 : starts.filter((start) => start <= selected).length - 1;
+  return starts[(at + step + starts.length) % starts.length]!;
+}
 
 /** How many items show at once at most. The actions always show. */
 const VISIBLE = 10;
+/**
+ * The height of a page with tabs, where the screen has it: the same for every tab, whatever each holds, so nothing moves
+ * from one to the next. Ten rows with two lines of help, eight lines of actions and the keys fit in it.
+ */
+const TABBED = 36;
+/** With less room than this it has no blank lines around its parts: by the room alone, or one tab would have them and another not. */
+const TABBED_AIRY = 30;
 /** Pi's wheel, as a view is told of it. */
 interface Wheel { type: string; wheelDelta?: number }
 type Screen = { requestRender(): void; terminal?: { rows?: number } };
 type CustomUi = Custom<Screen>;
 type Factory = ((tui: Screen, theme: Theme, keybindings: Keys, done: (result: Picked) => void) => unknown) & { list?: { title: string; options: string[]; items: number; keys: string[]; removable: boolean[] } };
+
+/** Two keys that do the same, as one hint; one that the user gave no key is left out. */
+const either = (...keys: readonly string[]) => keys.filter(Boolean).join("/");
 
 /**
  * The keys, as a line of text that, where it does not fit, breaks between two keys, never inside what one does
@@ -201,7 +256,16 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
     });
     // Closed as Esc would close it when what asked is stopped.
     let listening = () => undefined as void;
-    const done = (result: Picked) => { stop?.(); listening(); finished(result); };
+    let leaving = () => undefined as void;
+    /** Stops all it set going (listeners, the turning mark), once: when it answers, or when Pi takes it away unanswered. */
+    let ended = false;
+    const end = () => { if (ended) return; ended = true; stop?.(); listening(); leaving(); };
+    const done = (result: Picked) => { end(); finished(result); };
+    const stopAgain = options.again?.(() => {
+      const row = selected >= 0 ? rows()[selected] : undefined;
+      done({ again: true, ...(row ? { at: "item" in row ? { key: itemKeys[row.item]! } : row } : {}) });
+    });
+    if (stopAgain) leaving = stopAgain;
     listening = onStop(options.signal, () => done(undefined));
     const color = (name: string, value: string) => (typeof theme?.fg === "function" ? theme.fg(name, value) : value);
     const bold = (value: string) => (typeof theme?.bold === "function" ? theme.bold(value) : value);
@@ -228,7 +292,7 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
     let shown = matching();
     let selected = 0;
     let top = 0;
-    /** The item the cursor left for the actions, to come back to. */
+    /** The item the cursor left for another block, to come back to. */
     let left = 0;
     /** For a page of text: the first line in view. */
     let offset = 0;
@@ -264,7 +328,9 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
      * Under the list, for the item the cursor is on, in as many lines as the longest of them takes, so
      * the page keeps its height as the cursor moves.
      */
-    /** Whether a row turns something on or off, wherever it stands: Space does that, as Enter does. */
+    /** A row with a box that also opens a page: only Space turns it. */
+    const turnsApart = (row: Row | undefined) => (row === undefined ? false : "item" in row ? options.turns?.[row.item] === true : "action" in row && options.actionTurns?.[row.action] === true);
+    /** Whether a row turns something on or off, wherever it stands: Space does that, and Enter too unless the row opens a page. */
     const isSwitch = (row: Row | undefined) => (row === undefined ? false : "item" in row ? options.toggles?.[row.item] !== undefined || options.switches?.[row.item] === true : "action" in row && options.actionToggles?.[row.action] !== undefined);
     /** At most this many lines of it: a short screen cuts the help before the title. */
     let aboutLines = Infinity;
@@ -303,11 +369,32 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
       const line = (parts: typeof all) => ` ${[...parts.map((part) => part.said), ...(searching ? [] : [`${color("muted", keys.press)} ${rawKeyHint("f", keys.filter)}`])].join("  ")}`;
       return [visibleWidth(line(all)) <= width ? line(all) : truncateToWidth(line(all.filter((part) => part.on)), width)];
     };
+    /** The tabs to choose between, as they are now. */
+    const tabs = () => { const all = options.live?.tabs?.() ?? options.tabs ?? []; return all.length > 1 ? all : []; };
+    /**
+     * The tabs, the one shown in brackets; the others keep the brackets' room, so nothing moves from tab to tab. Where
+     * they do not fit on the line, only the one shown is said, with its place while there is room for it.
+     */
+    const tabLine = (width: number): string[] => {
+      const all = tabs();
+      if (!all.length) return [];
+      const at = Math.max(0, all.findIndex((one) => one.id === options.tab));
+      const current = color("accent", bold(`[ ${all[at]!.label} ]`));
+      const ways = [all.map((one, place) => (place === at ? current : color("muted", `  ${one.label}  `))).join(" "), `${current}  ${color("muted", keys.position(at + 1, all.length))}`, current].map((way) => ` ${way}`);
+      return [ways.find((way) => visibleWidth(way) <= width) ?? truncateToWidth(ways.at(-1)!, width)];
+    };
     const lists = [new Container(), new Container()];
     const status = new Container();
     const hint = keyLine();
     const titleText = new Text(color("accent", bold(heading)), 1, 0);
     const bodyText = new Text(color("text", body), 1, 0);
+    // Pi's own mark, as on its waiting screens; it draws itself again as it turns, and stops when the list closes.
+    /** The action whose row is a text field now, and the field: Pi's own, as in its text box. */
+    let editing: number | undefined;
+    const fieldOf = (placeholder: string) => new Input({ prompt: "", placeholder, placeholderStyle: (line) => color("dim", line) });
+    let field = fieldOf("");
+    const loader = options.waiting === undefined ? undefined : new Loader(tui as never, (line) => color("accent", line), (line) => color("muted", line), options.waiting);
+    if (loader) { const was = leaving; leaving = () => { loader.stop(); was(); }; }
     const borderOf = (width: number) => new DynamicBorder().render(width);
     /** The widest name of the settings drawn in two columns. */
     const names = (options.columns ?? []).reduce((most, pair) => Math.max(most, pair ? visibleWidth(pair[0]) : 0), 0);
@@ -320,7 +407,7 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
     /** The widest value of those settings. */
     const widest = (options.columns ?? []).reduce((most, pair) => Math.max(most, pair ? visibleWidth(pair[1]) : 0), 0);
     /** What a row has for its words: the line less the space before it, the arrow or its place, and the box to tick. */
-    const roomOf = (width: number) => width - 4 - (batching ? 4 : 0) - (options.opens?.some(Boolean) ? 3 : 0);
+    const roomOf = (width: number) => width - 4 - (batching || options.toggles?.some((toggle) => toggle !== undefined) ? 4 : 0) - (options.opens?.some(Boolean) ? 3 : 0);
     /** The fewest characters of a name kept when a long value would cut it (a name cut to "Cac…"). */
     const KEPT = 12;
     /**
@@ -349,9 +436,13 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
       const value = truncateToWidth(pair[1], Math.max(1, roomOf(width) - column - 2), "…");
       return `${name}${" ".repeat(Math.max(0, column - visibleWidth(name)))}  ${value}`;
     };
-    /** Whether a row leads on. */
-    const leadsOn = (row: Row | undefined) => row !== undefined && ("item" in row && options.opens?.[row.item] === false ? false : labelOf(row).endsWith("…") || ("item" in row ? options.opens?.[row.item] === true : "action" in row ? options.actionOpens?.[row.action] === true : false));
-    const line = (label: string, chosen: boolean, box?: boolean, item?: number, dim?: boolean, opens = false) => {
+    /** Whether a row leads on: → opens it, and its mark says so. The dots of a switch are only in its name. */
+    const leadsOn = (row: Row | undefined) => {
+      if (row === undefined) return false;
+      const opens = "item" in row ? options.opens?.[row.item] : "action" in row ? options.actionOpens?.[row.action] : undefined;
+      return opens ?? (!isSwitch(row) && labelOf(row).endsWith("…"));
+    };
+    const line = (label: string, chosen: boolean, box?: Toggle, item?: number, dim?: boolean, opens = false) => {
       // The chosen row is drawn in one color, all of it: a color inside it would end the row's own.
       const pair = item === undefined ? undefined : options.columns?.[item];
       const render = (width: number) => {
@@ -359,7 +450,7 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
         const plain = pair ? setting(pair, width) : label.replace(/\s*[\r\n]+\s*/g, " ⏎ ").replace(opens ? /…$/ : /$^/, "");
         const flat = item !== undefined && !chosen && options.style ? options.style(plain, color) : plain;
         // A setting among items that can be ticked has no box, only its room: its value stays in the column of the others'.
-        const marked = box === undefined ? (batching && item !== undefined && options.switches?.[item] ? `    ${flat}` : flat) : `${box ? "[x]" : "[ ]"} ${flat}`;
+        const marked = box === undefined ? (batching && item !== undefined && options.switches?.[item] ? `    ${flat}` : flat) : `${boxOf(box)} ${flat}`;
         const shown = chosen ? color("accent", `→ ${marked}`) : `  ${color(dim ? "dim" : "text", marked)}`;
         // One line each, cut short to the screen as Pi's lists do; the title and its text still wrap.
         const line = truncateToWidth(shown, Math.max(1, width - (opens ? 5 : 2)));
@@ -370,6 +461,15 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
     };
     /** The headings of groups, and the blank line before each, as this screen has room for them. */
     const groupsShown = { on: true, gaps: true };
+    /** The blank lines between the blocks of actions, which the shortest screens have no room for. */
+    let blocksApart = true;
+    /** Whether the row at this place among those under the items starts a block of its own; the first is set apart anyway. */
+    const startsBlock = (after: readonly Row[], place: number) => { const row = after[place]!; return place > 0 && "action" in row && options.actionApart?.[row.action] === true; };
+    /** The first row of each block, in order. */
+    const blockStarts = (all: readonly Row[]) => {
+      const after = all.slice(shown.length);
+      return [...(shown.length ? [0] : []), ...after.flatMap((_, place) => (place === 0 || startsBlock(after, place) ? [shown.length + place] : []))];
+    };
     const draw = () => {
       const all = rows();
       if (selected >= 0) selected = Math.min(selected, Math.max(0, all.length - 1));
@@ -392,15 +492,17 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
       // Where the cursor is in a long list; on the actions it is in none, so nothing is said.
       cursorAt = shown.length > visible && selected < shown.length ? keys.position(Math.max(selected, 0) + 1, shown.length) : undefined;
       const after = all.slice(shown.length);
-      // Tab goes between the items and the actions; said only where there are both.
-      const onActions = selected >= shown.length;
-      // Where Tab goes, by name when it is one action: "actions" alone was not read as a way to reach them. Its box, if it
+      // Tab goes from block to block; said only where there is another to go to.
+      const starts = blockStarts(all);
+      const to = starts.length > 1 || (starts.length === 1 && selected < 0) ? nextBlock(starts, selected, 1) : undefined;
+      const landing = to === undefined ? undefined : all[to];
+      // Where Tab goes, by the name of the row it lands on when that is the one action, or one of several blocks: "actions" alone was not read as a way to reach them. Its box, if it
       // has one, is left out; a name too long for the line gives way to "actions", and so does one that says it.
       // An action already named for going somewhere ("Go to…") would be said twice.
-      const named = after.length === 1 && "action" in after[0]! ? labelOf(after[0]!).replace(/^\[[x ]\] /, "").replace(/…$/, "") : undefined;
+      const named = landing && "action" in landing && (after.length === 1 || starts.length > (shown.length ? 2 : 1)) ? labelOf(landing).replace(/^\[[x -]\] /, "").replace(/…$/, "") : undefined;
       const one = named !== undefined && !named.toLowerCase().startsWith(keys.toOne("").trim().toLowerCase()) ? named : undefined;
       const toActions = rawKeyHint("tab", keys.toActions);
-      const jump = after.length && (shown.length || nothingFound()) ? [onActions ? rawKeyHint("tab", keys.toList) : one !== undefined ? [rawKeyHint("tab", keys.toOne(one)), toActions] as const : toActions] : [];
+      const jump = to !== undefined ? [to < shown.length ? rawKeyHint("tab", keys.toList) : one !== undefined ? [rawKeyHint("tab", keys.toOne(one)), toActions] as const : toActions] : [];
       const row = selected >= 0 ? all[selected] : undefined;
       const item = row && "item" in row ? row.item : undefined;
       const switching = isSwitch(row);
@@ -410,21 +512,32 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
       const page = scrolling ? [keyHint("tui.select.pageDown", keys.scroll)] : [];
       const space = switching ? [rawKeyHint("space", keys.toggle)] : batching && item !== undefined ? [rawKeyHint("space", keys.tick)] : [];
       const opening = leadsOn(row);
-      const choosing = reading ? (scrolling ? [rawKeyHint("↑↓", keys.scroll)] : []) : [rawKeyHint("↑↓", keys.navigate), ...jump, ...(switching || idle ? [] : [keyHint("tui.select.confirm", opening ? keys.open : keys.select)]), ...space, ...(canPlay ? [rawKeyHint("p", keys.play)] : []), ...(canRemove ? [rawKeyHint("d", keys.remove)] : []), ...(reading ? [] : page)];
-      const leaving = searching ? keys.closeSearch : options.inside ? keys.firstPage : keys.back;
+      const nextTab = tabs().length ? [rawKeyHint("`", keys.switchTab)] : [];
+      // While a search is open ` is a character.
+      const switchTab = searching ? [] : nextTab;
+      const choosing = reading ? [...(scrolling ? [rawKeyHint("↑↓", keys.scroll)] : []), ...switchTab] : [rawKeyHint("↑↓", keys.navigate), ...jump, ...switchTab, ...((switching && !turnsApart(row)) || idle ? [] : [opening && !searching ? rawKeyHint(either(keyText("tui.select.confirm"), "→"), keys.open) : keyHint("tui.select.confirm", opening ? keys.open : keys.select)]), ...space, ...(canPlay ? [rawKeyHint("p", keys.play)] : []), ...(canRemove ? [rawKeyHint("d", keys.remove)] : []), ...(reading ? [] : page)];
+      const leaving = searching ? keyHint("tui.select.cancel", keys.closeSearch)
+        : options.question ? rawKeyHint(either("←", keyText("tui.select.cancel")), keys.back)
+        : keyHint("tui.select.cancel", options.inside ? keys.firstPage : keys.close);
       // Said here, not in the field: an input method's text would cover it, and nothing tells this view it has begun.
       // A search not open yet is said in its own line, where it opens; an open one that is empty, here.
       const typing = searching && items.length && !filter ? [color("muted", keys.type)] : [];
       // Back one list: said where it is not the same as Esc.
-      const quitting = !searching && options.inside ? [rawKeyHint("b", options.back ?? keys.back)] : [];
-      hint.set(nudged ? color("warning", nudged) : [...typing, ...choosing, ...quitting, keyHint("tui.select.cancel", leaving)]);
+      const quitting = !searching && options.inside ? [rawKeyHint("←", options.back ?? keys.back)] : [];
+      hint.set(options.busy ? [...nextTab, keyHint("tui.select.cancel", keys.stop)] : editing !== undefined ? [keyHint("tui.select.confirm", keys.submit), keyHint("tui.select.cancel", keys.cancel)] : nudged ? color("warning", nudged) : [...typing, ...choosing, ...quitting, leaving]);
       status.clear();
       const said = options.live?.status?.() ?? [];
       if (said.length) status.addChild(new Text(said.map((line) => color("accent", line)).join("\n"), 1, 0));
       if (heard.length) status.addChild(new Text(heard.map((one) => color(one.type === "warning" ? "warning" : one.type === "error" ? "error" : "accent", one.message)).join("\n"), 1, 0));
       lists[1]!.clear();
       after.forEach((row, place) => {
+        if (blocksApart && startsBlock(after, place)) lists[1]!.addChild({ render: () => [""], invalidate: () => undefined });
         const hidden = "batch" in row ? chosen().filter((index) => !shown.includes(index)).length : 0;
+        if ("action" in row && row.action === editing) {
+          field.focused = view.focused;
+          lists[1]!.addChild({ render: (width: number) => [` ${color("accent", "→ ")}${field.render(Math.max(1, width - 4))[0] ?? ""}`], invalidate: () => undefined });
+          return;
+        }
         lists[1]!.addChild(line(`${labelOf(row)}${hidden ? keys.hidden(hidden, filter !== "", state !== undefined) : ""}`, shown.length + place === selected, undefined, undefined, "batch" in row && why(row.batch) !== undefined, leadsOn(row)));
       });
     };
@@ -453,21 +566,37 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
     const scrollBy = (lines: number) => { const was = offset; offset = Math.max(0, Math.min(offset + lines, textLines - inView)); return offset !== was; };
     /** How many lines the text has, as last drawn. */
     let textLines = 0;
+    /** Whether there is a list to go back to. */
+    const leadsBack = options.inside === true || options.question === true;
     /** The keys' lines as the frame drew them last. */
     let footKeys: readonly string[] = [];
+    /** The first line of the actions as the frame drew them last, if there are any. */
+    let firstAction: string | undefined;
+    /** The most lines the keys have taken on a page with tabs: two at least, kept once taken, so the actions stay where they are. */
+    let keysMost = 2;
+    /** A page with tabs made as tall as its room, with blank lines above its actions, or above its keys without any. */
+    const filled = (lines: string[], room: number): string[] => {
+      if (!tabs().length || lines.length >= room) return lines;
+      const above = firstAction === undefined ? -1 : lines.lastIndexOf(firstAction);
+      const at = above !== -1 ? above : Math.max(0, lines.lastIndexOf(footKeys[0] ?? ""));
+      return [...lines.slice(0, at), ...Array<string>(room - lines.length).fill(""), ...lines.slice(at)];
+    };
     const view = {
       focused: false,
+      dispose: end,
       render: (width: number) => {
-        const room = screenRoom(tui);
+        const room = tabs().length ? Math.min(TABBED, screenRoom(tui)) : screenRoom(tui);
         const border = borderOf(width);
-        const middle = body ? bodyText.render(width) : [];
+        // Loader's first line is a blank one of its own.
+        const middle = [...(body ? bodyText.render(width) : []), ...(loader ? loader.render(width).slice(1) : [])];
         textLines = middle.length;
         const position = (first: number, last: number, total: number) => ` ${color("muted", keys.lines(first, last, total))}`;
         // Rows in groups take the blank lines of the page, so that they fit a 24-line screen with their headings.
         const grouped = options.groups?.some(Boolean) === true;
         let dense = false;
         const header = options.header ? options.header(width).map((line) => truncateToWidth(line, width)) : [];
-        const topOf = () => [...border, ...(dense ? [] : [""]), ...titleText.render(width), ...(header.length ? [...(dense ? [] : [""]), ...header] : []), ...(body ? [""] : [])];
+        const tabbed = tabLine(width);
+        const topOf = () => [...border, ...(dense ? [] : [""]), ...titleText.render(width), ...(tabbed.length ? [...(dense ? [] : [""]), ...tabbed] : []), ...(header.length ? [...(dense ? [] : [""]), ...header] : []), ...(middle.length ? [""] : [])];
         let top = topOf();
         /** The part under the text, with `most` lines of help under the items. */
         const bottom = (most: number) => {
@@ -480,6 +609,7 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
           if (over.length && !dense) over.push("");
           const listed = lists[0]!.render(width);
           const below = lists[1]!.render(width);
+          firstAction = below[0];
           const where = cursorAt === undefined ? undefined : color("muted", cursorAt);
           // The line between the items and the actions holds it; with no actions it has a line of its own.
           const gap = where !== undefined ? [truncateToWidth(`${" ".repeat(Math.max(0, width - 1 - visibleWidth(where)))}${where}`, width)] : listed.length && below.length ? [""] : [];
@@ -487,8 +617,9 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
           const said = [...told, ...(told.length ? [""] : [])];
           toldMost = Math.max(toldMost, said.length);
           footKeys = hint.render(width);
+          keysMost = tabbed.length ? Math.max(keysMost, footKeys.length) : 0;
           // The help is under the items; on a page with actions only, under the actions.
-          return [...(!dense && (listed.length || over.length || below.length) ? [""] : []), ...over, ...listed, ...(listed.length ? [...about.render(width), ...gap, ...below] : [...below, ...about.render(width)]), ...(dense ? [] : [""]), ...said, ...Array(toldMost - said.length).fill(""), ...hint.render(width), ...(dense ? [] : [""]), ...border];
+          return [...(!dense && (listed.length || over.length || below.length) ? [""] : []), ...over, ...listed, ...(listed.length ? [...about.render(width), ...gap, ...below] : [...below, ...about.render(width)]), ...(dense ? [] : [""]), ...said, ...Array(toldMost - said.length).fill(""), ...footKeys, ...Array(Math.max(0, keysMost - footKeys.length)).fill(""), ...(dense ? [] : [""]), ...border];
         };
         let foot: string[] = [];
         // A list in groups is a page of settings, shown whole where the screen has room; a long list scrolls.
@@ -496,13 +627,16 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
         // The help gives way first, then the headings of groups, then items.
         groupsShown.on = true;
         groupsShown.gaps = true;
+        blocksApart = true;
         // What every step below counts for the text, one measure for all (one step counted the whole text,
         // another what it scrolls in, and a help was cut on a page that had room for it): its lines when it has no more than
         // the fewest a scrolling text shows; more, it scrolls in those and a line that says where. The frame gives it the rest.
         const textNeeds = middle.length > LEAST ? LEAST + 1 : middle.length;
         // The blank lines of the page and between groups go first, on a screen that cannot have them (in a list
         // without groups too; Pi's footer of three lines leaves a 24-line screen nineteen).
-        if (top.length + textNeeds + bottom(Infinity).length > room) { groupsShown.gaps = false; dense = true; top = topOf(); }
+        const over = top.length + textNeeds + bottom(Infinity).length > room;
+        if (over) groupsShown.gaps = false;
+        if (tabbed.length ? room < TABBED_AIRY : over) { dense = true; top = topOf(); }
         if (options.helpFirst) while (top.length + textNeeds + bottom(Infinity).length > room && visible > 3 && shown.length > 3) visible -= 1;
         for (const most of options.helpFirst ? [Infinity, 2, 1, 0] : [Infinity, 2, 0]) { foot = bottom(most); if (top.length + textNeeds + foot.length <= room) break; }
         if (top.length + textNeeds + foot.length > room) { groupsShown.on = false; foot = bottom(0); }
@@ -512,17 +646,20 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
         let fitted = frame(top, middle, foot, room, offset, position);
         // Shown whole after all: no key to scroll, drawn again without it.
         if (scrolling && fitted.shown >= fitted.total) { scrolling = false; foot = bottom(aboutLines); fitted = frame(top, middle, foot, room, offset, position); }
+        // The blank lines between blocks of actions go before the page is cut down to the rows around the cursor.
+        if (fitted.lines.length > room && options.actionApart?.some(Boolean)) { blocksApart = false; foot = bottom(aboutLines); fitted = frame(top, middle, foot, room, offset, position); }
         offset = fitted.offset;
         inView = fitted.shown;
-        if (fitted.lines.length <= room) return fitted.lines;
+        if (fitted.lines.length <= room) return filled(fitted.lines, room);
         // Rows alone do not fit: the part around the chosen one, the keys last.
-        const at = Math.max(0, fitted.lines.map((text) => text.includes("→ ")).lastIndexOf(true));
+        // The keys may hold an arrow of their own.
+        const drawnKeys = new Set(footKeys);
+        const at = Math.max(0, fitted.lines.map((text) => !drawnKeys.has(text) && text.includes("→ ")).lastIndexOf(true));
         const from = Math.max(0, Math.min(at - 1, fitted.lines.length - room));
         const keyLines = hint.render(width);
         // The keys once, last: what is cut is above them. The keys drawn in the frame may read otherwise by now.
-        const drawnKeys = new Set(footKeys);
         const rest = fitted.lines.filter((line) => !drawnKeys.has(line) && !/^(\x1b\[[0-9;]*m)*─/.test(line));
-        return [...rest.slice(Math.min(from, Math.max(0, rest.length - (room - keyLines.length))), Math.min(from, Math.max(0, rest.length - (room - keyLines.length))) + room - keyLines.length), ...keyLines];
+        return filled([...rest.slice(Math.min(from, Math.max(0, rest.length - (room - keyLines.length))), Math.min(from, Math.max(0, rest.length - (room - keyLines.length))) + room - keyLines.length), ...keyLines], room);
       },
       invalidate: () => { titleText.invalidate(); bodyText.invalidate(); lists[0]!.invalidate(); lists[1]!.invalidate(); hint.invalidate(); input.invalidate(); },
       /** The wheel moves the text when it scrolls, else the cursor. */
@@ -540,10 +677,38 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
         if (heard.length) { heard = []; draw(); tui.requestRender(); }
         /** A letter as typed: a terminal that speaks the Kitty keyboard protocol may send it as a code. */
         const typed = decodeKittyPrintable(data) ?? data;
+        // A row being typed in takes every key: Enter gives what was typed, Esc puts the row back.
+        if (editing !== undefined) {
+          if (bindings.matches(data, "tui.select.cancel")) editing = undefined;
+          else if (bindings.matches(data, "tui.select.confirm") || data === "\n") {
+            const text = field.getValue().trim();
+            if (text) return done({ action: editing, text });
+            return;
+          } else field.handleInput(data);
+          draw(); tui.requestRender();
+          return;
+        }
+        const all = rows();
+        // The next tab, round the end. A Chinese input method types · with the key of `.
+        const nextTab = () => {
+          if (!(typed === "`" || typed === "·") || !tabs().length) return false;
+          const now = tabs();
+          const row = selected >= 0 ? all[selected] : undefined;
+          done({ tab: now[(Math.max(0, now.findIndex((one) => one.id === options.tab)) + 1) % now.length]!.id, ...(row ? { at: "item" in row ? { key: itemKeys[row.item]! } : row } : {}) });
+          return true;
+        };
+        // While it waits nothing is typed or chosen: it stops, or goes to the next tab.
+        if (options.busy) {
+          if (bindings.matches(data, "tui.select.cancel")) done({ stop: true });
+          else nextTab();
+          return;
+        }
+        // While a search is open ` is a character.
+        if (!searching && nextTab()) return;
         if (reading) {
-          // The arrows move it a line, the page keys a screen less one line, so nothing is skipped; b goes back, Esc to the first list.
+          // The arrows move it a line, the page keys a screen less one line, so nothing is skipped; ← goes back, Esc to the first list.
           if (bindings.matches(data, "tui.select.cancel")) return done(options.inside ? { quit: true } : undefined);
-          if (typed === "b") return done(undefined);
+          if (matchesKey(data, "left")) { if (leadsBack) done(undefined); return; }
           const step = Math.max(1, inView - 1);
           if (bindings.matches(data, "tui.select.up")) scrollBy(-1);
           else if (bindings.matches(data, "tui.select.down")) scrollBy(1);
@@ -553,12 +718,14 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
           tui.requestRender();
           return;
         }
-        const all = rows();
         nudged = undefined;
         if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
-          if (nothingFound()) { selected = shown.length; draw(); tui.requestRender(); return; }
-          if (!shown.length || all.length === shown.length) return;
-          if (selected < shown.length) { left = selected; selected = shown.length; } else selected = Math.min(left, shown.length - 1);
+          const starts = blockStarts(all);
+          if (!starts.length || (starts.length === 1 && selected >= 0)) return;
+          if (selected >= 0 && selected < shown.length) left = selected;
+          const to = nextBlock(starts, selected, matchesKey(data, "tab") ? 1 : -1);
+          // Among the items, back to the one it left.
+          selected = to < shown.length ? Math.min(left, shown.length - 1) : to;
         } else if (nothingFound() && (bindings.matches(data, "tui.select.up") || bindings.matches(data, "tui.select.down"))) return;
         else if (bindings.matches(data, "tui.select.up") || (!searching && typed === "k")) selected = Math.max(0, selected - 1);
         else if (bindings.matches(data, "tui.select.down") || (!searching && typed === "j")) selected = Math.min(all.length - 1, selected + 1);
@@ -567,11 +734,14 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
         else if (bindings.matches(data, "tui.select.pageUp") && scrolling) scrollBy(-Math.max(1, inView - 1));
         else if (bindings.matches(data, "tui.select.pageDown") && selected < shown.length) selected = Math.min(shown.length - 1, selected + visible);
         else if (bindings.matches(data, "tui.select.pageUp") && selected < shown.length) selected = Math.max(0, selected - visible);
-        else if (bindings.matches(data, "tui.select.confirm") || data === "\n") {
+        else if (!searching && matchesKey(data, "left")) { if (leadsBack) done(undefined); return; }
+        else if (!searching && matchesKey(data, "right") && !leadsOn(all[selected])) return;
+        else if (bindings.matches(data, "tui.select.confirm") || data === "\n" || (!searching && matchesKey(data, "right"))) {
           const row = selected >= 0 ? all[selected] : undefined;
           if (!row || ("item" in row && options.idle?.[row.item] === true)) return;
           // Nothing ticked yet, or nothing for it to act on: it says why, and the list stays as it is.
           if ("batch" in row && why(row.batch) !== undefined) nudged = why(row.batch);
+          else if ("action" in row && options.actionTyped?.[row.action] !== undefined) { editing = row.action; field = fieldOf(options.actionTyped[row.action]!); }
           else return done("batch" in row ? { batch: row.batch, chosen: chosen(), keys: chosen().map((index) => itemKeys[index]!) } : "item" in row ? { item: row.item, key: itemKeys[row.item]! } : row);
         } else if (bindings.matches(data, "tui.select.cancel")) {
           // An open search closes, with what was typed in it; then back to the first list, or out of it.
@@ -580,10 +750,11 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
           input.setValue(""); filter = ""; options.onFilter?.(""); narrow();
         } else if (typed === " " && selected >= 0 && (isSwitch(all[selected]) || (selected < shown.length && batching))) {
           const row = all[selected]!;
-          if ("action" in row) return done(row);
+          const turn = turnsApart(row) ? { turn: true as const } : {};
+          if ("action" in row) return done({ ...row, ...turn });
           if (!("item" in row)) return;
           const key = itemKeys[row.item]!;
-          if (isSwitch(row)) return done({ item: row.item, key });
+          if (isSwitch(row)) return done({ item: row.item, key, ...turn });
           if (ticked.has(key)) ticked.delete(key); else ticked.add(key);
         } else if (typed === " " && selected >= shown.length) {
           // Among the actions, Space is for a switch: it does not go to the search, which would empty the list.
@@ -595,8 +766,6 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
           state = order[(order.indexOf(state) + 1) % order.length];
           options.onState?.(state);
           narrow();
-        } else if (!searching && typed === "b") {
-          return done(undefined);
         } else if (typed === "d" && !searching && selected >= 0) {
           const row = all[selected];
           if (!row || !("item" in row) || options.removable?.[row.item] !== true) return;
