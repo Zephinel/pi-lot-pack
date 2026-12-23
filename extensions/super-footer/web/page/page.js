@@ -46,10 +46,10 @@ events.addEventListener("state", (event) => {
 events.addEventListener("frame", (event) => {
   if (!S) return;
   const frame = JSON.parse(event.data);
+  // Pi sends a state, then the footer drawn from it: these are the rows it is drawn from, for as long as it is shown.
+  frame.from = { rows: S.rows, keys: S.rowKeys };
   if (frame.seq === undefined) {
     savedFrame = frame;
-    // Pi sends a state, then the footer drawn from it: from here the rows on the page are these.
-    drawnRows = { rows: S.rows, keys: S.rowKeys };
     trayFollows();
     if (looking && looking.shown) return;
   } else {
@@ -431,10 +431,6 @@ function switchRow(label, on, onToggle, help) {
  * pointer is on is marked again at once, so nothing under it flickers.
  */
 let rowsKey;
-// The saved rows the rows on the page stand for, with Pi's key for each: those of the state the last footer as saved
-// was drawn from. A state comes before its footer, and until that comes the rows drawn are the ones before it. What a
-// pointer is over and what is sent both come from here, and a drag keeps the one it started with.
-let drawnRows; // { rows, keys }
 /** The runs each row is drawn with now: a drag draws them again with the module it takes fainter. */
 const rowRuns = new WeakMap();
 /** The rows that hold the module `id`, drawn again as they are, each module as opaque as it is now. */
@@ -444,7 +440,12 @@ function repaintRows(id) {
     if (runs && runs.some((run) => run.id === id)) paint(box.querySelector(".line"), runs, fadeOf(runs));
   }
 }
-const drawnNow = () => drawnRows || { rows: S.rows, keys: S.rowKeys };
+/**
+ * The saved rows the rows on the page stand for, with Pi's key for each: those the frame shown was drawn from. A state
+ * comes before its footer, and until that is shown the rows drawn are the ones before it. What a pointer is over and
+ * what is sent both come from here, and a drag keeps the one it started with.
+ */
+const drawnNow = () => S.frame.from || { rows: S.rows, keys: S.rowKeys };
 function drawRows() {
   // A drag holds the rows and the library as they were, whatever a frame or a state brings: both follow when it ends.
   if (dragging) return;
@@ -452,14 +453,12 @@ function drawRows() {
   const below = $("below");
   // Built again only when the rows themselves change: how many, and which stand above the input box. What they hold is
   // drawn below, row by row, and the gap between them is only a class.
-  // The rows as the frame draws them. Those of a look are only to see: no row is removed and nothing is dropped on them,
-  // as Pi draws it from its settings as they are then, and their rows may not have come to the page yet.
+  // The rows as the frame draws them. Those of a look take a click as the saved ones do: a slider changes no row.
   const layout = S.frame.above || S.rows.map((row) => Boolean(row.above));
   const gap = S.frame.rowGap ?? S.rowGap;
-  const looked = S.frame.seq !== undefined;
   above.classList.toggle("gap", gap);
   below.classList.toggle("gap", gap);
-  const key = JSON.stringify([layout, looked]);
+  const key = JSON.stringify(layout);
   // Marks go on the nodes made here: those drawn before keep theirs.
   let made = key !== rowsKey;
   if (key !== rowsKey) {
@@ -469,10 +468,9 @@ function drawRows() {
     layout.forEach((up, index) => {
       const box = el("div", "row");
       box.dataset.row = String(index);
-      if (looked) box.dataset.looked = "true";
       box.append(el("span", "line"));
       // Every row can go when there is more than one; its modules go out of the footer.
-      if (layout.length > 1 && !looked) {
+      if (layout.length > 1) {
         const remove = el("button", "row-remove", "×");
         remove.type = "button";
         remove.setAttribute("aria-label", W.removeRow);
@@ -496,7 +494,7 @@ function drawRows() {
     rowRuns.set(box, runs);
     drawRuns(runs, line, true, fadeOf(runs));
     box.classList.toggle("empty", !runs.some((run) => run.id));
-    if (!looked) for (const node of line.querySelectorAll(".mod")) wireDrag(node, node.dataset.id);
+    for (const node of line.querySelectorAll(".mod")) wireDrag(node, node.dataset.id);
     made = true;
   }
   if (!made) return;
@@ -1167,7 +1165,6 @@ function endDrag(dropped) {
   repaintRows(id);
   drawChips();
   if (!dropped || !target) return;
-  if (!target.tray && S.frame.seq !== undefined) return;
   const placed = S.rows.some((row) => row.left.includes(id) || row.right.includes(id));
   if (target.tray) {
     if (fromTray) return;
@@ -1390,7 +1387,7 @@ function textColorCells(id, own) {
   const cells = el("div", "cells");
   const isHex = typeof own === "string" && own.startsWith("#");
   const pick = (color) => act({ type: "text", id, color });
-  cells.append(cell(W.asFooter, drawn && drawn.default, !own, () => pick(null), "cell wide"));
+  cells.append(cell(W.asDefault, drawn && drawn.default, !own, () => pick(null), "cell wide"));
   // Each color with its tones: light, the color, deep.
   for (const color of S.choices.colors) {
     for (const name of [`${color}-light`, color, `${color}-deep`]) {
@@ -1471,7 +1468,7 @@ function levelsField(id, style) {
     choices.setAttribute("role", "radiogroup");
     choices.setAttribute("aria-label", level);
     for (const effect of [null, ...S.choices.effects]) {
-      choices.append(segment(effect === null ? W.asFooter : W.effectNames[effect], (levels[level] || null) === effect, () => act({ type: "level", id, level, effect })));
+      choices.append(segment(effect === null ? W.sameAsFooter : W.effectNames[effect], (levels[level] || null) === effect, () => act({ type: "level", id, level, effect })));
     }
     row.append(choices);
     box.append(row);
@@ -1488,7 +1485,7 @@ function stateEffectsField(id, style, names) {
     const choices = el("div", "segmented level-choices");
     choices.setAttribute("role", "radiogroup");
     choices.setAttribute("aria-label", W.switches[name].label);
-    for (const [label, on] of [[W.asFooter, null], [W.on, true], [W.off, false]]) {
+    for (const [label, on] of [[W.sameAsFooter, null], [W.on, true], [W.off, false]]) {
       choices.append(segment(label, (own[name] ?? null) === on, () => act({ type: "stateEffect", id, name, on })));
     }
     row.append(choices);
@@ -1500,7 +1497,7 @@ function stateEffectsField(id, style, names) {
 function effectCells(id, style) {
   const cells = el("div", "cells");
   const own = style.effect;
-  cells.append(cell(W.asFooter, variants && variants.effects.default, !own, () => act({ type: "effect", id, effect: null })));
+  cells.append(cell(W.sameAsFooter, variants && variants.effects.default, !own, () => act({ type: "effect", id, effect: null })));
   for (const effect of S.choices.effects) cells.append(cell(W.effectNames[effect], variants && variants.effects[effect], own === effect, () => act({ type: "effect", id, effect })));
   return cells;
 }
