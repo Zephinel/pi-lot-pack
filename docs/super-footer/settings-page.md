@@ -46,11 +46,11 @@ Click a module for its choices in the side panel, in place of Style and Effects.
 |---|---|
 | **Text contrast** | How well its text reads on its background |
 | **Bold** | Draws its text in bold |
-| **Effect** | One effect for this module, or the footer's |
+| **Effect** | One effect for this module, or Same as footer |
 | **Format** | For a built-in module, what it shows, with its values to click in. Enter saves it |
 | **Warning thresholds** | Only for `context` and `context.bar`. Enter saves them |
-| **Effect for each thinking level** | Only for `thinking` |
-| **Footer effects for this module** | Each footer effect that the module's states trigger, on or off for this module |
+| **Effect for each thinking level** | Only for `thinking`: one effect for a level, or Same as footer |
+| **Footer effects for this module** | Each footer effect that the module's states trigger: Same as footer, or on or off for this module |
 | **Restore this module** | Puts its own choices back to the defaults |
 
 A format or a threshold that cannot be used is not saved, and the page says why.

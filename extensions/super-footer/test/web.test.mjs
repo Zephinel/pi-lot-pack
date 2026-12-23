@@ -1482,7 +1482,12 @@ function pageDom(state, answer = () => ({ ok: true, status: 200, json: async () 
       const inside = (node) => { for (const child of node.children ?? []) { if (fits(child)) return child; const found = inside(child); if (found) return found; } return undefined; };
       return inside(this);
     },
-    querySelectorAll: () => [], addEventListener(type, handler) { (this.listeners[type] ??= []).push(handler); },
+    // Each node inside it with a class, as a row's modules are found.
+    querySelectorAll(selector) {
+      const inside = (node) => (node.children ?? []).flatMap((child) => [...(selector === `.${(child.className || "").split(" ")[0]}` ? [child] : []), ...inside(child)]);
+      return inside(this);
+    },
+    addEventListener(type, handler) { (this.listeners[type] ??= []).push(handler); },
     setAttribute(key, value) { this.attributes[key] = value; }, toggleAttribute() {}, setPointerCapture() {}, focus() {}, scrollIntoView() {}, getBoundingClientRect: () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }),
     offsetWidth: 0, offsetHeight: 0, offsetTop: 0, parentElement: { getBoundingClientRect: () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }) },
   });
@@ -2474,13 +2479,41 @@ test("a click changes the footer once: the one before it until Pi's frame of the
   assert.deepEqual(a.looked(), []);
 });
 
-test("while a slider moves, the footer's rows are only to see", async (t) => {
-  const { a, slide, cancel } = await slidingPage(t);
+test("moved by the keyboard, a slider keeps its value for a moment before it is saved: meanwhile a click on a module opens it, and a row can go", async (t) => {
+  const { session, a, track, key } = await slidingPage(t);
+  a.run("document.querySelectorAll = (selector) => (selector === '.row' ? [...$('above').children, ...$('below').children] : [])");
+  const rows = [...a.element("above").children, ...a.element("below").children];
+  key("ArrowRight");
+  a.flush();
+  await tick();
+  assert.notEqual(a.run("S.frame.seq"), undefined, "the slider's value is drawn, not saved yet");
+  assert.equal(session.host.saved().presets.balanced.fillColor.lightness, undefined);
   assert.equal(removes(a), 2);
-  await slide(160);
-  assert.equal(removes(a), 0);
-  cancel();
-  assert.equal(removes(a), 2);
+  assert.ok([...a.element("above").children, ...a.element("below").children].every((row, at) => row === rows[at]), "the same rows: nothing under the pointer is taken away");
+  const node = rows.flatMap((row) => a.all(row)).find((one) => one.dataset?.id === "cwd" && one.listeners?.pointerdown);
+  assert.ok(node, "the module takes a press");
+  node.listeners.pointerdown[0]({ button: 0, pointerId: 7, clientX: 0, clientY: 0, preventDefault() {} });
+  a.handlers.get("window pointerup")({ pointerId: 7, type: "pointerup" });
+  assert.equal(a.run("open && open.id"), "cwd");
+  // Its panel takes the slider's place, and with it the focus: the value is saved.
+  await track.listeners.blur[0]();
+  assert.equal(session.host.saved().presets.balanced.fillColor.lightness, 1);
+  assert.equal(a.run("open && open.id"), "cwd", "still open");
+});
+
+test("a module dropped into a row while a slider's value waits to be saved is moved, and the value is saved too", async (t) => {
+  const { session, a, track, key } = await slidingPage(t);
+  key("ArrowRight");
+  a.flush();
+  await tick();
+  assert.notEqual(a.run("S.frame.seq"), undefined, "the slider's value is drawn, not saved yet");
+  a.run("dragging = { id: 'cwd', ghost: { remove() {} }, target: { row: 1, side: 'left', index: 0 }, drawn: drawnNow() }; endDrag(true);");
+  await tick();
+  assert.equal(session.host.saved().presets.balanced.rows?.[1].left[0], "cwd", "moved to the second row");
+  await track.listeners.blur[0]();
+  const { rows, fillColor } = session.host.saved().presets.balanced;
+  assert.equal(fillColor.lightness, 1);
+  assert.equal(rows[1].left[0], "cwd", "still there");
 });
 
 test("a slider's look ends when Pi goes, and the footer as saved is drawn", async (t) => {
@@ -3017,6 +3050,58 @@ test("a row is aimed at as drawn: a state that changed the rows, before its foot
   page.run("dragging.target = { row: 1, side: 'left', index: 0 }; endDrag(true);");
   await until(() => page.sent().length === 2, "the drop sent");
   assert.equal(page.sent().at(-1).aimed, rowKey(three.rows[1]), "aimed at model's row, as drawn: Pi refuses it, as that row is gone");
+});
+
+test("a row is aimed at as drawn while a slider moves too: rows changed elsewhere do not move the aim before they are drawn", async () => {
+  const three = { ...DEFAULTS, rows: [{ left: ["cwd"], right: [] }, { left: ["model"], right: [] }, { left: ["context"], right: ["*"] }] };
+  const two = { ...three, rows: [three.rows[1], three.rows[2]] };
+  const page = pageDom({ ...stateOf(inputs(three)), frame: frameNow(inputs(three)) });
+  page.dispatch("frame", frameNow(inputs(three)));
+  page.run("setLook({ action: { type: 'fillColor', fill: 'soft', set: { saturation: 5 } } })");
+  const seq = page.run("looking.seq");
+  page.dispatch("frame", { seq, ...frameNow(inputs(three)) });
+  const aimed = async (at, count) => {
+    page.all(page.element("below")).concat(page.all(page.element("above"))).filter((one) => one.className === "row-remove")[at].onclick();
+    await until(() => page.sent().length === count, "sent");
+    return page.sent().at(-1).aimed;
+  };
+  // Another window takes the first row out. The page gets the saved footer, but still shows the slider's, of three rows.
+  page.dispatch("state", stateOf(inputs(two)));
+  page.dispatch("frame", frameNow(inputs(two)));
+  assert.equal(await aimed(1, 1), rowKey(three.rows[1]), "model's row, as drawn: Pi refuses it");
+  page.dispatch("frame", { seq, ...frameNow(inputs(two)) });
+  assert.equal(await aimed(1, 2), rowKey(two.rows[1]), "drawn anew: context's row");
+});
+
+test("what follows the footer is called so in each of a module's effect choices; its text color, which does not, is not", () => {
+  const open = (id) => {
+    const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) });
+    page.run(`open = { id: ${JSON.stringify(id)}, drafts: {} }; drawInspector();`);
+    const field = (title) => page.all(page.element("inspector")).find((one) => one.className === "field" && page.all(one).some((part) => part.textContent === title));
+    return (title) => page.all(field(title)).filter((one) => one.attributes?.role === "radio").map((one) => one.textContent || page.all(one).at(-1).textContent);
+  };
+  const { sameAsFooter, effect, stateEffects, textColor, levels, on, off } = words.web;
+  const { asDefault } = words.menu;
+  const context = open("context");
+  assert.equal(context(effect)[0], sameAsFooter);
+  assert.deepEqual(context(stateEffects), [sameAsFooter, on, off]);
+  assert.equal(context(textColor)[0], asDefault, "a readable color, not one of the footer's");
+  const levelChoices = open("thinking")(levels);
+  assert.equal(levelChoices[0], sameAsFooter);
+  assert.ok(!levelChoices.includes(asDefault));
+});
+
+test("a thinking level with no effect of its own follows the footer's effects", () => {
+  const drawn = (level, effects) => {
+    const settings = { ...DEFAULTS, rows: [{ left: ["thinking"], right: [] }], effects: { ...DEFAULTS.effects, ...effects } };
+    const at = (frame) => frameNow({ ...inputs(settings, { ...SAMPLE, thinking: level, busy: true }), at: frame * 80 }).rows.flat().filter((run) => run.id === "thinking").map((run) => run.fg).join();
+    const [first, later] = [at(0), at(40)];
+    return new Set(first.split(",")).size < 3 ? "plain" : first === later ? "rainbow" : "flowing";
+  };
+  assert.equal(drawn("high", { rainbow: true, flow: true }), "flowing");
+  assert.equal(drawn("high", { rainbow: true, flow: false }), "rainbow");
+  assert.equal(drawn("high", { rainbow: false, flow: true }), "plain");
+  assert.equal(drawn("medium", { rainbow: true, flow: true }), "plain");
 });
 
 // What a change that writes nothing is depends on what it is for: a choice, the settings in use as they are; a change

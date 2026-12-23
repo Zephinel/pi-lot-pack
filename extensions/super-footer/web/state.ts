@@ -121,7 +121,7 @@ function wordsOf(words: Words) {
     switches: Object.fromEntries(EFFECT_NAMES.map((name) => [name, menu.effect[name]])),
     colorNames: menu.colorChoice,
     effectNames: menu.effectChoice,
-    asFooter: menu.asFooter,
+    asDefault: menu.asDefault,
     piTheme: menu.piTheme,
   };
 }
