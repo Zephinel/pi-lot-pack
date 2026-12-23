@@ -171,7 +171,7 @@ export interface Frame {
   readonly border?: readonly string[];
   /** Modules placed but not drawn: no room at this width, or nothing to show now. */
   readonly hidden: readonly string[];
-  /** What the footer stands on: with a change the page only looks at, the color set's own. */
+  /** What the footer stands on: its color set's own background. */
   readonly surround: ReturnType<typeof surroundOf>;
   /** Which rows stand above the input box, and whether a blank line stands between rows, in the settings drawn. */
   readonly above: readonly boolean[];
@@ -262,10 +262,20 @@ export interface Samples {
   readonly ends: Readonly<Record<EndSide, Readonly<Record<End, readonly Run[]>>>>;
 }
 
+/** A block's color, and its letters' in it. */
+export interface Swatch { readonly fill: string; readonly ink: string }
+/** The letters of module `id` on its block: not the block's ends nor a bar's cells. */
+export const lettersOf = (runs: readonly Run[], id: string) => runs.find((one) => one.id === id && !one.edge && one.bg && one.text.trim());
+/** The block of module `id` in `runs`, as its letters say. */
+export function swatchOf(runs: readonly Run[], id: string): Swatch {
+  const run = lettersOf(runs, id);
+  return { fill: run?.bg ?? "#000000", ink: run?.fg ?? "#000000" };
+}
+
 /** The colors of the blocks' color settings, under one fill. */
 export interface FillColorSamples {
   /** Each color as a block and its letters would be in it: the one in use as its sliders have it, another at rest, as a pick sets it; `own`: the colors of two blocks, `half` being the second one's. */
-  readonly colors: Readonly<Record<string, { readonly fill: string; readonly half?: string; readonly ink: string }>>;
+  readonly colors: Readonly<Record<string, Swatch & { readonly half?: string }>>;
   /** Where each slider can stand and stands, and its colors from one end to the other. */
   readonly sliders: Readonly<Record<Slider, { readonly least: number; readonly most: number; readonly value: number; readonly colors: readonly string[] }>>;
 }
@@ -285,10 +295,7 @@ function endsShown(settings: Settings): Settings {
 
 function fillColorSamples(row: (settings: Settings, ids: readonly string[]) => readonly Run[], given: Settings, fill: Fill): FillColorSamples {
   // No style: a module in a color of its own would not show the shared one, and an effect would move it.
-  const drawn = (fillColor: Partial<FillColor>, id: string = JOIN_SAMPLE_IDS[0]) => {
-    const run = row({ ...given, fill, styles: {}, fillColor }, JOIN_SAMPLE_IDS).find((one) => one.id === id && one.bg && one.text.trim());
-    return { fill: run?.bg ?? "#000000", ink: run?.fg ?? "#000000" };
-  };
+  const drawn = (fillColor: Partial<FillColor>, id: string = JOIN_SAMPLE_IDS[0]) => swatchOf(row({ ...given, fill, styles: {}, fillColor }, JOIN_SAMPLE_IDS), id);
   const now = fillColorOf(given.fillColor);
   const colors = Object.fromEntries(FILL_COLORS.map((color) => [color, drawn({ color })]));
   const rest = colorToRgb(parseColor(colors[now.color]!.fill));

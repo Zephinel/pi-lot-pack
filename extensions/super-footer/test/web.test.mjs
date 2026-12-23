@@ -284,14 +284,18 @@ test("a module's choices are drawn as they would be: each color, each letter col
   const variants = variantsNow(inputs(), "cwd");
   const nine = ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink", "gray"];
   const colors = ["default", ...nine, ...nine.flatMap((color) => [`${color}-deep`, `${color}-light`]), "accent", "success", "warning", "error", "muted", "dim", "text"];
-  assert.deepEqual(Object.keys(variants.colors), colors);
   assert.deepEqual(Object.keys(variants.texts), colors);
   assert.deepEqual(Object.keys(variants.effects), ["default", "none", "rainbow", "flow", "shimmer", "breath"]);
-  // The color is the pill's: in the plain look, with no pill, it is not drawn; with pills it is.
-  assert.deepEqual(variants.colors.red, variants.colors.default);
+  // A color is a block's: each under each fill that is one, the footer's only while it gives blocks.
+  assert.deepEqual(Object.keys(variants.fillColors), ["soft", "solid"], "no block in plain with no fill");
   const capsule = variantsNow(inputs({ ...DEFAULTS, ...LOOKS.pill }), "cwd");
+  assert.deepEqual(Object.keys(capsule.fillColors), ["default", "soft", "solid"]);
+  for (const [fill, drawn] of Object.entries(capsule.fillColors)) {
+    assert.deepEqual(Object.keys(drawn), colors, fill);
+    assert.equal(new Set(nine.map((color) => drawn[color].fill)).size, 9, `${fill}: each in its own color`);
+  }
+  assert.notEqual(capsule.fillColors.soft.red.fill, capsule.fillColors.solid.red.fill, "each as it is in its fill");
   const fill = (runs) => runs.find((run) => run.bg)?.bg;
-  assert.ok(fill(capsule.colors.red) && fill(capsule.colors.red) !== fill(capsule.colors.blue));
   // A letter color keeps the pill as it is and changes only the letters.
   const letters = (runs) => runs.find((run) => run.id === "cwd" && run.text.includes("pi-lot-pack"))?.fg;
   assert.equal(fill(capsule.texts.red), fill(capsule.texts.default));
@@ -321,7 +325,7 @@ test("the page's changes are those of the terminal pages, into the one in use; w
   assert.equal(apply({ type: "removeRow", row: 0, aimed: aim(before[0]) }), "rowsChanged");
   assert.equal(apply({ type: "move", id: "speed", row: 2, side: "left", index: 0, aimed: aim({ left: [], right: [] }) }), "rowsChanged", "a row gone since");
   assert.equal(aim({ ...rows[1], above: false }), aim(rows[1]), "`above: false` is a row below, as one that does not say");
-  assert.deepEqual(apply({ type: "color", id: "cwd", color: "#3a0ca3" }).presets.balanced.styles, { cwd: { color: "#3a0ca3" } });
+  assert.deepEqual(apply({ type: "color", id: "cwd", color: "#3a0ca3", block: null }).presets.balanced.styles, { cwd: { color: "#3a0ca3" } });
   assert.deepEqual(apply({ type: "removeRow", row: 1, aimed: aim(rows[1]) }).presets.balanced.rows, [{ left: ["cwd", "model"], right: ["*"] }]);
   assert.equal(apply({ type: "takeOut", id: "*" }), "othersStay");
   assert.deepEqual(apply({ type: "show", id: "status.permissions", shown: false }).presets.balanced.hide, ["model", "status.permissions"]);
@@ -330,7 +334,7 @@ test("the page's changes are those of the terminal pages, into the one in use; w
   assert.equal(changeFor(readAction({ type: "removeRow", row: 0, aimed: aim(rows[0]) }), { ...settings, rows: [settings.rows[0]] }).refused, "lastRow");
   assert.equal(apply({ type: "use", name: "custom" }).use, "custom");
   // Nothing else is taken: an unknown step, a color that is not one, a value of the wrong kind.
-  for (const wrong of [{ type: "eval" }, { type: "color", id: "cwd", color: "url(x)" }, { type: "skin", skin: "plain" }, { type: "move", id: "cwd", row: "0", side: "left", index: 0, aimed: "0123456789abcdef" }, { type: "move", id: "cwd", row: 0, side: "left", index: 0 },
+  for (const wrong of [{ type: "eval" }, { type: "color", id: "cwd", color: "url(x)", block: null }, { type: "skin", skin: "plain" }, { type: "move", id: "cwd", row: "0", side: "left", index: 0, aimed: "0123456789abcdef" }, { type: "move", id: "cwd", row: 0, side: "left", index: 0 },
     { type: "move", id: "cwd", row: 0, side: "left", index: 0, aimed: "x".repeat(16) }, { type: "removeRow", row: 0, aimed: "0".repeat(17) }, null, "move",
     { type: "text", id: "cwd", color: "beige" }, { type: "bold", id: "cwd", on: "yes" }, { type: "format", id: "cwd", format: 3 }, { type: "lines", id: "context", warn: 120, error: null },
     { type: "level", id: "thinking", level: "huge", effect: "rainbow" }, { type: "level", id: "thinking", level: "high", effect: "glow" }]) assert.equal(readAction(wrong), undefined, JSON.stringify(wrong));
@@ -530,12 +534,12 @@ test("a color the user chose wins over the colors of states in a pill, and is no
   const snapshot = { ...SAMPLE, statuses: [], git: { staged: 1, modified: 2, untracked: 0, conflicts: 0, ahead: 1, behind: 0 } };
   const text = (runs) => runs.filter((run) => run.id === "git.status" && /[0-9]/.test(run.text));
   for (const [skin, way] of Object.entries({ ...LOOKS, arrow: ARROW })) {
-    const variants = variantsNow(inputs({ ...DEFAULTS, ...way }, snapshot), "git.status");
-    const look = (runs) => JSON.stringify(text(runs).map((run) => [run.fg, run.bg]));
-    assert.ok(text(variants.colors.red).length, skin);
-    if (skin === "plain") { assert.equal(look(variants.colors.red), look(variants.colors.default), `${skin}: no pill, no color`); continue; }
-    assert.notEqual(look(variants.colors.red), look(variants.colors.blue), `${skin}: red and blue differ`);
-    assert.notEqual(look(variants.colors.red), look(variants.colors.default), `${skin}: red is not the states' colors`);
+    const drawn = (style) => text(frameNow(inputs({ ...DEFAULTS, ...way, rows: [{ left: ["git.status"], right: [] }], styles: { "git.status": style } }, snapshot)).rows.flat());
+    const look = (style) => JSON.stringify(drawn(style).map((run) => [run.fg, run.bg]));
+    assert.ok(drawn({ color: "red" }).length, skin);
+    if (skin === "plain") { assert.equal(look({ color: "red" }), look({}), `${skin}: no pill, no color`); continue; }
+    assert.notEqual(look({ color: "red" }), look({ color: "blue" }), `${skin}: red and blue differ`);
+    assert.notEqual(look({ color: "red" }), look({}), `${skin}: red is not the states' colors`);
   }
   // Back to default: the states' colors again, as before any choice.
   const settings = { ...DEFAULTS, ...ARROW, styles: { "git.status": { color: "red" } } };
@@ -634,20 +638,21 @@ test("the open module's choices are not built again while nothing in them change
   const sent = [];
   const elements = new Map();
   const made = [];
-  let builds = 0;
+  /** How often the module's choices were built: each time makes its Restore button. */
+  const builds = () => made.filter((one) => one.textContent === words.web.restoreModule).length;
   const { context } = loadPage({
     document: { addEventListener() {}, querySelectorAll: () => [], body: { style: {} }, createElement: () => { const one = node(); made.push(one); return one; }, activeElement: undefined, documentElement: { addEventListener() {} },
-      getElementById: (id) => { if (!elements.has(id)) { const made = node(); made.hidden = true; if (id === "inspector") made.replaceChildren = () => { builds += 1; }; elements.set(id, made); } return elements.get(id); } },
+      getElementById: (id) => { if (!elements.has(id)) { const made = node(); made.hidden = true; elements.set(id, made); } return elements.get(id); } },
     window: { addEventListener() {}, innerWidth: 1200, innerHeight: 900 }, EventSource: class { addEventListener() {} }, CSS: { escape: (text) => text }, crypto: globalThis.crypto, state, sent,
   });
   vm.runInContext("S = state; W = S.words; act = (body) => sent.push(body); open = { id: 'cwd', anchor: { left: 0, right: 0, top: 0, bottom: 0 }, drafts: {} };", context);
   vm.runInContext("drawInspector()", context);
-  assert.equal(builds, 1);
+  assert.equal(builds(), 1);
   // Another module's text changed: Pi sends the state again, and the page draws it.
   vm.runInContext("S = { ...S, chips: { ...S.chips, git: [] } }; drawInspector(); drawInspector();", context);
-  assert.equal(builds, 1, "nothing of cwd changed");
+  assert.equal(builds(), 1, "nothing of cwd changed");
   vm.runInContext("S = { ...S, styles: { ...S.styles, cwd: { color: 'red' } } }; drawInspector();", context);
-  assert.equal(builds, 2, "cwd's own color changed");
+  assert.equal(builds(), 2, "cwd's own color changed");
   // Restore this module: a format saved and one still being typed both go, the picked color too.
   vm.runInContext("S = { ...S, styles: { ...S.styles, cwd: { color: '#abd418', format: '{path} saved' } } }; open.drafts = { format: '{path} typed' }; open.hex = '#abd418'; drawInspector();", context);
   const field = () => made.filter((one) => one.dataset.draft === "format").at(-1);
@@ -676,17 +681,14 @@ test("panels are built again only for what they show, and Restore on the button 
   const sent = [];
   const elements = new Map();
   const made = [];
-  const builds = { inspector: 0, joins: 0, presets: 0, "tray-chips": 0, above: 0 };
-  /** What the inspector holds now: its children since it was last built. */
-  let shown = [];
+  const builds = { joins: 0, presets: 0, "tray-chips": 0, above: 0 };
   const { context } = loadPage({
     document: { addEventListener() {}, querySelectorAll: () => [], body: { style: {} }, createElement: () => { const one = node(); made.push(one); return one; }, createTextNode: () => node(), activeElement: undefined, documentElement: { addEventListener() {} },
       getElementById: (id) => {
         if (!elements.has(id)) {
           const one = node();
           one.hidden = true;
-          if (id in builds) one.replaceChildren = () => { builds[id] += 1; if (id === "inspector") shown = []; };
-          if (id === "inspector") one.append = (...children) => { shown.push(...children); };
+          if (id in builds) one.replaceChildren = () => { builds[id] += 1; };
           elements.set(id, one);
         }
         return elements.get(id);
@@ -695,7 +697,7 @@ test("panels are built again only for what they show, and Restore on the button 
   });
   vm.runInContext("S = state; W = S.words; act = (body) => sent.push(body); open = { id: 'cwd', anchor: { left: 0, right: 0, top: 0, bottom: 0 }, drafts: {} };", context);
   const drawAll = () => vm.runInContext("drawInspector(); drawPanel(); drawPresets(); drawTray(); drawRows();", context);
-  const restoreShown = () => shown.find((one) => one.textContent === words.web.restoreModule);
+  const restoreShown = () => made.filter((one) => one.textContent === words.web.restoreModule).at(-1);
   const send = (next) => { context.next = next; vm.runInContext("S = { ...next, frame: S.frame }; W = S.words;", context); drawAll(); };
   drawAll();
   const before = { ...builds };
@@ -727,7 +729,7 @@ test("panels are built again only for what they show, and Restore on the button 
   assert.ok(restored.ok);
   send(stateOf(inputs({ ...restored.settings, ...LOOKS.pill })));
   assert.equal(field().value, "", "the module's own text");
-  assert.deepEqual(made.filter((one) => one.className === "hex").slice(-2).map((one) => one.value), ["#7aa2f7", "#7aa2f7"], "both pickers at their start");
+  assert.deepEqual(made.filter((one) => one.className === "hex").slice(-4).map((one) => one.value), Array(4).fill("#7aa2f7"), "every picker at its start: one under each fill, and the text's");
 });
 
 // Every failure of a change was said as "Pi is not responding", also when Pi answered and did not
@@ -1188,15 +1190,15 @@ test("the page draws each block of the context bar as a shape, filled as far as 
 });
 
 test("the page may choose a tone of a color and a new color set; a tone with another name is not taken", () => {
-  for (const color of ["blue-deep", "gray-light"]) for (const type of ["color", "text"]) {
-    const action = readAction({ type, id: "cwd", color });
-    assert.deepEqual(action, { type, id: "cwd", color });
+  for (const color of ["blue-deep", "gray-light"]) for (const given of [{ type: "color", id: "cwd", color, block: null }, { type: "text", id: "cwd", color }]) {
+    const action = readAction(given);
+    assert.deepEqual(action, given);
     const document = {};
     changeFor(action, DEFAULTS).change(document);
     assert.equal(JSON.stringify(document).includes(`"${color}"`), true, JSON.stringify(document));
   }
   for (const palette of ["neon", "ember", "graphite", "phosphor", "dracula", "solarized", "kanagawa"]) assert.deepEqual(readAction({ type: "palette", palette }), { type: "palette", palette });
-  for (const color of ["blue-dark", "accent-deep"]) assert.equal(readAction({ type: "color", id: "cwd", color }), undefined, color);
+  for (const color of ["blue-dark", "accent-deep"]) assert.equal(readAction({ type: "color", id: "cwd", color, block: null }), undefined, color);
 });
 
 /** A JSON change sent from the page itself, as the page sends it. */
@@ -1347,44 +1349,27 @@ test("Ends: a look at one draws the footer with it and saves nothing; a click sa
   } finally { host.end(); }
 });
 
-test("the page shows Ends only while the footer has blocks: a tile each, looked at under the pointer, saved with a click", () => {
-  const node = () => new Proxy(function () {}, {
-    get: (target, key) => (key in target ? target[key] : key === Symbol.toPrimitive ? () => 0 : (target[key] = node())),
-    set: (target, key, value) => { target[key] = value; return true; },
-    apply: () => node(),
-  });
-  const pageOf = (settings) => {
-    const input = inputs(settings);
-    const state = { ...stateOf(input), frame: frameNow(input) };
-    const sent = [];
-    const elements = new Map();
-    const made = [];
-    const { context } = loadPage({
-      document: { addEventListener() {}, querySelectorAll: () => [], body: { style: {} }, createElement: () => { const one = node(); made.push(one); return one; }, createTextNode: () => node(), activeElement: undefined, documentElement: { addEventListener() {} },
-        getElementById: (name) => { if (!elements.has(name)) elements.set(name, node()); return elements.get(name); } },
-      window: { addEventListener() {}, innerWidth: 1200, innerHeight: 900 }, EventSource: class { addEventListener() {} }, CSS: { escape: (text) => text }, crypto: globalThis.crypto, state, sent,
-    });
-    vm.runInContext("S = state; W = S.words; act = async (body) => { sent.push(body); }; drawPanel();", context);
-    return { run: (code) => vm.runInContext(code, context), elements, made, sent };
-  };
-  const key = (end, side = "inner") => JSON.stringify({ type: "ends", side, end });
+test("the page shows Ends only while the footer has blocks: a tile each, saved with a click", async () => {
+  const pageOf = (settings) => pageDom({ ...stateOf(inputs(settings)), frame: frameNow(inputs(settings)) });
+  const tilesOf = (page, side) => page.element(`ends-${side}`).children;
   // No blocks anywhere: nothing to choose.
   const bare = pageOf(DEFAULTS);
-  assert.equal(bare.elements.get("ends-outer-field").hidden, true);
-  assert.equal(bare.run(`lookables.has(${JSON.stringify(key("fade"))})`), false);
+  assert.equal(bare.element("ends-outer-field").hidden, true);
+  assert.equal(tilesOf(bare, "inner").length, 0);
   // A module's own block is enough, and a join of blocks.
-  assert.equal(pageOf({ ...DEFAULTS, styles: { cwd: { block: "soft" } } }).elements.get("ends-inner-field").hidden, false);
+  assert.equal(pageOf({ ...DEFAULTS, styles: { cwd: { block: "soft" } } }).element("ends-inner-field").hidden, false);
   const page = pageOf({ ...DEFAULTS, ...LOOKS.pill, ends: { outer: "fade", inner: "flat" } });
   for (const side of END_SIDES) {
-    assert.equal(page.elements.get(`ends-${side}-field`).hidden, false);
-    assert.equal(page.elements.get(`ends-${side}-label`).textContent, words.web.endsOf[side]);
+    assert.equal(page.element(`ends-${side}-field`).hidden, false);
+    assert.equal(page.element(`ends-${side}-label`).textContent, words.web.endsOf[side]);
   }
-  // Each choice but the one in use can be looked at; the one in use is checked.
-  for (const [side, used] of [["outer", "fade"], ["inner", "flat"]]) for (const end of ENDS) assert.equal(page.run(`lookables.has(${JSON.stringify(key(end, side))})`), end !== used, `${side} ${end}`);
-  const tiles = page.made.filter((one) => one.className === "tile" && one.dataset.look !== undefined && String(one.dataset.look).includes('"ends"'));
-  assert.equal(tiles.length, 2 * (ENDS.length - 1));
-  tiles.find((one) => one.dataset.look === key("arrow")).onclick();
-  assert.deepEqual(JSON.parse(JSON.stringify(page.sent.at(-1))), { type: "ends", side: "inner", end: "arrow" });
+  // The one in use is checked.
+  for (const [side, used] of [["outer", "fade"], ["inner", "flat"]]) {
+    assert.deepEqual(tilesOf(page, side).map((tile) => tile.children[1].textContent), ENDS.map((end) => words.web.endNames[end]));
+    assert.deepEqual(tilesOf(page, side).map((tile) => tile.attributes["aria-checked"]), ENDS.map((end) => String(end === used)), side);
+  }
+  await page.find("ends-inner", words.web.endNames.arrow, "tile").onclick();
+  assert.deepEqual(page.sent().at(-1), { type: "ends", side: "inner", end: "arrow" });
 });
 
 test("the page is sent each color set, join and end drawn in one sample row as the footer draws it", () => {
@@ -1457,6 +1442,12 @@ test("the page sets the footer's fill and one module's block, each drawn as a ch
   assert.deepEqual(apply({ type: "block", id: "cwd", block: "solid" }).styles, { cwd: { block: "solid" } });
   assert.deepEqual(apply({ type: "block", id: "cwd", block: null }, { ...DEFAULTS, styles: { cwd: { block: "solid" } } }), undefined, "the last look taken back leaves nothing");
   for (const wrong of [{ type: "fill", fill: "neon" }, { type: "fill" }, { type: "block", id: "cwd", block: "outline" }, { type: "block", block: "soft" }]) assert.equal(readAction(wrong), undefined, JSON.stringify(wrong));
+  // A color comes with the fill it was picked under, which goes into use with it.
+  const styled = (style) => ({ ...DEFAULTS, styles: { cwd: style } });
+  assert.deepEqual(apply({ type: "color", id: "cwd", color: "red", block: "solid" }, styled({ block: "soft", bold: true })).styles, { cwd: { block: "solid", bold: true, color: "red" } });
+  assert.deepEqual(apply({ type: "color", id: "cwd", color: "red", block: null }, styled({ block: "soft" })).styles, { cwd: { color: "red" } }, "under the footer's fill: none of its own");
+  assert.deepEqual(apply({ type: "color", id: "cwd", color: null, block: "soft" }, styled({ block: "soft", color: "red" })).styles, { cwd: { block: "soft" } });
+  for (const wrong of [{ block: "text" }, { block: "outline" }, {}]) assert.equal(readAction({ type: "color", id: "cwd", color: "red", ...wrong }), undefined, `no color without a block: ${JSON.stringify(wrong)}`);
   const variants = variantsNow(inputs({ ...DEFAULTS, ...LOOKS.pill }), "cwd");
   assert.deepEqual(Object.keys(variants.blocks), ["default", ...FILLS]);
   const bg = (runs) => runs.filter((run) => run.id === "cwd" && run.bg).map((run) => run.bg).join();
@@ -1519,9 +1510,8 @@ function pageDom(state, answer = () => ({ ok: true, status: 200, json: async () 
   });
   vm.runInContext("S = state; W = S.words; render();", context);
   const all = (node) => [node, ...(node.children ?? []).flatMap(all)];
-  // Where the pointer is on the screen: each move a place of its own; a scroll leaves it where it is.
+  // Where the pointer is on the screen: each move a place of its own.
   let x = 0;
-  const pointer = (type, target, moved = true) => handlers.get(`document ${type}`)({ target, screenX: moved ? ++x : x, screenY: 0 });
   return {
     run: (code) => vm.runInContext(code, context),
     /** A name the page's script can read, as a browser's own (`getComputedStyle`) or a node to hand it. */
@@ -1535,18 +1525,18 @@ function pageDom(state, answer = () => ({ ok: true, status: 200, json: async () 
     sent: () => fetched.filter((one) => one.url === "act").map((one) => one.body.action),
     looked: () => fetched.filter((one) => one.url === "preview").map((one) => one.body.action),
     all,
-    /** The pointer moved onto `node`, as a browser tells the page: on what it is over, which may be inside a choice. */
-    over: (node) => pointer("pointerover", { closest: () => node }),
-    /** The pointer moved onto the page where no choice is. */
-    overNothing: () => pointer("pointerover", { closest: () => null }),
-    /** The pointer moved into the gap between the choices of a list (`kind`, e.g. `.tiles`) that holds `choices`: on the list itself. */
-    overGap: (kind, choices) => pointer("pointerover", { closest: () => null, matches: (selector) => selector.split(", ").includes(kind), querySelectorAll: () => choices.filter((one) => one.dataset.look) }),
-    /** The page scrolled under a still pointer and brought `node` under it: the browser tells the page so where it stands. */
-    scrolledUnder: (node) => pointer("pointerover", { closest: () => node }, false),
-    /** The pointer moved on, inside what it is on already: no over, only a move. */
-    movedOn: (node) => pointer("pointermove", { closest: () => node }),
-    /** The pointer moved: `target` is what it is on. */
-    pointer,
+    /**
+     * The pointer moved onto `node`, or the focus: everything a browser tells the page of either, to the document's
+     * listeners and to the node's own.
+     */
+    over: (node) => {
+      const event = (type) => ({ type, target: { closest: () => node, matches: () => false }, screenX: ++x, screenY: 0, clientX: x, clientY: 0 });
+      for (const type of ["pointerover", "pointerenter", "pointermove", "mouseover", "mouseenter", "mousemove", "focus", "focusin"]) {
+        handlers.get(`document ${type}`)?.(event(type));
+        for (const listener of node.listeners[type] ?? []) listener(event(type));
+        node[`on${type}`]?.(event(type));
+      }
+    },
     /** What the page's connection to Pi sends it: an event and its data. */
     dispatch: (name, data) => handlers.get(`events ${name}`)?.({ data: typeof data === "string" ? data : JSON.stringify(data) }),
     handlers,
@@ -1618,7 +1608,7 @@ test("the page restores and undoes at once, without asking first; a notice after
   assert.equal(page.element("toast-undo").hidden, false);
 });
 
-test("the page offers the joins as tiles drawn in each, in two groups, separate and connected, and shows one while the pointer is on it", async () => {
+test("the page offers the joins as tiles drawn in each, in two groups, separate and connected", () => {
   const wave = { ...DEFAULTS, join: "wave" };
   const page = pageDom({ ...stateOf(inputs(wave)), frame: frameNow(inputs(wave)) });
   const tilesOf = (from, group) => from.element(`joins-${group}`).children;
@@ -1630,25 +1620,26 @@ test("the page offers the joins as tiles drawn in each, in two groups, separate 
   const tiles = [...tilesOf(page, "separate"), ...tilesOf(page, "connected")];
   assert.ok(tiles.every((tile) => tile.children[0].children.length), "each drawn by Pi");
   assert.deepEqual(tiles.filter((one) => one.attributes["aria-checked"] === "true").map(nameOf), [words.web.joinNames.wave]);
-  page.over(tiles.find((one) => nameOf(one) === words.web.joinNames.round));
-  assert.deepEqual(page.looked().at(-1), { type: "join", join: "round" });
   const plain = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) });
   assert.deepEqual([...tilesOf(plain, "separate"), ...tilesOf(plain, "connected")].filter((one) => one.attributes["aria-checked"] === "true").map(nameOf), [words.web.joinNames.space], "no join set: the default");
 });
 
+const partsOf = (page, name) => page.all(page.element("fills")).filter((one) => (one.className || "").split(" ").includes(name));
+/** A slider of the page, 200 pixels long, and what a person does with it. */
+function sliderOf(page, at) {
+  const track = partsOf(page, "slider-track")[at];
+  track.children[0].getBoundingClientRect = () => ({ left: 0, width: 200 });
+  const tell = (type, more) => track.listeners[type][0]({ button: 0, pointerId: 1, preventDefault() {}, ...more });
+  return { track, down: (x) => tell("pointerdown", { clientX: x }), move: (x) => tell("pointermove", { clientX: x }), up: () => tell("pointerup"), cancel: () => tell("pointercancel"), key: (key) => tell("keydown", { key }), blur: () => tell("blur"), value: () => Number(track.attributes["aria-valuenow"]) };
+}
 /** The page with the drawer of the soft fill, the blocks in one gray, and its parts. `answer`: what Pi says to each request. */
 function drawerPage(over = {}, answer) {
   const gray = (one) => ({ ...DEFAULTS, fill: "soft", ...one, fillColor: { color: "gray", ...one.fillColor } });
   const settings = gray(over);
   const stated = (one) => ({ ...stateOf(inputs(one)), frame: frameNow(inputs(one)) });
   const page = pageDom(stated(settings), answer);
-  const all = (name) => page.all(page.element("fills")).filter((one) => (one.className || "").split(" ").includes(name));
-  const slider = (at) => {
-    const track = all("slider-track")[at];
-    track.children[0].getBoundingClientRect = () => ({ left: 0, width: 200 });
-    const tell = (type, more) => track.listeners[type][0]({ button: 0, pointerId: 1, preventDefault() {}, ...more });
-    return { track, down: (x) => tell("pointerdown", { clientX: x }), move: (x) => tell("pointermove", { clientX: x }), up: () => tell("pointerup"), cancel: () => tell("pointercancel"), key: (key) => tell("keydown", { key }), blur: () => tell("blur"), value: () => Number(track.attributes["aria-valuenow"]) };
-  };
+  const all = (name) => partsOf(page, name);
+  const slider = (at) => sliderOf(page, at);
   const give = (one) => { page.set("given", gray(one)); page.set("state2", stated(gray(one))); page.run("S = state2; W = S.words; render();"); };
   return { page, all, slider, give, toggle: all("drawer-toggle")[0], drawer: all("drawer")[0], picks: () => all("swatch-pick").slice(0, FILL_COLORS.length) };
 }
@@ -1710,23 +1701,21 @@ test("the soft and the solid fill have a drawer each, for one color; one is open
   assert.equal(soft.hidden, false, "no block now: the color can be chosen with the fill");
 });
 
-test("the drawer's colors are looked at under the pointer and saved with a click, with its fill when another is in use", async () => {
+test("the drawer's colors are saved with a click, with its fill when another is in use", async () => {
   const { page, picks, give } = drawerPage(BLUE);
   const pick = (name) => picks().find((one) => one.attributes["aria-label"] === words.menu.colorChoice[name]);
   assert.deepEqual(picks().map((one) => one.attributes["aria-label"]), [words.web.fillColor.own, ...Object.values(words.menu.colorChoice)]);
   assert.equal(new Set(picks().map((one) => one.style.background)).size, 10, "each in its own color");
   assert.equal(pick("blue").attributes["aria-checked"], "true");
-  assert.equal(pick("blue").dataset.look, undefined);
-  page.over(pick("red"));
-  assert.deepEqual(page.looked().at(-1), set({ color: "red" }));
   await pick("red").onclick();
   assert.deepEqual(page.sent().at(-1), set({ color: "red" }));
   give({ ...BLUE, fill: "solid" });
   assert.equal(pick("blue").attributes["aria-checked"], "true");
-  assert.deepEqual(JSON.parse(pick("blue").dataset.look), set({ color: "blue" }), "its fill is not in use: the color can be chosen");
+  await pick("blue").onclick();
+  assert.deepEqual(page.sent().at(-1), set({ color: "blue" }), "its fill is not in use: the color can be chosen");
 });
 
-test("a slider dragged shows each value, one look each time the browser draws, and saves once when let go; nothing the pointer passes ends the look", async () => {
+test("a slider dragged shows each value, one look each time the browser draws, and saves once when let go; nothing the pointer passes, nor Escape, ends the look", async () => {
   const { page, slider, picks } = drawerPage(BLUE);
   const { down, move, up, value } = slider(1);
   down(100);
@@ -1735,8 +1724,10 @@ test("a slider dragged shows each value, one look each time the browser draws, a
   page.flush();
   assert.deepEqual(page.looked(), [set({ lightness: 60 })], "the newest only");
   page.over(picks()[0]);
-  page.overNothing();
-  page.handlers.get("window blur")();
+  page.handlers.get("window blur")?.();
+  page.run("closeThemes()");
+  page.handlers.get("document keydown")({ key: "Escape" });
+  assert.equal(page.looked().length, 1);
   move(190);
   page.flush();
   assert.deepEqual(page.looked(), [set({ lightness: 60 }), set({ lightness: 90 })]);
@@ -1746,8 +1737,6 @@ test("a slider dragged shows each value, one look each time the browser draws, a
   assert.deepEqual(page.sent(), [set({ lightness: 90 })]);
   assert.equal(page.looked().at(-1), null, "the look ends with the save");
   assert.equal(value(), 90, "it stays until Pi's state says so");
-  page.over(picks()[0]);
-  assert.deepEqual(page.looked().at(-1), set({ color: "own" }), "and the pointer looks again");
 });
 
 test("while a slider moves, the frames of its looks are shown as they come, and no saved one between them", () => {
@@ -1853,7 +1842,7 @@ test("gray has no saturation slider, and blocks each in its own color have no sl
   give(BLUE);
   assert.equal(restore.hidden, false);
   assert.deepEqual(folded(), [true, true]);
-  assert.deepEqual([restore.attributes["aria-disabled"], restore.onclick, restore.dataset.look], ["true", null, undefined]);
+  assert.deepEqual([restore.attributes["aria-disabled"], restore.onclick], ["true", null]);
   give({ fillColor: { color: "blue", lightness: 20 } });
   assert.equal(restore.attributes["aria-disabled"], "false");
   await restore.onclick();
@@ -1915,64 +1904,45 @@ test("the picker of any color is drawn in solid colors only: white to the hue ac
   assert.deepEqual(page.all(box).map((one) => one.style?.background).filter((one) => /gradient|url/.test(one ?? "")), []);
 });
 
-// The page scrolled under a still pointer brought other choices under it, and the footer above changed with each.
-test("a scroll under a still pointer looks at nothing new; the pointer moved on looks at what it is on", async () => {
-  const page = pageDom({ ...stateOf(inputs({ ...DEFAULTS, ...LOOKS.pill })), frame: frameNow(inputs({ ...DEFAULTS, ...LOOKS.pill })) });
-  const [one, two] = page.element("palettes").children.filter((tile) => tile.dataset.look);
-  page.over(one);
-  await tick();
-  assert.deepEqual(page.looked(), [JSON.parse(one.dataset.look)]);
-  page.scrolledUnder(two);
-  page.scrolledUnder(null);
-  assert.equal(page.looked().length, 1, "the look stays, on another choice and off all of them");
-  page.movedOn(two);
-  assert.deepEqual(page.looked().at(-1), JSON.parse(two.dataset.look), "moved on it: looked at");
-  // A scroll also tells the page of a move where the pointer stands: that is no move of the pointer.
-  page.pointer("pointermove", { closest: () => one }, false);
-  assert.equal(page.looked().length, 2, "a move the scroll told, at the same place: nothing new");
-});
-
-test("the page shows a join, a fill, a color set or a preset while the pointer is on it, and saves it with a click", async () => {
-  const page = pageDom({ ...stateOf(inputs({ ...DEFAULTS, ...LOOKS.pill })), frame: frameNow(inputs({ ...DEFAULTS, ...LOOKS.pill })) });
+// The footer followed the pointer, and jumped with every choice it passed on the way to another.
+test("the pointer over a choice, or the focus on it, changes nothing on the page; a click saves the choice", async () => {
+  const settings = { ...DEFAULTS, ...LOOKS.pill, fill: "soft", fillColor: { color: "blue", saturation: 0, lightness: 20 } };
+  const page = pageDom({ ...stateOf(inputs(settings)), frame: frameNow(inputs(settings)) });
   const nord = page.find("palettes", "nord", "tile");
-  assert.ok(nord, "a card for nord");
   assert.ok(nord.children[0].children.length, "drawn by Pi");
   assert.equal(nord.children[0].style.background, page.run("S.palettes.nord.ground"), "on nord's own background");
-  assert.equal(page.find("palettes", "nord", "tile").children.at(-1).textContent, words.web.sources.scheme);
-  page.over(nord);
-  assert.deepEqual(page.fetched.at(-1).body, { page: page.run("PAGE"), action: { type: "palette", palette: "nord" }, seq: 1 });
-  await tick();
-  page.over(nord);
-  assert.equal(page.looked().length, 1, "the pointer on within the same card: nothing new");
-  const palettes = page.element("palettes").children;
-  page.overGap(".palettes", palettes);
-  assert.equal(page.looked().length, 1, "in the gap between two choices the look stays: the footer does not flash back");
-  page.overGap(".tiles", page.element("joins").children);
-  assert.deepEqual(page.looked().at(-1), null, "the gap of another list ends it");
-  page.over(nord);
-  page.overGap(".palettes", palettes.filter((one) => one !== nord));
-  assert.deepEqual(page.looked().at(-1), null, "a list without the choice looked at ends it");
-  page.over(nord);
-  page.overNothing();
-  assert.deepEqual(page.fetched.at(-1).body, { page: page.run("PAGE"), action: null, seq: 6 });
-  page.over(nord);
-  await nord.onclick();
-  assert.deepEqual(page.sent(), [{ type: "palette", palette: "nord" }]);
-  assert.deepEqual(page.looked().at(-1), null, "saved, then the footer as saved");
-  // The one in use is not looked at again.
-  assert.equal(page.find("palettes", "studio", "tile").dataset.look, undefined);
-  page.over(page.find("joins-connected", words.web.joinNames.flat, "tile"));
-  assert.deepEqual(page.looked().at(-1), { type: "join", join: "flat" });
-  const soft = page.find("fills", words.web.fillNames.soft, "tile");
-  page.over(soft);
-  assert.deepEqual(page.looked().at(-1), { type: "fill", fill: "soft" });
-  const minimal = page.element("presets").children.find((one) => one.textContent === words.menu.presets.minimal.label);
-  page.over(minimal);
-  assert.deepEqual(page.looked().at(-1), { type: "use", name: "minimal" });
-  // Sorted by mood, the page's own choice.
+  assert.equal(nord.children.at(-1).textContent, words.web.sources.scheme);
+  page.run("openThemes()");
+  const swatch = (name) => partsOf(page, "swatch-pick").find((one) => one.attributes["aria-label"] === words.menu.colorChoice[name]);
+  const choices = [
+    [preset(page, "minimal"), { type: "use", name: "minimal" }],
+    [page.find("fills", words.web.fillNames.solid, "tile"), { type: "fill", fill: "solid" }],
+    [swatch("red"), set({ color: "red" })],
+    [partsOf(page, "drawer-card")[0].children.at(-1), set({ saturation: 0, lightness: 0 })],
+    [page.find("joins-connected", words.web.joinNames.flat, "tile"), { type: "join", join: "flat" }],
+    [page.find("ends-inner", words.web.endNames.arrow, "tile"), { type: "ends", side: "inner", end: "arrow" }],
+    [nord, { type: "palette", palette: "nord" }],
+    [page.all(page.element("theme-list")).find((one) => one.dataset.theme === "night"), { type: "pageTheme", theme: "night" }],
+  ];
+  const shown = () => page.run("JSON.stringify([S.frame, painted])");
+  const before = shown();
+  for (const [choice, action] of choices) {
+    page.over(choice);
+    await tick();
+    assert.deepEqual([page.fetched.length, shown() === before], [0, true], JSON.stringify(action));
+  }
+  for (const [choice, action] of choices) {
+    await choice.onclick();
+    assert.deepEqual(page.sent().at(-1), action);
+  }
+  assert.deepEqual(page.looked(), [], "saved, not looked at first");
+});
+
+test("the color sets are sorted by mood, the page's own choice", () => {
+  const page = pageDom({ ...stateOf(inputs()), frame: frameNow(inputs()) });
   page.element("moods").children.find((one) => one.textContent === words.web.moods.monochrome).onclick();
-  const names = page.element("palettes").children.map((one) => one.children[1].textContent);
-  assert.deepEqual(names, ["graphite", "phosphor", words.menu.piTheme]);
+  assert.deepEqual(page.element("palettes").children.map((one) => one.children[1].textContent), ["graphite", "phosphor", words.menu.piTheme]);
+  assert.deepEqual(page.fetched, []);
 });
 
 test("the module library holds every module by its group, those in a row faded, and its search finds them by name, words or group", () => {
@@ -2156,7 +2126,7 @@ test("the side panel's contrast of the context bar is its percent's, not its cel
   }
 });
 
-test("a module's choices are in the side panel in place of Style: its block, each color with its tones, how well it reads", async () => {
+test("a module's choices are in the side panel in place of Style: its fill, each text color with its tones, how well it reads", async () => {
   const input = inputs();
   const variants = variantsNow(input, "cwd");
   const page = pageDom({ ...stateOf(input), frame: frameNow(input) }, (url) => ({ ok: true, status: 200, json: async () => (String(url).startsWith("variants") ? variants : { ok: true }) }));
@@ -2164,10 +2134,9 @@ test("a module's choices are in the side panel in place of Style: its block, eac
   assert.equal(page.element("panel").hidden, true);
   assert.equal(page.element("inspector").hidden, false);
   assert.equal(page.all(page.element("inspector")).find((one) => one.tag === "h3").textContent, "cwd");
-  const labels = () => page.element("inspector").children.filter((one) => one.className === "field").map((one) => one.children[0].textContent);
-  assert.ok(labels().includes(words.web.block) && labels().includes(words.web.textColor) && labels().includes(words.web.contrast));
-  assert.ok(!labels().includes(words.web.color), "no block in plain with no fill: nothing to color");
-  await page.find("inspector", words.web.fillNames.soft, "cell").onclick();
+  const labels = page.all(page.element("inspector")).filter((one) => one.className === "field").map((one) => one.children[0].textContent);
+  assert.deepEqual(labels.slice(0, 3), [words.web.fill, words.web.textColor, words.web.contrast]);
+  await page.find("inspector", words.web.fillNames.soft, "tile").onclick();
   assert.deepEqual(page.sent().at(-1), { type: "block", id: "cwd", block: "soft" });
   const deepBlue = `${words.web.toneNames.deep} ${words.menu.colorChoice.blue}`;
   const cell = page.find("inspector", deepBlue, "cell");
@@ -2175,15 +2144,12 @@ test("a module's choices are in the side panel in place of Style: its block, eac
   await cell.onclick();
   assert.deepEqual(page.sent().at(-1), { type: "text", id: "cwd", color: "blue-deep" });
   assert.match(page.all(page.element("inspector")).find((one) => one.className === "contrast").textContent, /^\d+\.\d:1$/);
-  // With a fill, the module has a block to color.
-  page.run("S = { ...S, fill: 'soft' }; drawInspector();");
-  assert.ok(labels().includes(words.web.color));
   // A change of the module from Pi keeps its choices in view.
   page.run("S = { ...S, styles: { ...S.styles, cwd: { bold: true } } }; render();");
   assert.equal(page.element("inspector").hidden, false);
   // No tabs: Back to Style, or the same module chosen again, brings Style back; another module's
   // choices take the place of the last one's.
-  const back = page.element("inspector").children.find((one) => one.textContent === words.web.backToStyle);
+  const back = page.all(page.element("inspector")).find((one) => one.textContent === words.web.backToStyle);
   back.onclick();
   assert.equal(page.element("panel").hidden, false);
   assert.equal(page.element("inspector").hidden, true);
@@ -2203,6 +2169,151 @@ test("a module's choices are in the side panel in place of Style: its block, eac
   page.run("closeInspector();");
   assert.equal(page.element("panel").hidden, false);
   assert.equal(page.element("inspector").hidden, true);
+});
+
+/** The page with the choices of cwd open, and the parts of its fill. `give`: other settings, as Pi sends them. */
+async function moduleFillPage(settings = {}) {
+  const inputOf = (more) => inputs({ ...DEFAULTS, ...more });
+  let input = inputOf(settings);
+  const page = pageDom({ ...stateOf(input), frame: frameNow(input) }, (url) => ({ ok: true, status: 200, json: async () => (String(url).startsWith("variants") ? variantsNow(input, decodeURIComponent(String(url).split("id=")[1])) : { ok: true }) }));
+  await page.run("openInspector('cwd')");
+  const all = (name) => page.all(page.element("inspector")).filter((one) => (one.className || "").split(" ").includes(name));
+  const nameOf = (tile) => tile.children[1].textContent;
+  return {
+    page, all, nameOf,
+    give: async (more) => { input = inputOf(more); page.dispatch("state", stateOf(input)); await tick(); },
+    tile: (name) => all("tile").find((one) => nameOf(one) === name),
+    /** The swatches under one fill, by name; `at`: which drawer, in the order of the fills that have one. */
+    swatch: (at, label) => page.all(all("drawer-card")[at]).find((one) => one.className === "swatch-pick" && one.attributes["aria-label"] === label),
+    press: (button) => { button.onclick(); for (const listener of button.listeners.click ?? []) listener(); },
+  };
+}
+
+test("a module's fill is chosen as the footer's is, over it: a tile each, the footer's own first, its color in the drawer of each that is a block", async () => {
+  const { page, all, nameOf, tile, swatch, give, press } = await moduleFillPage({ fill: "soft", styles: { cwd: { color: "red-deep" } } });
+  const { sameAsFooter, fillNames } = words.web;
+  assert.deepEqual(all("tile").map(nameOf), [sameAsFooter, fillNames.text, fillNames.soft, fillNames.solid]);
+  const chosen = () => all("tile").filter((one) => one.attributes["aria-checked"] === "true").map(nameOf);
+  assert.deepEqual(chosen(), [sameAsFooter], "a color of its own is no fill of its own");
+  assert.ok(all("tile").every((one) => one.children[0].children.length), "each drawn by Pi");
+  await tile(sameAsFooter).onclick();
+  assert.deepEqual(page.sent().at(-1), { type: "block", id: "cwd", block: null });
+  await tile(fillNames.solid).onclick();
+  assert.deepEqual(page.sent().at(-1), { type: "block", id: "cwd", block: "solid" });
+  // The footer's fill, Soft and Solid: a drawer each, one open at a time.
+  const toggles = all("drawer-toggle");
+  assert.deepEqual(toggles.map((one) => one.hidden), [false, false, false]);
+  const open = () => toggles.map((one) => one.attributes["aria-expanded"] === "true");
+  press(toggles[0]);
+  assert.deepEqual(open(), [true, false, false]);
+  press(toggles[2]);
+  assert.deepEqual(open(), [false, false, true]);
+  // The nine, light and deep too, and Pi's theme's; the one in use under each fill.
+  const { toneNames } = words.web;
+  const { colorChoice } = words.menu;
+  const deepRed = `${toneNames.deep} ${colorChoice.red}`;
+  for (const at of [0, 1, 2]) {
+    const named = (tone) => Object.values(colorChoice).map((color) => (tone ? `${toneNames[tone]} ${color}` : color));
+    assert.deepEqual(page.all(all("drawer-card")[at]).filter((one) => one.className === "swatch-pick").map((one) => one.attributes["aria-label"]),
+      [sameAsFooter, ...named(), ...named("light"), ...named("deep"), "accent", "success", "warning", "error", "muted", "dim", "text"], "each tone in a line under its color");
+    assert.equal(swatch(at, deepRed).attributes["aria-checked"], "true");
+    assert.equal(swatch(at, colorChoice.red).attributes["aria-checked"], "false");
+  }
+  assert.notEqual(swatch(1, deepRed).style.background, swatch(2, deepRed).style.background, "each as it is in its fill");
+  // A pick puts the fill it is under in use with it.
+  await swatch(2, `${toneNames.light} ${colorChoice.blue}`).onclick();
+  assert.deepEqual(page.sent().at(-1), { type: "color", id: "cwd", color: "blue-light", block: "solid" });
+  await swatch(0, "accent").onclick();
+  assert.deepEqual(page.sent().at(-1), { type: "color", id: "cwd", color: "accent", block: null });
+  await swatch(1, sameAsFooter).onclick();
+  assert.deepEqual(page.sent().at(-1), { type: "color", id: "cwd", color: null, block: "soft" });
+  // The footer's own fill is text: under it there is no block to color, and its drawer closes.
+  press(toggles[0]);
+  await give({ fill: "text", styles: { cwd: { block: "solid" } } });
+  assert.deepEqual(chosen(), [fillNames.solid]);
+  assert.deepEqual(toggles.map((one) => one.hidden), [true, false, false]);
+  assert.deepEqual(open(), [false, false, false]);
+  // No fill set, and joins that connect: these give blocks.
+  await give({ join: "flat" });
+  assert.deepEqual(toggles.map((one) => one.hidden), [false, false, false]);
+  assert.deepEqual([0, 1, 2].map((at) => swatch(at, sameAsFooter).attributes["aria-checked"]), ["true", "true", "true"], "no color of its own");
+  const asked = page.fetched.length;
+  for (const one of [tile(fillNames.solid), swatch(2, colorChoice.red), all("cell")[1]]) { page.over(one); await tick(); }
+  assert.equal(page.fetched.length, asked, "the pointer over a choice, or the focus on it, asks Pi for nothing");
+});
+
+test("a module's drawer stays open and the same while its choices are drawn anew, so that the button pressed keeps the focus; another module's choices begin with none open", async () => {
+  const { page, all, swatch, give, press } = await moduleFillPage({ fill: "soft" });
+  const { colorChoice } = words.menu;
+  const [toggle] = all("drawer-toggle");
+  press(toggle);
+  const [drawer, blue] = [all("drawer")[0], swatch(0, colorChoice.blue)];
+  // Taken off the page and put back, a node loses the focus and its drawing begins again: nothing it stands in is built anew.
+  const inspector = page.element("inspector");
+  const standing = [...inspector.children];
+  await give({ fill: "soft", styles: { cwd: { color: "blue" } } });
+  assert.deepEqual(inspector.children.map((one, at) => one === standing[at]), standing.map(() => true));
+  assert.equal(all("drawer")[0], drawer);
+  assert.equal(swatch(0, colorChoice.blue), blue);
+  assert.equal(blue.attributes["aria-checked"], "true");
+  assert.equal(toggle.attributes["aria-expanded"], "true");
+  await page.run("openInspector('model')");
+  assert.deepEqual(all("drawer-toggle").map((one) => one.attributes["aria-expanded"]), ["false", "false", "false"]);
+});
+
+test("a color typed in a module's drawer is saved with its fill; it stands in the picker, and no swatch is chosen", async () => {
+  const { page, all, give } = await moduleFillPage({ fill: "soft" });
+  const hexes = () => page.all(all("drawer-card")[2]).filter((one) => one.className === "hex");
+  const [typed] = hexes();
+  typed.value = "#336699";
+  await typed.listeners.keydown[0]({ key: "Enter" });
+  assert.deepEqual(page.sent().at(-1), { type: "color", id: "cwd", color: "#336699", block: "solid" });
+  await give({ fill: "soft", styles: { cwd: { block: "solid", color: "#336699" } } });
+  assert.deepEqual(hexes().map((one) => one.value), ["#336699"]);
+  assert.equal(all("swatch-pick").filter((one) => one.attributes["aria-checked"] === "true").length, 0);
+  // Changed in another window since: the saved one, not the one typed here.
+  await give({ fill: "soft", styles: { cwd: { block: "solid", color: "#cc3366" } } });
+  assert.deepEqual(hexes().map((one) => one.value), ["#cc3366"]);
+});
+
+test("a module that has nothing to draw still shows its colors, as they are on a module that has", () => {
+  const input = inputs({ ...DEFAULTS, fill: "solid", custom: { mine: { cmd: "echo hi" } } });
+  const mine = variantsNow(input, "custom.mine");
+  assert.ok(!mine.blocks.solid.some((run) => run.id === "custom.mine"), "nothing to draw");
+  assert.deepEqual(mine.fillColors.solid.red, variantsNow(input, "time").fillColors.solid.red);
+  assert.deepEqual(mine.fillColors.default.default, variantsNow(input, "session").fillColors.default.default, "gray, as a module with no color of its own is");
+});
+
+test("a module's colors are seen whatever its format and effect leave of it: one value alone, one that is empty now, a bar with no letters, a rainbow", () => {
+  const snapshot = { ...SAMPLE, statuses: [], git: { staged: 1, modified: 0, untracked: 0, conflicts: 0, ahead: 0, behind: 0 } };
+  const drawnIn = (id, style, sampleData = false) => variantsNow(inputs({ ...DEFAULTS, sampleData, fill: "solid", ...(style ? { styles: { [id]: style } } : {}) }, snapshot), id);
+  const fills = ({ fillColors }) => { const { default: _default, ...picked } = fillColors.solid; return Object.values(picked).map((one) => one.fill); };
+  const letters = ({ blocks }, id) => blocks.solid.find((run) => run.id === id && !run.edge && run.bg && run.text.trim());
+  let [written, empty] = [0, 0];
+  for (const { id, values } of stateOf(inputs(DEFAULTS, snapshot)).modules) {
+    if (!values) continue;
+    const plain = drawnIn(id);
+    assert.equal(new Set(fills(plain).slice(0, 9)).size, 9, id);
+    for (const { name } of values) {
+      const style = { format: `{${name}}` };
+      const drawn = drawnIn(id, style);
+      const shown = letters(drawn, id);
+      assert.deepEqual(fills(drawn), fills(plain), `${id} {${name}}`);
+      // With no color picked, the one the footer draws. With no letters to read it from, the usual format's.
+      if (shown) written += 1; else { empty += 1; assert.deepEqual(drawn.fillColors, plain.fillColors, `${id} {${name}}`); }
+      if (shown && id !== "thinking") assert.equal(drawn.fillColors.solid.default.fill, shown.bg, `${id} {${name}}`);
+    }
+    for (const effect of ["rainbow", "flow"]) assert.deepEqual(drawnIn(id, { effect }).fillColors, plain.fillColors, `${id} ${effect}`);
+  }
+  assert.ok(written > 20 && empty > 3, `${written} written, ${empty} empty`);
+});
+
+test("a swatch of a module's color has the color of its letters, not of a bar's cells or an end", () => {
+  const { solid } = variantsNow(inputs({ ...DEFAULTS, fill: "solid" }, { ...SAMPLE, statuses: [] }), "context.bar").fillColors;
+  const drawn = frameNow(inputs({ ...DEFAULTS, fill: "solid", rows: [{ left: ["context.bar"], right: [] }], styles: { "context.bar": { color: "blue" } } }, { ...SAMPLE, statuses: [] })).rows.flat();
+  const percent = drawn.find((run) => run.id === "context.bar" && run.text.includes("%"));
+  assert.ok(percent.bg && percent.fg !== drawn.find((run) => run.id === "context.bar" && run.edge && run.bg && run.text.trim()).fg, "the cells are in another color");
+  assert.deepEqual(solid.blue, { fill: percent.bg, ink: percent.fg });
 });
 
 // Pages in memory, each talking to the real server's handler, so
@@ -2329,7 +2440,7 @@ test("a save that changes nothing keeps the change before it to undo: Restore tw
   await tick();
   const sent = a.sent().length;
   const file = session.host.text();
-  await a.find("inspector", words.menu.asFooter, "cell").onclick();
+  await a.find("inspector", words.web.sameAsFooter, "tile").onclick();
   await until(() => a.sent().length === sent + 1, "the click sent");
   await settled();
   assert.equal(session.host.text(), file, "the file as it was");
@@ -2337,130 +2448,96 @@ test("a save that changes nothing keeps the change before it to undo: Restore tw
   assert.deepEqual(session.host.saved(), { presets: { balanced: { padding: 2 } } }, "the Undo of the change before it");
 });
 
-test("a preset looked at is drawn in its own rows, only to see; Not shown stays as saved", async (t) => {
+/** A page of a session whose blocks are all in one blue, with its slider for lightness; `cwd()`: the block of cwd as drawn. */
+async function slidingPage(t) {
+  const session = await reviewSession(t);
+  session.host.write(JSON.stringify({ use: "balanced", presets: { balanced: { fill: "soft", fillColor: { color: "blue" } } } }));
+  const a = session.tab();
+  const slider = sliderOf(a, 1);
+  const slide = async (x) => { slider.down(x); a.flush(); await tick(); };
+  return { session, a, ...slider, slide, cwd: (page = a) => page.run("(S.frame.rows.flat().find((run) => run.id === 'cwd' && run.bg) || {}).bg") };
+}
+
+test("a click changes the footer once: the one before it until Pi's frame of the choice saved, and no other between", async (t) => {
   const session = await reviewSession(t);
   const a = session.tab();
-  // A module the look places and the saved settings do not: Not shown is about the saved ones, not a count, which a
-  // module coming and going with the time the footer is drawn at would change.
-  assert.equal(a.run("notDrawnWhy('context.bar')"), "notPlaced");
-  assert.deepEqual([a.element("above").children.length, a.element("below").children.length, removes(a)], [0, 2, 2]);
-  a.over(preset(a, "detailed"));
-  await tick();
-  assert.equal(a.run("S.frame.rows.length"), 3);
-  assert.deepEqual([a.element("above").children.length, a.element("below").children.length], [1, 2]);
-  assert.equal(removes(a), 0, "no row of a look can be removed");
-  assert.equal(a.run("notDrawnWhy('context.bar')"), "notPlaced", "Not shown is about the saved settings");
-  a.overNothing();
-  assert.deepEqual([a.element("above").children.length, a.element("below").children.length, removes(a)], [0, 2, 2]);
-  // A color set looked at keeps the rows, and still they are only to see.
-  a.over(a.find("palettes", "nord", "tile"));
-  await tick();
+  const ground = () => a.run("S.frame.surround.ground");
+  const before = ground();
+  const nord = a.run("S.palettes.nord.ground");
+  assert.notEqual(before, nord);
+  a.holdEvents();
+  await a.find("palettes", "nord", "tile").onclick();
+  assert.equal(session.host.saved().presets.balanced.palette, "nord");
+  assert.equal(ground(), before);
+  a.releaseEvents();
+  assert.equal(ground(), nord);
+  assert.deepEqual(a.looked(), []);
+});
+
+test("while a slider moves, the footer's rows are only to see", async (t) => {
+  const { a, slide, cancel } = await slidingPage(t);
+  assert.equal(removes(a), 2);
+  await slide(160);
   assert.equal(removes(a), 0);
-  a.overNothing();
+  cancel();
   assert.equal(removes(a), 2);
 });
 
-test("a look ends when Pi goes, and the footer as saved is drawn", async (t) => {
-  const session = await reviewSession(t);
-  const a = session.tab();
-  const ground = a.run("S.frame.surround.ground");
-  a.over(a.find("palettes", "nord", "tile"));
-  await tick();
-  assert.notEqual(a.run("S.frame.surround.ground"), ground);
+test("a slider's look ends when Pi goes, and the footer as saved is drawn", async (t) => {
+  const { session, slide, cwd } = await slidingPage(t);
+  const saved = cwd();
+  await slide(160);
+  assert.notEqual(cwd(), saved);
   session.close();
-  assert.equal(a.run("S.frame.surround.ground"), ground);
+  assert.equal(cwd(), saved);
 });
 
-test("a look Pi cannot draw ends, and why is said", async (t) => {
-  const session = await reviewSession(t);
-  const a = session.tab();
+test("a slider's look that Pi cannot draw ends, and why is said", async (t) => {
+  const { session, a, slide } = await slidingPage(t);
   session.host.write("{");
-  a.over(a.find("palettes", "nord", "tile"));
-  await tick();
+  await slide(160);
   assert.equal(a.element("toast").hidden, false);
   assert.equal(a.run("looking"), undefined);
 });
 
-test("a click's late answer leaves the look the pointer moved on to", async (t) => {
-  const session = await reviewSession(t);
-  const a = session.tab();
-  const nord = a.find("palettes", "nord", "tile");
-  const gruvbox = a.find("palettes", "gruvbox", "tile");
-  a.over(nord);
-  a.holdNextAct();
-  const clicked = nord.onclick();
-  a.over(gruvbox);
-  await tick();
-  const ground = a.run("S.frame.surround.ground");
-  a.release();
-  await clicked;
-  await tick();
-  assert.equal(session.host.saved().presets.balanced.palette, "nord");
-  assert.equal(a.run("looking && looking.key"), JSON.stringify({ type: "palette", palette: "gruvbox" }));
-  assert.equal(a.run("S.frame.surround.ground"), ground, "still drawn in gruvbox");
-});
-
-test("a click on the choice looked at keeps it drawn until Pi's frame of it saved comes, never the settings before the click", async (t) => {
-  const session = await reviewSession(t);
-  const a = session.tab();
-  const ground = a.run("S.frame.surround.ground");
-  const nord = a.find("palettes", "nord", "tile");
-  a.over(nord);
-  await tick();
-  const looked = a.run("S.frame.surround.ground");
-  assert.notEqual(looked, ground);
+test("a slider let go stays drawn at its value until Pi's frame of it saved comes, never at the one before; not saved, it goes back", async (t) => {
+  const { session, a, slide, up, cwd } = await slidingPage(t);
+  const before = cwd();
+  await slide(160);
+  const looked = cwd();
+  assert.notEqual(looked, before);
   // The answer first, Pi's frames after it, as a browser may read them.
   a.holdEvents();
-  await nord.onclick();
-  assert.equal(session.host.saved().presets.balanced.palette, "nord");
+  await up();
+  assert.equal(session.host.saved().presets.balanced.fillColor.lightness, 60);
   assert.equal(a.run("looking"), undefined, "the look ended");
-  assert.equal(a.run("S.frame.surround.ground"), looked, "not the footer before the click");
+  assert.equal(cwd(), looked, "not the footer before it moved");
   a.releaseEvents();
-  assert.equal(a.run("S.frame.surround.ground"), looked, "nord, saved");
+  assert.equal(cwd(), looked, "saved");
   assert.equal(a.run("S.frame.seq"), undefined, "Pi's frame of the saved settings");
-  // Pi's new state first, its frame and the answer after it: the choice is in use, the look ends, still drawn.
-  const gruvbox = () => a.find("palettes", "gruvbox", "tile");
-  a.over(gruvbox());
-  await tick();
-  const gruvboxLooked = a.run("S.frame.surround.ground");
-  a.holdEvents();
-  a.holdNextAct();
-  const clicked = gruvbox().onclick();
-  await tick();
-  a.releaseEvents(1);
-  assert.equal(a.run("looking"), undefined, "the choice is in use: the look ended");
-  assert.equal(a.run("S.frame.surround.ground"), gruvboxLooked, "not the footer before the click");
-  a.releaseEvents();
-  a.release();
-  await clicked;
-  assert.equal(a.run("S.frame.surround.ground"), gruvboxLooked, "gruvbox, saved");
-  // A click Pi refuses ends the look at once, and the footer is as saved.
-  a.over(a.find("palettes", "nord", "tile"));
-  await tick();
+  await slide(40);
+  assert.notEqual(cwd(), looked);
   session.host.write("{");
-  await a.find("palettes", "nord", "tile").onclick();
+  await up();
   assert.equal(a.run("looking"), undefined);
-  assert.equal(a.run("S.frame.surround.ground"), gruvboxLooked, "gruvbox, as saved");
+  assert.equal(cwd(), looked, "as saved");
 });
 
 test("a look's frames are its own: an older one that comes late is not drawn", async (t) => {
-  const session = await reviewSession(t);
-  const a = session.tab();
-  a.over(a.find("palettes", "nord", "tile"));
-  await tick();
+  const { a, slide, cancel } = await slidingPage(t);
+  await slide(160);
   const looked = a.run("JSON.stringify(S.frame)");
-  a.overNothing();
+  cancel();
   const saved = a.run("JSON.stringify(S.frame)");
+  assert.notEqual(saved, looked);
   a.dispatch("frame", looked);
   assert.equal(a.run("JSON.stringify(S.frame)"), saved);
 });
 
-test("while a page looks, another page's change is what it shows of the saved settings, and draws when the look ends", async (t) => {
-  const session = await reviewSession(t);
-  const a = session.tab();
+test("while a slider moves, another page's change is what the page shows of the saved settings, and draws when the look ends", async (t) => {
+  const { session, a, slide } = await slidingPage(t);
   const b = session.tab();
-  a.over(a.find("palettes", "nord", "tile"));
-  await tick();
+  await slide(160);
   // cwd itself, not a count: another module may come and go with the time the footer is drawn at.
   assert.equal(a.run("notDrawnWhy('cwd')"), undefined, "cwd drawn before");
   await b.run("act({ type: 'takeOut', id: 'cwd' })");
@@ -2469,29 +2546,6 @@ test("while a page looks, another page's change is what it shows of the saved se
   assert.equal(a.run("looking && looking.shown"), true, "still looking");
   session.close();
   assert.equal(a.run("S.frame.rows.flat().some((run) => run.id === 'cwd')"), false, "the footer as saved now");
-});
-
-test("a look ends when its choice is no longer there: the side panel gives way, or the list shows other sets; drawn again, it stays", async (t) => {
-  const session = await reviewSession(t);
-  const a = session.tab();
-  a.over(a.find("palettes", "nord", "tile"));
-  await tick();
-  // Drawn again with the same choices: the look stays, nothing is sent.
-  const looks = a.looked().length;
-  a.run("$('panel').dataset.key = ''; drawPanel();");
-  assert.equal(a.looked().length, looks);
-  assert.ok(a.run("looking"));
-  // Only sets of another mood shown: nord is not there.
-  a.element("moods").children.find((one) => one.textContent === words.web.moods.monochrome).onclick();
-  assert.equal(a.run("looking"), undefined);
-  assert.deepEqual(a.looked().at(-1), null);
-  // The side panel goes for a module's choices, by the keyboard with the pointer still.
-  a.element("moods").children.find((one) => one.textContent === words.web.allMoods).onclick();
-  a.over(a.find("palettes", "nord", "tile"));
-  await tick();
-  await a.run("openInspector('cwd')");
-  assert.equal(a.run("looking"), undefined);
-  assert.deepEqual(a.looked().at(-1), null);
 });
 
 test("a page's Undo stays its own when another page changes the settings away and back", async (t) => {
@@ -2582,11 +2636,11 @@ test("a frame of the footer keeps the border's cells and colors them, and leaves
   assert.equal(chipsDrawn, 0, "not built again");
   assert.match(page.all(chips).find((node) => node.dataset.id === gone).className, /\bused\b/, gone);
   // The page's colors are written when what they are made from changes, and only then.
-  page.run("lookAtTheme(S.pageTheme); lookAtTheme(undefined); render();");
-  assert.equal(page.run("paints"), 0, "the theme in use looked at, and a state that changes nothing");
-  page.run("lookAtTheme('night')");
+  page.run("render()");
+  assert.equal(page.run("paints"), 0, "a state that changes nothing");
+  page.run("var before = S; S = { ...S, pageTheme: 'night' }; render();");
   assert.ok(page.run("paints") > 0, "another theme");
-  page.run("paints = 0; lookAtTheme(undefined)");
+  page.run("paints = 0; S = before; render();");
   assert.ok(page.run("paints") > 0, "and back");
   // A state that changes nothing writes no text: a text written anew is laid out and drawn again.
   const labels = ["title", "restore", "undo", "layout-title", "tray-title", "tray-count", "fill-label", "effects-label"].map((id) => page.element(id));
@@ -2776,21 +2830,20 @@ test("before Pi's state comes, the page is drawn in Peach, the default theme", (
   for (const [key, value] of Object.entries(peach)) assert.equal(first[key], value, `--${key}`);
 });
 
-// The card stays open after a click, as every choice on the page: the pointer is still on the theme, so the page stays in
-// its colors until Pi's state says it is in use, and nothing on the page has to remember a theme of its own.
-test("a theme clicked is saved and the card stays open, in its colors; Pi's state marks it, the tiles kept", async () => {
+// The card stays open after a click, as every choice on the page.
+test("a theme clicked is saved and the card stays open; Pi's state marks it and colors the page, the tiles kept", async () => {
   const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) });
   page.run("openThemes()");
   const tile = (name) => page.all(page.element("theme-list")).find((node) => node.dataset.theme === name);
   const night = tile("night");
-  page.over(night);
+  const colors = page.run("painted");
   night.onclick();
   await until(() => page.sent().length === 1, "the save sent");
   assert.deepEqual(page.sent(), [{ type: "pageTheme", theme: "night" }]);
   assert.equal(page.element("themes").hidden, false, "the card stays open");
-  assert.equal(page.run("themeLook"), "night", "in the theme under the pointer");
-  assert.equal(night.attributes["aria-checked"], "false", "in use only when Pi says so");
+  assert.deepEqual([page.run("painted"), night.attributes["aria-checked"]], [colors, "false"], "in use only when Pi says so");
   page.dispatch("state", stateOf(inputs({ ...DEFAULTS, pageTheme: "night" })));
+  assert.notEqual(page.run("painted"), colors, "in its colors");
   assert.equal(tile("night"), night, "the same tiles: the one with the focus keeps it");
   assert.equal(night.attributes["aria-checked"], "true");
   assert.equal(tile("peach").attributes["aria-checked"], "false");
@@ -2803,23 +2856,6 @@ test("a theme clicked is saved and the card stays open, in its colors; Pi's stat
   page.element("paddings").children.find((one) => one.attributes["aria-checked"] === "true").onclick();
   await until(() => page.sent().length === 4, "the padding in use");
   assert.deepEqual(page.sent().slice(2).map((one) => one.type), ["use", "padding"]);
-});
-
-// The tiles stand apart, so a pointer moved from one theme to the next goes over the card between them: there the page
-// kept flashing back to the saved theme, light between two dark ones.
-test("between two themes in the card the page keeps the one looked at; off the card the saved one comes back", () => {
-  const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) });
-  page.run("openThemes()");
-  const card = page.element("themes");
-  const tile = (name) => page.all(page.element("theme-list")).find((node) => node.dataset.theme === name);
-  const pointerOn = (inCard) => page.pointer("pointerover", { closest: (selector) => (inCard && selector === "#themes" ? card : null) });
-  page.over(tile("night"));
-  pointerOn(true);
-  assert.equal(page.run("themeLook"), "night", "between the tiles");
-  page.over(tile("ocean"));
-  assert.equal(page.run("themeLook"), "ocean");
-  pointerOn(false);
-  assert.equal(page.run("themeLook"), undefined, "off the card");
 });
 
 // Two changes sent at once could be saved in another order than they were made: one after another, for every change.
@@ -2858,7 +2894,7 @@ test("a choice already in use writes nothing, in a file or none, and keeps the U
   const session = await reviewSession(t);
   const a = session.tab();
   const same = [{ type: "use", name: "balanced" }, { type: "join", join: DEFAULT_JOIN }, { type: "ends", side: "outer", end: DEFAULT_END }, { type: "palette", palette: DEFAULTS.palette }, { type: "padding", padding: DEFAULTS.padding }, { type: "fill", fill: DEFAULTS.fill ?? null }, { type: "pageTheme", theme: "peach" },
-    ...Object.entries(DEFAULTS.effects).map(([name, on]) => ({ type: "switch", name, on })), { type: "color", id: "cwd", color: null }, { type: "effect", id: "cwd", effect: null }, { type: "restoreModule", id: "cwd" }];
+    ...Object.entries(DEFAULTS.effects).map(([name, on]) => ({ type: "switch", name, on })), { type: "color", id: "cwd", color: null, block: null }, { type: "effect", id: "cwd", effect: null }, { type: "restoreModule", id: "cwd" }];
   for (const action of same) {
     assert.equal(session.host.text(), undefined, "no file yet");
     assert.equal(JSON.stringify(await a.run(`sendChange(${JSON.stringify(action)})`)), "true", JSON.stringify(action));

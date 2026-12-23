@@ -17,10 +17,10 @@ import { PRESET_NAMES } from "../presets.ts";
 import type { Segment } from "../protocol.ts";
 import { CUSTOM, type Settings } from "../settings.ts";
 import { FILL_COLORS, fillColorOf, SLIDERS } from "../fill-color.ts";
-import { BLOCK_FILLS, CONNECTED_JOINS, DEFAULT_JOIN, END_SIDES, ENDS, endsWith, FILLS, SEPARATE_JOINS } from "../skins.ts";
+import { BLOCK_FILLS, blockOf, CONNECTED_JOINS, DEFAULT_JOIN, END_SIDES, ENDS, endsWith, type Fill, FILLS, SEPARATE_JOINS } from "../skins.ts";
 import { PADDINGS, roomForRow, rowKey } from "./actions.ts";
 import { AUTO_THEMES, PAGE_THEME_CHOICES, PAGE_THEMES } from "./themes.ts";
-import { chipsOf, type Drawing, frameOf, type Frame, paletteSwatches, samplesOf, surroundOf, unreadableIn, variantsOf } from "./render.ts";
+import { chipsOf, type Drawing, frameOf, type Frame, lettersOf, paletteSwatches, samplesOf, surroundOf, swatchOf, unreadableIn, variantsOf } from "./render.ts";
 
 export interface Inputs {
   readonly theme: Theme;
@@ -211,7 +211,10 @@ export function stateOf(inputs: Inputs) {
 /** The footer alone, for each frame of a moving effect: from the sample only while `sampleData` is on. */
 export const frameNow = (inputs: Inputs): Frame => frameOf(drawingOf(inputs, inputs.at, inputs.settings.sampleData));
 
-/** One module in each color and each effect, as the choices show them. */
+/** Drawn in place of a module that shows nothing now (a command that said nothing, a format with no value), for its colors: always there, and gray by itself. */
+const STAND_IN = "time";
+
+/** One module in each fill, in each text color and each effect, and its color under each fill, as the choices show them. */
 export function variantsNow(inputs: Inputs, id: string) {
   const own = inputs.settings.styles[id] ?? {};
   const drawing = drawingOf(inputs, 0);
@@ -220,15 +223,25 @@ export function variantsNow(inputs: Inputs, id: string) {
   const effects = [undefined, ...EFFECT_CHOICES];
   // Each choice drawn with the module's other choices as they are: only the one being chosen changes.
   const { color: _color, effect: _effect, text: _text, ...rest } = own;
-  const byColor = variantsOf(drawing, id, colors.map((color) => ({ ...rest, ...(own.effect ? { effect: own.effect } : {}), ...(own.text ? { text: own.text } : {}), ...(color ? { color } : {}) })));
   const byEffect = variantsOf(drawing, id, effects.map((effect) => ({ ...rest, ...(own.color ? { color: own.color } : {}), ...(own.text ? { text: own.text } : {}), ...(effect ? { effect } : {}) })));
   const byText = variantsOf(drawing, id, colors.map((text) => ({ ...rest, ...(own.color ? { color: own.color } : {}), ...(own.effect ? { effect: own.effect } : {}), ...(text ? { text } : {}) })));
   // A block is its own key: the others stay as they are.
   const { block: _block, ...unblocked } = own;
   const blocks = [undefined, ...FILLS];
   const byBlock = variantsOf(drawing, id, blocks.map((block) => ({ ...unblocked, ...(block ? { block } : {}) })));
+  // A color is a block's: it is drawn under each fill that is one, the footer's too while it gives blocks.
+  // Not in the module's effect: a rainbow covers every color. Its format can leave no letters to see a color by: then the usual one does.
+  const { color: _own, ...formatted } = { ...unblocked, effect: "none" as const };
+  const { format: _format, ...plain } = formatted;
+  const uncolored = [formatted, plain].find((style) => lettersOf(variantsOf(drawing, id, [{ ...style, block: "solid" }])[0]!, id));
+  const seen = uncolored ? id : STAND_IN;
+  const byColor = (block: Fill | undefined) => {
+    const drawn = variantsOf(drawing, seen, colors.map((color) => ({ ...(uncolored ?? plain), ...(block ? { block } : {}), ...(color ? { color } : {}) })));
+    return Object.fromEntries(colors.map((color, at) => [color ?? "default", swatchOf(drawn[at]!, seen)]));
+  };
+  const footerHasBlocks = blockOf(inputs.settings.join, inputs.settings.fill) !== "none";
   return {
-    colors: Object.fromEntries(colors.map((color, at) => [color ?? "default", byColor[at]])),
+    fillColors: Object.fromEntries([...(footerHasBlocks ? [undefined] : []), ...BLOCK_FILLS].map((block) => [block ?? "default", byColor(block)])),
     effects: Object.fromEntries(effects.map((effect, at) => [effect ?? "default", byEffect[at]])),
     texts: Object.fromEntries(colors.map((text, at) => [text ?? "default", byText[at]])),
     blocks: Object.fromEntries(blocks.map((block, at) => [block ?? "default", byBlock[at]])),

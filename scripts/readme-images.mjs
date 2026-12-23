@@ -35,8 +35,8 @@ const PAGE_PARTS = [
   { name: "ends", from: ["#ends-outer-field"], to: ["#ends-inner-field"] },
   { name: "colors", from: ["#panel .field", "Colors"] },
   { name: "effects", from: ["#side-tabs"], to: ["#settings .field", "Space around"], before: [["#side-tabs .seg", "Effects"]] },
-  { name: "module", from: ["#inspector > *"], to: ["#inspector .field", "Color"], before: [['#below .mod[data-id="context"]']] },
-  { name: "module-more", from: ["#inspector .field", "Text contrast"], to: ["#inspector > *:last-child"] },
+  { name: "module", from: [".inspector-part > *"], to: ["#inspector .field", "Fill"], before: [['#below .mod[data-id="context"]'], ["#inspector .drawer-toggle"]] },
+  { name: "module-more", from: ["#inspector .field", "Text contrast"], to: [".inspector-part:last-child > *:last-child"] },
   { name: "theme", margin: 0, from: ["#themes"], before: [["#theme"]] },
 ];
 
@@ -608,42 +608,13 @@ async function record(send, socket, play, folder, file) {
     mouse = { x: to.x, y: to.y };
   };
   const centre = (box, across = 0.5) => ({ x: box.x + box.width * across, y: box.y + box.height / 2 });
-  /**
-   * The pointer goes round the choices on its way, as each it crosses is shown in the preview for a moment. It leaves
-   * the choice it is on (up out of a tile, down out of a preset) for the gap beside the side panel before the panel
-   * scrolls to the next one, which would bring another choice under a pointer standing still; to a tile it comes along
-   * that gap and the gap above the tile's row, where the page keeps what it shows.
-   */
-  const along = async (legs) => {
-    for (const leg of legs) {
-      const far = Math.hypot(leg.x - mouse.x, leg.y - mouse.y);
-      if (far >= 1) await move(leg, Math.max(3, Math.round(far / 40)));
-    }
-  };
-  const measure = async (expression) => (await send("Runtime.evaluate", { returnByValue: true, expression })).result.value;
-  const gutter = () => measure(`document.querySelector(".side").getBoundingClientRect().left - 14`);
-  const leave = async () => {
-    const out = await measure(`(() => {
-      const on = document.elementFromPoint(${mouse.x}, ${mouse.y})?.closest(".tile, .seg");
-      if (!on) return null;
-      const box = on.getBoundingClientRect();
-      return on.matches(".seg") ? box.bottom + 6 : box.top - 5;
-    })()`);
-    if (out !== null) await along([{ x: mouse.x, y: out }, { x: await gutter(), y: out }]);
-  };
-  const approach = async (to) => {
-    const above = await measure(`document.elementFromPoint(${to.x}, ${to.y})?.closest(".tile")?.getBoundingClientRect().top - 5`);
-    if (typeof above === "number" && !Number.isNaN(above)) { const x = await gutter(); await along([{ x, y: mouse.y }, { x, y: above }, { x: to.x, y: above }]); }
-  };
-  // Pointing at a preset or a look shows it in the preview, which can move what is under it: the target is found again
-  // once the mouse is there, and followed until it stays.
+  // The page can move what is under the mouse on its way, as when a list still scrolls: the target is found again once the
+  // mouse is there, and followed until it stays.
   const reach = async (selector, text, across) => {
-    await leave();
     for (let tries = 0; tries < 4; tries++) {
       const at = centre(await page.find(selector, text), across);
       if (Math.abs(at.x - mouse.x) < 2 && Math.abs(at.y - mouse.y) < 2) return at;
-      if (tries === 0) await approach(at);
-      await move(at);
+      await move(at, Math.max(14, Math.round(Math.hypot(at.x - mouse.x, at.y - mouse.y) / 40)));
       await wait(200 * SLOW);
     }
     return mouse;
@@ -670,7 +641,6 @@ async function record(send, socket, play, folder, file) {
     },
     /** The mouse to `at` and its wheel turned a few notches down: what is under it scrolls, as a person's would. */
     async scroll(at, by, notches = 6) {
-      await leave();
       await move(at);
       for (let notch = 0; notch < notches; notch++) {
         await mouseEvent({ type: "mouseWheel", x: mouse.x, y: mouse.y, deltaX: 0, deltaY: by / notches });
@@ -768,7 +738,7 @@ async function shootParts(send, parts) {
   await wait(800);
   for (const { name, from, to = from, before = [], after = [], margin = 14 } of parts) {
     for (const [selector, text] of before) await click(selector, text);
-    // Away from every choice, as one under the pointer is shown in the footer; then past the notice of a saved change.
+    // Away from every choice, as one under the pointer is drawn with its hover; then past the notice of a saved change.
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2, button: "none" });
     await wait(6000);
     const first = await box(...from);
