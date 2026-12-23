@@ -161,23 +161,21 @@ function makeReadable(modules) {
   return act({ type: "readableText", modules: modules.map(({ id, color }) => ({ id, color })) }, W.unreadable.adjusted);
 }
 
-/* ---------- Looking before choosing ---------- */
+/* ---------- A slider while it moves ---------- */
 
 /**
- * The choice the pointer is on: Pi draws this page's footer with it, and saves nothing; with none, the
- * footer is as saved again. A click on it saves it, as any choice.
+ * The value of a slider being moved: Pi draws this page's footer with it, and saves nothing; with none, the footer is
+ * as saved again. Any other choice changes the page only with a click, which saves it: the pointer passes over many on
+ * its way to one, and a footer that followed it would jump with each.
  */
 // One place changes what is looked at: `setLook`. Each look has a number, `seq`, that Pi keeps
 // with it and sends back on its frames; a reply or a frame of an earlier look is old, whatever order they come in.
-let looking; // { key, seq, since, shown }
-// A slider being moved owns the look until its value is saved or taken back: the pointer passes over other choices on the
-// way, and leaves the window. Its looks follow each other closely, so a frame of any of them is shown (`since`), not only
-// of the last: else none would be while it moves.
-let lookHeld; // { next, waits, sent }
+// A slider's looks follow each other closely, so a frame of any of them is shown (`since`), not only of the last: else
+// none would be while it moves.
+let looking; // { key, seq, since, shown }; only while a slider has the look.
+let lookHeld; // The slider's: { next, waits, sent }
 let lookSeq = 0;
 let savedFrame; // The last frame of the footer as saved.
-/** The choices that can be looked at, by their action's key, and where they are: the presets, or the side panel. */
-const lookables = new Map();
 /**
  * `kept`: with no look next, the footer stays as it is drawn until Pi's next frame of the saved settings, which Pi sends
  * once the look ends.
@@ -187,8 +185,7 @@ function setLook(next, kept = false) {
   if ((looking && looking.key) === key) return;
   lookSeq += 1;
   const seq = lookSeq;
-  const on = lookHeld && looking;
-  looking = next ? { key, seq, since: on ? looking.since : seq, shown: Boolean(on && looking.shown) } : undefined;
+  looking = next ? { key, seq, since: looking ? looking.since : seq, shown: Boolean(looking && looking.shown) } : undefined;
   if (!looking && !kept) showSaved();
   fetch("preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ page: PAGE, action: next ? next.action : null, seq }) })
     .then((response) => response.json())
@@ -211,7 +208,7 @@ function endLookHere() {
 /** The look of a slider at `action`: the newest one, once each time the browser draws. */
 function holdLook(action) {
   // Moved again while the value before waits for its answer: a look of its own, which that answer does not end.
-  if (!lookHeld) { lookHeld = {}; setLook(undefined, true); } else if (lookHeld.sent) lookHeld = {};
+  if (!lookHeld || lookHeld.sent) lookHeld = {};
   const held = lookHeld;
   held.next = action;
   if (held.waits) return;
@@ -225,66 +222,6 @@ function releaseLook(held, saved) {
   setLook(undefined, saved);
 }
 function showSaved() { if (savedFrame && S) { S.frame = savedFrame; drawFrame(); } }
-/**
- * After a list is drawn anew: a look at a choice no longer there ends. The footer stays as drawn until Pi's next frame
- * of the saved settings: drawn anew for a new state, the frame of that state comes just after it, and the one the page
- * has is from before it.
- */
-function checkLook() { if (!lookHeld && looking && !lookables.has(looking.key)) setLook(undefined, true); }
-/** A choice that is looked at while the pointer is on it (`data-look`, read by one listener below), and saved with a click. */
-function lookable(node, action, checked, where = "panel") {
-  const key = JSON.stringify(action);
-  if (!checked) {
-    node.dataset.look = key;
-    lookables.set(key, { action, where });
-  }
-  // The choice in use is not looked at, but a click on it is sent as any other: what the page shows as in use may
-  // already be on its way out, behind a change not answered yet. Pi answers that nothing changed when it is in use.
-  node.onclick = async () => {
-    const seq = looking && looking.key === key ? looking.seq : undefined;
-    const saved = await act(action);
-    // The look this click was on ends, not a later one. Saved, it stays drawn until Pi's frame of the new settings
-    // comes: that frame comes on its own way, after the answer or before it, and the saved frame the page has until then
-    // is of the settings before the click, which would flash between the look and the same choice saved.
-    if (seq !== undefined && looking && looking.seq === seq) setLook(undefined, saved);
-  };
-  return node;
-}
-/** Forget the choices of one place before it is drawn anew. */
-function forgetLookables(where) { for (const [key, one] of lookables) if (one.where === where) lookables.delete(key); }
-// Where the pointer is decides the look, by the choice's key, not its node: a list drawn anew under a still pointer keeps
-// it; leaving the window or the page losing focus ends it. Only a pointer that moves changes it: the page scrolled under a
-// still pointer brings other choices under it, which the person did not point at.
-let pointedFrom;
-function pointerMoved(event) {
-  const at = `${event.screenX},${event.screenY}`;
-  if (at === pointedFrom) return false;
-  pointedFrom = at;
-  return true;
-}
-function lookAtPointer(event) {
-  if (!pointerMoved(event) || lookHeld) return;
-  const node = event.target && event.target.closest ? event.target.closest("[data-look]") : null;
-  const one = node ? lookables.get(node.dataset.look) : undefined;
-  // In the gap between two choices of the list the look is in (the list itself) it stays, so that the footer does not
-  // flash back to the saved one on the way from one choice to the next. The choice in use, which has no look, another
-  // list and anywhere else end it.
-  const list = !node && looking && event.target && event.target.matches && event.target.matches(".tiles, .segmented, .palettes, .swatch-picks") ? event.target : undefined;
-  const between = Boolean(list && [...list.querySelectorAll("[data-look]")].some((one) => one.dataset.look === looking.key));
-  if (!between) setLook(one ? { action: one.action } : undefined);
-  // Between the tiles the card keeps the theme looked at: the page does not flash back to the saved one on the way
-  // from one theme to the next.
-  if (themesOpen()) {
-    const name = themeAt(event.target);
-    if (name || !(event.target.closest && event.target.closest("#themes"))) lookAtTheme(name);
-  }
-}
-// Over: a choice reached by a touch, which comes with no move. Move: the pointer moved on after a scroll, over the choice
-// the scroll brought under it, where no over comes again.
-document.addEventListener("pointerover", lookAtPointer);
-document.addEventListener("pointermove", lookAtPointer);
-document.documentElement.addEventListener("pointerleave", () => { if (!lookHeld) setLook(undefined); if (S) lookAtTheme(undefined); });
-window.addEventListener("blur", () => { if (!lookHeld) setLook(undefined); if (S) lookAtTheme(undefined); });
 
 let savedTimer;
 function flashSaved() { const node = $("saved"); node.textContent = W.saved; node.classList.add("on"); clearTimeout(savedTimer); savedTimer = setTimeout(() => node.classList.remove("on"), 1200); }
@@ -409,7 +346,7 @@ function placeHeld() {
   root.classList.toggle("held", held <= window.innerHeight * HELD_AT_MOST);
 }
 
-/** The screen stands on what the footer is drawn for: with a color set looked at, that set's own background. */
+/** The screen stands on what the footer is drawn for, its color set's own background: a new state comes before its footer. */
 const groundNow = () => ((S.frame && S.frame.surround) || S.surround).ground;
 function drawGround() {
   $("screen").style.setProperty("--ground", groundNow());
@@ -441,15 +378,13 @@ function drawPresets() {
   const box = $("presets");
   if (unchanged(box, [S.use, S.choices.presets, W.custom, W.customHelp, W.presetNames, W.presetHelp])) return;
   box.replaceChildren();
-  forgetLookables("presets");
   const names = [...S.choices.presets, "custom"];
   for (const name of names) {
     const label = name === "custom" ? W.custom : W.presetNames[name];
-    const button = lookable(segment(label, S.use === name), { type: "use", name }, S.use === name, "presets");
+    const button = segment(label, S.use === name, () => act({ type: "use", name }));
     button.dataset.tip = name === "custom" ? W.customHelp : W.presetHelp[name];
     box.append(button);
   }
-  checkLook();
 }
 
 function segment(label, checked, onPick) {
@@ -461,8 +396,8 @@ function segment(label, checked, onPick) {
   return button;
 }
 
-/** A choice drawn by Pi as the footer would be with it, on `ground`: a join, an end or a color set. */
-function tile(label, runs, checked, action, sub, ground, where) {
+/** A choice drawn by Pi as the footer would be with it, on `ground`: a fill, a join, an end or a color set. */
+function tile(label, runs, checked, action, sub, ground) {
   const button = el("button", "tile");
   button.type = "button";
   button.setAttribute("role", "radio");
@@ -472,7 +407,10 @@ function tile(label, runs, checked, action, sub, ground, where) {
   if (runs && runs.length) drawRuns(runs, drawn, false);
   button.append(drawn, el("span", "tile-name", label));
   if (sub) button.append(el("span", "tile-sub", sub));
-  return lookable(button, action, checked, where);
+  // The choice in use is sent as any other: what the page shows as in use may already be on its way out, behind a change
+  // not answered yet. Pi answers that nothing changed when it is in use.
+  button.onclick = () => act(action);
+  return button;
 }
 
 function switchRow(label, on, onToggle, help) {
@@ -514,8 +452,8 @@ function drawRows() {
   const below = $("below");
   // Built again only when the rows themselves change: how many, and which stand above the input box. What they hold is
   // drawn below, row by row, and the gap between them is only a class.
-  // The rows as the frame draws them: a change looked at may have other rows. Those of a look are
-  // only to see: no row is removed and nothing is dropped on them, as their numbers are not the saved rows'.
+  // The rows as the frame draws them. Those of a look are only to see: no row is removed and nothing is dropped on them,
+  // as Pi draws it from its settings as they are then, and their rows may not have come to the page yet.
   const layout = S.frame.above || S.rows.map((row) => Boolean(row.above));
   const gap = S.frame.rowGap ?? S.rowGap;
   const looked = S.frame.seq !== undefined;
@@ -695,7 +633,6 @@ let mood = "all";
 
 function drawPanel() {
   if (unchanged($("panel"), [S.fill, S.join, S.ends, S.fillColor, S.styles, S.palette, S.samples, S.palettes, mood, S.choices, W])) return;
-  forgetLookables("panel");
   say($("fill-label"), W.fill);
   say($("fill-help"), W.fillHelp);
   drawFills([null, ...S.choices.fills].map((fill) => [fill, tile(W.fillNames[fill ?? "default"], S.samples.fills[fill ?? "default"], (S.fill ?? null) === fill, { type: "fill", fill })]));
@@ -709,7 +646,7 @@ function drawPanel() {
     $(`joins-${group}`).replaceChildren(...joins.map((join) => tile(W.joinNames[join], S.samples.joins[join], S.join === join, { type: "join", join })));
   }
   // Ends are only on blocks: with none in the footer there is nothing to choose.
-  const blocks = hasBlock({}) || Object.values(S.styles).some((style) => style.block && style.block !== "text");
+  const blocks = footerHasBlocks() || Object.values(S.styles).some((style) => style.block && style.block !== "text");
   for (const side of S.choices.endSides) {
     $(`ends-${side}-field`).hidden = !blocks;
     say($(`ends-${side}-label`), W.endsOf[side]);
@@ -721,35 +658,38 @@ function drawPanel() {
   $("moods").replaceChildren(...["all", ...S.choices.moods].map((one) => segment(one === "all" ? W.allMoods : W.moods[one], mood === one, () => { mood = one; drawPanel(); })));
   const shown = S.choices.palettes.filter((palette) => mood === "all" || S.palettes[palette].moods.includes(mood));
   $("palettes").replaceChildren(...shown.map((palette) => tile(palette === "pi" ? W.piTheme : palette, S.samples.palettes[palette], S.palette === palette, { type: "palette", palette }, W.sources[S.palettes[palette].source], S.palettes[palette].ground)));
-  checkLook();
 }
 
-let fillDrawers; // The drawer of each fill that is a block, and what is in it: made once.
-let fillTiles; // The fills' tiles as they stand in the grid.
-/** The fills' tiles. One with a drawer stays with it: only the tile in it is made anew, and the others. */
+let footerFills; // The footer's fills and their drawers: made once.
 function drawFills(tiles) {
-  if (!fillDrawers) {
-    fillDrawers = new Map(S.choices.blockFills.map((fill) => [fill, makeColorDrawer(fill)]));
-    // They set the same color, so one is open at a time.
-    for (const { drawer } of fillDrawers.values()) drawer.button.addEventListener("click", () => { for (const other of fillDrawers.values()) if (other.drawer !== drawer) other.drawer.show(false); });
-  }
-  const drawerOf = (fill) => fillDrawers.get(fill)?.drawer;
-  const nodes = tiles.map(([fill, node]) => {
-    const drawer = drawerOf(fill);
-    if (!drawer) return node;
-    drawer.tile(node, true, W.fillColor);
-    return drawer.cell;
-  });
-  const box = $("fills");
-  if (fillTiles) nodes.forEach((node, at) => { if (node !== fillTiles[at]) box.replaceChild(node, fillTiles[at]); });
-  else box.replaceChildren(...tiles.flatMap(([fill], at) => (drawerOf(fill) ? [nodes[at], drawerOf(fill).node] : [nodes[at]])));
-  fillTiles = nodes;
-  for (const one of fillDrawers.values()) one.draw();
+  footerFills ??= fillTiles($("fills"), new Map(S.choices.blockFills.map((fill) => [fill, makeColorDrawer(fill)])));
+  footerFills(tiles);
+}
+/**
+ * The tiles of the fills in `box`, given anew with each draw. One with a drawer (`drawers`, by its fill) stays with it:
+ * only the tile in it is made anew, and the others.
+ */
+function fillTiles(box, drawers) {
+  // They set the same color, so one is open at a time.
+  for (const { drawer } of drawers.values()) drawer.button.addEventListener("click", () => { for (const other of drawers.values()) if (other.drawer !== drawer) other.drawer.show(false); });
+  const drawerOf = (fill) => drawers.get(fill)?.drawer;
+  let placed; // The tiles as they stand in the grid.
+  return (tiles) => {
+    const nodes = tiles.map(([fill, node]) => {
+      const one = drawers.get(fill);
+      if (!one) return node;
+      one.drawer.tile(node, one.offered(), W.fillColor);
+      return one.drawer.cell;
+    });
+    if (placed) nodes.forEach((node, at) => { if (node !== placed[at]) box.replaceChild(node, placed[at]); });
+    else box.replaceChildren(...tiles.flatMap(([fill], at) => (drawerOf(fill) ? [nodes[at], drawerOf(fill).node] : [nodes[at]])));
+    placed = nodes;
+    for (const one of drawers.values()) one.draw();
+  };
 }
 /** The drawer of the blocks' color under `fill`. A pick there puts that fill in use too. */
 function makeColorDrawer(fill) {
-  const where = `fill-color-${fill}`;
-  const drawer = PageParts.drawer(where);
+  const drawer = PageParts.drawer(`fill-color-${fill}`);
   const action = (set) => ({ type: "fillColor", fill, set });
   const colorLabel = el("div", "sublabel");
   const picks = PageParts.swatches(S.choices.fillColors);
@@ -769,14 +709,12 @@ function makeColorDrawer(fill) {
   drawer.card.append(colorLabel, picks.node, ...sliders.map(([, one]) => one.node), restore);
   return {
     drawer,
+    offered: () => true,
     draw() {
       const words = W.fillColor;
       const samples = S.samples.fillColors[fill];
-      const used = S.fill === fill;
-      forgetLookables(where);
-      const choice = (node, set, inUse) => { delete node.dataset.look; lookable(node, action(set), inUse && used, where); };
       say(colorLabel, words.color);
-      picks.set({ label: words.color, labels: { ...W.colorNames, own: words.own }, colors: samples.colors, chosen: S.fillColor.color, wire: (pick, color, chosen) => choice(pick, { color }, chosen) });
+      picks.set({ label: words.color, labels: { ...W.colorNames, own: words.own }, colors: samples.colors, chosen: S.fillColor.color, wire: (pick, color) => { pick.onclick = () => act(action({ color })); } });
       for (const [name, one] of sliders) one.set({ label: words.sliders[name], ...samples.sliders[name] });
       // Each block in its own color: there is nothing to move, and nothing to take back.
       restore.hidden = S.fillColor.color === "own";
@@ -785,9 +723,7 @@ function makeColorDrawer(fill) {
       restore.dataset.tip = words.restoreHelp;
       restore.classList.toggle("muted", !moved);
       restore.setAttribute("aria-disabled", String(!moved));
-      delete restore.dataset.look;
-      restore.onclick = null;
-      if (moved) choice(restore, Object.fromEntries(S.choices.sliders.map((name) => [name, 0])), false);
+      restore.onclick = moved ? () => act(action(Object.fromEntries(S.choices.sliders.map((name) => [name, 0])))) : null;
     },
   };
 }
@@ -830,14 +766,11 @@ function drawBorder() {
 
 /* ---------- The page's own colors ---------- */
 
-// A theme under the pointer or the focus colors the whole page at once, nothing sent; a click saves it. Only the page:
-// the footer and the screen it stands on keep their colors.
-// A click saves it and the card stays open, as every other choice on the page: the pointer is still on the theme, so
-// the page stays in its colors until Pi's state says it is in use.
-let themeLook; // The theme looked at in the open card, or undefined.
+// A click on a theme saves it, and the page takes its colors with Pi's state. Only the page: the footer and the screen it
+// stands on keep their colors. The card stays open, as every other choice on the page.
 let painted; // What the page's colors were made from: the theme shown and Pi's colors.
 function paintPage() {
-  const theme = themeOf(themeLook || S.pageTheme, S.surround);
+  const theme = themeOf(S.pageTheme, S.surround);
   const from = JSON.stringify([theme, S.surround]);
   if (from === painted) return;
   painted = from;
@@ -845,7 +778,6 @@ function paintPage() {
   for (const [key, value] of Object.entries(paletteOf(S.surround, theme))) root.style.setProperty(`--${key}`, value);
   root.toggleAttribute("data-light", !theme.dark);
 }
-function lookAtTheme(name) { themeLook = name; paintPage(); }
 const dots = (theme) => { const box = el("span", "theme-dots"); for (const color of [theme["chrome-top"], theme.card, theme.accent]) { const dot = el("span"); dot.style.background = color; box.append(dot); } return box; };
 /**
  * A small page in the theme's colors: its ground, a card on it with a line of text and an accent. In solid colors: the
@@ -939,13 +871,10 @@ function closeThemes() {
   if ($("themes").hidden) return;
   $("themes").hidden = true;
   $("theme").setAttribute("aria-expanded", "false");
-  lookAtTheme(undefined);
 }
-const themeAt = (target) => { const tile = target && target.closest ? target.closest("[data-theme]") : null; return tile ? tile.dataset.theme : undefined; };
-// The pointer, the focus, a press and Escape reach the theme card through the page's one listener of each (below and
-// in Tips): off the card the saved theme is shown again; a press outside the card or Escape closes it.
+// A press and Escape reach the theme card through the page's one listener of each (below and in Tips): a press outside
+// the card or Escape closes it.
 const themesOpen = () => Boolean(S) && !$("themes").hidden;
-document.addEventListener("focusin", (event) => { if (themesOpen()) lookAtTheme(themeAt(event.target)); });
 
 /* ---------- Colors that read ---------- */
 
@@ -1253,12 +1182,11 @@ function endDrag(dropped) {
 
 /* ---------- One module's choices ---------- */
 
-let variants; // The module drawn in each color and effect, for the open module.
+let variants; // The module drawn in each fill, color and effect, for the open module.
 
 /** A module's choices, in the side panel in place of Style: what else is on the page stays in view. Chosen again, Style. */
 async function openInspector(id) {
   if (id === S.others) return;
-  setLook(undefined);
   if (open && open.id === id) { closeInspector(); return; }
   open = { id, hex: undefined, drafts: {} };
   variants = undefined;
@@ -1292,12 +1220,12 @@ document.addEventListener("keydown", (event) => {
   // The theme card is on top: Escape closes it alone, and the focus goes back to its button.
   if (themesOpen()) { closeThemes(); $("theme").focus(); return; }
   if (open) closeInspector();
-  setLook(undefined);
 });
 
 /**
  * Drawn again only when what it shows changes: rebuilt with every state Pi sends, a button under a
- * press was replaced before it was let go, and the press was lost.
+ * press was replaced before it was let go, and the press was lost. The module's fill stays where it is and only what is
+ * in it changes (`open.parts`, made once for the module that is open): what is above and below it is made anew.
  */
 let inspectorKey;
 function drawInspector() {
@@ -1311,7 +1239,13 @@ function drawInspector() {
   const typing = document.activeElement && box.contains(document.activeElement) && document.activeElement.dataset.draft
     ? { key: document.activeElement.dataset.draft, start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd }
     : undefined;
-  box.replaceChildren();
+  if (!open.parts) {
+    open.parts = { above: el("div", "inspector-part"), fill: makeModuleFill(id), below: el("div", "inspector-part") };
+    box.replaceChildren(open.parts.above, open.parts.fill.node, open.parts.below);
+  }
+  const { above, fill, below } = open.parts;
+  above.replaceChildren();
+  below.replaceChildren();
   const style = S.styles[id] || {};
   const module = S.modules.find((one) => one.id === id);
   const back = el("button", "button ghost back", W.backToStyle);
@@ -1319,18 +1253,16 @@ function drawInspector() {
   back.onclick = closeInspector;
   const head = el("div", "inspector-head");
   head.append(el("h3", "", id));
-  box.append(back, head);
-  if (module && module.help) box.append(el("p", "help", module.help));
+  above.append(back, head);
+  if (module && module.help) above.append(el("p", "help", module.help));
 
   const shown = !S.hide.includes(id);
   // A module in no row has nothing to switch on: it shows once it is in a row.
-  if (notDrawnWhy(id) === "notPlaced") box.append(el("p", "note", W.notPlacedNote));
-  else box.append(switchRow(W.show, shown, (on) => act({ type: "show", id, shown: on })));
+  if (notDrawnWhy(id) === "notPlaced") above.append(el("p", "note", W.notPlacedNote));
+  else above.append(switchRow(W.show, shown, (on) => act({ type: "show", id, shown: on })));
 
-  box.append(field(W.block, W.blockHelp, blockCells(id, style)));
-  // The color is the block's: with no block there is nothing to color.
-  if (hasBlock(style)) box.append(field(W.color, W.colorHelp, colorCells(id, style.color, "color", variants && variants.colors)));
-  box.append(field(W.textColor, W.textColorHelp, colorCells(id, style.text, "text", variants && variants.texts)));
+  fill.draw(style);
+  below.append(field(W.textColor, W.textColorHelp, textColorCells(id, style.text)));
   // How well its letters read, as drawn now: updated with each frame, never by building the panel again.
   contrastNode = el("div", "contrast");
   const contrastField = field(W.contrast, W.contrastHelp, contrastNode);
@@ -1341,21 +1273,21 @@ function drawInspector() {
     adjust.onclick = () => makeReadable([{ id, color: style.text }]);
     contrastField.append(adjust);
   }
-  box.append(contrastField);
+  below.append(contrastField);
   drawContrast();
-  box.append(switchRow(W.bold, Boolean(style.bold), (on) => act({ type: "bold", id, on }), W.boldHelp));
-  box.append(field(W.effect, W.effectHelp, effectCells(id, style)));
+  below.append(switchRow(W.bold, Boolean(style.bold), (on) => act({ type: "bold", id, on }), W.boldHelp));
+  below.append(field(W.effect, W.effectHelp, effectCells(id, style)));
   // What only a built-in module has: its values for a format, and the settings of one module.
-  if (module && module.values) box.append(field(W.format, W.formatHelp, formatField(id, style, module.values)));
-  if (module && module.options && module.options.includes("warn")) box.append(field(W.lines, W.linesHelp, linesField(id, style)));
-  if (module && module.options && module.options.includes("levels")) box.append(field(W.levels, W.levelsHelp, levelsField(id, style)));
+  if (module && module.values) below.append(field(W.format, W.formatHelp, formatField(id, style, module.values)));
+  if (module && module.options && module.options.includes("warn")) below.append(field(W.lines, W.linesHelp, linesField(id, style)));
+  if (module && module.options && module.options.includes("levels")) below.append(field(W.levels, W.levelsHelp, levelsField(id, style)));
   // The footer's effects for this module alone: only those its states show.
-  if (module && module.stateEffects && module.stateEffects.length) box.append(field(W.stateEffects, W.stateEffectsHelp, stateEffectsField(id, style, module.stateEffects)));
+  if (module && module.stateEffects && module.stateEffects.length) below.append(field(W.stateEffects, W.stateEffectsHelp, stateEffectsField(id, style, module.stateEffects)));
 
   const restore = el("button", "button", W.restoreModule);
   restore.type = "button";
   restore.onclick = () => { open.drafts = {}; open.hex = undefined; inspectorKey = undefined; drawInspector(); act({ type: "restoreModule", id }, W.moduleRestored); };
-  box.append(restore);
+  below.append(restore);
   if (typing) {
     const again = box.querySelector(`[data-draft="${CSS.escape(typing.key)}"]`);
     if (again) { again.focus(); try { again.setSelectionRange(typing.start, typing.end); } catch { /* a number field has no selection */ } }
@@ -1372,21 +1304,60 @@ function field(label, help, body) {
   return box;
 }
 
-/**
- * Whether the module has a block now, as the footer decides it (`blockOf`): its own, else the footer's fill, else
- * the join's: one that connects blocks gives one. With no style of its own: whether the footer gives blocks.
- */
-const hasBlock = (style) => {
-  const chosen = style.block ?? S.fill;
-  return chosen ? chosen !== "text" : S.choices.joins.connected.includes(S.join);
-};
+/** Whether the footer gives each module a block, as it decides it (`blockOf`): its fill, else its join, as one that connects blocks gives one. */
+const footerHasBlocks = () => (S.fill ? S.fill !== "text" : S.choices.joins.connected.includes(S.join));
 
-/** The module's block: the footer's, text only, a soft one or a solid one, each drawn by Pi. */
-function blockCells(id, style) {
-  const cells = el("div", "cells four");
-  cells.append(cell(W.asFooter, variants && variants.blocks.default, !style.block, () => act({ type: "block", id, block: null })));
-  for (const fill of S.choices.fills) cells.append(cell(W.fillNames[fill], variants && variants.blocks[fill], style.block === fill, () => act({ type: "block", id, block: fill })));
-  return cells;
+/** The module's fill, chosen as the footer's is (`drawPanel`) and over it: the footer's own, text only, a soft one or a solid one, each drawn by Pi. */
+function makeModuleFill(id) {
+  const box = el("div", "tiles module-fills");
+  box.setAttribute("role", "radiogroup");
+  const put = fillTiles(box, new Map([null, ...S.choices.blockFills].map((fill) => [fill, makeModuleColorDrawer(id, fill)])));
+  return {
+    node: field(W.fill, W.moduleFillHelp, box),
+    draw(style) {
+      box.setAttribute("aria-label", W.fill);
+      put([null, ...S.choices.fills].map((fill) => [fill, tile(fill ? W.fillNames[fill] : W.sameAsFooter, variants && variants.blocks[fill ?? "default"], (style.block ?? null) === fill, { type: "block", id, block: fill })]));
+    },
+  };
+}
+/** The drawer of the module's color under `fill`, null being the footer's. A pick there puts that fill in use too. */
+function makeModuleColorDrawer(id, fill) {
+  const drawer = PageParts.drawer(`module-color-${fill ?? "default"}`);
+  const pick = (color) => act({ type: "color", id, color, block: fill });
+  const { colors, tones, piColors } = S.choices;
+  const toned = [...tones].reverse(); // Light before deep.
+  // In lines, a color above its light and its deep one; then those of Pi's theme.
+  const lines = [["default", ...colors], ...toned.map((tone) => colors.map((color) => `${color}-${tone}`)), piColors].map((names) => PageParts.swatches(names));
+  const colorLabel = el("div", "sublabel");
+  const help = el("p", "help");
+  const piLabel = el("div", "sublabel");
+  const any = el("div");
+  const theme = lines.at(-1);
+  drawer.card.append(colorLabel, help, ...lines.slice(0, -1).map((one) => one.node), piLabel, theme.node, any);
+  return {
+    drawer,
+    // Under the footer's own fill, only while that is a block; under the module's own, always.
+    offered: () => fill !== null || footerHasBlocks(),
+    draw() {
+      const own = (S.styles[id] || {}).color;
+      const isHex = Boolean(own) && own.startsWith("#");
+      const drawn = (variants && variants.fillColors[fill ?? "default"]) || {};
+      const nameOf = (name) => { const [color, tone] = name.split("-"); return tone ? `${W.toneNames[tone]} ${W.colorNames[color]}` : W.colorNames[color] ?? name; };
+      const names = ["default", ...colors, ...colors.flatMap((color) => tones.map((tone) => `${color}-${tone}`)), ...piColors];
+      const given = {
+        labels: { ...Object.fromEntries(names.map((name) => [name, nameOf(name)])), default: W.sameAsFooter },
+        // Not drawn yet: with no color, but there to choose.
+        colors: Object.fromEntries(names.map((name) => [name, drawn[name] ?? { fill: "", ink: "" }])),
+        chosen: own ?? "default",
+        wire: (button, name) => { button.onclick = () => pick(name === "default" ? null : name); },
+      };
+      say(colorLabel, W.fillColor.color);
+      say(help, W.moduleColorHelp);
+      say(piLabel, W.piColors);
+      lines.forEach((one, at) => one.set({ ...given, label: one === theme ? W.piColors : at ? W.toneNames[toned[at - 1]] : W.fillColor.color }));
+      any.replaceChildren(picker(isHex ? own : open.hex || "#7aa2f7", isHex, pick));
+    },
+  };
 }
 
 /** The lowest contrast of the open module's letters on what they stand on, in the footer as drawn now; its ends and arrows are not letters (`edge`). */
@@ -1412,12 +1383,13 @@ function cell(name, runs, checked, onPick, className = "cell") {
   return button;
 }
 
-/** The module's color or its letters': default, the nine, Pi's theme's by name, or any color. */
-function colorCells(id, own, type, drawn) {
+/** The color of the module's letters: default, the nine, Pi's theme's by name, or any color. */
+function textColorCells(id, own) {
+  const drawn = variants && variants.texts;
   const box = el("div");
   const cells = el("div", "cells");
   const isHex = typeof own === "string" && own.startsWith("#");
-  const pick = (color) => act({ type, id, color });
+  const pick = (color) => act({ type: "text", id, color });
   cells.append(cell(W.asFooter, drawn && drawn.default, !own, () => pick(null), "cell wide"));
   // Each color with its tones: light, the color, deep.
   for (const color of S.choices.colors) {

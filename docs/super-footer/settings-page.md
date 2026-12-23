@@ -29,20 +29,22 @@ Rest the pointer on a module for what it shows. Tab reaches each module, and Ent
 
 Click a module for its choices in the side panel, in place of Style and Effects. Back to Style, Esc or a second click on the module restores Style. Each choice previews how it looks.
 
-![The choices of the context module, first part: Show, Block and Color](../../extensions/super-footer/images/page-module.png)
+![The choices of the context module, first part: Show, and Fill with its color settings open](../../extensions/super-footer/images/page-module.png)
 
 | Choice | What it does |
 |---|---|
 | **Show** | Shows or hides the module |
-| **Block** | The footer's fill, text only, soft or solid |
-| **Color** | Only when the module has a block: one of the nine, each also deep or light, a color of Pi's theme, or any color from the picker |
-| **Text color** | The same colors, for the text |
+| **Fill** | The background behind its text, over the footer's own Fill: Same as footer, Text only, Soft or Solid |
+| **Text color** | Default, one of the nine colors, each also light or deep, a color of Pi's theme, or any color from the picker |
+
+- The button on a fill's tile opens this module's color under that fill: Same as footer, or the colors listed for Text color. It replaces the one color that all blocks share. Same as footer has the button only while the footer gives blocks. Opening one closes the others.
+- Choosing a color there also activates that fill for the module, and one Undo reverts both.
 
 ![The choices of the context module, after its text color: Text contrast, Bold, Effect, Format, Warning thresholds, the footer effects and Restore this module](../../extensions/super-footer/images/page-module-more.png)
 
 | Choice | What it does |
 |---|---|
-| **Text contrast** | How well its text reads on its block |
+| **Text contrast** | How well its text reads on its background |
 | **Bold** | Draws its text in bold |
 | **Effect** | One effect for this module, or the footer's |
 | **Format** | For a built-in module, what it shows, with its values to click in. Enter saves it |
@@ -60,7 +62,7 @@ Style and Effects are at the top of the side panel, and the presets are at the t
 ![Style, first part: Fill, and Between modules with its groups Separate and Connected](../../extensions/super-footer/images/page-style.png)
 
 - **Fill** is the background behind the text. **Between modules** controls how they meet, in two groups: Separate and Connected. Each choice is a tile with its name and a sample.
-- Moving the pointer over a fill, join, block end, color set or preset previews it in the footer, and clicking saves it. Scrolling the page or a list under a still pointer does not preview items until the pointer moves.
+- Clicking a fill, join, block end, color set or preset saves it and updates the footer. Moving the pointer over a choice changes nothing.
 - Clicking the active choice writes nothing. Pressing a module with any pointer ends the previous press.
 
 ![The color of the Soft fill, opened with the button on its tile](../../extensions/super-footer/images/page-fill-color.png)
@@ -95,7 +97,7 @@ Modules in the preview that show sample data (when the session has nothing for t
 
 ![The Page theme card: Auto, five light themes and five dark ones](../../extensions/super-footer/images/page-theme.png)
 
-**Page theme**, at the top, colors only the settings page itself. It defaults to Peach, with five light themes (Candy, Mint, Peach, Sky, Rose), five dark themes (Night, Grape, Forest, Ocean, Ember), and Auto matching Pi's theme. Hovering previews a theme, and clicking saves it as `pageTheme` (outside presets) while keeping the card open. Restore defaults and switching presets keep your page theme. The footer, preview and samples always keep Pi's colors.
+**Page theme**, at the top, colors only the settings page itself. It defaults to Peach, with five light themes (Candy, Mint, Peach, Sky, Rose), five dark themes (Night, Grape, Forest, Ocean, Ember), and Auto matching Pi's theme. Clicking a theme applies it and saves it as `pageTheme` (outside presets) while keeping the card open. Restore defaults and switching presets keep your page theme. The footer, preview and samples always keep Pi's colors.
 
 ## The window
 

@@ -314,7 +314,12 @@ canvas.footer-cells { position: absolute; z-index: -1; pointer-events: none; }
 .drawer-card { margin-bottom: 5px; padding: 12px 14px 15px; border: 2px solid var(--line); border-radius: 16px; background: var(--field); box-shadow: 0 4px 0 var(--line); }
 .drawer-card > .sublabel { margin: 0 0 8px; font: 700 12.5px/1.45 var(--mono); color: var(--text); }
 /* Four fills, two and two: the two with a drawer side by side. */
-#fills { grid-template-columns: 1fr 1fr; }
+#fills, .module-fills { grid-template-columns: 1fr 1fr; }
+/* A module's colors: a line for the nine, after the one of the footer, and one for each tone, each under its color. */
+.module-fills .swatch-picks { display: grid; grid-template-columns: repeat(10, minmax(0, 34px)); margin-bottom: 10px; }
+.module-fills .swatch-picks + .swatch-picks > :first-child { grid-column-start: 2; }
+.module-fills .swatch-pick { width: auto; }
+.module-fills .drawer-card > .help { margin-bottom: 12px; }
 /* The two groups of joins. */
 #joins > .sublabel { margin: 4px 0 6px; font: 700 12.5px/1.45 var(--mono); color: var(--text); }
 #joins > .tiles + .sublabel { margin-top: 16px; }
@@ -357,6 +362,8 @@ canvas.footer-cells { position: absolute; z-index: -1; pointer-events: none; }
 
 /* The module's own choices, in the side panel in place of Style. */
 .inspector { padding: 12px; display: flex; flex-direction: column; gap: 16px; animation: rise 0.16s ease-out; }
+/* What stands above the module's fill and below it, made anew with each change: laid out as if each were in the panel itself. */
+.inspector-part { display: contents; }
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
 .note { margin: 0; font-size: 12.5px; color: var(--accent-ink); }
 .inspector-head h3 { font-size: 17px; }
@@ -366,7 +373,6 @@ canvas.footer-cells { position: absolute; z-index: -1; pointer-events: none; }
 .back::before { content: "←"; font-size: 14px; line-height: 1; }
 .back:hover { color: var(--text); }
 .cells { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
-.cells.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .cell.wide { grid-column: 1 / -1; }
 .contrast { font: 600 14px var(--mono); color: var(--text); }
 .adjust { margin-top: 10px; }

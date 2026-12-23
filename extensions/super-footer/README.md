@@ -153,7 +153,7 @@ The settings page in the browser, from that row or `/super-footer web`:
 | Part | What it is |
 |---|---|
 | **Presets** | At the top: put one in use with a click |
-| **Layout** | Pi with its footer. Drag a module to another place, or click it for its own choices: block, colors, effect and format |
+| **Layout** | Pi with its footer. Drag a module to another place, or click it for its own choices: fill, text color, effect and format |
 | **Module library** | Every module. Drag one into a row to show it, or back here to remove it |
 | **Style** | The fill, how modules meet, how blocks end, and the color set |
 | **Effects** | The moving effects, the blank line between rows and the space around the text |

@@ -127,7 +127,7 @@ const PageParts = (() => {
     });
     return {
       node,
-      /** `colors`: each one's `fill`, the `half` of it in another color if there is one, and its `ink`, what is drawn on it. `wire(pick, name, chosen)`: what a pick does. */
+      /** `colors`: each one's `fill`, the `half` of it in another color if there is one, and its `ink`, what is drawn on it. `wire(pick, name)`: what a pick does. */
       set({ label, labels, colors, chosen, wire }) {
         node.setAttribute("aria-label", label);
         for (const { name, pick, half, dot } of picks) {
@@ -138,7 +138,7 @@ const PageParts = (() => {
           pick.setAttribute("aria-label", labels[name]);
           pick.dataset.tip = labels[name];
           pick.setAttribute("aria-checked", String(name === chosen));
-          wire(pick, name, name === chosen);
+          wire(pick, name);
         }
       },
     };

@@ -27,7 +27,8 @@ export type Action =
   | { readonly type: "show"; readonly id: string; readonly shown: boolean }
   | { readonly type: "addRow"; readonly above: boolean }
   | { readonly type: "removeRow"; readonly row: number; readonly aimed: string }
-  | { readonly type: "color"; readonly id: string; readonly color: string | null }
+  /** A module's own color, and the fill it was picked under with it (null: the footer's): one change, so one Undo. */
+  | { readonly type: "color"; readonly id: string; readonly color: string | null; readonly block: Fill | null }
   | { readonly type: "effect"; readonly id: string; readonly effect: string | null }
   | { readonly type: "restoreModule"; readonly id: string }
   | { readonly type: "text"; readonly id: string; readonly color: string | null }
@@ -72,6 +73,7 @@ const text = (value: unknown, most = 200): value is string => typeof value === "
 const whole = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value < 1000;
 const yesNo = (value: unknown): value is boolean => typeof value === "boolean";
 const fillOrNull = (value: unknown): value is Fill | null => value === null || (FILLS as readonly unknown[]).includes(value);
+const blockFill = (value: unknown): value is Fill => (BLOCK_FILLS as readonly unknown[]).includes(value);
 /**
  * A row's key: what a positional action names it by. A row's number means the row the page drew, so the action says
  * which row that was (the page has each key from Pi's state), in a few letters however long the row is.
@@ -96,7 +98,7 @@ export function readAction(value: unknown): Action | undefined {
     case "show": return text(v.id) && yesNo(v.shown) ? { type: "show", id: v.id, shown: v.shown } : undefined;
     case "addRow": return yesNo(v.above) ? { type: "addRow", above: v.above } : undefined;
     case "removeRow": return whole(v.row) && aimedKey(v.aimed) ? { type: "removeRow", row: v.row, aimed: v.aimed } : undefined;
-    case "color": return text(v.id) && (v.color === null || isModuleColor(v.color)) ? { type: "color", id: v.id, color: v.color } : undefined;
+    case "color": return text(v.id) && (v.color === null || isModuleColor(v.color)) && (v.block === null || blockFill(v.block)) ? { type: "color", id: v.id, color: v.color, block: v.block } : undefined;
     case "effect": return text(v.id) && (v.effect === null || (EFFECT_CHOICES as readonly unknown[]).includes(v.effect)) ? { type: "effect", id: v.id, effect: v.effect as string | null } : undefined;
     case "text": return text(v.id) && (v.color === null || isModuleColor(v.color)) ? { type: "text", id: v.id, color: v.color } : undefined;
     case "readableText": return Array.isArray(v.modules) && v.modules.length > 0 && v.modules.every((one) => isObject(one) && text(one.id) && isModuleColor(one.color)) ? { type: "readableText", modules: v.modules.map(({ id, color }) => ({ id, color })) } : undefined;
@@ -115,7 +117,7 @@ export function readAction(value: unknown): Action | undefined {
     case "fill": return fillOrNull(v.fill) ? { type: "fill", fill: v.fill } : undefined;
     case "join": return (JOINS as readonly unknown[]).includes(v.join) ? { type: "join", join: v.join as Join } : undefined;
     case "ends": return (END_SIDES as readonly unknown[]).includes(v.side) && (ENDS as readonly unknown[]).includes(v.end) ? { type: "ends", side: v.side as EndSide, end: v.end as End } : undefined;
-    case "fillColor": return (BLOCK_FILLS as readonly unknown[]).includes(v.fill) && fillColorPart(v.set) ? { type: "fillColor", fill: v.fill as Fill, set: { ...v.set } } : undefined;
+    case "fillColor": return blockFill(v.fill) && fillColorPart(v.set) ? { type: "fillColor", fill: v.fill, set: { ...v.set } } : undefined;
     case "block": return text(v.id) && fillOrNull(v.block) ? { type: "block", id: v.id, block: v.block } : undefined;
     case "sampleData": return yesNo(v.on) ? { type: "sampleData", on: v.on } : undefined;
     case "pageTheme": return (PAGE_THEME_CHOICES as readonly unknown[]).includes(v.theme) ? { type: "pageTheme", theme: v.theme as PageThemeChoice } : undefined;
@@ -162,6 +164,7 @@ export function changeFor(action: Change, settings: Settings): { readonly change
     if (Object.keys(style).length) styles[id] = style; else delete styles[id];
     putStyles(one, styles);
   });
+  const putBlock = (style: Record<string, unknown>, block: Fill | null) => { if (block) style.block = block; else delete style.block; };
   switch (action.type) {
     case "move": {
       if (!sameRow(action.aimed, settings.rows[action.row])) return { refused: "rowsChanged" };
@@ -196,7 +199,7 @@ export function changeFor(action: Change, settings: Settings): { readonly change
       // place, so other extensions' texts stay in view.
       return entry((one) => { one.rows = withOthers(copyRows(settings.rows).filter((_, at) => at !== action.row)); hideGathered(one, [...row.left, ...row.right]); });
     }
-    case "color": return styled(action.id, (style) => { if (action.color) style.color = action.color; else delete style.color; });
+    case "color": return styled(action.id, (style) => { putBlock(style, action.block); if (action.color) style.color = action.color; else delete style.color; });
     case "effect": return styled(action.id, (style) => { if (action.effect) style.effect = action.effect; else delete style.effect; });
     case "text": return styled(action.id, (style) => { if (action.color) style.text = action.color; else delete style.text; });
     case "readableText": return entry((one) => {
@@ -257,7 +260,7 @@ export function changeFor(action: Change, settings: Settings): { readonly change
       const next = fillColorSet({ ...start, ...action.set });
       if (next) one.fillColor = next; else delete one.fillColor;
     });
-    case "block": return styled(action.id, (style) => { if (action.block) style.block = action.block; else delete style.block; });
+    case "block": return styled(action.id, (style) => putBlock(style, action.block));
     case "sampleData": return { change: (document) => { if (action.on === DEFAULTS.sampleData) delete document.sampleData; else document.sampleData = action.on; }, same: "settings" };
     case "pageTheme": return { change: (document) => { if (action.theme === DEFAULTS.pageTheme) delete document.pageTheme; else document.pageTheme = action.theme; }, same: "settings" };
   }
