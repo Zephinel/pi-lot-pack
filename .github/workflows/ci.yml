@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ["22.19.0", "24.19.0"]
+        node: ["22.19.0", "26.15.1"]
     uses: ./.github/workflows/check.yml
     with:
       node: ${{ matrix.node }}
