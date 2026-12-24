@@ -14,12 +14,12 @@ jobs:
   check:
     uses: ./.github/workflows/check.yml
     with:
-      node: "24.19.0"
+      node: "26.15.1"
       run: check
       pi: latest
   dialogs:
     uses: ./.github/workflows/check.yml
     with:
-      node: "24.19.0"
+      node: "26.15.1"
       run: test:dialogs
       pi: latest

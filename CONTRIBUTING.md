@@ -41,6 +41,6 @@ All packages have the version of `package.json` and are published together: `pi-
 
 One change per pull request, with its tests. Say what the user sees before and after: what is now allowed, and what ordinary work is now asked about or refused.
 
-CI runs `npm run check` on macOS with Node.js 22.19.0 and 24.19.0 for every pull request. It also runs `npm run test:dialogs` when permission pages, shared dialogs, or settings stores change. Once a week it runs both with the newest Pi.
+CI runs `npm run check` on macOS with Node.js 22.19.0 and 26.15.1 for every pull request. It also runs `npm run test:dialogs` when permission pages, shared dialogs, or settings stores change. Once a week it runs both with the newest Pi.
 
 A contribution is under the Apache License 2.0, as section 5 of the [license](LICENSE) says.
