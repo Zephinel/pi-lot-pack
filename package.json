@@ -55,11 +55,11 @@
     "@earendil-works/pi-ai": "^1.11.0",
     "@earendil-works/pi-coding-agent": "^1.11.0",
     "@earendil-works/pi-tui": "^1.11.0",
-    "@stryker-mutator/core": "^10.1.1",
-    "@stryker-mutator/tap-runner": "^10.1.1",
-    "@types/node": "^24.19.4",
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/tap-runner": "^10.2.0",
+    "@types/node": "^24.19.5",
     "@types/proper-lockfile": "^4.1.4",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "pi": {
     "extensions": [
