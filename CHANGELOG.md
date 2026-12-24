@@ -88,6 +88,7 @@
 - When the sandbox setup asks which variables commands can see, `Continue` goes on to the next step. If you leave the list before that, what you selected is kept and the question is asked again.
 - The pages of `/permissions` and `/toolset` open and go back faster, and Pi no longer pauses after you answer a permission question when the log is large.
 - Folders and files are chosen by browsing instead of typing a path, and `New folder…` creates one.
+- The sandbox runtime is 0.0.84 and `unbash` 6.0.6.
 - Built and tested with Pi 1.11.0.
 
 ## 0.1.1
