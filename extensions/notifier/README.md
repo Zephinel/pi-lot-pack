@@ -34,6 +34,7 @@ The first time a sound plays on a computer when Pi finishes or stops because of 
 Extensions emit events of their own on Pi's event bus. An **adapter**, a JSON file for each extension, says which of them are which notifications. Pi-lot Pack comes with the adapters of its own extensions. Yours are in `~/.pi/agent/pi-lot-pack/notifier-adapters/<extension>.json`.
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 380}}}%%
 flowchart LR
     accTitle: How an event becomes a notification
     pi["Pi finishes, stops with an<br>error, or asks you something"] --> notifier["<b>Notifier</b><br>your settings for<br>this event"]
