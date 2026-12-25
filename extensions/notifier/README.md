@@ -33,14 +33,7 @@ The first time a sound plays on a computer when Pi finishes or stops because of 
 
 Extensions emit events of their own on Pi's event bus. An **adapter**, a JSON file for each extension, says which of them are which notifications. Pi-lot Pack comes with the adapters of its own extensions. Yours are in `~/.pi/agent/pi-lot-pack/notifier-adapters/<extension>.json`.
 
-```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 380}}}%%
-flowchart LR
-    accTitle: How an event becomes a notification
-    pi["Pi finishes, stops with an<br>error, or asks you something"] --> notifier["<b>Notifier</b><br>your settings for<br>this event"]
-    other["Another extension<br>sends an event"] --> adapter["<b>Adapter</b><br>which notification<br>the event is"] --> notifier
-    notifier --> how(["Desktop notification,<br>sound, terminal bell<br>or your command"])
-```
+![Pi's own events go straight to Notifier: Pi finishes, stops with an error, or asks you something. An event of another extension goes through an adapter, which says which notification it is. Notifier then follows your settings for the event: a desktop notification, a sound, and, both off by default, the terminal bell or your command.](images/how-an-event-is-sent.webp)
 
 To connect an extension, choose it under `Connect your extensions` on the `/notifier` page, and have Pi or another agent write its adapter. Run `/reload` to use it.
 
@@ -134,4 +127,4 @@ node --no-warnings --import ./test/support/own-agent-dir.mjs --test extensions/n
 npm run check
 ```
 
-How the code is laid out: [the code](../../docs/notifier/reference.md#the-code). The pictures on this page are drawn by the extension's own views in Pi's light theme, with sample data (`scripts/readme-images.mjs`).
+How the code is laid out: [the code](../../docs/notifier/reference.md#the-code). The pictures on this page are drawn by the extension's own views in Pi's light theme, with sample data, and the diagrams by `scripts/readme-diagrams.mjs`. `scripts/readme-images.mjs` writes them all.

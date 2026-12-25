@@ -8,7 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { SOUNDS } from "../extensions/notifier/sounds.ts";
-import { absoluteLinks, buildPackages, isPrerelease, linkedDiagrams, problemsOf, SINGLES } from "../scripts/packages.mjs";
+import { absoluteLinks, buildPackages, isPrerelease, problemsOf, SINGLES } from "../scripts/packages.mjs";
 import { readsSource } from "./support/mutation.mjs";
 import { temporarySync } from "./support/temporary.mjs";
 
@@ -35,7 +35,7 @@ test("every package holds what its code imports, declares what it needs, and has
   for (const { name, files } of built) assert.deepEqual(files.filter((file) => file.endsWith(".DS_Store")), [], name);
   // The licence, and the notices of what the code started from, go with every package.
   for (const { name, folder } of built) for (const file of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) assert.ok(existsSync(join(folder, file)), `${name} ships ${file}`);
-  // npm shows a diagram as its code: none is left in a README.
+  // npm shows a Mermaid block as its code: a diagram in a README is a picture.
   for (const { name, folder } of built) assert.doesNotMatch(readFileSync(join(folder, "README.md"), "utf8"), /```mermaid/, name);
   for (const one of manifests) {
     assert.equal(one.version, manifest.version, `${one.name} has the version of package.json`);
@@ -122,16 +122,6 @@ test("an import is read from import statements, not from a string that holds the
 test("a README's relative links and pictures point into the repository on GitHub", () => {
   const text = absoluteLinks("![Looks](images/looks.webp) [settings](../../docs/super-footer/settings-page.md#undo) [top](#install) [site](https://pi.dev) <img src=\"images/a.png\">", "extensions/super-footer/README.md");
   assert.equal(text, `![Looks](${RAW}extensions/super-footer/images/looks.webp) [settings](https://github.com/Zephinel/pi-lot-pack/blob/main/docs/super-footer/settings-page.md#undo) [top](#install) [site](https://pi.dev) <img src="${RAW}extensions/super-footer/images/a.png">`);
-});
-
-test("a diagram becomes a link to its section on GitHub, where it is drawn", () => {
-  const diagram = (title) => `\`\`\`mermaid\nflowchart TD\n${title}    a(["A call"]) --> b\n\`\`\``;
-  const text = `# Sync\n\n## How a sync decides\n\n${diagram("    accTitle: How one file is judged\n")}\n\nText.\n\n### Pi's sessions, continued\n\n${diagram("    accTitle: Two computers\n")}\n`;
-  const page = "https://github.com/Zephinel/pi-lot-pack/blob/main/extensions/sync/README.md";
-  assert.equal(linkedDiagrams(text, "extensions/sync/README.md"), `# Sync\n\n## How a sync decides\n\n[Diagram on GitHub: How one file is judged](${page}#how-a-sync-decides)\n\nText.\n\n### Pi's sessions, continued\n\n[Diagram on GitHub: Two computers](${page}#pis-sessions-continued)\n`);
-  // A comment in a code block above it is not a heading.
-  assert.equal(linkedDiagrams(`## Install\n\n\`\`\`bash\n# checks Node\nnpm ci\n\`\`\`\n\n${diagram("    accTitle: One\n")}\n`, "extensions/sync/README.md").split("\n").at(-2), `[Diagram on GitHub: One](${page}#install)`);
-  assert.throws(() => linkedDiagrams(`## A\n\n${diagram("")}\n`, "README.md"), /README\.md: a diagram has no accTitle/);
 });
 
 test("Super Footer is the first extension of pi-lot-pack, so its footer replaces Pi's before the others' session start runs", () => {

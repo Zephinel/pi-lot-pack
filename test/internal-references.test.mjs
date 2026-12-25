@@ -62,7 +62,7 @@ test("a name that tells the history of the work is found; a name that says what 
 
 test("what stays in development is not published", { skip: readsSource }, () => {
   const files = publishedFiles(root);
-  for (const kept of ["scripts/export-public.mjs", "scripts/docs-checks.mjs", "test/docs-checks.test.mjs"]) assert.equal(files.includes(kept), false, kept);
+  for (const kept of ["scripts/export-public.mjs", "scripts/private-diagrams.mjs", "scripts/docs-checks.mjs", "test/docs-checks.test.mjs"]) assert.equal(files.includes(kept), false, kept);
   assert.ok(files.includes("test/internal-references.test.mjs"));
   assert.deepEqual(files.filter((file) => file.startsWith("docs/")).sort(), [...PUBLIC_DOCS].sort(), "of the documents, only those for users");
   assert.equal(files.some((file) => file.includes("node_modules/")), false);

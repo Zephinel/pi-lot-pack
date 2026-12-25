@@ -20,20 +20,7 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 
 Permissions looks at each call in this order, except in the mode You Shall Pass. The first yes decides:
 
-```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 380}}}%%
-flowchart TD
-    accTitle: The order in which Permissions looks at a call
-    call(["A tool call"]) --> closed["Does it use a file with passwords or keys,<br>a blocked folder, or something that you deny?"]
-    closed -- yes --> denied(["Denied"])
-    closed -- no --> danger["Is it a dangerous command?"]
-    danger -- yes --> confirm(["Asks you to confirm, every time"])
-    danger -- no --> config["Does it change protected configuration,<br>or does one of your rules say ask?"]
-    config -- yes --> asks(["Asks you"])
-    config -- no --> covered["Do your rules allow all of it, or is it a file tool<br>or a known file command in folders that Pi can use?"]
-    covered -- yes --> runs(["Runs"])
-    covered -- no --> mode(["The permission mode decides"])
-```
+![Four questions in order, and the first yes decides. 1: does the call use a file with passwords or keys, a blocked folder, or something that you deny? It is blocked. 2: is it a dangerous command? Pi asks every time. 3: does it change protected configuration, or does one of your rules say ask? Pi asks you. 4: do your rules allow all of it, or is it a file tool or a known file command in folders that Pi can use? It runs. After four times no, the permission mode decides.](images/how-it-decides.webp)
 
 | Mode | A call that no rule covers |
 |---|---|
@@ -138,4 +125,4 @@ npm run test:permissions
 npm run check
 ```
 
-The pictures on this page are drawn by the extension's own views in Pi's light theme, with sample data (`scripts/readme-images.mjs`).
+The pictures on this page are drawn by the extension's own views in Pi's light theme, with sample data, and the diagrams by `scripts/readme-diagrams.mjs`. `scripts/readme-images.mjs` writes them all.

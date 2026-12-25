@@ -51,7 +51,7 @@ npm run typecheck         # TypeScript check
 npm run test:dialogs      # every /permissions dialog while another window changes data (slow)
 npm run mutation:changed  # Stryker mutation check on the changed lines of the safety core
 npm run mutation          # incremental mutation run across the decision core (hours)
-node scripts/readme-images.mjs  # draws the guides' pictures again; needs Google Chrome
+node scripts/readme-images.mjs  # draws the READMEs' pictures and diagrams again (--only <name>); its first lines say what it needs
 node scripts/packages.mjs dist  # builds the npm packages into dist/ and checks them
 ```
 
@@ -69,7 +69,7 @@ node scripts/packages.mjs dist  # builds the npm packages into dist/ and checks 
 
 Each extension's `README.md` is its guide: what it does, a picture, the common commands. A reference too long for a guide, and what concerns several extensions, goes in `docs/`. A document states what is true now, and git history records how it came to be.
 
-A diagram is a Mermaid block, which GitHub draws in the reader's light or dark theme. Give it an `accTitle`: npm does not draw diagrams, so in the packages each one becomes a link to GitHub with that title.
+A diagram is a picture that `scripts/readme-diagrams.mjs` draws, not a Mermaid block, which npm shows as code. The start of that file says how a diagram looks and what its colors and dashed edges mean. Its alternative text says what the diagram shows, for a reader who cannot see it.
 
 ## Releases
 
