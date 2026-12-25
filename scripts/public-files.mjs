@@ -25,6 +25,8 @@ export const KEPT_BACK = [
   "scripts/docs-checks.mjs",
   "scripts/export-public.mjs",
   "test/docs-checks.test.mjs",
+  // The diagrams of the README that is not published.
+  "scripts/private-diagrams.mjs",
   // Starts a new extension in the maintainer's own layout of repositories.
   "scripts/add_new_extension.sh",
   "test/add-new-extension-script.test.mjs",

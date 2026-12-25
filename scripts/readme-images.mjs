@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// The pictures in the READMEs, drawn by the extensions' real views with sample data, in Pi's own light theme, then
-// shot by a headless Chrome. A maintainer's tool, not part of `npm run check`: run it after a change to what a picture
-// shows, and look at the pictures before committing them.
+// The pictures in the READMEs. Those of the extensions are drawn by their real views with sample data, in Pi's own light
+// theme, the diagrams by `readme-diagrams.mjs`; a headless Chrome shoots them. A maintainer's tool, not part of
+// `npm run check`: run it after a change to what a picture shows, and look at the pictures before committing them.
 //
 // The footer's pictures move: each frame is drawn by the footer's own view at its own moment (one frame every 80 ms, as
 // in the terminal), shot, and put together as an animated WebP. A clip starts where its last frame leads back to its
@@ -9,14 +9,16 @@
 //
 //   node scripts/readme-images.mjs [--only <name,...>] [--text]
 //
-// --text prints the drawn lines instead of shooting them (the first frame of a clip). Needs Google Chrome, img2webp
-// (libwebp), and the Maple Mono NF font (https://github.com/subframe7536/maple-font) for the footer's Nerd Font
+// --text prints the drawn lines instead of shooting them (the first frame of a clip). Needs Google Chrome, img2webp and
+// cwebp (libwebp), and the Maple Mono NF font (https://github.com/subframe7536/maple-font) for the footer's Nerd Font
 // characters. Each picture is drawn in a process of its own, with a home folder of its own.
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
+import { DIAGRAMS, diagramPage } from "./readme-diagrams.mjs";
 import { BACKGROUND, FOREGROUND, runsOfLine } from "./readme-runs.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -73,6 +75,10 @@ const PICTURES = {
   "sync-sign-in": { file: "extensions/sync/images/sign-in.png", title: "/sync: Sign in again", draw: () => drawSyncPage("pi-settings", "Sign in again") },
   "sync-question": { file: "extensions/sync/images/question.png", title: "/sync: a file changed on both sides", draw: () => drawSyncPage("Dropbox", "Sync now") },
 };
+
+/** The diagrams, with those of a README that is not published, where this repository has one. */
+const PRIVATE = join(root, "scripts/private-diagrams.mjs");
+for (const [name, { file, draw }] of Object.entries({ ...DIAGRAMS, ...(existsSync(PRIVATE) ? (await import(PRIVATE)).DIAGRAMS : {}) })) PICTURES[name] = { file, diagram: draw };
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 async function until(condition, what) {
@@ -752,6 +758,36 @@ async function shootParts(send, parts) {
   }
 }
 
+/**
+ * A diagram, still and lossless. A text too long for its shape or for the diagram, or a font that is missing, stops
+ * here. Gives what writes the file, which takes seconds: once every diagram is shot, they are written beside each other.
+ */
+async function shootDiagram(send, file, folder) {
+  const { result } = await send("Runtime.evaluate", { returnByValue: true, expression: `(() => {
+    const shot = document.getElementById("shot");
+    const { x, y, width, height } = shot.getBoundingClientRect();
+    const edge = parseFloat(getComputedStyle(shot).paddingLeft) - 1;
+    const shapes = new Set(shot.querySelectorAll(".card, .pill, .sticker, .part, .file"));
+    // All but the circles behind the diagram, which its edge cuts, and what is not drawn.
+    const drawn = [...shot.querySelectorAll(":not(.blob, style)")].filter((one) => one.getClientRects().length);
+    const wide = drawn.filter((one) => {
+      const { left, right, top, bottom } = one.getBoundingClientRect();
+      return left < x + edge || right > x + width - edge || top < y + edge || bottom > y + height - edge
+        || (shapes.has(one) && (one.scrollWidth > one.clientWidth || one.scrollHeight > one.clientHeight));
+    });
+    return { clip: { x, y, width, height: Math.ceil(height), scale: 1 }, wrong: [...wide.map((one) => one.textContent.trim()), ...[...document.fonts].filter((font) => font.status === "error").map((font) => "the font " + font.weight)] };
+  })()` });
+  const { clip, wrong } = result.value;
+  if (wrong.length) throw new Error(`${file}: does not fit, or is missing: ${wrong.join("; ")}`);
+  const { data } = await send("Page.captureScreenshot", { format: "png", clip });
+  const shot = join(folder, `${basename(file)}.png`);
+  writeFileSync(shot, Buffer.from(data, "base64"));
+  return async () => {
+    await promisify(execFile)("cwebp", ["-quiet", "-lossless", "-z", "9", shot, "-o", join(root, file)]);
+    console.log(`${file}  ${clip.width} x ${clip.height} (shot at 2x)`);
+  };
+}
+
 async function shoot(pages, folder) {
   const profile = join(folder, "chrome");
   // Twice the size by Chrome's own scale, not by emulation: with an emulated scale, a page's hover is worked out at half
@@ -774,7 +810,8 @@ async function shoot(pages, folder) {
     });
     await send("Page.enable");
     await send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } });
-    for (const { html, serve, file, frames, width, delay, play, still, parts } of pages) {
+    const writes = [];
+    for (const { html, serve, file, frames, width, delay, play, still, parts, diagram } of pages) {
       const url = serve ? await serve() : undefined;
       const source = join(folder, "page.html");
       if (html) writeFileSync(source, html);
@@ -791,6 +828,10 @@ async function shoot(pages, folder) {
         continue;
       }
       mkdirSync(dirname(join(root, file)), { recursive: true });
+      if (diagram) {
+        writes.push(await shootDiagram(send, file, folder));
+        continue;
+      }
       // Each frame in the same window, only its lines changed and drawn, so nothing but the effects moves.
       const shots = join(folder, "frames", file.replace(/\W/g, "-"));
       mkdirSync(shots, { recursive: true });
@@ -818,6 +859,7 @@ async function shoot(pages, folder) {
       if (still) copyFileSync(paths[0], join(root, still));
       console.log(`${file}  ${clip.width} x ${clip.height}, ${frames.length} frames of ${delay} ms (shot at 2x)${still ? `; first frame ${still}` : ""}`);
     }
+    await Promise.all(writes.map((write) => write()));
     socket.close();
   } finally {
     const ended = new Promise((done) => chrome.once("exit", done));
@@ -845,6 +887,10 @@ try {
   const pages = [];
   const servers = [];
   for (const name of only) {
+    if (PICTURES[name].diagram) {
+      if (!args.includes("--text")) pages.push({ file: PICTURES[name].file, html: diagramPage(PICTURES[name].diagram()), diagram: true });
+      continue;
+    }
     if (PICTURES[name].page) {
       if (args.includes("--text")) continue;
       const own = join(folder, name);

@@ -44,27 +44,9 @@ Pi tells its extensions what happens, for example that it wants to use a tool. E
 
 ### Before Pi uses a tool
 
-Toolsets and Permissions look at every file that Pi wants to open, every command and every tool from an extension, in this order. The first step that decides ends the check, so Pi asks you only about what nothing else decided.
+Toolsets and Permissions look at every file that Pi wants to open, every command and every tool from an extension, in this order. The first step that decides ends the check, so Pi asks you only about what nothing else decided. Each of the two also works alone. Without Toolsets there is no step 1. Without Permissions there is only step 1.
 
-```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 380}}}%%
-flowchart TD
-    accTitle: What happens before Pi uses a tool
-    call(["Pi wants to use a tool"]) --> set["<b>Tool set</b><br>Is the tool in it?"]
-    set -- yes --> rules["<b>Rules</b><br>Do they allow or deny it?"]
-    set -- no --> blocked(["Blocked. Pi is told why"])
-    rules -- allow --> runs(["The tool runs"])
-    rules -- deny --> blocked
-    rules -- neither --> box["<b>Sandbox</b><br>Can the command run in it?"]
-    box -- yes --> runs
-    box -- no --> model["<b>Approve for me</b><br>Does your model allow it?"]
-    model -- yes --> runs
-    model -- no --> blocked
-    model -- "off, or no answer" --> you["<b>You</b><br>Pi asks you"]
-    you -- allow --> runs
-    you -- deny --> blocked
-    you -. "remembered as a rule" .-> rules
-```
+![What happens before Pi uses a tool, in five steps. 1, Tool set (needs Toolsets): a tool outside the set is blocked. 2, Rules: they allow the call, deny it, or neither. 3, Sandbox (off by default): a command that can run in it runs. 4, Approve for me (off by default): your model allows or blocks the call, or leaves it to you. 5, You: Pi asks you, and you allow or deny the call. Always allow is saved as a rule, so step 2 allows it the next time.](images/before-a-tool.webp)
 
 | Step | What it is |
 |---|---|
@@ -80,26 +62,7 @@ flowchart TD
 
 When you choose **Always allow in this project**, Pi does not ask about that command there again:
 
-```mermaid
-%%{init: {"sequence": {"mirrorActors": false}}}%%
-sequenceDiagram
-    accTitle: Pi asks you once, and not the next time
-    actor You
-    participant Notifier
-    participant Permissions
-    participant Pi
-    Pi->>Permissions: npm test
-    Note over Permissions: No rule covers it
-    Permissions-)Notifier: A question waits
-    Notifier-)You: Sound and notification
-    Permissions->>You: Pi wants to run npm test
-    You->>Permissions: Always allow in this project
-    Note over Permissions: Saves the rule
-    Permissions->>Pi: Allowed
-    Note over You,Pi: Later, in the same project
-    Pi->>Permissions: npm test
-    Permissions->>Pi: Allowed, without a question
-```
+![The first time, Pi wants to run npm test and no rule covers it. Permissions asks you, and Notifier, if installed, sends a notification. You choose Always allow in this project, Permissions saves it as a rule, and npm test runs. Later in the same project, your rule allows npm test, and it runs without a question.](images/asked-once.webp)
 
 The extensions do not depend on each other. Permissions says on Pi's event bus that a question waits. Notifier has a small file for each extension, an **adapter**, that says which of its events are which notifications. `/skill:notifier` writes an adapter for any other extension. In the same way, Super Footer shows the status of other extensions, and reads its settings again after Sync changed them.
 
