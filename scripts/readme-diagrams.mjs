@@ -214,11 +214,36 @@ function twoComputers() {
     </section>`;
 }
 
+/** What each tool set of the package leaves Pi, then the two ways a read-only set keeps commands to reading. */
+function whatPiCanUse() {
+  const cell = (name, more, kind = "") => `<div class="card said ${kind}">${kind ? ICON.no : ICON.yes}<p>${name}${more ? `<small>${more}</small>` : ""}</p></div>`;
+  return `<style>
+    .sets { display: grid; grid-template-columns: 112px repeat(3, 1fr); gap: 16px 14px; align-items: stretch; padding: 0 16px; margin-bottom: 24px; }
+    .sets .pill { justify-self: center; } .sets > b { align-self: center; } .sets .said { min-height: 72px; } .sets .said small { font-size: 14.5px; }
+    .part { display: grid; grid-template-columns: 250px 42px minmax(0, 1fr); row-gap: 22px; align-items: center; } .part > h2 { grid-column: 1 / 4; }
+    .part .said { position: relative; padding: 8px 16px; } .part .said .sticker { position: absolute; left: 10px; top: -15px; }
+    .ends { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+    </style>${blobs(["139,92,246,.11", "left:-110px;bottom:-120px"], ["45,212,191,.14", "right:-90px;top:-130px"])}
+    <div class="sets">
+      <span class="pill" style="grid-column:2">normal</span><span class="pill">read-only</span><span class="pill">chat-only</span>
+      <b>Tools</b>${cell("All")}${cell("Four", "read, grep, find, ls")}${cell("None", "", "blocked")}
+      <b>Commands</b>${cell("All")}${cell("Read-only", "see below")}${cell("None", "", "blocked")}
+    </div>
+    <section class="part"><h2>A command in read-only</h2>
+      <div class="card said missing"><span class="sticker">needs Permissions, macOS</span><p>With the sandbox on</p></div>${go("right")}
+      <div class="card said runs"><p>Runs in the sandbox<small>It can write only to its own temporary folder</small></p></div>
+      <div class="card said"><p>Without the sandbox</p></div>${go("right")}
+      <div class="ends">${end("known to only read", "runs", "Runs")}${end("any other", "blocked", "Blocked")}</div>
+    </section>
+    <p class="foot">${ICON.shield}<span>A tool set only takes tools away. Any permission rules still apply.</span></p>`;
+}
+
 /** Each diagram: where its picture goes, and its HTML. */
 export const DIAGRAMS = {
   "before-a-tool": { file: "public/images/before-a-tool.webp", draw: beforeATool },
   "asked-once": { file: "public/images/asked-once.webp", draw: askedOnce },
   "permissions-decides": { file: "extensions/permissions/images/how-it-decides.webp", draw: howPermissionsDecides },
+  "toolsets-use": { file: "extensions/toolsets/images/what-pi-can-use.webp", draw: whatPiCanUse },
   "notifier-sends": { file: "extensions/notifier/images/how-an-event-is-sent.webp", draw: howAnEventIsSent },
   "sync-decides": { file: "extensions/sync/images/how-a-sync-decides.webp", draw: howASyncDecides },
   "sync-two-computers": { file: "extensions/sync/images/two-computers.webp", draw: twoComputers },
