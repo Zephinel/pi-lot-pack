@@ -2,7 +2,7 @@
 
 **Chooses which tools and commands Pi can use: normal, read only, chat only, or a tool set of your own, switched with `/toolset` or a shortcut.**
 
-[Install](#install) · [Read-only commands](#read-only-commands) · [With the permission extension](#with-the-permission-extension) · [Subagents](#subagents) · [The settings page](#the-settings-page) · [Commands](#commands) · [Files](#files) · [Limits](#limits) · [Development checks](#development-checks)
+[Install](#install) · [What Pi can use](#what-pi-can-use) · [Read-only commands](#read-only-commands) · [With the permission extension](#with-the-permission-extension) · [Subagents](#subagents) · [The settings page](#the-settings-page) · [Commands](#commands) · [Files](#files) · [Limits](#limits) · [Development checks](#development-checks)
 
 A tool set only takes tools away. It allows nothing, and any permission rules still decide about every call it lets through. A call to a tool outside the set, including one that another tool makes, is refused at once, and the model is told why. The model sees only the tools of the set, and each request tells it which set is in use.
 
@@ -13,6 +13,12 @@ pi install npm:pi-lot-pack-toolsets
 ```
 
 Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Install one or the other: with both, this extension loads twice.
+
+## What Pi can use
+
+![What each tool set leaves Pi. normal: all tools and all commands. read-only: the four tools read, grep, find and ls, and read-only commands. chat-only: no tools and no commands. A command in read-only has two ways. With the sandbox on, which needs Permissions on macOS, it runs in the sandbox and can write only to its own temporary folder. Without the sandbox, a command known to only read runs, and any other is blocked. A tool set only takes tools away, and any permission rules still apply.](images/what-pi-can-use.webp)
+
+A tool set of your own has the tools and commands that you choose.
 
 ## Read-only commands
 
@@ -100,4 +106,4 @@ node --no-warnings --import ./test/support/own-agent-dir.mjs --test extensions/t
 npm run check
 ```
 
-The pictures on this page are drawn by the extension's own views in Pi's light theme, with sample data (`scripts/readme-images.mjs`).
+The pictures on this page are drawn by the extension's own views in Pi's light theme, with sample data, and the diagram by `scripts/readme-diagrams.mjs`. `scripts/readme-images.mjs` writes them all.
