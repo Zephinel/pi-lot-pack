@@ -2,13 +2,13 @@
 // removing a set.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ends, settled } from "../support/time.mjs";
+import { ends, settled } from "../../../test/support/time.mjs";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
 
-import { openToolsets } from "../../extensions/toolsets/pages.ts";
-import { piScreen } from "./support/pi-screen.mjs";
-import { roomOf } from "../../extensions/shared/frame.ts";
+import { openToolsets } from "../pages.ts";
+import { piScreen } from "../../../test/permissions/support/pi-screen.mjs";
+import { roomOf } from "../../shared/frame.ts";
 
 const strip = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "");
 const DOWN = "\x1b[B";
@@ -58,7 +58,7 @@ test("the presets say what they do when chosen; a set of the user's has nothing 
 });
 
 test("read-only: commands can use the internet unless the set turns it off; a set that does not say so has it on", async () => {
-  const { PRESETS: shipped, READ_ONLY_NAME } = await import("../../src/toolsets/model.ts");
+  const { PRESETS: shipped, READ_ONLY_NAME } = await import("../../../src/toolsets/model.ts");
   assert.equal(shipped.find((set) => set.name === READ_ONLY_NAME).network, true);
   const page = await opened([{ name: "mine", tools: [], bash: "read-only" }]);
   await page.go(DOWN, DOWN, DOWN, ENTER);
@@ -206,7 +206,7 @@ test("Back to the preset: the tools, commands and internet come back; the name, 
 });
 
 test("the same choices in another order are the same choices", async () => {
-  const { sameChoices, readSet } = await import("../../src/toolsets/model.ts");
+  const { sameChoices, readSet } = await import("../../../src/toolsets/model.ts");
   assert.equal(sameChoices({ tools: ["a", "b"], bash: "off" }, { tools: ["b", "a"], bash: "off" }), true);
   assert.equal(sameChoices({ tools: ["a"], bash: "off" }, { tools: ["a", "b"], bash: "off" }), false);
   assert.equal(sameChoices({ tools: "all", bash: "all" }, { tools: ["a"], bash: "all" }), false);
@@ -232,7 +232,7 @@ test("without the sandbox the words say what happens: commands cannot reach the 
   const row = (await page.go(DOWN, DOWN, DOWN)).join(" ");
   assert.match(row, /only when the sandbox is on/);
   await page.close();
-  const { words } = await import("../../extensions/toolsets/copy.ts");
+  const { words } = await import("../copy.ts");
   const off = words.toModel.section(PRESETS[0], false, []);
   assert.match(off, /cannot reach the network/);
   assert.doesNotMatch(off, /can read from the network/);

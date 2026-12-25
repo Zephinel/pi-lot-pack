@@ -1,12 +1,25 @@
 # Pi-lot Pack
 
-[![CI](https://github.com/Zephinel/pi-lot-pack/actions/workflows/ci.yml/badge.svg)](https://github.com/Zephinel/pi-lot-pack/actions/workflows/ci.yml) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) [![Node >=22.19.0](https://img.shields.io/badge/node-%3E%3D22.19.0-339933.svg)](package.json) [![Pi package](https://img.shields.io/badge/pi-package-7c3aed.svg)](https://github.com/earendil-works/pi)
+[![npm](https://img.shields.io/npm/v/pi-lot-pack?label=npm)](https://www.npmjs.com/package/pi-lot-pack) [![CI](https://github.com/Zephinel/pi-lot-pack/actions/workflows/ci.yml/badge.svg)](https://github.com/Zephinel/pi-lot-pack/actions/workflows/ci.yml) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) [![Node >=22.19.0](https://img.shields.io/badge/node-%3E%3D22.19.0-339933.svg)](package.json)
 
-**Permission guardrails, tool sets, a customizable status footer, notifications for Pi and other extensions, a copy shortcut, and cross-computer sync for [Pi](https://github.com/earendil-works/pi).**
+**Six extensions for [Pi](https://github.com/earendil-works/pi), the coding agent for your terminal: permission questions that remember your answer, tool sets, a footer of your own, notifications, a copy shortcut, and sync between your computers.**
 
-[Install](#install) · [Extensions](#extensions) · [Configuration](#configuration) · [Documentation](#documentation) · [Development](#development) · [License](#license)
+[Extensions](#extensions) · [Install](#install) · [How it works](#how-it-works) · [Configuration](#configuration) · [More](#more) · [License](#license)
 
 ![The six extensions of Pi-lot Pack in 30 seconds](images/demo.webp)
+
+## Extensions
+
+Each name links to the extension's guide, which has every command and setting.
+
+| Extension | What it does | Use it with |
+|---|---|---|
+| [Permissions](extensions/permissions/README.md) | Pi asks before a tool call that no rule covers, and your answer is remembered. Files with passwords and keys stay blocked | `/permissions` |
+| [Toolsets](extensions/toolsets/README.md) | You choose which tools and commands Pi can use: normal, read only, chat only, or a set of your own | `/toolset`, `ctrl+alt+t` |
+| [Super Footer](extensions/super-footer/README.md) | Pi's footer becomes rows of modules that you arrange, with color sets and animations, in Pi or in the browser | `/super-footer` |
+| [Notifier](extensions/notifier/README.md) | A desktop notification, a sound or a terminal bell tells you when Pi finishes, stops with an error or asks you something | `/notifier` |
+| [Copy Shortcut](extensions/copy-shortcut/README.md) | One shortcut copies Pi's last answer, including over SSH | `ctrl+alt+y` |
+| [Sync](extensions/sync/README.md) | Pi's settings and files stay the same on your computers, through a Git repository or a folder. A session can continue on another computer | `/sync` |
 
 ## Install
 
@@ -14,78 +27,96 @@
 pi install npm:pi-lot-pack
 ```
 
-Then `/reload` in Pi. `pi update` brings a newer version, and Pi shows what changed. From GitHub instead of npm: `pi install git:github.com/Zephinel/pi-lot-pack`. From a local checkout, run `pi install /path/to/pi-lot-pack`. To try a checkout without installing it, start Pi with its entries: `pi -ne -e /path/to/pi-lot-pack/extensions/permissions/index.ts` (one `-e` per extension).
+Then run `/reload` in Pi. `pi update` brings a newer version, and Pi shows what changed.
 
-Each extension is also a package of its own, for when you want only some: `pi-lot-pack-permissions`, `pi-lot-pack-toolsets`, `pi-lot-pack-super-footer`, `pi-lot-pack-notifier`, `pi-lot-pack-copy-shortcut`, `pi-lot-pack-sync` (`pi install npm:pi-lot-pack-super-footer`). Install either `pi-lot-pack` or single ones: with both, an extension loads twice. With `pi-lot-pack` installed, `pi config` also switches each extension off and on.
+| To install | Run |
+|---|---|
+| One extension alone | `pi install npm:pi-lot-pack-<name>`. The names are `permissions`, `toolsets`, `super-footer`, `notifier`, `copy-shortcut` and `sync` |
+| The newest code from GitHub | `pi install git:github.com/Zephinel/pi-lot-pack` |
 
-Requirements: the Node.js that Pi itself needs (`>=22.19.0`). Pi provides `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui`, declared as peer dependencies. Only the latest Pi is supported because the extensions are built and tested against it, and older Pi releases possibly fail to load them. The sandbox is macOS only.
+- This page describes the newest code. The version on npm can be older. The [changelog](CHANGELOG.md) lists what npm does not have yet under Unreleased. When npm does not find a package, it is not released yet. Install the newest code from GitHub instead.
+- Install `pi-lot-pack` or single extensions, not both. With both, an extension loads twice. To switch off one extension of `pi-lot-pack`, use `pi config`.
+- You need the latest Pi and the Node.js that Pi itself needs (`>=22.19.0`). Older Pi releases possibly fail to load the extensions. The sandbox needs macOS.
 
-## Extensions
+## How it works
 
-| Extension | Commands & keys | What it does |
-|---|---|---|
-| [`permissions`](extensions/permissions/README.md) | `/permissions` | Asks before uncovered tool calls, remembers answers by scope, blocks secret files, can run macOS `bash` in a sandbox, and optionally delegates routine questions to a model |
-| [`toolsets`](extensions/toolsets/README.md) | `/toolset`, `ctrl+alt+t`, `pi --toolset <name>` | Chooses which tools and commands Pi can use: normal, read only, chat only or a custom set. With the permission extension, read-only commands run in its sandbox |
-| [`super-footer`](extensions/super-footer/README.md) | `/super-footer`, `/super-footer web`, `/super-footer preset <name>`, `/super-footer check`, `/skill:super-footer` | Replaces Pi's footer with built-in and custom modules, flexible joins (pills, arrows and more), 17 palettes, animations, an extension status protocol, and a browser settings page |
-| [`notifier`](extensions/notifier/README.md) | `/notifier`, `/notifier status\|enable\|disable\|toggle` | Desktop notifications (OSC 777 in Ghostty and Rex, `terminal-notifier`, `osascript`), sounds, terminal bells or command hooks for Pi events. `/skill:notifier` writes adapters for other extensions |
-| [`copy-shortcut`](extensions/copy-shortcut/README.md) | `ctrl+alt+y` (default), `/copy-shortcut [shortcut]` | Copies the last assistant message, with OSC 52 over SSH and Mosh |
-| [`sync`](extensions/sync/README.md) | `/sync`, `/sync now`, `/sync session`, `ctrl+alt+s`, `/sync continue`, `ctrl+alt+c` | Syncs Pi settings and files across computers via a folder or Git repository, with conflict resolution and a 30-day trash. With Pi sessions enabled, `/sync continue` resumes on another computer |
+Pi tells its extensions what happens, for example that it wants to use a tool. Each extension does one job with that and works without the others. Installed together, they also work together.
 
-The extensions are independent: turning one off does not change the others. The permission extension says on Pi's event bus when it asks a question. An adapter that comes with Pi-lot Pack makes that a notification, and `/skill:notifier` writes one for any other extension.
+### Before Pi uses a tool
 
-In print and JSON mode (`pi -p`, `pi --mode json`), a command writes what it says to stderr. stdout holds only the model's answer or the JSON lines.
+Toolsets and Permissions look at every file that Pi wants to open, every command and every tool from an extension, in this order. The first step that decides ends the check, so Pi asks you only about what nothing else decided.
 
-The permission extension is a guardrail against ordinary mistakes and ordinary prompt injection, not a security boundary: it does not defend against code that already runs inside Pi's process. Its [known limits](docs/permissions/limits.md) are listed.
+```mermaid
+flowchart TD
+    accTitle: What happens before Pi uses a tool
+    call(["Pi wants to use a tool"]) --> set["<b>Tool set</b><br>Is the tool in it?"]
+    set -- yes --> rules["<b>Rules</b><br>Do they allow or deny it?"]
+    set -- no --> blocked(["Blocked. Pi is told why"])
+    rules -- allow --> runs(["The tool runs"])
+    rules -- deny --> blocked
+    rules -- neither --> box["<b>Sandbox</b><br>Can the command run in it?"]
+    box -- yes --> runs
+    box -- no --> model["<b>Approve for me</b><br>Does your model allow it?"]
+    model -- yes --> runs
+    model -- no --> blocked
+    model -- "off, or no answer" --> you["<b>You</b><br>Pi asks you"]
+    you -- allow --> runs
+    you -- deny --> blocked
+    you -. "remembered as a rule" .-> rules
+```
+
+| Step | What it is |
+|---|---|
+| **Tool set** | The tools and commands that Pi has now. A tool set only takes tools away. It allows nothing |
+| **Rules** | What you allowed or denied before: commands, tools and folders. Built-in rules block files with passwords and keys. An allow rule comes only from your own settings, never from a project. For a call that no rule covers, the [permission mode](extensions/permissions/README.md#how-it-decides) decides: `balanced`, the default, goes on to the next step, `relaxed` also allows simple commands in your folders, and `strict` denies the call |
+| **Sandbox** | macOS only, off until you turn it on. It limits which folders a command can change and which sites it can reach, so that fewer commands need a question |
+| **Approve for me** | Off until you turn it on. A model that you choose answers routine questions. It never answers about dangerous commands, protected configuration, files that can hold passwords, or what your rules say to ask about. After a no, Pi can still ask you |
+| **You** | You allow the call once, for this session or always, or you deny it |
+
+> **Permissions is a guardrail, not a security boundary.** It stops ordinary mistakes and ordinary prompt injection. It does not defend against code that already runs inside Pi. See the [known limits](docs/permissions/limits.md).
+
+### When Pi asks you
+
+When you choose **Always allow in this project**, Pi does not ask about that command there again:
+
+```mermaid
+%%{init: {"sequence": {"mirrorActors": false}}}%%
+sequenceDiagram
+    accTitle: Pi asks you once, and not the next time
+    actor You
+    participant Notifier
+    participant Permissions
+    participant Pi
+    Pi->>Permissions: npm test
+    Note over Permissions: No rule covers it
+    Permissions-)Notifier: A question waits
+    Notifier-)You: Sound and notification
+    Permissions->>You: Pi wants to run npm test
+    You->>Permissions: Always allow in this project
+    Note over Permissions: Saves the rule
+    Permissions->>Pi: Allowed
+    Note over You,Pi: Later, in the same project
+    Pi->>Permissions: npm test
+    Permissions->>Pi: Allowed, without a question
+```
+
+The extensions do not depend on each other. Permissions says on Pi's event bus that a question waits. Notifier has a small file for each extension, an **adapter**, that says which of its events are which notifications. `/skill:notifier` writes an adapter for any other extension. In the same way, Super Footer shows the status of other extensions, and reads its settings again after Sync changed them.
+
+### Between your computers
+
+Sync compares each file on this computer, on the sync location, and as the last sync left it. A change on one side is copied to the other. When both sides changed, you choose. The guide shows [how a sync decides](extensions/sync/README.md#how-a-sync-decides) and [how a session continues on another computer](extensions/sync/README.md#pi-sessions).
 
 ## Configuration
 
-Every extension keeps its files in one folder, `~/.pi/agent/pi-lot-pack/`. Rules that allow something are read only from there, never from a project. Which file is whose, and which ones you can edit by hand: [configuration](docs/configuration.md). The `sync` extension keeps them the same on your computers.
+Every extension keeps its files in `~/.pi/agent/pi-lot-pack/`. [Configuration](docs/configuration.md) says which file belongs to which extension, and which ones you can edit.
 
-## Documentation
+In print and JSON mode (`pi -p`, `pi --mode json`), a command writes what it says to stderr. stdout holds only the model's answer or the JSON lines.
 
-| Document | What it covers |
-|---|---|
-| [Permissions](extensions/permissions/README.md) | Permission modes, the settings page, commands, files |
-| [Toolsets](extensions/toolsets/README.md) | Presets, tool sets of your own, read-only commands, how it works with the permission extension |
-| [Known limits of the permissions](docs/permissions/limits.md) | What the permission extension, the sandbox and tool sets do not do |
-| [Super Footer](extensions/super-footer/README.md) | Modules, presets, custom modules, settings, the protocol for other extensions |
-| [Super Footer: looks and effects](docs/super-footer/looks.md) | Every join, end, fill, color set, effect and module style |
-| [Super Footer: the settings page](docs/super-footer/settings-page.md) | The page in the browser |
-| [Notifier](extensions/notifier/README.md), [in full](docs/notifier/reference.md) and [its settings](docs/notifier/settings.md) | Events, other extensions, the settings page, channels, templates, sounds and the command hook |
-| [Copy Shortcut](extensions/copy-shortcut/README.md) | What is copied, shortcuts, clipboard programs |
-| [Sync](extensions/sync/README.md) and [every step and limit](docs/sync/reference.md) | Sync locations, signing in, templates, how a sync decides, Pi sessions, the trash, limits |
-| [Configuration](docs/configuration.md) | Where each extension keeps its files |
+## More
 
-## Development
-
-Use the Node.js version in [`.node-version`](.node-version) for local checks (`scripts/check_node_version.mjs` checks it before the tests).
-
-```bash
-npm run bootstrap         # checks Node, runs npm ci, checks runtime dependencies
-npm test                  # all tests
-npm run test:permissions  # permission tests only, tool sets with the permission extension included
-npm run test:dialogs      # every dialog of /permissions against changes made by another window (slow)
-npm run typecheck         # TypeScript check
-npm run check             # runtime dependencies, tests, typecheck, git diff --check
-npm run mutation:changed  # Stryker mutation check on the changed lines of the safety core
-npm run mutation          # incremental mutation run across the decision core (hours)
-node scripts/readme-images.mjs  # draws the README pictures again (needs Google Chrome, img2webp and Maple Mono NF)
-node scripts/packages.mjs dist  # builds the npm packages into dist/ and checks them
-```
-
-```text
-extensions/        one folder per extension; shared/ holds what they share: the terminal views and the session's slots
-src/permissions/   permission evaluation, rules, sandbox and storage
-src/toolsets/      tool-set presets, storage and model
-src/investigation/ store and folder scope for reading a tool's code
-src/redact/        hides secrets in text sent to a model and in the log
-test/              tests; test/permissions/corpus/ holds the expected decisions
-scripts/           bootstrap, Node and dependency checks, offline evaluations, mutation testing, README pictures, npm packages
-docs/              documents for users: configuration, known limits, references too long for a guide
-images/            the demo at the top of this page
-```
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, [SECURITY.md](SECURITY.md) to report a way around the guardrails, and [CHANGELOG.md](CHANGELOG.md) for releases.
+- [CHANGELOG.md](CHANGELOG.md): what changed in each version.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to run a checkout, where the code is, and the checks for a pull request.
+- [SECURITY.md](SECURITY.md): how to report a way around the guardrails.
 
 ## License
 

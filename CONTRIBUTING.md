@@ -4,16 +4,56 @@
 
 Open an issue first for anything larger than a fix, so that the change and its cost to users can be agreed before the code. A new check that can block a tool call, or a new step the user must take, needs a reason: what it protects, what the user sees, and how they get past it.
 
-## Checks
+## Run a checkout
 
-Use the Node.js version in `.node-version`, then:
+To try a checkout without installing it, start Pi with the entries of its extensions instead of the installed ones, one `-e` for each extension:
 
 ```bash
-npm run bootstrap
-npm run check
+pi -ne -e /path/to/pi-lot-pack/extensions/permissions/index.ts
 ```
 
-`npm run test:dialogs` also runs when a change touches pages, dialogs, rules or storage.
+To use it in every session, run `pi install /path/to/pi-lot-pack`.
+
+## Where things are
+
+```text
+extensions/        one folder for each extension, and shared/ with the terminal views they share
+src/permissions/   permission evaluation, rules, sandbox and storage
+src/toolsets/      tool-set presets, storage and model
+src/investigation/ store and folder scope for reading a tool's code
+src/redact/        hides secrets in text sent to a model and in the log
+test/              tests, and test/permissions/corpus/ with the expected decisions
+scripts/           setup, checks, evaluations, mutation testing, README pictures, npm packages
+docs/              configuration, known limits, and references too long for a guide
+images/            the demo at the top of the README
+```
+
+- **`extensions/` is what Pi loads. `src/` is the core of Permissions and Toolsets**, which imports nothing from Pi or from `extensions/`. The other extensions have no such core and keep all their code in their folder.
+- **An extension never imports another one.** It imports `extensions/shared/`, which imports no extension. Two extensions work together through Pi's event bus, or through the session's slots in `extensions/shared/capabilities.ts`.
+- **Tests** of an extension are in `extensions/<name>/test/`. Those of Permissions, and of Toolsets together with it, are in `test/permissions/`. Directly in `test/` are those of the scripts, of `extensions/shared/`, and of what holds for every extension.
+- **Pi provides** `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui`, which are declared as peer dependencies.
+
+## Checks
+
+Use the Node.js version in `.node-version` (`scripts/check_node_version.mjs` checks it before the tests), then:
+
+```bash
+npm run bootstrap         # checks Node, runs npm ci, checks runtime dependencies
+npm run check             # runtime dependencies, all tests, typecheck, git diff --check
+```
+
+`npm run check` is needed for every change. Run `npm run test:dialogs` too when a change touches pages, dialogs, rules or storage. The others are for when you need them:
+
+```bash
+npm test                  # all tests
+npm run test:permissions  # the tests in test/permissions/ only
+npm run typecheck         # TypeScript check
+npm run test:dialogs      # every /permissions dialog while another window changes data (slow)
+npm run mutation:changed  # Stryker mutation check on the changed lines of the safety core
+npm run mutation          # incremental mutation run across the decision core (hours)
+node scripts/readme-images.mjs  # draws the guides' pictures again; needs Google Chrome
+node scripts/packages.mjs dist  # builds the npm packages into dist/ and checks them
+```
 
 ## Rules the tests hold
 
@@ -28,6 +68,8 @@ npm run check
 ## Documents
 
 Each extension's `README.md` is its guide: what it does, a picture, the common commands. A reference too long for a guide, and what concerns several extensions, goes in `docs/`. A document states what is true now, and git history records how it came to be.
+
+A diagram is a Mermaid block, which GitHub draws in the reader's light or dark theme. Give it an `accTitle`: npm does not draw diagrams, so in the packages each one becomes a link to GitHub with that title.
 
 ## Releases
 

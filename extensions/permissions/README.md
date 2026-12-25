@@ -18,9 +18,26 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 
 ## How it decides
 
+Permissions looks at each call in this order, except in the mode You Shall Pass. The first yes decides:
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 380}}}%%
+flowchart TD
+    accTitle: The order in which Permissions looks at a call
+    call(["A tool call"]) --> closed["Does it use a file with passwords or keys,<br>a blocked folder, or something that you deny?"]
+    closed -- yes --> denied(["Denied"])
+    closed -- no --> danger["Is it a dangerous command?"]
+    danger -- yes --> confirm(["Asks you to confirm, every time"])
+    danger -- no --> config["Does it change protected configuration,<br>or does one of your rules say ask?"]
+    config -- yes --> asks(["Asks you"])
+    config -- no --> covered["Do your rules allow all of it, or is it a file tool<br>or a known file command in folders that Pi can use?"]
+    covered -- yes --> runs(["Runs"])
+    covered -- no --> mode(["The permission mode decides"])
+```
+
 | Mode | A call that no rule covers |
 |---|---|
-| `strict` | is denied |
+| `strict` | is denied. A call that the diagram says Pi asks about is denied too |
 | `balanced` (default) | is asked about |
 | `relaxed` | is asked about, except simple, non-dangerous commands inside the folders you let Pi use, which run |
 | `pass` (You Shall Pass) | runs, except what your own rules deny (including blocked folders and custom password or key patterns). Asks you to confirm once |
