@@ -47,6 +47,7 @@ Pi tells its extensions what happens, for example that it wants to use a tool. E
 Toolsets and Permissions look at every file that Pi wants to open, every command and every tool from an extension, in this order. The first step that decides ends the check, so Pi asks you only about what nothing else decided.
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 380}}}%%
 flowchart TD
     accTitle: What happens before Pi uses a tool
     call(["Pi wants to use a tool"]) --> set["<b>Tool set</b><br>Is the tool in it?"]
