@@ -25,18 +25,6 @@ export const KEPT_BACK = [
   "scripts/docs-checks.mjs",
   "scripts/export-public.mjs",
   "test/docs-checks.test.mjs",
-  // A one-off conversion of the maintainer's own settings files from before the current format.
-  "scripts/migrate-settings-d142.mjs",
-  "test/permissions/migrate-settings.test.mjs",
-  // The one-off move of the maintainer's own files to the folder named after the package.
-  "scripts/migrate-folder.mjs",
-  "test/permissions/migrate-folder.test.mjs",
-  // The one-off rename of the notifier's files, for the maintainer's own machines; the move below uses it.
-  "scripts/migrate-notifier-name.mjs",
-  "test/migrate-notifier-name.test.mjs",
-  // The one-off move of the maintainer's own machines from their earlier sync tool.
-  "scripts/migrate-from-old-sync.mjs",
-  "test/migrate-from-old-sync.test.mjs",
   // Starts a new extension in the maintainer's own layout of repositories.
   "scripts/add_new_extension.sh",
   "test/add-new-extension-script.test.mjs",

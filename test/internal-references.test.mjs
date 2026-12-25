@@ -66,5 +66,4 @@ test("what stays in development is not published", { skip: readsSource }, () => 
   assert.ok(files.includes("test/internal-references.test.mjs"));
   assert.deepEqual(files.filter((file) => file.startsWith("docs/")).sort(), [...PUBLIC_DOCS].sort(), "of the documents, only those for users");
   assert.equal(files.some((file) => file.includes("node_modules/")), false);
-  for (const kept of ["scripts/migrate-folder.mjs", "test/permissions/migrate-folder.test.mjs"]) assert.equal(files.includes(kept), false, kept);
 });

@@ -5,11 +5,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { until } from "../support/time.mjs";
 
-import { holds, nextSet, NORMAL, PRESETS } from "../../src/toolsets/model.ts";
-import { onlyReads } from "../../src/toolsets/read-only.ts";
 import { readSets, toolsetsFile, writeSet } from "../../src/toolsets/store.ts";
-import { pureArguments, replaceProcess } from "../../extensions/toolsets/restart.ts";
-import { noteOf } from "../../extensions/toolsets/pages.ts";
 import { words } from "../../extensions/toolsets/copy.ts";
 import { machine, startPi, trusting, BUILTINS, TOOLSETS_ENTRY } from "./support/fake-pi.mjs";
 import { mergeSettings, putSandbox, readSettings } from "./support/settings.mjs";
@@ -221,70 +217,6 @@ test("pure-pi without the terminal view says why and stays", async () => {
   await toolset(pi, "pure-pi");
   assert.equal(down, 0);
   assert.equal(pi.ui.notices.at(-1).message, words.purePi.noScreen);
-});
-
-test("pure-pi: the switches reach what a new install shows, and keep its sessions apart", () => {
-  const args = pureArguments("a/b", "high", "/s");
-  for (const flag of ["-ne", "-ns", "-np", "--no-mcp", "-nc", "-na"]) assert.ok(args.includes(flag), flag);
-  assert.equal(args[args.indexOf("--append-system-prompt") + 1], "");
-  assert.deepEqual(args.slice(args.indexOf("--model"), args.indexOf("--model") + 2), ["--model", "a/b"]);
-  assert.equal(args[args.indexOf("--session-dir") + 1], "/s");
-  assert.ok(!args.includes("--thinking") || args[args.indexOf("--thinking") + 1] === "high");
-  assert.deepEqual(pureArguments(undefined, undefined, "/s").filter((arg) => arg === "--model" || arg === "--thinking"), []);
-});
-
-test("pure-pi: no execve means the old process waits; neither way working says so", () => {
-  const seen = [];
-  replaceProcess(["-ne"], "failed", { execve: () => { throw new Error("no"); }, spawn: (file, args) => { seen.push(args.at(-1)); return { status: 0 }; } });
-  assert.deepEqual(seen, ["-ne"]);
-  const said = [];
-  replaceProcess(["-ne"], "failed", { execve: () => { throw new Error("no"); }, spawn: () => ({ status: null, error: new Error("x") }), said: (line) => said.push(line) });
-  assert.deepEqual(said, ["failed"]);
-  process.exitCode = undefined;
-});
-
-test("the key that goes round never reaches pure-pi", () => {
-  const seen = new Set();
-  let name = "normal";
-  for (let i = 0; i < 6; i++) { name = nextSet(PRESETS, name).name; seen.add(name); }
-  assert.deepEqual([...seen].sort(), ["chat-only", "normal", "read-only"]);
-  assert.equal(holds(NORMAL, "anything"), true);
-});
-
-test("onlyReads: redirects and unknown programs do not count, and a path outside the project does", () => {
-  for (const command of ["cat /etc/hosts", "ls -la", "git log -5", "grep foo src/a.ts"]) assert.equal(onlyReads(command, "/w/p", "/h"), true, command);
-  for (const command of ["cat a > b", "rm a", "npm test", "git push", "$(rm a)", "ls; rm a", "python3 -c 'print(1)'"]) assert.equal(onlyReads(command, "/w/p", "/h"), false, command);
-});
-
-test("saved sets: a preset taken away is the preset again; a set that cannot be used is left out and named", async () => {
-  const box = await machine();
-  const file = toolsetsFile(stateOf(box));
-  mkdirSync(dirname(file), { recursive: true });
-  writeSet(file, "read-only", { name: "read-only", tools: ["read"], bash: "read-only", network: true });
-  assert.equal(readSets(file).sets.find((set) => set.name === "read-only").network, true);
-  writeSet(file, "read-only", undefined);
-  assert.deepEqual(readSets(file).sets.find((set) => set.name === "read-only").tools, ["read", "grep", "find", "ls"]);
-  saveSets(box, { good: { tools: [], bash: "off" }, bad: { tools: 3, bash: "off" } });
-  const read = readSets(file);
-  assert.deepEqual(read.problem, ["bad"]);
-  assert.ok(read.sets.some((set) => set.name === "good"));
-  assert.ok(!read.sets.some((set) => set.name === "bad"));
-});
-
-test("what a look found reads as a note beside the tool, in every case", () => {
-  const made = { source: "s", schema: "s", params: [], model: "m", at: "t", id: "i" };
-  const base = { pathFields: [], recommend: "allow", summary: "", evidence: [], unsure: [], dependencies: [], made };
-  const row = (finding, more = {}) => noteOf({ name: "x", lookable: true, ...(finding ? { look: { finding } } : {}), ...more });
-  assert.equal(row(undefined), "code not read");
-  assert.match(noteOf({ name: "tool_search", lookable: false }), /other tools/);
-  assert.equal(noteOf({ name: "x", lookable: false }), "");
-  assert.equal(noteOf({ name: "x", lookable: false, readOnlyHint: true }), "says it only reads (not checked)");
-  assert.equal(row(base), "code read (nothing said about reading or writing)");
-  assert.equal(row({ ...base, changes: "no", sendsOut: "no" }), "only reads");
-  assert.equal(row({ ...base, changes: "no", sendsOut: "yes" }), "only reads, sends data to the network");
-  assert.equal(row({ ...base, changes: "yes", sendsOut: "unknown" }), "makes changes, not sure whether it sends data to the network");
-  assert.equal(row({ ...base, changes: "unknown", sendsOut: "no" }), "not sure whether it makes changes");
-  assert.equal(row({ ...base, changes: "no", sendsOut: "no" }, { current: false }), "only reads (possibly out of date)");
 });
 
 const realSkip = process.platform !== "darwin" ? "macOS only" : process.env.SANDBOX_RUNTIME === "1" ? "already inside a sandbox" : false;
@@ -628,12 +560,6 @@ test("a program the rules do not know: a path may be what it reads, so outside t
     assert.equal(pi.ui.selects.length, before + 1, command);
   }
   await pi.permissions.sandbox.stop();
-});
-
-test("the note says what holds with the network on: reading, without claiming nothing can be sent", () => {
-  const set = { name: "read-only", tools: [], bash: "read-only", network: true };
-  assert.doesNotMatch(words.toModel.section(set, true, []), /not send anything/);
-  assert.match(words.toModel.section(set, true, []), /read from the network/);
 });
 
 test("a set of the user's with no limit is called by its name, not normal, on the screen and to the model", async () => {

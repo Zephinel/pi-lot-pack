@@ -33,6 +33,14 @@ The first time a sound plays on a computer when Pi finishes or stops because of 
 
 Extensions emit events of their own on Pi's event bus. An **adapter**, a JSON file for each extension, says which of them are which notifications. Pi-lot Pack comes with the adapters of its own extensions. Yours are in `~/.pi/agent/pi-lot-pack/notifier-adapters/<extension>.json`.
 
+```mermaid
+flowchart LR
+    accTitle: How an event becomes a notification
+    pi["Pi finishes, stops with an<br>error, or asks you something"] --> notifier["<b>Notifier</b><br>your settings for<br>this event"]
+    other["Another extension<br>sends an event"] --> adapter["<b>Adapter</b><br>which notification<br>the event is"] --> notifier
+    notifier --> how(["Desktop notification,<br>sound, terminal bell<br>or your command"])
+```
+
 To connect an extension, choose it under `Connect your extensions` on the `/notifier` page, and have Pi or another agent write its adapter. Run `/reload` to use it.
 
 The steps, what the page says about each adapter, the protocol an extension can use itself, and the limits on events: [events of other extensions](../../docs/notifier/reference.md#events-of-other-extensions).

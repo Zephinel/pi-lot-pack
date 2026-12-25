@@ -118,6 +118,20 @@ export function absoluteLinks(text, at) {
     .replace(/(<img\b[^>]*\bsrc=")([^"]+)(")/g, (_, before, link, after) => `${before}${target(link, true)}${after}`);
 }
 
+/**
+ * The Mermaid diagrams of a README at `at`, each as a link to its section on GitHub, which draws it: npm and Pi's
+ * package gallery show a diagram as its code. The link says the diagram's `accTitle`.
+ */
+export function linkedDiagrams(text, at) {
+  return text.replace(/^```mermaid\n([\s\S]*?)^```$/gm, (_, code, start) => {
+    const title = /^\s*accTitle: (.+?)\s*$/m.exec(code)?.[1];
+    if (!title) throw new Error(`${at}: a diagram has no accTitle`);
+    // GitHub's own anchor for the heading above it. A comment in a code block is no heading.
+    const section = text.slice(0, start).replace(/^```[\s\S]*?^```$/gm, "").match(/^#+ .+$/gm).at(-1).replace(/^#+ /, "").toLowerCase().replace(/[^\w\- ]/g, "").replaceAll(" ", "-");
+    return `[Diagram on GitHub: ${title}](${BLOB}${at}#${section})`;
+  });
+}
+
 /** Whether a version is a prerelease: `0.2.0-alpha.0`, not `0.2.0` or `0.2.0+a-b`. */
 export const isPrerelease = (version) => /^\d+\.\d+\.\d+-/.test(version);
 
@@ -167,7 +181,8 @@ export function buildPackages(root, out, { confirmed = false } = {}) {
     // In the development repository the licence and changelog are in `public/`, the notices at the root, as in the public one.
     const legal = ["LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md"].filter((file) => existsSync(join(top, file)) || existsSync(join(root, file)));
     for (const file of legal) cpSync(existsSync(join(top, file)) ? join(top, file) : join(root, file), join(folder, file));
-    writeFileSync(join(folder, "README.md"), absoluteLinks(readFileSync(join(one === all ? top : root, one.readme), "utf8"), one === all ? "README.md" : one.readme));
+    const at = one === all ? "README.md" : one.readme;
+    writeFileSync(join(folder, "README.md"), absoluteLinks(linkedDiagrams(readFileSync(join(one === all ? top : root, one.readme), "utf8"), at), at));
     const imports = importsOf(folder, files);
     const dependencies = Object.fromEntries(Object.entries(manifest.dependencies).filter(([name]) => imports.has(name)));
     writeFileSync(join(folder, "package.json"), `${JSON.stringify({

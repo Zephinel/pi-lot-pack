@@ -33,7 +33,23 @@ Each kind of location, signing in, and what adding an item does: [every step](..
 
 ## How a sync decides
 
-- A file changed on one side is copied to the other. A file changed on both sides is a question: keep the copy here, or use the one on the location. Pi's `settings.json` is combined by field instead, and its packages one by one.
+For a file that is on both sides:
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 380}}}%%
+flowchart TD
+    accTitle: How a sync decides about a file that is on both sides
+    file(["A file on both sides"]) --> same["Is it the same here and on the location?"]
+    same -- yes --> nothing(["Nothing to copy"])
+    same -- no --> who["Which side changed it since the last sync?"]
+    who -- "this computer" --> push(["Copied to<br>the location"])
+    who -- "the location" --> pull(["Copied here, and the<br>old file goes to the trash"])
+    who -- both --> fields["Is it Pi's settings.json?"]
+    fields -- yes --> merge(["Combined field by field"])
+    fields -- no --> ask(["You choose which one to keep"])
+```
+
+- A file changed on one side is copied to the other. A file changed on both sides is a question: keep the copy here, or use the one on the location. On the first sync, a file that differs counts as changed on both sides. Pi's `settings.json` is combined by field instead, and its packages one by one.
 - A file removed on one side is removed on the other. When more than half of the synced files are gone from one side, the sync asks before it removes any.
 - What the sync removes or replaces on this computer goes first to the trash, `pi-lot-pack/sync/trash/`, for 30 days.
 - What cannot be read is never taken as removed, and `Preview changes` writes nothing.
@@ -43,6 +59,22 @@ The order of packages, links, and the rest: [how a sync decides](../../docs/sync
 ## Pi sessions
 
 Work in a project on one computer, then run `/sync continue` in Pi in the same project on another, and continue where you stopped. Sessions sync through a Git repository or a network folder.
+
+```mermaid
+%%{init: {"sequence": {"mirrorActors": false}}}%%
+sequenceDiagram
+    accTitle: One Pi session on two computers
+    participant A as Pi on computer A
+    participant L as Sync location
+    participant B as Pi on computer B
+    A->>L: Sends the session after each turn
+    B->>L: /sync continue
+    L->>B: This project's sessions, newest first
+    Note over B: You choose one and continue
+    B->>L: Sends the session after each turn
+    L->>A: Newer messages, at the next sync
+    Note over A: ctrl+alt+c opens the session
+```
 
 ![The Sessions tab of a location: this project first, with one of its two sessions chosen](images/sessions.png)
 
