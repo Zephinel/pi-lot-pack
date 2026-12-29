@@ -332,7 +332,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     if (reservedKey(path)) return say(words.location.addPath.reserved);
     // Where it really is, through links: the same check as each sync makes.
     const refused = refusedAt(agentDir, path);
-    if (refused) return say({ own: words.location.addPath.own, sessions: words.location.addPath.sessions, settings: words.location.addPath.settings, "pi-folder": words.location.addPath.intoPi }[refused]);
+    if (refused) return say({ own: words.location.addPath.own, diagnostics: words.location.addPath.diagnostics, sessions: words.location.addPath.sessions, settings: words.location.addPath.settings, "pi-folder": words.location.addPath.intoPi }[refused]);
     let kind: Item["kind"];
     try { kind = statSync(localPath(agentDir, path)).isDirectory() ? "folder" : "file"; } catch { return say(words.location.addPath.missing(path)); }
     // Also the ids of entries the list leaves out: one of them would hold the new item back.

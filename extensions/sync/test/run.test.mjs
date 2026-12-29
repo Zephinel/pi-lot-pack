@@ -620,7 +620,8 @@ test("a file item that is a folder on this computer is not taken as removed here
 test("an item that is a link to a drive not connected is not taken as removed here, with many other files synced", async () => {
   const { computer, target } = world();
   const a = computer("a");
-  const drive = temporarySync("sync-drive-");
+  const drive = join(temporarySync("sync-drive-"), "drive");
+  mkdirSync(drive);
   writeFileSync(join(drive, "settings.json"), JSON.stringify({ theme: "dark" }));
   symlinkSync(join(drive, "settings.json"), join(a.dir, "settings.json"));
   for (const name of ["a", "b", "c"]) a.put(`agents/${name}.md`, name);

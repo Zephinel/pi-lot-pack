@@ -10,6 +10,7 @@ Calls and what the permission extension must decide about them, one JSON object 
 | `everyday.jsonl` | Ordinary calls and their decisions today. A regression gate: a change that turns one of them from allow into ask or deny fails the tests, and is explained or undone. |
 | `contracts.jsonl` | One line for each entry of each table the decision depends on (package managers, network programs, read-only commands, git subcommands, dangerous programs and the rest), each with a near neighbour that must stay as it is; user rules on lines of every shape. |
 | `scope-table.jsonl` | One case for each row of the table of what each scope (once, session, project, always) remembers, and for the suggestions a question offers. |
+| `path-uses.jsonl` | A record, not a specification: how each way to list, read, write, run or pass on a file was answered before these uses were told apart. `path-uses.test.mjs` fails where a call is asked about less than here. |
 
 Fields:
 

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 
 import { createRulesStore } from "../../src/permissions/rules/store.ts";
 import { layoutOf } from "../../src/permissions/storage/layout.ts";
@@ -11,11 +11,8 @@ import { checkSettings, createSettingsStore, FORMAT, settingsText } from "../../
 import { notSavedOf } from "../../src/permissions/storage/document.ts";
 import { temporarySync } from "../support/temporary.mjs";
 
-const roots = [];
-after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); });
 function place() {
   const root = temporarySync("plp-settings-");
-  roots.push(root);
   const runtimeDir = join(root, "pi-lot-pack");
   const told = [];
   const layout = layoutOf(runtimeDir);
@@ -25,13 +22,14 @@ const write = (file, text) => { mkdirSync(dirname(file), { recursive: true }); w
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
 const failure = (work) => { try { work(); } catch (error) { return notSavedOf(error); } return "none"; };
 
-test("the extension's files are in one folder: settings.json, state/, logs/", () => {
+test("the extension's files are in one folder: settings.json, state/, logs/, diagnostics/", () => {
   const layout = layoutOf("/a/pi-lot-pack");
   assert.deepEqual(layout, {
     root: "/a/pi-lot-pack/permissions", copy: "/a/pi-lot-pack/permissions/settings.json", state: "/a/pi-lot-pack/permissions/state",
     snapshot: "/a/pi-lot-pack/permissions/state/settings.json", backup: "/a/pi-lot-pack/permissions/state/settings.backup.json",
     grants: "/a/pi-lot-pack/permissions/state/grants.json", variables: "/a/pi-lot-pack/permissions/state/variables.json",
     investigations: "/a/pi-lot-pack/permissions/state/investigations.json", logs: "/a/pi-lot-pack/permissions/logs",
+    diagnostics: "/a/pi-lot-pack/permissions/diagnostics", diagnosticsState: "/a/pi-lot-pack/permissions/state/diagnostics.json",
   });
 });
 

@@ -69,13 +69,13 @@ export function toolPaths(call: ToolCall, info: ToolInfo | undefined, rules: rea
   const settled = isRecord(parameters) && isRecord(parameters.properties) && Object.keys(parameters.properties).length > 0;
   const inferred = inferPathFields(parameters, target);
   const pathFields = settled ? (rule?.pathFields ? [...rule.pathFields] : inferred) : [...new Set([...(rule?.pathFields ?? []), ...inferred])];
-  // Unknown tools may write; treating their paths as written keeps configuration protected. Only a rule's own word
+  // What the tool does with them is not known: it may write, so configuration stays protected. Only a rule's own word
   // on one of its own path inputs says otherwise: an input it does not list as a path is not read-only by a stray name.
   const onlyRead = new Set(rule?.readFields?.filter((field) => rule.pathFields?.includes(field)));
   // Under a loose name, a value written as a path is one (`~/.ssh`, `./x`, `/etc/x`), and a bare word (`.env`, which is
   // also a selector) is a guess. A rule that lists the input among the paths does not make it certain: the list was read
   // off the same names when the rule was made.
   const guessed = (field: string, raw: string) => LOOSE_FIELD.test(field) && !writtenAsPath(raw);
-  const paths = pathFields.flatMap((field) => strings(target[field]).map((raw) => ({ raw, access: onlyRead.has(field) ? "read" as const : "write" as const, ...(guessed(field, raw) ? { guessed: true } : {}) })));
+  const paths = pathFields.flatMap((field) => strings(target[field]).map((raw) => ({ raw, access: onlyRead.has(field) ? "read" as const : "unknown" as const, ...(guessed(field, raw) ? { guessed: true } : {}) })));
   return { ruleName, rule, target, builtinFile: false, paths, pathFields, settled };
 }

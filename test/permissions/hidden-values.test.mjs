@@ -4,7 +4,7 @@
  * summary, the session file or the log; and into the tool, where the work needs it.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import test from "node:test";
@@ -303,34 +303,28 @@ function learnedIn(folder, env) {
 
 test("a value that looks like a path but is none is still a secret", () => {
   const folder = realpathSync(temporarySync("plp-hidden-"));
-  try {
-    learnedIn(folder, Object.fromEntries(LOOK_LIKE_PATHS));
-    for (const [, value] of LOOK_LIKE_PATHS) assert.doesNotMatch(hideText(`x ${value} y`), new RegExp(value.replace(/[.+/=]/g, "\\$&")), value);
-  } finally { rmSync(folder, { recursive: true, force: true }); }
+  learnedIn(folder, Object.fromEntries(LOOK_LIKE_PATHS));
+  for (const [, value] of LOOK_LIKE_PATHS) assert.doesNotMatch(hideText(`x ${value} y`), new RegExp(value.replace(/[.+/=]/g, "\\$&")), value);
 });
 
 test("a value that is a file there is a place: a word must not take a call past what the real path would meet", () => {
   const folder = realpathSync(temporarySync("plp-hidden-"));
-  try {
-    mkdirSync(join(folder, "config"));
-    writeFileSync(join(folder, "config", ".env.prod"), "x");
-    writeFileSync(join(folder, "secrets-prod.env"), "x");
-    learnedIn(folder, { AUTH_CONFIG: "config/.env.prod", AUTH_FILE: "secrets-prod.env" });
-    for (const value of ["config/.env.prod", "secrets-prod.env"]) assert.equal(hideText(value), value);
-    const url = "postgres://demo:s3cretPw7Q@db.example.test/app";
-    learnedIn(folder, { DATABASE_PASSWORD_URL: url });
-    assert.notEqual(hideText(url), url, "a web address with a password is still a value");
-  } finally { rmSync(folder, { recursive: true, force: true }); }
+  mkdirSync(join(folder, "config"));
+  writeFileSync(join(folder, "config", ".env.prod"), "x");
+  writeFileSync(join(folder, "secrets-prod.env"), "x");
+  learnedIn(folder, { AUTH_CONFIG: "config/.env.prod", AUTH_FILE: "secrets-prod.env" });
+  for (const value of ["config/.env.prod", "secrets-prod.env"]) assert.equal(hideText(value), value);
+  const url = "postgres://demo:s3cretPw7Q@db.example.test/app";
+  learnedIn(folder, { DATABASE_PASSWORD_URL: url });
+  assert.notEqual(hideText(url), url, "a web address with a password is still a value");
 });
 
 test("a value in the user's name or the project's path is not learned: paths the model reads back stay paths", () => {
   const place = realpathSync(temporarySync("plp-hidden-"));
   const folder = join(place, "kimlee5678x");
   mkdirSync(folder);
-  try {
-    learnedIn(folder, { AUTH_USER: "kimlee5678x" });
-    assert.equal(hideText(`${folder}/a.txt`), `${folder}/a.txt`);
-  } finally { rmSync(place, { recursive: true, force: true }); }
+  learnedIn(folder, { AUTH_USER: "kimlee5678x" });
+  assert.equal(hideText(`${folder}/a.txt`), `${folder}/a.txt`);
 });
 
 test("a session's start learns the values of its environment", async () => {
@@ -410,12 +404,10 @@ test("a word beside a letter or `_` is found and gets its value back: text read 
 
 test("a password that starts with `$`, `.`, `/` or `~` is its own text: learned unless it is a place on the disk", () => {
   const folder = realpathSync(temporarySync("plp-hidden-"));
-  try {
-    const values = { HIDDEN_DOLLAR_PASSWORD: "$SentinelDollarQ7", HIDDEN_DOT_PASSWORD: ".SentinelDotQ7x", HIDDEN_SLASH_PASSWORD: "/SentinelSlashQ7", HIDDEN_TILDE_PASSWORD: "~SentinelTildeQ7" };
-    learnedIn(folder, values);
-    for (const value of Object.values(values)) assert.equal(hideText(`x ${value} y`).includes(value), false, value);
-    writeFileSync(join(folder, ".placeQ7x"), "x");
-    learnedIn(folder, { HIDDEN_PLACE_PASSWORD: ".placeQ7x" });
-    assert.equal(hideText(".placeQ7x"), ".placeQ7x", "a file there is a place");
-  } finally { rmSync(folder, { recursive: true, force: true }); }
+  const values = { HIDDEN_DOLLAR_PASSWORD: "$SentinelDollarQ7", HIDDEN_DOT_PASSWORD: ".SentinelDotQ7x", HIDDEN_SLASH_PASSWORD: "/SentinelSlashQ7", HIDDEN_TILDE_PASSWORD: "~SentinelTildeQ7" };
+  learnedIn(folder, values);
+  for (const value of Object.values(values)) assert.equal(hideText(`x ${value} y`).includes(value), false, value);
+  writeFileSync(join(folder, ".placeQ7x"), "x");
+  learnedIn(folder, { HIDDEN_PLACE_PASSWORD: ".placeQ7x" });
+  assert.equal(hideText(".placeQ7x"), ".placeQ7x", "a file there is a place");
 });

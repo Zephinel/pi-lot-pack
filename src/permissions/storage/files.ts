@@ -52,10 +52,10 @@ export function lockedSync<T>(file: string, work: () => T): T {
   try { return work(); } finally { try { release(); } catch { /* the lock is gone already */ } }
 }
 
-/** `text` in place of `file`, in one step: written next to it first, then renamed over it. */
-export function replaceSync(file: string, text: string): void {
+/** `text` in place of `file`, in one step: written next to it first, then renamed over it. `mode`: who may read it. */
+export function replaceSync(file: string, text: string, mode?: number): void {
   const temporary = `${file}.${process.pid}.${++writes}.tmp`;
-  try { writeFileSync(temporary, text, "utf8"); renameSync(temporary, file); }
+  try { writeFileSync(temporary, text, { encoding: "utf8", ...(mode === undefined ? {} : { mode }) }); renameSync(temporary, file); }
   catch (error) { try { unlinkSync(temporary); } catch { /* not written */ } throw error; }
 }
 

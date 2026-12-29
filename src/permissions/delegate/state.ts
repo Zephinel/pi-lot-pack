@@ -7,6 +7,7 @@
  * it item by item, and the agreement keeps its fingerprint, `SENDS`, so a change of the list asks the user again.
  */
 import { createHash } from "node:crypto";
+import { spokenUse } from "../evaluate/need.ts";
 import type { Facts } from "../evaluate/types.ts";
 import { clean, type Places } from "../places.ts";
 import { redactCommand, redactInput, redactMessage, redactOutgoing, redactText, RULES } from "../../redact/index.ts";
@@ -95,7 +96,7 @@ export function stateFor(call: DelegateCall, message: string | undefined, places
   tool.working_directory = send(call.cwd, SENT.paths.path);
   if (call.command !== undefined) tool.command = commandText(call.command, places, SENT.command.characters);
   else if (call.input !== undefined && !PI_FILE_TOOLS.has(call.tool)) tool.arguments = argumentsOf(redactInput(call.input), (text, limit) => clean(redactOutgoing(text), places, limit));
-  tool.paths = facts.paths.slice(0, SENT.paths.items).map((path) => ({ path: send(path.resolved, SENT.paths.path), access: path.access, area: AREA[path.zone] ?? path.zone, ...(path.guessed ? { guessed: true } : {}) }));
+  tool.paths = facts.paths.slice(0, SENT.paths.items).map((path) => ({ path: send(path.resolved, SENT.paths.path), access: spokenUse(path.access), area: AREA[path.zone] ?? path.zone, ...(path.guessed ? { guessed: true } : {}) }));
   tool.network = facts.network;
   return outbound({
     ...(message?.trim() ? { user_request: clean(redactMessage(message.trim()), places, SENT.message.characters) } : {}),

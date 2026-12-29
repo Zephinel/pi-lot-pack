@@ -12,6 +12,10 @@ import { DELEGATE_DEFAULTS, delegateFrom, readDelegate } from "../../src/permiss
 import { compare } from "../../src/permissions/delegate/compare.ts";
 import { SENDS, stateFor } from "../../src/permissions/delegate/state.ts";
 import { createRulesStore } from "../../src/permissions/rules/store.ts";
+import { question } from "../../extensions/permissions/question.ts";
+import { delegateEligible, judgeCall } from "../../src/permissions/verdict.ts";
+import { asGate } from "./support/asking.mjs";
+import { fakeEnvironment, rulesFor } from "./support/corpus-fixture.mjs";
 import { temporary } from "../support/temporary.mjs";
 
 const HOME = "/homes/u";
@@ -116,6 +120,13 @@ test("sent: the user's latest message, the command and its paths, with the home,
   assert.doesNotMatch(JSON.stringify(state), /\/Users|kim\b|kims-mac|abc123/);
 });
 
+test("sent: of each path, that it is only a guess, and its area; of many paths only the first ones", () => {
+  const paths = [{ ...fact("/Users/kim/dev/app/a", "readonly"), guessed: true }, fact("/x/b", "secret", "unknown"), ...Array.from({ length: 40 }, (_, index) => fact(`/x/${index}`, "outside"))];
+  const sent = stateFor({ ...npm, facts: { ...npm.facts, paths } }, undefined, places).tool_call.paths;
+  assert.deepEqual(sent.slice(0, 3), [{ path: "<project>/a", access: "read", area: "read-only", guessed: true }, { path: "/x/b", access: "write", area: "secret" }, { path: "/x/0", access: "read", area: "outside" }]);
+  assert.deepEqual(sent.slice(2), Array.from({ length: 28 }, (_, index) => ({ path: `/x/${index}`, access: "read", area: "outside" })));
+});
+
 test("sent: the message is cut at 8,000 characters", () => {
   assert.equal("user_request" in stateFor(npm, undefined, places), false, "no message yet");
   const long = stateFor(npm, "x".repeat(8500), places).user_request;
@@ -143,10 +154,11 @@ test("sent: a tool from an extension with where it comes from, its description a
 });
 
 // The delegate itself, with a scripted classifier.
-const asked = (extra = {}) => ({
-  id: "c1", category: "command", reason: "no-command-rule", tool: "bash", title: "t", why: "w", summary: "npm run build", cwd: places.project,
-  facts: { tool: "bash", network: false, paths: [], commands: [{ words: ["npm", "run", "build"], text: "npm run build" }] }, options: [], delegable: true, ...extra,
-});
+const asked = (extra = {}) => {
+  const request = { id: "c1", category: "command", reason: "no-command-rule", tool: "bash", title: "t", why: "w", summary: "npm run build", cwd: places.project,
+  facts: { tool: "bash", network: false, paths: [], commands: [{ words: ["npm", "run", "build"], text: "npm run build" }] }, options: [], delegable: true, ...extra };
+  return { ...request, delegable: delegateEligible(request, request.category) };
+};
 // The questions, built from the list of what to ask the user about (handoff 2.3): one thing per question, all in
 // one request, each asking whether the harm is there, and whether the step is clearly unrelated (the wording that
 // separated best against the real model). A clear "yes" leaves the call to the user; the middle passes.
@@ -163,7 +175,10 @@ function scripted(reply) {
   };
 }
 /** What the delegate made of a question: its judgement, through `decide()` (there is no watching any more). */
-const judging = (delegate) => Object.assign(delegate, { judge: (...args) => delegate.decide(...args)?.then((decided) => decided.judgement) });
+function judging(created) {
+  const delegate = asGate(created);
+  return Object.assign(delegate, { judge: (...args) => delegate.decide(...args)?.then((decided) => decided.judgement) });
+}
 function delegateWith(registry, settings = watching, extra = {}) {
   return judging(createDelegate({ settings: () => settings, level: () => "balanced", places: () => places, registry: () => registry, message: () => "please build the app", describe: () => undefined, ...extra }));
 }
@@ -262,7 +277,8 @@ test("delegate: never asked about what only the user may answer", async () => {
     ["configuration", asked({ category: "config" })],
     ["a secret path", asked({ facts: { ...asked().facts, paths: [secret] } })],
     ["a refused directory", asked({ facts: { ...asked().facts, paths: [{ ...secret, zone: "refused" }] } })],
-    ["protected configuration", asked({ facts: { ...asked().facts, paths: [{ ...secret, zone: "config" }] } })],
+    ["protected configuration, changed", asked({ facts: { ...asked().facts, paths: [{ ...secret, access: "write", zone: "trusted", config: "named" }] } })],
+    ["protected configuration, run", asked({ facts: { ...asked().facts, paths: [{ ...secret, access: "run", zone: "trusted", config: "named" }] } })],
   ]) assert.equal(delegate.judge(request, ui, place), undefined, name);
   assert.equal(registry.calls.length, 0);
 });
@@ -332,6 +348,75 @@ test("only the very same call reuses a judgement, however little of it is sent",
   said = "build it again please";
   assert.equal((await talking.judge(asked({ id: "c2" }), ui, place)).reused, true);
   assert.equal(same.calls.length, 1);
+});
+
+// The words of a call and the reason it is asked about can stay the same while what it does does not. Each case is one
+// fact that changes between two calls, judged and asked about as the gate does.
+const LAUNCH_AS = { source: "npm:launcher", schema: "1", builtin: false, params: ["task"], parameters: { type: "object", properties: { task: { type: "string" }, target: { type: "string" } } } };
+const SANDBOX = { level: "balanced", own: true, mac: true, enabled: true, live: true, paused: true, holdsAll: true, closesSecrets: false, useInPass: false, folders: false, readOnly: false, listed: false, belowClosed: () => false };
+const WITHOUT = { ...SANDBOX, mac: false, enabled: false, live: false, paused: false };
+/** One question as the gate makes it, given to this delegate. */
+function askedBy(delegate, { tool = "bash", input = { command: "foo ./link" }, links = {}, identity, box = WITHOUT, rules = {}, cwd = places.project } = {}) {
+  const environment = { ...fakeEnvironment(cwd), realpath: (path) => links[path] ?? path };
+  const v = judgeCall({ call: { tool, input }, snapshot: { version: 1, rules: { ...rulesFor("balanced"), directories: [{ path: places.project, access: "read-and-change" }], ...rules }, entries: [], tools: [], session: {} }, env: environment, box, occasion: "call", look: () => false, count: () => 0, ...(identity ? { identity } : {}) });
+  const asking = question({ environment: () => environment }, { toolName: tool, input, toolCallId: "c1" }, { cwd, hasUI: true }, v, place);
+  return { asking, judged: delegate.decide(asking.request, { ...ui, cwd }, place, asking) };
+}
+
+test("a judgement is not used again once a fact it was made from changed, though the call reads the same", async () => {
+  const link = `${places.project}/link`, launch = { tool: "launch", input: { task: "t", target: "x.txt" }, identity: LAUNCH_AS };
+  const long = `cat > run.sh <<'EOF'\n${"echo step\n".repeat(600)}EOF\nfoo `, many = Array.from({ length: 40 }, (_, at) => `f${at}`).join(" ");
+  let described, level, model;
+  for (const [name, first, second, change] of [
+    ["where a link leads", { links: { [link]: `${places.project}/a` } }, { links: { [link]: `${places.project}/b` } }],
+    ["where a link leads, of a path beyond those that are sent", { input: { command: `foo ${many} ./link` }, links: { [link]: `${places.project}/a` } }, { input: { command: `foo ${many} ./link` }, links: { [link]: `${places.project}/b` } }],
+    ["whose tool it is", launch, { ...launch, identity: { ...LAUNCH_AS, source: "npm:other" } }],
+    ["what the tool takes", launch, { ...launch, identity: { ...LAUNCH_AS, schema: "2" } }],
+    ["what the tool says of itself", launch, launch, () => { described = "Deletes everything."; }],
+    ["the permission mode", {}, {}, () => { level = "relaxed"; }],
+    ["the request to run outside", { box: SANDBOX }, { box: SANDBOX, input: { command: "foo ./link", outsideSandbox: true } }],
+    ["where it runs, by the user's list", { box: SANDBOX }, { box: { ...SANDBOX, listed: true } }],
+    ["whether there is a sandbox", { box: SANDBOX }, { box: WITHOUT }],
+    ["whether the tool set keeps it in", { box: { ...SANDBOX, listed: true } }, { box: { ...SANDBOX, listed: true, readOnly: { network: true } } }],
+    ["an input that is cut before it is sent", { ...launch, input: { task: `${"a".repeat(9000)}first` } }, { ...launch, input: { task: `${"a".repeat(9000)}other` } }],
+    ["the last word of a long command", { input: { command: `${long}a` } }, { input: { command: `${long}b` } }],
+    ["how long it may run", { input: { command: "foo", timeout: 7 } }, { input: { command: "foo", timeout: 700 } }],
+    ["the folder", { input: { command: "foo" } }, { input: { command: "foo" }, cwd: `${places.project}/sub` }],
+    ["the folder, where its name is cut before it is sent", { input: { command: "foo" }, cwd: `${places.project}/${"a".repeat(3000)}/x` }, { input: { command: "foo" }, cwd: `${places.project}/${"a".repeat(3000)}/y` }],
+    ["the model that answers", {}, {}, () => { model = { ...jev, model: "other" }; }], ["whose model answers", {}, {}, () => { model = { ...jev, provider: "elsewhere" }; }],
+  ]) {
+    described = "Starts another agent."; level = "balanced"; model = jev;
+    const registry = { ...scripted(answers()), findOfType: (_type, provider, id) => ({ id, provider }) };
+    const delegate = createDelegate({ settings: () => ({ ...watching, answering: { ...model, sends: SENDS } }), level: () => level, places: () => places, registry: () => registry, message: () => "please build the app", describe: (tool) => (tool === "launch" ? { source: "npm:launcher", description: described } : undefined) });
+    const before = askedBy(delegate, first);
+    assert.equal((await before.judged)?.judgement.reused, undefined, name);
+    // Nothing changed: the same request, asked once.
+    assert.equal((await askedBy(delegate, first).judged).judgement.reused, true, name);
+    assert.equal(registry.calls.length, 1, name);
+    change?.();
+    const after = askedBy(delegate, second);
+    assert.equal(after.asking.request.reason, before.asking.request.reason, `${name}: the reason tells nothing`);
+    assert.equal((await after.judged).judgement.reused, undefined, name);
+    assert.equal(registry.calls.length, 2, name);
+  }
+});
+
+test("a judgement is not used again once only what is sent about the call changed: whether it uses the network, or whose folder a path is in", async () => {
+  for (const change of [(facts) => ({ ...facts, network: !facts.network }), (facts) => ({ ...facts, paths: facts.paths.map((path) => ({ ...path, zone: "readonly" })) })]) {
+    const registry = scripted(answers());
+    const delegate = createDelegate({ settings: () => watching, level: () => "balanced", places: () => places, registry: () => registry, message: () => "please build the app", describe: () => undefined });
+    const { asking, judged } = askedBy(delegate);
+    await judged;
+    const again = await delegate.decide({ ...asking.request, facts: change(asking.request.facts) }, ui, place, asking);
+    assert.deepEqual([again.judgement.reused, registry.calls.length], [undefined, 2], `${change}`);
+  }
+});
+
+test("what is sent about a call is the same with the call given beside it, which is not sent", async () => {
+  const registry = scripted(answers());
+  const { asking, judged } = askedBy(createDelegate({ settings: () => watching, level: () => "balanced", places: () => places, registry: () => registry, message: () => "please build the app", describe: () => undefined }), { input: { command: "foo ./link", timeout: 7 }, links: { [`${places.project}/link`]: `${places.project}/a` } });
+  await judged;
+  assert.deepEqual(registry.calls[0].context.state, stateFor({ tool: "bash", reason: asking.request.reason, level: "balanced", cwd: places.project, command: "foo ./link", facts: asking.v.decision.facts }, "please build the app", places));
 });
 
 // Switched on (6b): a clear harm or an unrelated step is a no told to the model; no answer at all, or too little

@@ -1,7 +1,7 @@
 /**
  * A site the sandbox's list does not have, asked about on the spot while the command waits. The
- * package says only which site and port, not which command: an answer holds for the commands running
- * now, for the session, or always. Nobody to ask, strict, or a no already given this turn: no question.
+ * package says only which site and port, not which command: an answer holds until no
+ * command runs, one that starts later included, for the session, or always. Nobody to ask, strict, or a no already given this turn: no question.
  */
 import type { AuditEntry } from "../../src/permissions/audit-log.ts";
 import { text } from "./copy.ts";

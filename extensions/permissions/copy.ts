@@ -5,45 +5,39 @@
  */
 import { words as shared } from "../shared/copy.ts";
 import { fromHome } from "../shared/paths.ts";
-import type { QuestionCategory } from "../shared/terminal.ts";
 import type { AuditLogSummary, CommandRun } from "../../src/permissions/audit-log.ts";
-import type { Decision, Facts, Level, Reason, RuleDecision, Suggestion } from "../../src/permissions/evaluate/types.ts";
+import type { Access, Decision, Facts, Level, Reason, RuleDecision, Said, Suggestion } from "../../src/permissions/evaluate/types.ts";
 import { namesScript, UNREADABLE } from "../../src/permissions/evaluate/script-names.ts";
 import { neverAssignable } from "../../src/permissions/evaluate/variables.ts";
+import type { Offered } from "../../src/permissions/rules/model.ts";
 import type { Paused, RuleEntry, Snapshot } from "../../src/permissions/rules/store.ts";
 import { secretKind } from "../../src/permissions/sandbox/environment.ts";
 import type { NotSaved } from "../../src/permissions/storage/document.ts";
 import type { Told } from "../../src/permissions/system-error.ts";
+import type { Category, Item } from "../../src/permissions/verdict-start.ts";
 import { placeOf, type Kind, type Problem } from "../../src/permissions/storage/shapes.ts";
 import { clock, delegateText } from "./delegate-copy.ts";
+import { diagnosticsText } from "./diagnostics-copy.ts";
 import { sandboxText } from "./sandbox-copy.ts";
 import { ACCESS, DECIDED, describeCommand, LEVEL_CHOICES, levelShort, ruleFor, rulesText } from "./rules-copy.ts";
 
 export { LEVEL_CHOICES, ruleFor } from "./rules-copy.ts";
+export { categoryOf, type Category, type Choice, type SessionOffer } from "../../src/permissions/verdict-start.ts";
 /** A count with its noun: 1 command, 2 commands. */
 const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-
-export type Category = QuestionCategory;
-/**
- * `scripts`: allow a directory's scripts in this project; `assignable`: allow once and put the names on the list of variables.
- * `sandbox`: allow, and turn the sandbox on for this session; `folders`: where no sandbox can run, allow, and for this session
- * every command the sandbox would have run unasked.
- */
-export type Choice = "once" | "session" | "always" | "deny" | "deny-stop" | "scripts" | "look" | "assignable" | "sandbox" | "folders";
-/** What a question may offer for the rest of the session in place of a rule. */
-export type SessionOffer = "sandbox" | "folders";
 
 /** Strips a trailing period so a reason fits inside parentheses without double punctuation. */
 const trimDot = (value: string) => value.replace(/\.+$/, "");
 const capitalize = (value: string) => (value ? `${value.charAt(0).toUpperCase()}${value.slice(1)}` : value);
 const list = (items: readonly string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
+const removal = (does: "removes" | "possibly removes") => `It ${does} files in /tmp, where other programs also keep their files.`;
 export const WHY: Record<Reason, string> = {
   "pass-mode": "The permission mode is You Shall Pass, so Pi ran it without asking.",
   "secret-path": "It uses a file that can hold passwords or keys.",
   "user-deny-rule": "One of your rules denies this.",
   "deny-rule-guess": "It looks like it runs a command that one of your rules denies.",
-  "shared-removal": "It removes files in /tmp, where other programs also keep their files.",
+  "shared-removal": removal("removes"),
   "dangerous-command": "This command can do damage that is hard to undo, such as deleting files or running code from the internet.",
   "protected-config": "Pi, git or your shell reads this file to decide what to run.",
   "user-ask-rule": "One of your rules says to ask you about this each time.",
@@ -51,10 +45,11 @@ export const WHY: Record<Reason, string> = {
   "inside-directory": "It uses only files in the folders that you let Pi use.",
   "readonly-command": "It only reads.",
   "outside-directories": "It uses files outside the folders that you let Pi use.",
-  "readonly-directory": "It changes files in a folder where you let Pi only read.",
-  "network-command": "It uses the network or installs something.",
+  "readonly-directory": "It possibly changes files in a folder where you let Pi only read.",
+  "network-command": "It can use the network or install something.",
   "complex-shell": "The command is too complex to tell what it does.",
   "no-command-rule": "No rule covers this command yet.",
+  "protected-use": "It uses a file or folder that tells Pi, git or your shell what to run. The command does not show if it runs something there or only reads it. The sandbox stops changes there.",
   "no-tool-rule": "No rule covers this tool yet.",
   "secret-guess": "One of its inputs looks like a file with passwords or keys, or a path in a blocked folder. Allowing this call lets the tool open that path.",
   "unseen-search": "It searches a folder whose files could not all be checked. The search possibly reads files with passwords or keys.",
@@ -64,29 +59,42 @@ export const WHY: Record<Reason, string> = {
   "session-folders": "It names only files in the folders that you let Pi use, and you allowed such commands for this session.",
 };
 
+/** No surer than it is known: what is given to a program or a tool that Pi does not know is only possibly changed. */
+const changes = (uses: readonly Access[]) => (uses.includes("write") ? "changes" : "possibly changes");
+const changesProtected = (uses: readonly Access[]) => `It ${changes(uses)} a file or folder that tells Pi, git or your shell what to run.`;
+
+type Known = Partial<Pick<Facts, "complex" | "settings">>;
 /**
- * Why Pi asks, from the reason and what the call does: a command asked about only for the
- * settings it starts with names them, and a call outside the user's folders says whether it reads or changes there.
- * `facts.complex`: why the line was not understood; a parser failure is named as such.
+ * One reason, with what the call does with the files it is about: a command asked about only for the settings it starts
+ * with names them. `facts.complex`: why the line was not understood; a parser failure is named as such.
  */
-export const why = (reason: Reason, facts?: Partial<Pick<Facts, "complex" | "settings" | "paths">>): string => {
-  if (reason === "complex-shell" && facts?.complex === UNREADABLE) return "The command could not be read, so what it does is not clear.";
-  if (reason === "complex-shell" && facts?.settings?.length) return settingsWhy(facts.settings);
-  if (reason === "outside-directories" && facts?.paths?.length) return facts.paths.some((path) => path.zone === "outside" && path.access === "write") ? "It changes files outside the folders that you let Pi use." : "It reads files outside the folders that you let Pi use.";
+const sentence = ({ reason, uses }: Said, facts: Known): string => {
+  if (reason === "complex-shell" && facts.complex === UNREADABLE) return "The command could not be read, so what it does is not clear.";
+  if (reason === "complex-shell" && facts.settings?.length) return settingsWhy(facts.settings);
+  if (reason === "outside-directories" && uses.length) {
+    const does = [...(uses.includes("run") ? ["runs a file"] : []), ...(uses.includes("write") || uses.includes("unknown") ? [`${changes(uses)} files`] : [])];
+    return `It ${does.length ? list(does) : uses.includes("read") ? "reads files" : "reads file names"} outside the folders that you let Pi use.`;
+  }
+  if (reason === "shared-removal" && uses.includes("unknown") && !uses.includes("write")) return removal("possibly removes");
+  if (reason === "readonly-directory" && uses.length) return `It ${changes(uses)} files in a folder where you let Pi only read.`;
+  if (reason === "protected-config" && uses.length && !uses.includes("write")) return changesProtected(uses);
   return WHY[reason];
+};
+/** Why Pi asks, from the reason and all that the call gives to say (`Decision.says`). Without that, no more than that it uses files is said. */
+export const why = (reason: Reason, facts: Known = {}, says: readonly Said[] = []): string => {
+  const own = says.find((each) => each.reason === reason) ?? { reason, uses: [] };
+  const has = (of: Reason) => says.some((each) => each.reason === of);
+  if (reason === "protected-config" || says.length < 2 || !(has("protected-use") || has("protected-config"))) return sentence(own, facts);
+  // Where a protected file is used, nothing the call does is left out. That one is or may be changed is a question of its
+  // own (`protected-config`), and runs outside the sandbox: what the sandbox stops is not said beside it.
+  return [own, ...says.filter((each) => each !== own)].filter((each) => each.reason !== "no-command-rule" && !(each.reason === "protected-use" && has("protected-config")))
+    .map((each) => (each.reason === "protected-config" ? changesProtected(each.uses) : sentence(each, facts))).join(" ");
 };
 /** The names a command sets that are not on the list: those that change what programs load or run are said to. */
 const settingsWhy = (names: readonly string[]): string => {
   const list = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
   return names.some(neverAssignable) ? `It sets ${list}, which can change what programs load or run.` : `It sets ${list}. ${names.length === 1 ? "This variable is" : "These variables are"} not on your allowed list yet.`;
 };
-
-export function categoryOf(decision: Decision): Category {
-  if (decision.kind === "confirm") return "dangerous";
-  if (decision.reason === "protected-config") return "config";
-  if (decision.suggestion?.kind === "directory") return "path";
-  return decision.facts.tool === "bash" ? "command" : "tool";
-}
 
 const short = (text: string, max = 60) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 /** A long path keeps its end, which is the part that tells directories apart. */
@@ -248,7 +256,7 @@ const WHO: Record<string, string> = { user: "you", rule: "rule", default: "defau
 /** How the user answered, by the answer the log keeps. */
 export const ANSWERED: Record<string, string> = {
   once: "you allowed it once", session: "you allowed it for this session", always: "you allowed it from now on",
-  scripts: "you allowed the scripts in its folder", look: "you allowed it once and asked for a model to read its code",
+  scripts: "you allowed it and the scripts stored with it", look: "you allowed it once and asked for a model to read its code",
   assignable: "you allowed this command and let future commands start with the same variable names",
   approved: "you allowed it when Pi asked",
   sandbox: "you allowed it and turned on the sandbox for this session",
@@ -285,7 +293,6 @@ export function subject(suggestion: Suggestion | undefined): string {
   return `the tool ${suggestion.tool}`;
 }
 
-/** The options of the one prompt, fixed per category. The first is where the cursor starts. */
 const isCommand = (suggestion: Suggestion) => suggestion.kind === "command" || suggestion.kind === "command-exact";
 
 /** What a rule would cover, with nothing cut short. */
@@ -300,43 +307,26 @@ export function remembered(suggestion: Suggestion | undefined, more: readonly Su
   return [suggestion, ...more].map((item) => (item.kind === "command" ? `the command ${inFull(item)}${namesScript(item.prefix) ? ", with any arguments" : ""}` : inFull(item)));
 }
 
-/** `more`: what else the same command line needs; the answer that remembers covers all of it, listed by `remembered`. */
-/** `look`: the tool has been allowed one call at a time again and again, and a look at its code may tell what rule fits. */
-/** `variables`: names this question is asked about only because of, each allowed twice before. */
-/** `session`: what the question offers for the rest of the session in place of a rule. */
-export function options(category: Category, suggestion: Suggestion | undefined, files: readonly string[] = [], more: readonly Suggestion[] = [], alternatives: readonly Suggestion[] = [], look = false, variables: readonly string[] = [], session?: SessionOffer): { choice: Choice; label: string }[] {
-  const plain = baseOptions(category, suggestion, files, more);
-  // What the user may choose instead comes before Deny, which stays last.
-  const extra = alternatives.flatMap((item): { choice: Choice; label: string }[] => (item.kind === "scripts" ? [{ choice: "scripts", label: "Always allow scripts from this folder in this project" }] : []));
-  if (look) extra.push({ choice: "look", label: "Allow once, and let a model read its code to suggest a rule" });
-  if (variables.length) extra.push({ choice: "assignable", label: `Allow, and let commands start with ${list(variables)}` });
-  if (session) extra.push(SESSION_OPTIONS[session]);
-  if (!extra.length || plain.at(-1)?.choice !== "deny") return plain;
-  return [...plain.slice(0, -1), ...extra, plain.at(-1)!];
+/** An answer's words. Fixed: what it covers is said above the options, whatever its length. `offers`: what the question offers to remember; `files`: the protected files it is about. */
+export function labelFor(item: Item, { category, offers, files }: { category: Category; offers: readonly Offered[]; files: readonly string[] }): string {
+  switch (item.choice) {
+    case "once": return "Allow once";
+    case "deny": return "Deny";
+    case "session": return category !== "config" ? "Allow for this session" : files.length > 1 ? "Allow changes to these files for this session" : "Allow changes to this file for this session";
+    // Commands are remembered for the project, everything else for good.
+    case "always": return offers.every(isCommand) ? "Always allow in this project" : offers.some(isCommand) ? "Always allow (commands: this project only)" : "Always allow";
+    case "scripts": return `Always allow scripts from ${item.save.length > 1 ? "these folders" : "this folder"} in this project`;
+    case "look": return "Allow once, and let a model read its code to suggest a rule";
+    case "assignable": return `Allow, and let commands start with ${list(item.names)}`;
+    case "sandbox": return "Allow, and turn on the sandbox for this session";
+    case "folders": return "Allow commands that name only the folders that you let Pi use, for this session";
+  }
 }
 
-/** Fixed words only: what an answer covers is said above the options, whatever its length. */
-function baseOptions(category: Category, suggestion: Suggestion | undefined, files: readonly string[] = [], more: readonly Suggestion[] = []): { choice: Choice; label: string }[] {
-  if (category === "dangerous") return [{ choice: "deny", label: "Deny" }, { choice: "once", label: "Allow once" }];
-  const once = { choice: "once" as const, label: "Allow once" };
-  const deny = { choice: "deny" as const, label: "Deny" };
-  if (category === "config") return [once, ...(files.length ? [{ choice: "session" as const, label: files.length > 1 ? "Allow changes to these files for this session" : "Allow changes to this file for this session" }] : []), deny];
-  // A rule for the exact line is never offered: such a line almost never comes again.
-  const all = suggestion ? [suggestion, ...more] : [];
-  if (!all.length || all.every((item) => item.kind === "command-exact")) return [once, deny];
-  // Commands are remembered for the project, everything else for good.
-  return [once, { choice: "session", label: "Allow for this session" }, { choice: "always", label: all.every(isCommand) ? "Always allow in this project" : all.some(isCommand) ? "Always allow (commands: this project only)" : "Always allow" }, deny];
-}
-
-const SESSION_OPTIONS: Record<SessionOffer, { choice: Choice; label: string }> = {
-  sandbox: { choice: "sandbox", label: "Allow, and turn on the sandbox for this session" },
-  folders: { choice: "folders", label: "Allow commands that name only the folders that you let Pi use, for this session" },
-};
-
-export function title(category: Category, tool: string): string {
+export function title(category: Category, { facts: { tool }, says }: { readonly facts: Pick<Facts, "tool">; readonly says?: readonly Said[] }): string {
   if (category === "dangerous") return "Pi wants to run a dangerous command";
   if (category === "command") return "Pi wants to run a command";
-  if (category === "config") return "Pi wants to change a file that controls what runs later";
+  if (category === "config") return says?.some((each) => each.reason === "protected-config" && each.uses.includes("write")) ? "Pi wants to change a file that controls what runs later" : "Pi wants to use a file that controls what runs later";
   if (category === "path") return tool === "bash" ? "Pi wants to run a command outside the folders that you let Pi use" : tool === "read" ? "Pi wants to read a file outside the folders that you let Pi use" : tool === "write" || tool === "edit" ? "Pi wants to change a file outside the folders that you let Pi use" : `Pi wants to use the tool ${tool} outside the folders that you let Pi use`;
   return `Pi wants to use the tool ${tool}`;
 }
@@ -357,6 +347,7 @@ export const HELP = [
   "/permissions tools: rules for tools that extensions add",
   "/permissions log: what was allowed or blocked recently, and why",
   "/permissions delegate [off]: let a model that you choose answer for you, or turn that off",
+  "/permissions diagnostics [on|off|status|clear]: save details of permission decisions on this computer, or delete them",
   "/permissions export [file]: save your rules to a file",
   "/permissions import <file> [--yes]: load the rules from such a file",
   "",
@@ -521,6 +512,7 @@ export const text = {
     { value: "tools", label: "tools", description: "Rules for tools that extensions add" },
     { value: "log", label: "log", description: "What was allowed or blocked recently, and why" },
     { value: "delegate", label: "delegate", description: "Let a model that you choose answer permission questions for you" },
+    { value: "diagnostics", label: "diagnostics", description: "Save details of permission decisions on this computer" },
     { value: "export ", label: "export", description: "Save your rules to a file" },
     { value: "import ", label: "import", description: "Load rules from a file that you exported" },
   ],
@@ -792,4 +784,5 @@ export const text = {
   },
   delegate: delegateText.delegate,
   investigation: delegateText.investigation,
+  diagnostics: diagnosticsText,
 };

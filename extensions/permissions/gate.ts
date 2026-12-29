@@ -8,26 +8,26 @@
 import type { AuditEntry, AuditLog } from "../../src/permissions/audit-log.ts";
 import type { Catalog } from "../../src/permissions/catalog.ts";
 import type { NotSaved } from "../../src/permissions/storage/document.ts";
-import type { evaluate as EvaluateFn } from "../../src/permissions/evaluate/index.ts";
 import type { Decision, Environment, Rules, Suggestion } from "../../src/permissions/evaluate/types.ts";
-import { mergeToolRules, toolRuleApplies, type RuleInput, type RulesStore, type Scope, type StoredToolRule } from "../../src/permissions/rules/store.ts";
-import { offeredFor, ruleKey } from "../../src/permissions/rules/model.ts";
-import { namesScript } from "../../src/permissions/evaluate/script-names.ts";
+import type { RuleInput, RulesStore } from "../../src/permissions/rules/store.ts";
+import { ruleKey } from "../../src/permissions/rules/model.ts";
+import type { Told } from "../../src/permissions/system-error.ts";
+import { failureDecision, type Binding, type Box, type Input, type Item, type Occasion, type SessionOffer, type Verdict } from "../../src/permissions/verdict-start.ts";
 
-let evaluateFn: typeof EvaluateFn | undefined;
+let core: typeof import("../../src/permissions/verdict.ts") | undefined;
 let loadingEvaluate: Promise<void> | undefined;
 /** Preloads the decision core in the background (at session start) so tool calls stay synchronous. */
 export function preloadEvaluate(): Promise<void> {
-  return (loadingEvaluate ??= import("../../src/permissions/evaluate/index.ts").then((mod) => { evaluateFn = mod.evaluate; }));
+  return (loadingEvaluate ??= import("../../src/permissions/verdict.ts").then((loaded) => { core = loaded; }));
 }
 import { blocked, refusedByDelegate, toModel } from "./model-copy.ts";
 import type { Decided } from "./delegate.ts";
 import { TypingUnknown } from "../shared/typing.ts";
-import { ruleFor, text, type Choice, type SessionOffer } from "./copy.ts";
-import { effectOf, keeps, NO, rulesFor, valid } from "./answers.ts";
-import { asked, byOf, createGateLog, wholeSummary, type Asked } from "./gate-log.ts";
-import { createModelAsks } from "./model-asks.ts";
-import { overruledRule, question, type Answer, type AskRequest, type Asking, type Judged, type ToUser } from "./question.ts";
+import { ruleFor, text, type Choice } from "./copy.ts";
+import { asked, createGateLog, type Asked } from "./gate-log.ts";
+import { createModelAsks, type UserYes } from "./model-asks.ts";
+import { tellWitness, type Witness } from "./witness.ts";
+import { offer, overruledRule, question, warn, type Answer, type AskRequest, type Asking, type ToUser } from "./question.ts";
 
 export type { Answer, AskRequest } from "./question.ts";
 
@@ -50,6 +50,11 @@ export interface GateContext {
 }
 
 export type GateResult = { block: true; reason: string; terminate?: boolean } | undefined;
+type Block = NonNullable<GateResult>;
+/** How a question ended. Only the user's own answer makes a `yes` or a `no`; `settled`: something else lets the call run now. */
+type End = UserYes | { kind: "no"; block: Block } | { kind: "blocked"; block: Block } | { kind: "settled" };
+const ordinary = (result: GateResult): End => result ? { kind: "blocked", block: result } : { kind: "settled" };
+const forPi = (end: End): GateResult => "block" in end ? end.block : undefined;
 
 /** Where a call is judged: the session and its project, known once the session's files are read. */
 export interface Place {
@@ -96,9 +101,10 @@ export interface GateDependencies {
   debug?: () => boolean;
   /**
    * Approve for me, switched on (6b): it answers a question open to it before the user is asked. `undefined` when it
-   * does not take the question. An approval runs the call; a no is told to the model; no answer asks the user.
+   * does not take the question. An approval runs the call; a no is told to the model; no answer asks the user. `asking`:
+   * the call as it was judged, which tells an earlier answer for the same call from one for another. It is not sent.
    */
-  delegate?: (request: AskRequest, context: GateContext, place: Place) => Promise<Decided> | undefined;
+  delegate?: (request: AskRequest, context: GateContext, place: Place, asking: Pick<Asking, "v" | "q" | "event">) => Promise<Decided> | undefined;
   /**
    * While Approve for me decides and it is this call's turn on screen, what the user sees: `answerMyself` stops
    * the wait, and the question is asked. Returns what closes it; `undefined` when nothing is shown.
@@ -110,36 +116,32 @@ export interface GateDependencies {
    * `coming`: the question is shown next; until then it only waits, and the screen is not kept for it.
    */
   screen?: (context: GateContext) => { context: GateContext; end(): void; coming?(): void };
-  /** Whether the sandbox takes this question over, so the call runs in the sandbox unasked. Must answer at once. */
-  sandbox?: (decision: Decision, event: GateEvent) => boolean;
-  /** What a question may offer for the rest of the session in place of a rule. Must answer at once. */
-  sessionOffer?: (decision: Decision, event: GateEvent) => SessionOffer | undefined;
+  /** The sandbox as it is now for this call: read anew each time it is asked for. Without it, there is none. Must answer at once. */
+  box?: (event: GateEvent) => Box;
+  /** Where the sandbox runs this call when it starts. The first that is said about it holds. */
+  record?: (id: string, binding: Binding) => void;
   /**
-   * The user chose it: `undefined` when the call goes on (with `sandbox`, in the sandbox this turned on), else why it
-   * does not run, for the model.
+   * The user chose it for the session: put in place, and the sandbox as it then is for this call, which stays the call it
+   * was when this began.
    */
-  forSession?: (choice: SessionOffer, decision: Decision, event: GateEvent) => Promise<string | undefined>;
-  /** Whether the user allowed this call for the session by answering `folders`. Must answer at once. */
-  sessionAllows?: (decision: Decision, event: GateEvent) => boolean;
-  /** Whether this call, once allowed, runs outside the sandbox: the question says so. Must answer at once. */
-  outside?: (event: GateEvent, decision: Decision) => boolean;
-  /** Commands run with the secrets closed, without the sandbox mode. */
-  closesSecrets?: () => boolean;
-  /** Whether this call, once allowed and not said to run outside, runs in the sandbox. Must answer at once. */
-  inside?: (event: GateEvent) => boolean;
-  /** Told when a call is allowed by a rule, the user or Approve for me, not by the sandbox. */
-  /** `shownOutside`: after a question, whether it said the call runs outside the sandbox; what it did not say does not happen. */
+  activate?: (choice: SessionOffer, event: GateEvent) => Promise<Box>;
+  /** Why a call chosen to run in the sandbox cannot run in it. */
+  whyNotRun?: () => Told;
   /** Every message that reached the model, the user's or not: a one-time yes ends with the next one. */
   delivered: () => number;
-  onAllowed?: (event: GateEvent, decision: Decision, told: boolean | undefined) => void;
   /** The user's note for the model with a yes to this one call: `call` names it, shortened as the log has it. */
   onNote?: (event: GateEvent, call: string, note: string) => void;
-  /** Told when the user said no to a question, in any of its ways, with the call. */
-  onDenied?: (event: GateEvent) => void;
+  /** Told when the user said no to a question, in any of its ways. `pauses`: the no is also about what the sandbox takes over. */
+  onDenied?: (event: GateEvent, pauses: boolean) => void;
   /** How often the user allowed what this suggestion covers one call at a time, as the log shows. Must answer at once. */
   habit?: (suggestion: Suggestion, project: string) => number;
   /** Allows of calls asked about only because of variables outside the whitelist, by name. */
   assignable?: { count(name: string): number; add(names: readonly string[]): void };
+  /**
+   * Permission diagnostics, while the user has them on: told what happens, and gives nothing back that a decision could
+   * follow from. Must return at once. An error in it changes nothing (`tellWitness`).
+   */
+  witness?: () => Witness | undefined;
 }
 
 /** The answers that let the call run. */
@@ -148,16 +150,46 @@ const ALLOWS: ReadonlySet<Answer["choice"]> = new Set<Choice>(["once", "session"
 /** The most of the model's reason a question about a refused call shows: two short sentences. */
 const APPROVAL_REASON = 300;
 
+/** Where nothing says how the sandbox is, there is none. */
+const noSandboxBox = (level: Rules["level"]): Box => ({
+  level, own: false, mac: false, enabled: false, live: false, paused: false, holdsAll: false, closesSecrets: false, useInPass: false, folders: false, readOnly: false, listed: false, belowClosed: () => false,
+});
+
+/**
+ * What an answer may do follows from the question shown, here and nowhere else: an answer that allows is one of the items
+ * shown; a no, in any of its ways, can always be given, as the prompt always offers it. One not given by the user allows
+ * once or says no, and never makes a rule. Any other answer is none: the next responder is asked.
+ */
+const NO: ReadonlySet<Answer["choice"]> = new Set(["deny", "deny-stop", "cancel"]);
+const valid = (items: readonly Item[], answer: Answer) => NO.has(answer.choice)
+  || (items.some((item) => item.choice === answer.choice) && (answer.by === "user" || answer.choice === "once"));
+
+/** What a rule decides, to tell one that replaces another from one that is the same. */
+const effectOf = (rule: RuleInput) => ("decision" in rule ? rule.decision : "access" in rule ? rule.access : "");
+
 export function createGate(dependencies: GateDependencies) {
   const { rules, catalog } = dependencies;
   const records = createGateLog(dependencies);
   const { now, record, failure } = records;
-  /** Questions wait their turn; one prompt is on screen at a time. */
+  /** Questions wait their turn; one prompt is on screen at a time. Only `inLine` touches the line. */
   let queue: Promise<unknown> = Promise.resolve();
+  /** What goes before all that wait: what the user just asked for in an answer. */
+  let ahead: (() => Promise<unknown>) | undefined;
+  /** The one way to wait for a turn: `run` has the screen until it resolves, after what goes ahead of it. */
+  function inLine<T>(run: () => T | Promise<T>): Promise<T> {
+    const turn = queue.then(() => {
+      const before = ahead;
+      ahead = undefined;
+      // One that fails takes nobody's turn away.
+      return before ? Promise.resolve().then(before).then(() => run(), () => run()) : run();
+    });
+    queue = turn.catch(() => undefined);
+    return turn;
+  }
+  /** An answer's own question comes next: called before the answer's turn is given on, so before any that waits. */
+  function next(run: () => Promise<unknown>): void { ahead = run; void inLine(() => undefined); }
   /** For a question's screen: what tells it that the question is shown next, once its turn has come (`screen.ts`). */
   const showsNext = new WeakMap<GateContext, () => void>();
-  /** Questions that would create the same rule are asked once. */
-  const inflight = new Map<string, Promise<Answer | undefined>>();
   let saveFailureTold = false;
   /** The user stopped the turn (Deny and stop, Esc): questions still waiting in it are refused without being shown, until the user's next message. */
   let stoppedAt: number | undefined;
@@ -183,43 +215,43 @@ export function createGate(dependencies: GateDependencies) {
   }
 
   /** The allow rule of the user's that held for a command still refused, as a refusal names it to the model. */
-  function overruledName(judged: Judged, context: GateContext): string | undefined {
-    const rule = overruledRule(judged.decision, judged.entries);
+  function overruledName(v: Verdict, context: GateContext): string | undefined {
+    const rule = overruledRule(v.decision, v.entries);
     return rule && ruleFor(rule, dependencies.environment(context.cwd).home);
   }
 
-  function judge(event: GateEvent, context: GateContext): Judged {
+  const callOf = (event: GateEvent) => ({ tool: event.toolName, input: event.input });
+  const boxNow = (event: GateEvent) => dependencies.box?.(event) ?? noSandboxBox(rules.current().rules.level);
+  const look = (tool: string) => dependencies.lookOffer?.(tool) === true;
+  const count = (name: string) => dependencies.assignable?.count(name) ?? 0;
+  /** What a judgement of this call follows from, now. */
+  const inputNow = (event: GateEvent, context: GateContext, occasion: Occasion): Input => {
     const snapshot = rules.current();
     const identity = catalog.identify(event.toolName);
-    let forCall: Rules = snapshot.rules;
-    let outdated: StoredToolRule | undefined;
-    if (identity) {
-      // A rule belongs to the tool it was given for: another source does not inherit it, and an
-      // allow is asked once more when the parameters changed. Only that one rule is
-      // set aside; other rules for the same tool, in other scopes, keep counting.
-      const valid = snapshot.tools.filter((rule) => {
-        if (rule.tool !== event.toolName) return true;
-        if (toolRuleApplies(rule, identity)) return true;
-        if (rule.decision === "allow" && !(rule.source && rule.source !== identity.source)) outdated = rule;
-        return false;
-      });
-      if (valid.length !== snapshot.tools.length) forCall = { ...snapshot.rules, tools: mergeToolRules(valid) };
-    }
-    const info = identity ? { parameters: identity.parameters, builtin: identity.builtin, ...(identity.fileShape ? { fileShape: true } : {}) } : undefined;
-    const decision = evaluateFn!({ tool: event.toolName, input: event.input }, forCall, dependencies.environment(context.cwd), info);
-    // The change is worth a word only when it is the reason for asking.
-    const schemaChanged = outdated !== undefined && decision.reason === "no-tool-rule";
-    // What the question offers is bound here, once, to the tool it was judged for.
-    const offered = decision.suggestion && { suggestion: offeredFor(decision.suggestion, identity), ...(decision.more ? { more: decision.more.map((item) => offeredFor(item, identity)) } : {}) };
-    return { decision: offered ? { ...decision, ...offered } : decision, version: snapshot.version, identity, schemaChanged, allowedWith: schemaChanged ? outdated?.params : undefined, entries: snapshot.entries, level: forCall.level };
+    return { call: callOf(event), snapshot, env: dependencies.environment(context.cwd), ...(identity ? { identity } : {}), box: boxNow(event), occasion, look, count };
+  };
+  const tell = (work: (witness: Witness) => void) => tellWitness(dependencies.witness, work);
+  /** The verdict on a call as things are now. */
+  const judge = (event: GateEvent, context: GateContext, occasion: Occasion = "call"): Verdict => {
+    let input = inputNow(event, context, occasion);
+    tell((witness) => { input = witness.hear(event, input); });
+    const v = core!.judgeCall(input);
+    tell((witness) => witness.judged(event, context, input, v));
+    return v;
+  };
+
+  /** Lets a call through: into the sandbox as it is now, or outside it. `told`: whether a question said that it runs outside. */
+  function letThrough(event: GateEvent, v: Verdict, told?: boolean): void {
+    try { dependencies.record?.(event.toolCallId, v.binding(boxNow(event), told)); } catch { /* where it runs is then as nobody said */ }
   }
 
-  async function respond(request: AskRequest, context: GateContext): Promise<Answer> {
+  async function respond(asking: Asking): Promise<Answer> {
+    const { request, context } = asking;
     let failed = false;
     for (const responder of dependencies.responders) {
       try {
         const answer = await responder(request, context);
-        if (answer && valid(request, answer)) return answer;
+        if (answer && valid(asking.q.items, answer)) return answer;
       } catch (error) {
         // Whether the user is typing could not be told: no question is shown at all, and the call is blocked.
         if (error instanceof TypingUnknown) throw error;
@@ -240,9 +272,11 @@ export function createGate(dependencies: GateDependencies) {
    */
   function consult(asking: Asking): { answered?: Promise<Decided | undefined>; wait?: Promise<Decided | undefined> } | undefined {
     const { request, context, place } = asking;
-    if (asking.toUser || asking.judged.askedAgain || !request.delegable || !dependencies.delegate) return undefined;
+    if (asking.q.speaker !== "delegate-first") tell((witness) => witness.delegate(asking.event, { state: "not-built", why: "only-the-user" }));
+    if (!asking.q.consultable || !dependencies.delegate) return undefined;
+    if (asking.q.speaker !== "delegate-first") return {};
     let deciding: Promise<Decided | undefined> | undefined;
-    try { deciding = dependencies.delegate(request, context, place)?.catch(() => undefined); } catch { deciding = undefined; }
+    try { deciding = dependencies.delegate(request, context, place, asking)?.catch(() => undefined); } catch { deciding = undefined; }
     if (!deciding) return {};
     const answered = deciding;
     const wait = new Promise<Decided | undefined>((resolve) => {
@@ -251,7 +285,7 @@ export function createGate(dependencies: GateDependencies) {
       void answered.then(finish);
       // An answer before the call's turn needs no turn. Otherwise it waits in its turn, so that it never shows over a
       // question, and the question that may follow comes up where it was.
-      const turn = queue.then(async () => {
+      void inLine(async () => {
         if (done) return;
         // The user stopped the turn meanwhile, or Pi the call: nothing is shown, and the call is refused below without waiting.
         if (stopped() || callOver(context)) { finish(undefined); return; }
@@ -260,8 +294,7 @@ export function createGate(dependencies: GateDependencies) {
         let close: (() => void) | undefined;
         try { close = dependencies.thinking?.(request, context, () => { mine(); finish(undefined); }); } catch { close = undefined; }
         try { await Promise.race([answered, myself]); } finally { try { close?.(); } catch { /* the view is gone already */ } }
-      });
-      queue = turn.catch(() => undefined);
+      }).catch(() => undefined);
     });
     return { answered, wait };
   }
@@ -272,8 +305,8 @@ export function createGate(dependencies: GateDependencies) {
    * `undefined` when the user is asked.
    */
   function afterDelegate(asking: Asking, consulted: boolean): { result: GateResult | Promise<GateResult> } | undefined {
-    const { event, context, judged, place, request, decided } = asking;
-    const { decision } = judged;
+    const { event, context, v, place, request, decided } = asking;
+    const { decision } = v;
     if (consulted) {
       // The user stopped the turn while it decided: refused, as a question asked after.
       if (stopped()) {
@@ -285,21 +318,20 @@ export function createGate(dependencies: GateDependencies) {
         record(now(place), event, decision, "deny", "user", "cancel", decided?.judgement);
         return { result: { block: true, reason: blocked(decision, "cancelled") } };
       }
-      // Its answer is for the call as it was judged: if the rules or the tool changed while it thought, the call is judged
-      // again, and a question left is asked as it is now, by whoever may answer it now. Another
-      // Pi window may have saved a rule meanwhile: the files are looked at first.
+      // Its answer is for the call as it was judged: if the rules, the tool or where the call runs changed while it
+      // thought, a question left is asked as it is now, by whoever may answer it now. Another Pi window may have saved a
+      // rule meanwhile: the files are looked at first.
       if (decided) {
         try { rules.checkStale(true); } catch { /* the rules as last read */ }
         const held = pausedNow();
         if (held) return { result: held };
-      }
-      if (decided && (rules.current().version !== judged.version || catalog.identify(event.toolName)?.schema !== judged.identity?.schema)) {
-        return { result: settle(event, context, judge(event, context), place) };
+        const again = judge(event, context);
+        if (!core!.compare(v, again, "delegate", { choice: "once", by: "delegate" })) return { result: settle(event, context, again, place) };
       }
     }
     if (decided?.verdict === "approve") {
       record(now(place), event, decision, "allow", "delegate", "once", decided.judgement);
-      try { dependencies.onAllowed?.(event, decision, asking.runsOutside); } catch { /* a listener's failure is not ours */ }
+      letThrough(event, v, asking.q.notice !== "none");
       return { result: undefined };
     }
     asking.heardBefore = decided?.verdict === "refuse" && asks.overruled(event, context.cwd);
@@ -311,16 +343,15 @@ export function createGate(dependencies: GateDependencies) {
     }
     if (!context.hasUI) {
       record(now(place), event, decision, "deny", "default", undefined, decided?.judgement);
-      return { result: { block: true, reason: blocked(decision, "no-ui", undefined, overruledName(judged, context)) } };
+      return { result: { block: true, reason: blocked(decision, "no-ui", undefined, overruledName(v, context)) } };
     }
     // Refused again after the user allowed it: the question says what it found, with what the user can do about it.
     if (asking.heardBefore) {
       request.careful = true;
-      request.warning = [request.warning, text.delegate.found(decided?.judgement.flagged ?? [])].filter(Boolean).join("\n");
       request.habit ??= text.delegate.allowedBefore(request.options.some((option) => option.choice === "session"));
     }
-    // It left this to the user: the question says why, or it looks as if it had never been asked.
-    if (decided?.verdict === "human") request.warning = [request.warning, text.delegate.noAnswer(decided.judgement.concerns?.[0])].filter(Boolean).join("\n");
+    // Where it left this to the user, the question says why, or it looks as if it had never been asked.
+    warn(asking);
     return undefined;
   }
 
@@ -328,66 +359,75 @@ export function createGate(dependencies: GateDependencies) {
   const offersNow = (asking: Asking) => {
     if (asking.toUser) return undefined;
     try { rules.checkStale(true); } catch { /* the rules as last read */ }
-    return dependencies.sessionOffer?.(asking.judged.decision, asking.event);
+    return core!.sessionOfferNow(asking.v, boxNow(asking.event));
   };
+  /** What a question offers for the session. */
+  const offeredIn = ({ q }: Asking) => q.items.map((item) => item.choice).find((choice) => choice === "sandbox" || choice === "folders");
 
   /**
-   * The user's answer, in the question's turn, one prompt on screen at a time. One answer serves calls that would store
-   * the same rule (`shared`). Resolves to `undefined` when the question was out of date when its turn came.
+   * An answer for the session is put in place, and the call goes where it says; else why it does not run, for the model.
+   * A sandbox that cannot hold the call runs nothing.
    */
-  function answerInTurn(asking: Asking): { answer: Promise<Answer | undefined>; shared: boolean } {
-    const { event, context, judged, request, suggestion, more, category, unlisted } = asking;
-    const { decision } = judged;
-    // One answer serves calls that would store the same rule, and run on the same side of the sandbox: a question
-    // that did not say "outside" does not let a call run outside.
-    // The model's ask about a refused call is a question of its own.
-    // Runs of one script differ by their arguments, which the rule leaves out: each is a question of its own.
-    const oneRun = [suggestion, ...(more ?? [])].some((item) => item?.kind === "command" && namesScript(item.prefix)) ? [wholeSummary(event, decision.facts)] : [];
-    // Nor does an answer for the session serve a call it was not offered for.
-    const forSession = request.options.find((option) => option.choice === "sandbox" || option.choice === "folders")?.choice ?? "";
-    const key = suggestion && !asking.toUser && category !== "dangerous" && category !== "config" ? `${category}:${asking.runsOutside ? "outside:" : ""}${forSession}:${JSON.stringify([suggestion, ...(more ?? []), ...oneRun])}` : undefined;
-    const shared = key ? inflight.get(key) : undefined;
-    if (shared) return { answer: shared, shared: true };
-    // When its turn comes, an earlier answer may have changed the rules. Then this request is
+  async function putInPlace(choice: SessionOffer, { event, v }: Asking): Promise<string | undefined> {
+    try {
+      const box = await dependencies.activate?.(choice, event);
+      if (choice === "folders" || !box) return undefined;
+      const inside = core!.takeInSandbox(v, box);
+      if (!inside) return text.sandbox.notRun(dependencies.whyNotRun?.() ?? text.sandbox.gone);
+      dependencies.record?.(event.toolCallId, inside);
+      return undefined;
+    } catch { return text.entry.cannotJudge; }
+  }
+
+  /**
+   * The user's answer, in the question's turn, one prompt on screen at a time. It is for the call that is shown, and for no
+   * other. Resolves to `undefined` when the question was out of date when its turn came.
+   *
+   * It returns the turn's own promise, and `ask` goes on from that one: what `ask` does with an answer before it waits for
+   * anything (the rules it saves, the look, the stop, the pause of the sandbox) is then done before the next in line is
+   * judged. An `async` function here, or an `await` in `ask` before those, would let the next one go first.
+   */
+  function answerInTurn(asking: Asking): Promise<Answer | "stopped" | "cancelled" | undefined> {
+    const { event, context, v, q } = asking;
+    const { decision } = v;
+    // When its turn comes, an earlier answer, or anything else, may have changed what it asks. Then this request is
     // out of date: the call is judged again, which either settles it or asks about what is left.
-    const turn = queue.then((): Answer | undefined | Promise<Answer | undefined> => {
+    return inLine((): Answer | "stopped" | "cancelled" | undefined | Promise<Answer | undefined> => {
       // The user stopped the turn while this question waited: it is refused unshown, as one asked after.
-      if (stopped()) return { choice: "deny-stop", by: "user" };
+      if (stopped()) return "stopped";
       // Pi stopped the call itself while its question waited: nobody is asked, as a dialog of Pi's gives no answer then.
-      if (callOver(context)) return { choice: "cancel", by: "user" };
+      if (callOver(context)) return "cancelled";
       // Another Pi window may have saved a rule while this waited.
       try { rules.checkStale(true); } catch { /* the rules as last read */ }
-      if (rules.current().version !== judged.version) return undefined;
-      // An answer for the session given meanwhile may settle it: the sandbox turned on, or the folders allowed. The
+      // Told by the check its answer will meet: a question whose yes would not be used, or that needs none, is not shown.
+      const again = judge(event, context);
+      if (!core!.compare(v, again, "show", { choice: "once", by: "user" })) return undefined;
+      // An answer for the session given meanwhile may settle it: the folders allowed. The
       // model's ask about this very call is the user's to answer, whatever settles it.
-      if (!asking.toUser && (dependencies.sessionAllows?.(decision, event) || (!asking.sandboxed.outside && !asking.sandboxed.contained && dependencies.inside?.(event) === true))) return undefined;
+      if (core!.foldersNow(v, boxNow(event))) return undefined;
       // What it offers for the session changed meanwhile (a sandbox that did not start, a rule it cannot hold): asked anew.
-      if (offersNow(asking) !== asking.session) return undefined;
-      if (unlisted.length && asking.counted().length !== asking.listable.length) {
-        asking.listable = asking.counted();
-        request.options = asking.optionsFor(asking.listable);
-      }
+      if (offersNow(asking) !== offeredIn(asking)) return undefined;
+      const items = core!.refreshItems(asking.q, count);
+      if (items !== asking.q.items) offer(asking, items);
       try { dependencies.asking?.(asked(decision.facts)); } catch { /* a listener's failure is not ours */ }
       // Its turn has come and it is shown next: the screen stays for it, whatever it reads first.
       showsNext.get(context)?.();
       asking.shown = Date.now();
+      tell((witness) => witness.shown(asking));
       // The user's allows are counted in the question's own turn, before the next one in line is shown.
-      return respond(request, context).then(async (given) => {
+      return respond(asking).then(async (given) => {
         const allows = given && ALLOWS.has(given.choice);
-        if (allows && unlisted.length && given.by === "user") { try { dependencies.assignable?.add(unlisted); } catch { /* a count is only an offer */ } }
+        if (allows && q.unlisted.length && given.by === "user") { try { dependencies.assignable?.add(q.unlisted); } catch { /* a count is only an offer */ } }
         // An answer for the session is put in place in its own turn: the questions in line behind it see it. One that no
         // longer holds when it is given (another window saved a rule it cannot hold) is out of date: asked anew.
         if (given && (given.choice === "sandbox" || given.choice === "folders") && offersNow(asking) !== given.choice) return undefined;
         if (given && (given.choice === "sandbox" || given.choice === "folders") && !callOver(context)) {
-          const notRun = await (dependencies.forSession?.(given.choice, decision, event) ?? Promise.resolve(undefined)).catch(() => text.entry.cannotJudge);
+          const notRun = await putInPlace(given.choice, asking);
           if (notRun) return { ...given, notRun };
         }
         return given;
       });
     });
-    queue = turn.catch(() => undefined);
-    if (key) { inflight.set(key, turn); void turn.finally(() => inflight.delete(key)).catch(() => undefined); }
-    return { answer: turn, shared: false };
   }
 
   /**
@@ -397,21 +437,29 @@ export function createGate(dependencies: GateDependencies) {
    * saved meanwhile. It does not: the answer is not used, and the call is judged as it is now, which asks again if a
    * question is left. A no holds whatever changed, and needs no second judgement. `undefined` when the answer is used.
    */
-  function judgedAgain(asking: Asking, answer: Answer | undefined): { result: GateResult | Promise<GateResult> } | undefined {
-    const { event, context, judged, place, toUser } = asking;
-    if (!answer) {
-      const again = judge(event, context);
-      return { result: toUser && again.decision.kind === "ask" ? ask(event, context, again, place, toUser) : settle(event, context, again, place) };
+  function judgedAgain(asking: Asking, answer: Answer | undefined, application?: ToUser): { result: End | Promise<End> } | undefined {
+    const { event, context, place } = asking;
+    function reconsider(again: Verdict, changed: boolean): End | Promise<End> {
+      if (!application) {
+        const result = settle(event, context, changed ? again.forOccasion("changed") : again, place);
+        return result instanceof Promise ? result.then(ordinary) : ordinary(result);
+      }
+      const paused = pausedNow();
+      if (paused) return ordinary(paused);
+      if (again.rule.kind === "allow") return { kind: "settled" };
+      if (again.rule.kind === "deny") return { kind: "blocked", block: { block: true, reason: blocked(again.decision, again.rule.how, undefined, overruledName(again, context)) } };
+      const own = again.rule.kind === "confirm";
+      const occasion = !own ? (changed ? "model-changed" : "model") : (changed ? "changed" : "call");
+      return ask(event, context, again.forOccasion(occasion), place, application, own);
     }
+    if (!answer) return { result: reconsider(judge(event, context), false) };
     if (!NO.has(answer.choice)) {
       try { rules.checkStale(true); } catch { /* the rules as last read */ }
       const held = pausedNow();
-      if (held) return { result: held };
+      if (held) return { result: ordinary(held) };
       const again = judge(event, context);
-      if (!keeps(answer, asking.request, judged, again, asking.sandboxed, event, (asked) => dependencies.inside?.(asked))) {
-        const anew: Judged = { ...again, askedAgain: true };
-        return { result: toUser && anew.decision.kind === "ask" ? ask(event, context, anew, place, toUser) : settle(event, context, anew, place) };
-      }
+      // Answered to run in the sandbox: that is where the question now says it runs.
+      if (!core!.compare(asking.v, again, "answer", answer, answer.choice === "sandbox")) return { result: reconsider(again, true) };
     }
     return undefined;
   }
@@ -427,154 +475,160 @@ export function createGate(dependencies: GateDependencies) {
   }
 
   /** What an answer stores: the names chosen for the list, the look it asked for, and its rules, saved while the call goes on. */
-  function saveAnswer(asking: Asking, answer: Answer, shared: boolean): { allowed: boolean; created: { scope: Scope; rule: RuleInput }[] } {
-    const { context, judged, request } = asking;
+  function saveAnswer(asking: Asking, answer: Answer): boolean {
+    const { context, v, q } = asking;
     const allowed = ALLOWS.has(answer.choice);
-    // The names chosen go on the user's list (2.1).
-    if (answer.choice === "assignable" && !shared) save(context, { kind: "assignable", add: asking.listable });
-    // The look's one question waits its turn with the questions, so that two dialogs never show at once.
-    // Only the call that asked starts the look: calls sharing its answer do not start another.
-    if (answer.choice === "look" && !shared && dependencies.onLook) { const tool = judged.decision.facts.tool; queue = queue.then(() => dependencies.onLook!(context, tool)).catch(() => undefined); }
-    const created = allowed && !shared ? rulesFor(request, answer.choice as Choice) : [];
+    const chosen = q.items.find((item) => item.choice === answer.choice);
+    // The names chosen go on the user's list.
+    if (chosen?.choice === "assignable") save(context, { kind: "assignable", add: [...chosen.names] });
+    // The look's one question comes next, in the line of the questions, so that two dialogs never show at once.
+    if (answer.choice === "look" && dependencies.onLook) { const tool = v.decision.facts.tool; next(() => dependencies.onLook!(context, tool)); }
+    const created = allowed && chosen && "save" in chosen ? chosen.save : [];
     // It takes the place of a rule for the same thing saved while the question was open: said once.
-    const known = new Set(judged.entries.map((entry) => JSON.stringify([entry.scope, ruleKey(entry.rule), effectOf(entry.rule)])));
+    const known = new Set(v.entries.map((entry) => JSON.stringify([entry.scope, ruleKey(entry.rule), effectOf(entry.rule)])));
     const replaces = created.some(({ scope, rule }) => rules.current().entries.some((entry) => entry.scope === scope && ruleKey(entry.rule) === ruleKey(rule)
       && effectOf(entry.rule) !== effectOf(rule) && !known.has(JSON.stringify([entry.scope, ruleKey(entry.rule), effectOf(entry.rule)]))));
     if (replaces) { try { dependencies.onReplaced?.(context); } catch { /* a listener's failure is not ours */ } }
+    if (created.length) tell((witness) => witness.saved(asking.event, created));
     for (const rule of created) save(context, { kind: "add", ...rule });
-    return { allowed, created };
+    return allowed;
   }
 
   /** The answer's line in the log, then who is told, and what Pi gets: the call goes on, or is blocked with why. */
-  function conclude(asking: Asking, answer: Answer, allowed: boolean, created: readonly { scope: Scope }[]): GateResult {
+  function conclude(asking: Asking, answer: Answer, allowed: boolean, model: boolean): End {
     const { event, context, place, decided, late } = asking;
-    const { decision } = asking.judged;
-    // The question asked once for several calls is judged once, with the first.
+    const { decision } = asking.v;
     // Its answer was no answer, or the user did not wait for it (6b): written next to the user's.
     const judging = decided ? Promise.resolve(decided.judgement) : late;
     const settled = answer;
     const at = now(place);
     const waited = asking.shown === undefined ? undefined : Date.now() - asking.shown;
-    records.answered(at, event, decision, allowed ? "allow" : "deny", settled.by, settled.by === "error" ? undefined : settled.choice, waited, judging);
+    records.answered(at, event, decision, allowed ? "allow" : "deny", settled.by, settled.by === "error" ? undefined : settled.choice, waited, judging, decided?.judgement);
     // The user allowed a search whose files could not be listed: it may go on as written (`unseenAllowed`).
-    if (allowed && decision.reason === "unseen-search") unseen.add(event.toolCallId);
+    if (!model && allowed && asking.q.unseen) unseen.add(event.toolCallId);
     if (allowed) {
-      if (settled.by === "user") { try { dependencies.onAllowed?.(event, decision, asking.runsOutside); } catch { /* a listener's failure is not ours */ } }
-      return undefined;
+      if (settled.by !== "user") return { kind: "settled" };
+      const yes: UserYes = { kind: "yes", verdict: asking.v, note: answer.note };
+      if (model) asks.allowed(event, context.cwd, yes);
+      else letThrough(event, asking.v, asking.q.notice !== "none");
+      return yes;
     }
     // Nobody said no when the question could not be shown, or Pi stopped the call while it was asked about.
-    const refused = settled.by === "user" && !(answer.choice === "cancel" && callOver(context));
-    if (refused) { try { dependencies.onDenied?.(event); } catch { /* a listener's failure is not ours */ } }
-    // The user took the yes back: what Approve for me says goes to the model again.
-    if (refused && asking.heardBefore) asks.takeBack(event, context.cwd);
+    const refused = settled.by === "user";
+    if (refused) { try { dependencies.onDenied?.(event, asking.q.pauseOnNo); } catch { /* a listener's failure is not ours */ } }
+    // A no takes back every earlier yes for this call that is not used, whoever asked: what Approve for me says goes to the model again.
+    if (refused) asks.denied(event, context.cwd);
     if (answer.choice === "deny-stop" && settled.by === "user") {
       stoppedAt = dependencies.message();
       // A batch of calls in Pi goes on unless every one says stop: the turn is stopped by Pi itself.
       try { context.abort?.(); } catch { /* the turn is still refused call by call */ }
-      return { block: true, reason: blocked(decision, "stopped"), terminate: true };
+      return { kind: "no", block: { block: true, reason: blocked(decision, "stopped"), terminate: true } };
     }
-    return { block: true, reason: blocked(decision, settled.by === "error" ? "unshown" : answer.choice === "cancel" ? "cancelled" : "denied", answer.note) };
+    return { kind: refused ? "no" : "blocked", block: { block: true, reason: blocked(decision, settled.by === "error" ? "unshown" : answer.choice === "cancel" ? "cancelled" : "denied", answer.note) } };
   }
 
-  /** `toUser`: the model asked the user about a call Approve for me did not allow, in `said`, with what it `found`. */
-  async function ask(event: GateEvent, context: GateContext, judged: Judged, place: Place, toUser?: ToUser): Promise<GateResult> {
-    const { decision } = judged;
+  /**
+   * `toUser`: the model asked the user about a call Approve for me did not allow, in `said`, with what it `found`. The call
+   * does not run now. `own`: it is dangerous by now, and is shown as the call's own confirmation, without the model's words.
+   */
+  async function ask(event: GateEvent, context: GateContext, v: Verdict, place: Place, toUser?: ToUser, own = false): Promise<End> {
+    const model = toUser !== undefined;
+    const { decision } = v;
     if (stopped()) {
       record(now(place), event, decision, "deny", "user", "deny-stop");
-      return { block: true, reason: blocked(decision, "stopped"), terminate: true };
+      return { kind: "blocked", block: { block: true, reason: blocked(decision, "stopped"), terminate: true } };
     }
-    const asking = question(dependencies, event, context, judged, place, toUser);
+    const asking = question(dependencies, event, context, v, place, own ? undefined : toUser);
+    if (own) asking.request.noteHelp = text.prompt.noteFirst;
     const consulted = consult(asking);
     if (consulted?.wait) {
       asking.decided = await consulted.wait;
       if (!asking.decided) asking.late = consulted.answered!.then((given) => given?.judgement);
     }
     const delegated = afterDelegate(asking, consulted !== undefined);
-    if (delegated) return delegated.result;
-    const { answer: answering, shared } = answerInTurn(asking);
-    const given = await answering;
+    if (delegated) return ordinary(await delegated.result);
+    let given: Awaited<ReturnType<typeof answerInTurn>>;
+    try { given = await answerInTurn(asking); }
+    catch (error) {
+      if (!model || !(error instanceof TypingUnknown)) throw error;
+      given = { choice: "cancel", by: "error" };
+    }
     // Pi stopped the call while it was asked about: a yes that still came is not used. Nothing is saved, nothing runs.
-    const answer: Answer | undefined = given && callOver(context) && !NO.has(given.choice) ? { choice: "cancel", by: "user" } : given;
+    if (given === "stopped" || given === "cancelled" || (given && callOver(context) && (given.choice === "cancel" ? given.by === "user" : !NO.has(given.choice)))) {
+      const stop = given === "stopped";
+      records.answered(now(place), event, decision, "deny", "user", stop ? "deny-stop" : "cancel", asking.shown === undefined ? undefined : Date.now() - asking.shown, asking.decided ? Promise.resolve(asking.decided.judgement) : asking.late, asking.decided?.judgement);
+      return { kind: "blocked", block: { block: true, reason: blocked(decision, stop ? "stopped" : "cancelled"), ...(stop ? { terminate: true } : {}) } };
+    }
+    const answer = given;
     // An answer for the session that could not be put in place: the call does not run, whatever is judged now.
     if (answer?.notRun) {
-      records.answered(now(place), event, decision, "deny", "user", answer.choice, asking.shown === undefined ? undefined : Date.now() - asking.shown, asking.decided ? Promise.resolve(asking.decided.judgement) : asking.late);
-      return { block: true, reason: answer.notRun };
+      records.answered(now(place), event, decision, "deny", "user", answer.choice, asking.shown === undefined ? undefined : Date.now() - asking.shown, asking.decided ? Promise.resolve(asking.decided.judgement) : asking.late, asking.decided?.judgement);
+      return ordinary({ block: true, reason: answer.notRun });
     }
-    // Answered to run in the sandbox: that is where the question now says it runs.
-    if (answer?.choice === "sandbox") asking.sandboxed = { outside: false, contained: true };
-    const again = judgedAgain(asking, answer);
+    const again = judgedAgain(asking, answer, toUser);
     if (again) return again.result;
-    const { allowed, created } = saveAnswer(asking, answer!, shared);
-    // What holds for the rest of the session is in place (`answerInTurn`); a call that shares the answer is put there too.
-    // A sandbox that cannot hold the call runs nothing.
-    if (answer!.choice === "sandbox" || answer!.choice === "folders") {
-      const notRun = shared ? await (dependencies.forSession?.(answer!.choice, decision, event) ?? Promise.resolve(undefined)).catch(() => text.entry.cannotJudge) : undefined;
-      if (notRun) {
-        records.answered(now(place), event, decision, "deny", "user", answer!.choice, asking.shown === undefined ? undefined : Date.now() - asking.shown, asking.decided ? Promise.resolve(asking.decided.judgement) : asking.late);
-        return { block: true, reason: notRun };
-      }
+    const allowed = saveAnswer(asking, answer!);
+    // A call the model asked about does not run now: its note goes with the answer to that.
+    if (allowed && answer!.note && !model) {
+      try { dependencies.onNote?.(event, asking.request.summary, answer!.note); } catch { /* a listener's failure is not ours */ }
     }
-    // The note goes with the call it was typed for, not with one that shares the answer. A call the model asked about
-    // does not run now: its note goes with the answer to that.
-    if (allowed && answer!.note && !shared) {
-      if (toUser) toUser.noted?.(answer!.note);
-      else try { dependencies.onNote?.(event, asking.request.summary, answer!.note); } catch { /* a listener's failure is not ours */ }
-    }
-    return conclude(asking, answer!, allowed, created);
+    return conclude(asking, answer!, allowed, model);
   }
 
   /** A decided call: allow, or deny with a reason the model can act on. */
-  function settle(event: GateEvent, context: GateContext, judged: Judged, place: Place, told?: boolean): GateResult | Promise<GateResult> {
+  function settle(event: GateEvent, context: GateContext, v: Verdict, place: Place): GateResult | Promise<GateResult> {
     const held = pausedNow();
-    if (held) return held;
-    const { decision } = judged;
+    if (held) { tell((witness) => witness.paused(event)); return held; }
+    const { decision, rule } = v;
     // The user allowed this very call when the model asked: it runs once, as answered. What is refused stays so,
     // and a call the rules now allow uses the allowance up, so that it is not left for later.
-    const yes = asks.pass(event);
-    if (yes && decision.kind === "ask") {
+    const allowed = asks.pass(event, context.cwd, (old) => core!.compare(old, v, "replay", { choice: "once", by: "user" }));
+    const yes = allowed && (allowed.rule.kind === "ask" || allowed.rule.kind === "confirm") ? allowed.rule.question() : undefined;
+    if (yes && rule.kind === "ask") {
       record(now(place), event, decision, "allow", "user", "approved");
-      try { dependencies.onAllowed?.(event, decision, yes.outside); } catch { /* a listener's failure is not ours */ }
+      letThrough(event, v, yes.notice !== "none");
       return undefined;
     }
-    if (decision.kind === "allow") {
-      record(now(place), event, decision, "allow", byOf(decision.reason));
+    if (rule.kind === "allow") {
+      record(now(place), event, decision, "allow", rule.by);
       // What a question said about where the call runs holds to the end, whatever was judged since.
-      try { dependencies.onAllowed?.(event, decision, told ?? yes?.outside); } catch { /* a listener's failure is not ours */ }
+      letThrough(event, v, yes && yes.notice !== "none");
       return undefined;
     }
-    if (decision.kind === "ask" && dependencies.sandbox?.(decision, event)) {
+    if (rule.kind === "deny") {
+      record(now(place), event, decision, "deny", rule.by);
+      // Only Strict refuses what it would otherwise ask about; any other refusal is the rules' own (You Shall Pass refuses a search it cannot list).
+      return { block: true, reason: blocked(decision, rule.how, undefined, overruledName(v, context)) };
+    }
+    const { resolution } = rule;
+    if (resolution.kind === "sandbox") {
+      dependencies.record?.(event.toolCallId, resolution.binding);
       record(now(place), event, { ...decision, kind: "allow", reason: "sandbox", detail: `sandbox: ${decision.reason}` }, "allow", "sandbox");
       return undefined;
     }
-    if (decision.kind === "ask" && dependencies.sessionAllows?.(decision, event)) {
+    if (resolution.kind === "folders") {
       record(now(place), event, { ...decision, kind: "allow", reason: "session-folders", detail: `session: ${decision.reason}` }, "allow", "rule");
       return undefined;
-    }
-    if (decision.kind === "deny") {
-      const fixed = decision.reason === "secret-path" || decision.reason === "user-deny-rule";
-      record(now(place), event, decision, "deny", fixed ? byOf(decision.reason) : "default");
-      // Only Strict refuses what it would otherwise ask about; any other refusal is the rules' own (You Shall Pass refuses a search it cannot list).
-      return { block: true, reason: blocked(decision, !fixed && judged.level === "strict" ? "strict" : "rule", undefined, overruledName(judged, context)) };
     }
     // Without a screen only Approve for me can answer, when the user let it (6b); ask() refuses what it leaves.
     if (!context.hasUI && !dependencies.delegate) {
       record(now(place), event, decision, "deny", "default");
-      return { block: true, reason: blocked(decision, "no-ui", undefined, overruledName(judged, context)) };
+      return { block: true, reason: blocked(decision, "no-ui", undefined, overruledName(v, context)) };
     }
-    return shown(event, context, judged, place);
+    return shown(event, context, v, place).then(forPi);
   }
 
   /** A question on its own screen (`screen`), from the wait for Approve for me to the answer. */
-  function shown(event: GateEvent, context: GateContext, judged: Judged, place: Place, toUser?: ToUser): Promise<GateResult> {
+  function shown(event: GateEvent, context: GateContext, v: Verdict, place: Place, toUser?: ToUser): Promise<End> {
     const screen = dependencies.screen?.(context);
-    if (!screen) return ask(event, context, judged, place, toUser);
+    if (!screen) return ask(event, context, v, place, toUser);
     if (screen.coming) showsNext.set(screen.context, screen.coming);
-    return ask(event, screen.context, judged, place, toUser).finally(screen.end);
+    return ask(event, screen.context, v, place, toUser).finally(screen.end);
   }
 
   /** Judges a call where it is made. Synchronous when the judgement is; an allowed call then waits for its result. */
   function check(event: GateEvent, context: GateContext, place: Place): GateResult | Promise<GateResult> {
-    if (!evaluateFn) return preloadEvaluate().then(() => check(event, context, place), (error: unknown) => failed(event, place, error));
+    if (!core) return preloadEvaluate().then(() => check(event, context, place), (error: unknown) => failed(event, place, error));
     const allowed = (result: GateResult) => {
       if (!result) records.ran(event, place);
       return result;
@@ -585,7 +639,7 @@ export function createGate(dependencies: GateDependencies) {
   }
 
   function failed(event: GateEvent, place: Place, error: unknown): GateResult {
-    try { failure(event, place, error); } catch { /* the log failed too */ }
+    try { failure(event, place, failureDecision(callOf(event), error)); } catch { /* the log failed too */ }
     return { block: true, reason: text.entry.cannotJudge };
   }
 
@@ -598,8 +652,9 @@ export function createGate(dependencies: GateDependencies) {
     } catch (error) {
       // Never throw at Pi: an error of ours becomes a question, or a refusal where nobody can be asked.
       try {
-        const decision = failure(event, place, error);
-        return settle(event, context, { decision, version: rules.current().version, schemaChanged: false, entries: [], level: rules.current().rules.level }, place);
+        const decision = failureDecision(callOf(event), error);
+        failure(event, place, decision);
+        return settle(event, context, core!.failureVerdict(callOf(event), decision, rules.current(), boxNow(event), look, count), place);
       } catch {
         return { block: true, reason: text.entry.cannotJudge };
       }
@@ -613,9 +668,7 @@ export function createGate(dependencies: GateDependencies) {
     writeWaiting: records.writeWaiting,
     /** Another question (a site the sandbox is asked about) waits its turn with these, so that two dialogs never show at once. `undefined` when the user stopped the turn. */
     inTurn<T>(ask: () => Promise<T>): Promise<T | undefined> {
-      const turn = queue.then(() => (stopped() ? undefined : ask()));
-      queue = turn.catch(() => undefined);
-      return turn;
+      return inLine(() => (stopped() ? undefined : ask()));
     },
     /** Synchronous unless another process's rules are being read or a question is needed. */
     check,
@@ -637,23 +690,29 @@ export function createGate(dependencies: GateDependencies) {
      * what the model is told.
      */
     async approve(call: string, said: string, context: GateContext, place: Place): Promise<string> {
-      if (!evaluateFn) await preloadEvaluate();
+      if (!core) await preloadEvaluate();
       const held = asks.take(call, context.hasUI);
       if (held === "unknown") return toModel.approval.unknown;
       if (held === "no-screen") return toModel.approval.noScreen;
       // Another Pi window may have saved a rule since the call was refused.
       try { rules.checkStale(true); } catch { /* the rules as last read */ }
-      const judged = judge(held.event, context);
-      if (judged.decision.kind === "allow") return toModel.approval.settled;
-      if (judged.decision.kind === "deny") return toModel.approval.blocked(blocked(judged.decision, "rule", undefined, overruledName(judged, context)));
+      const paused = pausedNow();
+      if (paused) return paused.reason;
+      const v = judge(held.event, context, "model");
+      if (v.rule.kind === "allow") return toModel.approval.settled;
+      if (v.rule.kind === "deny") return toModel.approval.blocked(blocked(v.decision, "rule", undefined, overruledName(v, context)));
       const plain = said.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
-      let outside = false;
-      let note: string | undefined;
-      const result = await shown(held.event, context, judged, place, { said: plain.length > APPROVAL_REASON ? `${plain.slice(0, APPROVAL_REASON - 1)}…` : plain, found: held.found, told: (said) => { outside = said; }, noted: (typed) => { note = typed; } });
-      // A no takes back an earlier yes for this call, used or not: what Approve for me says goes to the model again.
-      if (result?.block) { asks.denied(held.event, context.cwd); return result.reason ?? toModel.approval.refused(); }
-      asks.allowed(held.event, context.cwd, outside);
-      return toModel.approval.allowed(note);
+      const end = await shown(held.event, context, v, place, { said: plain.length > APPROVAL_REASON ? `${plain.slice(0, APPROVAL_REASON - 1)}…` : plain, found: held.found });
+      switch (end.kind) {
+        case "yes": return toModel.approval.allowed(end.note);
+        case "settled": return toModel.approval.settled;
+        case "no": case "blocked": return end.block.reason;
+      }
+    },
+    /** What the sandbox closes for a command as it starts, by the rules of now: what it is only guessed to change of what is protected. */
+    async closedGuesses(command: string, cwd: string): Promise<readonly string[]> {
+      if (!core) await preloadEvaluate();
+      return core!.closedGuesses(command, cwd, rules.current().rules, dependencies.environment(cwd));
     },
     /** A new session: calls blocked or allowed in another are not this one's. */
     forgetApprovals(): void { asks.forget(); records.runEnded(); },

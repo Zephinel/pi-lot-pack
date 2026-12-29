@@ -22,7 +22,6 @@ const { default: extension } = await import("../index.ts");
 const folder = join(home, "agent/pi-lot-pack");
 const file = join(folder, "copy-shortcut.json");
 mkdirSync(folder, { recursive: true });
-test.after(() => rmSync(home, { recursive: true, force: true }));
 test.beforeEach(() => rmSync(file, { force: true }));
 
 function load() {

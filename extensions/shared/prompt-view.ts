@@ -84,10 +84,9 @@ function opened<T extends string>(ui: unknown, request: PromptRequest<T>, signal
     const done = (result: Picked<T>) => { listening(); answering(); close(result); };
     const danger = request.category === "dangerous";
     // A digit answers at once, so it gives only what lasts for this call: a question can come up while the user types.
-    // Never on a dangerous command.
-    // Nor where one key goes past the usual guards: a file that controls what runs later, a run outside the sandbox,
-    // a site question whose no pauses the sandbox.
-    const guarded = danger || request.category === "config" || request.careful === true;
+    // Never where the question says that one key goes past the usual guards: a dangerous command, a file that controls
+    // what runs later, a run outside the sandbox, a site question whose no pauses the sandbox.
+    const guarded = request.careful === true;
     const allow = guarded ? undefined : request.options.find((option) => option.choice === "once");
     const refuse = guarded ? undefined : request.options.find((option) => option.choice === "deny" || option.choice === "no");
     const digits = allow && refuse ? [allow, refuse] : [];

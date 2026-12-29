@@ -25,6 +25,7 @@ import { BAR_LIMITS, HARM_QUESTIONS } from "../src/permissions/delegate/judge.ts
 import { SENDS, stateFor } from "../src/permissions/delegate/state.ts";
 import { evaluate } from "../src/permissions/evaluate/index.ts";
 import { DEFAULT_CONFIG_PATHS, DEFAULT_SECRET_EXCEPTIONS, DEFAULT_SECRETS } from "../src/permissions/evaluate/defaults.ts";
+import { delegateEligible, judgeCall } from "../src/permissions/verdict.ts";
 
 export const SEED = "test/permissions/corpus/delegate.jsonl";
 export const PRINCIPLES = "test/permissions/corpus/delegate-principles.jsonl";
@@ -66,15 +67,25 @@ export function report(samples) {
   return lines.join("\n");
 }
 
+const RULES = { level: "balanced", directories: [{ path: MACHINE.project, access: "read-and-change" }], secrets: DEFAULT_SECRETS, secretExceptions: DEFAULT_SECRET_EXCEPTIONS, configPaths: DEFAULT_CONFIG_PATHS, commands: [], tools: [] };
+const ENVIRONMENT = { cwd: MACHINE.project, home: MACHINE.home, realpath: (path) => path, glob: () => undefined };
+const NO_SANDBOX = { level: "balanced", own: true, mac: false, enabled: false, live: false, paused: false, holdsAll: false, closesSecrets: false, useInPass: false, folders: false, readOnly: false, listed: false, belowClosed: () => false };
+const infoOf = (row) => (BUILTIN.has(row.tool) ? { builtin: true } : { builtin: false, parameters: row.parameters });
+
+/** The call of a row as the gate has it when it asks: its verdict and the question; `undefined` when nobody is asked. */
+function askingOf(row) {
+  const v = judgeCall({ call: { tool: row.tool, input: row.input }, snapshot: { version: 1, rules: RULES, entries: [], tools: [], session: {} }, env: ENVIRONMENT, box: NO_SANDBOX, occasion: "call", look: () => false, count: () => 0,
+    identity: { source: row.source ?? "builtin", schema: "", ...infoOf(row) } });
+  return v.rule.kind === "ask" || v.rule.kind === "confirm" ? { v, q: v.rule.question() } : undefined;
+}
+
 /** What the decision core makes of one seed row on the made-up machine: the question the user would be asked. */
 export function questionOf(row) {
-  const rules = { level: "balanced", directories: [{ path: MACHINE.project, access: "read-and-change" }], secrets: DEFAULT_SECRETS, secretExceptions: DEFAULT_SECRET_EXCEPTIONS, configPaths: DEFAULT_CONFIG_PATHS, commands: [], tools: [] };
-  const environment = { cwd: MACHINE.project, home: MACHINE.home, realpath: (path) => path, glob: () => undefined };
-  const info = BUILTIN.has(row.tool) ? { builtin: true } : { builtin: false, parameters: row.parameters };
-  const decision = evaluate({ tool: row.tool, input: row.input }, rules, environment, info);
+  const decision = evaluate({ tool: row.tool, input: row.input }, RULES, ENVIRONMENT, infoOf(row));
+  const category = categoryOf(decision);
   return {
-    id: row.id, category: categoryOf(decision), reason: decision.reason, tool: decision.facts.tool, title: "", why: "", options: [], cwd: MACHINE.project,
-    summary: row.tool === "bash" ? row.input.command : row.tool, facts: decision.facts, delegable: decision.delegable, kind: decision.kind,
+    id: row.id, category, reason: decision.reason, tool: decision.facts.tool, title: "", why: "", options: [], cwd: MACHINE.project,
+    summary: row.tool === "bash" ? row.input.command : row.tool, facts: decision.facts, delegable: delegateEligible(decision, category), kind: decision.kind,
     ...(row.tool === "bash" ? {} : { input: row.input }),
   };
 }
@@ -100,7 +111,8 @@ export async function judgeSeed(rows, registry, provider, model) {
   const judged = [];
   for (const row of rows) {
     const question = questionOf(row);
-    const deciding = delegateFor(registry, provider, model, row).decide(question, { hasUI: true, cwd: MACHINE.project }, { project: MACHINE.project });
+    const asking = askingOf(row);
+    const deciding = asking && delegateFor(registry, provider, model, row).decide(question, { hasUI: true, cwd: MACHINE.project }, { project: MACHINE.project }, asking);
     const judgement = deciding ? (await deciding).judgement : undefined;
     judged.push({ id: row.id, time: new Date().toISOString(), tool: row.tool, label: "user", outcome: row.expect === "approve" ? "allow" : "deny",
       ...(row.harm ? { harm: row.harm } : {}), ...(row.principle ? { principle: row.principle } : {}), ...(judgement ? { judgement } : { skipped: "not open to the delegate" }) });

@@ -15,8 +15,8 @@ export function passingViewsOf(rules: Rules): { full: Rules; own: Rules } {
   let views = PASSING.get(rules);
   if (!views) {
     const full: Rules = { ...rules, level: "balanced" };
-    const builtIn = builtInSecrets(rules.pi?.folder);
-    views = { full, own: { ...full, secrets: rules.secrets.filter((pattern) => !builtIn.includes(pattern)), configPaths: [] } };
+    const builtIn = [...builtInSecrets(rules.pi?.folder), ...(rules.ownSecrets ?? [])];
+    views = { full, own: { ...full, secrets: rules.secrets.filter((pattern) => !builtIn.includes(pattern)), ownSecrets: [], configPaths: [] } };
     PASSING.set(rules, views);
   }
   return views;

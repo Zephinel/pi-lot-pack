@@ -107,7 +107,8 @@ const BUILTIN = new Set(["read", "write", "edit", "ls", "grep", "find", "bash", 
 const fromPi = (tool) => BUILTIN.has(tool) || tool.startsWith("mcp__");
 const expand = (value) => (typeof value === "string" ? value.replaceAll("<runtime>", RUNTIME) : value);
 
-export function evaluateCorpusCase(item, level) {
+/** What a corpus case is judged from. */
+export function corpusCase(item, level) {
   const input = Object.fromEntries(Object.entries(item.input).map(([key, value]) => [key, expand(value)]));
   const info = fromPi(item.tool) ? { builtin: true } : {};
   // A case may carry user rules of its own and the temporary folders of its environment (scope-table.jsonl).
@@ -120,5 +121,9 @@ export function evaluateCorpusCase(item, level) {
   // And the parts of Pi's own folder, to read.
   rules.pi = { folder: "~/.pi/agent", reads: piFolders(`${HOME}/.pi/agent`, PROJECT, HOME, (path) => path) };
   const env = fakeEnvironment(PROJECT, item.temporary ?? TEMPORARY);
-  return evaluate({ tool: item.tool, input }, rules, item.search === "unlisted" ? { ...env, search: { files: () => undefined, leavingOut: () => [] } } : env, info);
+  return { call: { tool: item.tool, input }, rules, env: item.search === "unlisted" ? { ...env, search: { files: () => undefined, leavingOut: () => [] } } : env, info };
+}
+export function evaluateCorpusCase(item, level) {
+  const { call, rules, env, info } = corpusCase(item, level);
+  return evaluate(call, rules, env, info);
 }

@@ -11,7 +11,6 @@ const home = temporarySync("notifier-connect-");
 process.env.HOME = home;
 process.env.PI_CODING_AGENT_DIR = join(home, "agent");
 const { adapterName, agentPrompt, editLocal, loadedExtensions, localPath, OWN_FILE, piLine, readLocal, SKILL_FILE, typedExtension } = await import("../connect.ts");
-test.after(() => rmSync(home, { recursive: true, force: true }));
 
 const npm = "/h/.pi/agent/npm/node_modules";
 const pack = "/h/.pi/agent/git/host/user/pi-lot-pack";

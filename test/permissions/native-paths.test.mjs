@@ -4,7 +4,7 @@
  * and the copy of Pi's resolution compared with Pi's own, of each version on this machine.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -118,7 +118,6 @@ test("real Pi: a path Pi reads another way opens nothing that was refused, and o
     assert.equal(existsSync(join(place.project, "~notes.txt")), true);
   } finally {
     await pi.end();
-    rmSync(place.root, { recursive: true, force: true });
   }
 });
 
@@ -145,7 +144,6 @@ test("real Pi: a file whose name holds a Unicode space opens by its name or its 
     assert.doesNotMatch(denied.text, MARKS, denied.text);
   } finally {
     await pi.end();
-    rmSync(place.root, { recursive: true, force: true });
   }
 });
 
@@ -164,7 +162,6 @@ test("real Pi: a project in a folder whose name holds a Unicode space", async ()
     assert.match(ordinary.text, /PUBLIC_MARK/);
   } finally {
     await pi.end();
-    rmSync(place.root, { recursive: true, force: true });
   }
 });
 
@@ -173,40 +170,36 @@ for (const { version, path } of resolvers) {
     const pi = await import(path);
     for (const above of ["work", "outer　space"]) {
       const place = world(above);
-      try {
-        const cwd = place.project;
-        for (const name of ["a.txt", "it’s.txt", "shot 1 PM.png", "café.md", "a b.txt", "a\u3000c.txt", "a c.txt", "@lit.txt", "~t.txt", "100%.txt"]) writeFileSync(join(cwd, name), "x");
-        // A link to nothing is an entry to Pi's lookup, though no file is behind it: it wins over another spelling.
-        writeFileSync(join(cwd, "gone\u2019s"), "x");
-        symlinkSync(join(cwd, "nowhere"), join(cwd, "gone's"));
-        const url = (name) => pathToFileURL(join(cwd, name)).href;
-        const forms = [
-          "a.txt", "./a.txt", "src/../a.txt", "src/a.ts", "@a.txt", "@@a.txt", "@./a.txt", `@${join(cwd, "a.txt")}`, "@~/x", "~", "~/x", "~x", "@~",
-          url("a.txt"), url("a.txt").replace("a.txt", "%61.txt"), `@${url("a.txt")}`, "file:///etc/hosts", "file:/etc/hosts", `FILE://${cwd}/a.txt`,
-          "a b.txt", "a　b.txt", " a.txt", "@ a.txt", " @a.txt", "it's.txt", "shot 1 PM.png", "shot 1 pm.png", "café.md", "missing.txt", "miss'ing.txt",
-          "./@lit.txt", "@@lit.txt", "./~t.txt", "100%.txt", url("100%.txt"), "", ".", "..", "/", "//etc/hosts", "src//a.ts", "src/", "$HOME/x", "a.txt ",
-          "~/../x", `file://localhost${cwd}/a.txt`, "file://otherhost/x/a.txt", "@../denied/x.txt", "../denied/x.txt", "l/../denied/d.txt", "denied/../src", url("a\u3000c.txt"), "a\u3000c.txt",
-          "@lit.txt", "gone's", "a.txt/x", "it's.txt/x", "a\u00a0b.txt", url("a\u3000b.txt"), url("it's.txt"),
-        ];
-        const env = environmentFor(cwd, homedir(), []);
-        for (const form of forms) {
-          // `write` places the path as written; the other tools look an entry up as `resolveReadPath` does.
-          for (const lookup of [false, true]) {
-            let want;
-            try { want = lookup ? pi.resolveReadPath(form, cwd) : pi.resolveToCwd(form, cwd); } catch { want = "throws"; }
-            let got;
-            try { got = opened(form, cwd, lookup); } catch { got = "throws"; }
-            assert.equal(got, want, `${JSON.stringify(form)} lookup=${lookup} in ${above}`);
-            const prepared = prepare(form, cwd, lookup, env);
-            if (want === "throws") { assert.equal(prepared, undefined); continue; }
-            assert.notEqual(prepared, undefined, `${JSON.stringify(form)} lookup=${lookup} in ${above}: no spelling`);
-            // Pi opens the file by the spelling it is given; the judgement reads the same file by its own.
-            assert.equal(lookup ? pi.resolveReadPath(prepared.opened, cwd) : pi.resolveToCwd(prepared.opened, cwd), want, `${JSON.stringify(form)} → ${JSON.stringify(prepared.opened)}`);
-            assert.equal(resolvePath(prepared.judged, cwd, env), resolveAbsolute(want, env), `${JSON.stringify(form)} judged as ${JSON.stringify(prepared.judged)}`);
-          }
+      const cwd = place.project;
+      for (const name of ["a.txt", "it’s.txt", "shot 1 PM.png", "café.md", "a b.txt", "a\u3000c.txt", "a c.txt", "@lit.txt", "~t.txt", "100%.txt"]) writeFileSync(join(cwd, name), "x");
+      // A link to nothing is an entry to Pi's lookup, though no file is behind it: it wins over another spelling.
+      writeFileSync(join(cwd, "gone\u2019s"), "x");
+      symlinkSync(join(cwd, "nowhere"), join(cwd, "gone's"));
+      const url = (name) => pathToFileURL(join(cwd, name)).href;
+      const forms = [
+        "a.txt", "./a.txt", "src/../a.txt", "src/a.ts", "@a.txt", "@@a.txt", "@./a.txt", `@${join(cwd, "a.txt")}`, "@~/x", "~", "~/x", "~x", "@~",
+        url("a.txt"), url("a.txt").replace("a.txt", "%61.txt"), `@${url("a.txt")}`, "file:///etc/hosts", "file:/etc/hosts", `FILE://${cwd}/a.txt`,
+        "a b.txt", "a　b.txt", " a.txt", "@ a.txt", " @a.txt", "it's.txt", "shot 1 PM.png", "shot 1 pm.png", "café.md", "missing.txt", "miss'ing.txt",
+        "./@lit.txt", "@@lit.txt", "./~t.txt", "100%.txt", url("100%.txt"), "", ".", "..", "/", "//etc/hosts", "src//a.ts", "src/", "$HOME/x", "a.txt ",
+        "~/../x", `file://localhost${cwd}/a.txt`, "file://otherhost/x/a.txt", "@../denied/x.txt", "../denied/x.txt", "l/../denied/d.txt", "denied/../src", url("a\u3000c.txt"), "a\u3000c.txt",
+        "@lit.txt", "gone's", "a.txt/x", "it's.txt/x", "a\u00a0b.txt", url("a\u3000b.txt"), url("it's.txt"),
+      ];
+      const env = environmentFor(cwd, homedir(), []);
+      for (const form of forms) {
+        // `write` places the path as written; the other tools look an entry up as `resolveReadPath` does.
+        for (const lookup of [false, true]) {
+          let want;
+          try { want = lookup ? pi.resolveReadPath(form, cwd) : pi.resolveToCwd(form, cwd); } catch { want = "throws"; }
+          let got;
+          try { got = opened(form, cwd, lookup); } catch { got = "throws"; }
+          assert.equal(got, want, `${JSON.stringify(form)} lookup=${lookup} in ${above}`);
+          const prepared = prepare(form, cwd, lookup, env);
+          if (want === "throws") { assert.equal(prepared, undefined); continue; }
+          assert.notEqual(prepared, undefined, `${JSON.stringify(form)} lookup=${lookup} in ${above}: no spelling`);
+          // Pi opens the file by the spelling it is given; the judgement reads the same file by its own.
+          assert.equal(lookup ? pi.resolveReadPath(prepared.opened, cwd) : pi.resolveToCwd(prepared.opened, cwd), want, `${JSON.stringify(form)} → ${JSON.stringify(prepared.opened)}`);
+          assert.equal(resolvePath(prepared.judged, cwd, env), resolveAbsolute(want, env), `${JSON.stringify(form)} judged as ${JSON.stringify(prepared.judged)}`);
         }
-      } finally {
-        rmSync(place.root, { recursive: true, force: true });
       }
     }
   });

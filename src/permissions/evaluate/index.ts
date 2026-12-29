@@ -3,26 +3,28 @@
  * arguments.
  */
 import { DEFAULT_ASSIGNABLE, neverAssignable, transparentAssignment } from "./variables.ts";
-import { allowIds, analyzeCommand, changesShell, gitOptions, matchCommandRules, matchingRules, PATH_STATE, strongestRule, runnerOf, rawTextIsDangerous, scriptAtStart, scriptOf, suggestPrefix, unknownRunner, unwrapLayers, type CommandAnalysis } from "./commands.ts";
+import { allowIds, analyzeCommand, changesShell, gitOptions, matchCommandRules, matchingRules, PATH_STATE, strongestRule, runnerOf, rawTextIsDangerous, scriptAtStart, ruledByFolder, suggestPrefix, unknownRunner, unwrapLayers, type CommandAnalysis } from "./commands.ts";
 import { PI_FOLDER } from "./defaults.ts";
+import { judgedUse, knownUses, need, onlyUser } from "./need.ts";
 import { absolutize, contains, writtenPath, expandHome, globBase, isSecret, looksLikePath, onlyBaseline, onlyShared, openedByPi, pathFact, protection, resolveAbsolute, resolvePath, zoned, zoneOf } from "./paths.ts";
 import { markWords, parseShell, unmark, type ParsedShell, type SimpleCommand } from "./shell.ts";
 import { passingViewsOf, refusedBelow, searchPlan, searchRules } from "./search.ts";
 import { toolPaths } from "./tools.ts";
-import { onceOnly, type Decision, type DecisionKind, type Environment, type Facts, type PathFact, type Reason, type RuleDecision, type Rules, type Suggestion, type ToolCall, type ToolInfo, type Zone } from "./types.ts";
+import { onceOnly, type Access, type CommandRule, type Decision, type DecisionKind, type Environment, type Facts, type PathFact, type Reason, type RuleDecision, type Rules, type Said, type Suggestion, type ToolCall, type ToolInfo, type Zone } from "./types.ts";
 
 export type * from "./types.ts";
 export { onceOnly } from "./types.ts";
 export { DEFAULT_CONFIG_PATHS, DEFAULT_SECRETS, DEFAULT_SECRET_EXCEPTIONS } from "./defaults.ts";
 export { DEFAULT_ASSIGNABLE, neverAssignable } from "./variables.ts";
 export { UNREADABLE } from "./shell.ts";
+export { need, type Holds, type Need } from "./need.ts";
 export { searchPlan, searchRules, type SearchPlan } from "./search.ts";
 
 /** Questions the approve-for-me delegate may answer. A line too involved to follow is one. */
 const DELEGABLE: ReadonlySet<Reason> = new Set(["no-command-rule", "no-tool-rule", "outside-directories", "readonly-directory", "shared-removal", "network-command", "complex-shell"]);
 
 function decide(_rules: Rules, facts: Facts, kind: DecisionKind, reason: Reason, detail: string, suggestion?: Suggestion): Decision {
-  return { kind, reason, detail, facts, suggestion: kind === "ask" ? suggestion : undefined, delegable: kind === "ask" && DELEGABLE.has(reason) };
+  return { kind, reason, detail, facts, suggestion: kind === "ask" ? suggestion : undefined, delegable: kind === "ask" && DELEGABLE.has(reason) && !onlyUser(facts) };
 }
 
 /** The decision, naming the user's allow rules that held for the command it is about and did not let it through. */
@@ -45,17 +47,17 @@ function allowing(decision: Decision, ids: readonly string[]): Decision {
 function strictly(rules: Rules, decision: Decision): Decision {
   if (rules.level !== "strict" || (decision.kind !== "ask" && decision.kind !== "confirm")) return decision;
   const { unlisted: _unlisted, ...facts } = decision.facts;
-  return { kind: "deny", reason: decision.reason, detail: decision.detail, facts, suggestion: undefined, delegable: false, ...(decision.overruled ? { overruled: decision.overruled } : {}) };
+  return { kind: "deny", reason: decision.reason, detail: decision.detail, facts, suggestion: undefined, delegable: false, ...(decision.overruled ? { overruled: decision.overruled } : {}), ...(decision.says ? { says: decision.says } : {}) };
 }
 
 const dirname = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
 
 /** The first path that the configured directories do not cover for its access, if any. */
-function uncovered(paths: readonly PathFact[]): PathFact | undefined {
-  return paths.find(isUncovered);
+function uncovered(paths: readonly PathFact[], facts: Facts): PathFact | undefined {
+  return paths.find(isUncovered(facts));
 }
 // A removal in a folder only the built-in shared rules hold (/tmp) is not covered by them.
-const isUncovered = (path: PathFact) => path.zone === "outside" || (path.zone === "readonly" && path.access === "write") || (path.removes === true && path.shared === true);
+const isUncovered = (facts: Facts) => (path: PathFact) => need(path, facts).what === "folder" || (path.removes === true && path.shared === true);
 /** A path that is removed, with whether only built-in shared folders hold it. */
 function removing(fact: PathFact, cwd: string, rules: Rules, env: Environment, follows = false, spelledCwd = cwd): PathFact {
   // What `rm` removes is the name, also when it is a link: that name is the path, not where it leads. With a final
@@ -65,11 +67,11 @@ function removing(fact: PathFact, cwd: string, rules: Rules, env: Environment, f
   const followed = follows || /(?:\/|(?:^|\/)\.\.?)$/.test(fact.raw);
   // The name goes under the folder as resolved, the root too: `named` may still hold a `..` (`../../x`, `/tmp/../x`).
   const place = followed ? fact.resolved : `${folder === "/" ? "" : folder}${named.slice(named.lastIndexOf("/"))}`;
-  const { zone, ...container } = zoned(place, "write", rules, env, writtenPath(fact.raw, spelledCwd, env));
-  const shared = zone === "trusted" && onlyShared(place, rules, env) ? { shared: true as const } : {};
+  const at = zoned(place, "write", rules, env, writtenPath(fact.raw, spelledCwd, env));
+  const shared = at.zone === "trusted" && (!at.config || at.agreed) && onlyShared(place, rules, env) ? { shared: true as const } : {};
   // Followed, it is only ever stricter: what the target is (a secret, protected configuration) still holds.
-  const { container: _target, ...unlinked } = fact;
-  return { ...(followed ? fact : unlinked), ...(followed ? (fact.zone === "trusted" ? { zone, ...container } : {}) : { resolved: place, zone, ...container }), removes: true, ...shared };
+  const { config: _config, agreed: _agreed, ...unlinked } = fact;
+  return { ...(followed ? fact : unlinked), ...(followed ? (fact.zone === "trusted" && !fact.config ? at : {}) : { resolved: place, ...at }), removes: true, ...shared };
 }
 /**
  * The directory to remember for a path: the one that is needed. A listed directory is itself; a file,
@@ -77,6 +79,7 @@ function removing(fact: PathFact, cwd: string, rules: Rules, env: Environment, f
  * holds home is never offered.
  */
 function directoryFor(path: PathFact, rules: Rules, env: Environment): Suggestion | undefined {
+  const use = judgedUse(path, env.sandboxHolds);
   // A built-in shared folder is not offered: a rule for all of it would open what the built-in rule keeps closed.
   if (onlyShared(path.resolved, rules, env)) return undefined;
   const directory = path.access === "list" && env.isDirectory?.(path.resolved) !== false ? path.resolved : dirname(path.resolved);
@@ -85,17 +88,17 @@ function directoryFor(path: PathFact, rules: Rules, env: Environment): Suggestio
   // Nor is all of Pi's own folder, for one path in it: a rule for it would open what can hold a key, other projects'
   // conversations and the log. The path alone is.
   const all = holds(resolveAbsolute(expandHome(rules.pi?.folder ?? PI_FOLDER, env.home), env));
-  return { kind: "directory", path: all ? path.resolved : directory, access: path.access === "write" ? "read-and-change" : "read-only" };
+  return { kind: "directory", path: all ? path.resolved : directory, access: use === "write" || use === "unknown" ? "read-and-change" : "read-only" };
 }
 
 function pathQuestion(rules: Rules, facts: Facts, path: PathFact, env: Environment): Decision {
+  const reason = pathReason(path);
   // Removing in /tmp is asked about each time: remembering /tmp would make every removal there silent.
-  if (path.removes && path.shared) return decide(rules, facts, "ask", "shared-removal", `removes in a shared temporary folder: ${path.resolved}`);
-  const suggestion = directoryFor(path, rules, env);
-  return path.zone === "readonly"
-    ? decide(rules, facts, "ask", "readonly-directory", `write inside a read-only directory: ${path.resolved}`, suggestion)
-    : decide(rules, facts, "ask", "outside-directories", `outside the configured directories: ${path.resolved}`, suggestion);
+  if (reason === "shared-removal") return decide(rules, facts, "ask", reason, `removes in a shared temporary folder: ${path.resolved}`);
+  return decide(rules, facts, "ask", reason, `${reason === "readonly-directory" ? "write inside a read-only directory" : "outside the configured directories"}: ${path.resolved}`, directoryFor(path, rules, env));
 }
+/** Why a path that is not covered (`isUncovered`) is asked about. One that possibly holds a secret, or is in a blocked folder, is a guess here: a certain one is refused. */
+const pathReason = (path: PathFact): Reason => (path.removes && path.shared ? "shared-removal" : path.zone === "readonly" ? "readonly-directory" : path.zone === "outside" ? "outside-directories" : "secret-guess");
 
 /**
  * What a path that hits a protected file or a refused directory leads to. The one place that decides it,
@@ -142,6 +145,7 @@ interface RunnerCall {
   /** The ids of the user's allow rules that hold for the runner's own command (`Analysed.allows`). */
   allows: readonly string[];
 }
+const startsWith = (words: readonly string[], start: readonly string[]) => start.every((word, index) => words[index] === word);
 /** One need per directory, for changing if any part needs that; the rest once each. */
 function combineNeeds(needs: readonly Suggestion[]): Suggestion[] {
   const out: Suggestion[] = [];
@@ -163,18 +167,20 @@ const EXACT_ALLOW_YIELDS: ReadonlySet<Reason> = new Set(["protected-config"]);
 function settledByExactAllow(decision: Decision): boolean {
   return decision.kind === "ask" && !decision.once && !EXACT_ALLOW_YIELDS.has(decision.reason);
 }
+/** Whether a path is a change of protected configuration, as the call was judged. */
+const isChange = (facts: Facts) => (path: PathFact) => need(path, facts).what === "change";
 /**
  * A question about protected configuration. One about a folder on the way to it (`.git`), which no pattern names, is
  * answered once: remembering the folder would let it be replaced whole again, and with it what is protected inside.
  */
 function configQuestion(rules: Rules, facts: Facts, config: PathFact, env: Environment): Decision {
   const decision = decide(rules, facts, "ask", "protected-config", `protected configuration: ${config.resolved}`);
-  return facts.paths.some((path) => path.container) ? onceOnly(decision) : decision;
+  return facts.paths.some((path) => path.config === "container" && isChange(facts)(path)) ? onceOnly(decision) : decision;
 }
 /** Reasons that say a rule of the user's asks or refuses. */
 const USER_RULE_REASONS: ReadonlySet<Reason> = new Set(["user-ask-rule", "user-deny-rule", "deny-rule-guess"]);
 /** Questions that say less than a guessed refusal inside a runner does: it takes their place. */
-const GIVES_WAY: ReadonlySet<Decision["reason"]> = new Set(["no-command-rule", "outside-directories", "readonly-directory"]);
+const GIVES_WAY: ReadonlySet<Decision["reason"]> = new Set(["no-command-rule", "protected-use", "outside-directories", "readonly-directory"]);
 /** The decision, remembering `needs` in place of what it offered; one answered once only has nothing to remember. */
 function needing(decision: Decision, needs: readonly Suggestion[]): Decision {
   if (decision.once) return decision;
@@ -214,15 +220,17 @@ function judgeParts(command: string, rules: Rules, env: Environment, offered: Su
   const exactly = allowedExactly ?? (parsed === undefined && decision.kind === "allow" && exactRules.length ? allowIds(exactRules) : undefined);
   // The user's allow rules that held for the runners' lines and what they ran, when the line is let through.
   const allowedBy = [...(decision.allowedBy ?? [])];
+  const says = [...(decision.says ?? [])];
   for (const run of runners) {
     // A rule the user saved for the runner's line (`rtk curl`, as the question offered) holds for what it runs (`curl`);
     // one for the runner alone (`rtk`) does not.
     const carried = rules.commands.filter((rule) => rule.decision === "allow" && rule.prefix !== undefined && rule.prefix.length > run.runner.length
       && rule.prefix.every((word, index) => run.words[index] === word)).map((rule) => ({ ...rule, prefix: rule.prefix!.slice(run.runner.length) }));
-    const { decision: judged, parts: below } = judgeParts(run.inner.text, carried.length ? { ...rules, commands: [...rules.commands, ...carried] } : rules, { ...env, cwd: run.cwd }, [], { commands: [run.inner] }, run.moved, exactly);
+    const { decision: judged, parts: below } = judgeParts(run.inner.text, carried.length ? { ...rules, commands: [...rules.commands, ...carried] } : rules, { ...env, cwd: run.cwd, start: env.start ?? env.cwd }, [], { commands: [run.inner] }, run.moved, exactly);
     // An unknown program is asked about already; that what it runs has no rule either adds nothing, and a second offer
     // for each argument would make the question come back (`killall node`).
     if (run.unknown && judged.kind === "ask" && [judged.reason, ...(judged.also ?? [])].every((reason) => reason === "no-command-rule")) continue;
+    says.push(...(run.unknown ? ifItRuns(judged.says) : judged.says ?? []));
     // That an unknown program runs it is a guess, so a refusal there is a question answered once, never a refusal on a
     // guess: a deny rule says so; a protected file or a blocked folder is a guessed path. Strict refuses
     // it all the same, as it does every question (`strictly`).
@@ -249,7 +257,11 @@ function judgeParts(command: string, rules: Rules, env: Environment, offered: Su
       decision = onceOnly({ ...inner, detail, also: [decision.reason, ...(decision.also ?? [])] });
     }
     else if (inner.kind === "ask" && decision.kind === "ask") {
-      const needs = [decision.suggestion, ...(decision.more ?? []), ...named].filter((item): item is Suggestion => item !== undefined);
+      // A script that is protected configuration needs a rule that names it. That one holds for the runner (`npx tsx`) too,
+      // whose own shorter rule is offered only where another command of the line needs it.
+      const shorter = (item: Suggestion) => item.kind === "command" && guardedScripts(judged.facts.paths, rules, env).length > 0 && named.some((other) => other.kind === "command" && other.prefix.length > item.prefix.length && startsWith(other.prefix, item.prefix))
+        && !runners.some((other) => other !== run && startsWith(other.words, item.prefix));
+      const needs = [decision.suggestion, ...(decision.more ?? []), ...named].filter((item): item is Suggestion => item !== undefined && !shorter(item));
       const whole = needs.some((item) => item.kind === "command-exact");
       decision = needing({ ...decision, delegable: decision.delegable && inner.delegable, also: [...(decision.also ?? []), inner.reason, ...(inner.also ?? [])] }, whole ? [{ kind: "command-exact", text: command }] : combineNeeds(needs));
     }
@@ -258,6 +270,7 @@ function judgeParts(command: string, rules: Rules, env: Environment, offered: Su
   }
   const kept = parts.filter((part) => part.kind === undefined || part.kind === decision.kind && decision.kind !== "allow");
   if (decision.kind === "allow") decision = allowing(decision, allowedBy);
+  else decision = saying(decision, says);
   return { decision: { ...decision, facts: wholeCall(decision.facts, kept.map((part) => part.facts)) }, parts: kept };
 }
 
@@ -270,8 +283,10 @@ function judgeParts(command: string, rules: Rules, env: Environment, offered: Su
 const WHOLE_CALL: { readonly [K in keyof Facts]-?: ((all: readonly Facts[]) => Facts[K]) | "chosen" } = {
   // The paths of every part, a mark of any kept: a read-only tool set and the sandbox ask by them.
   paths: (all) => allPaths(all.flatMap((facts) => facts.paths)),
+  // What a runner starts is started by the call.
+  scriptsAsked: (all) => [...new Set(all.flatMap((facts) => facts.scriptsAsked))],
   network: (all) => all.some((facts) => facts.network),
-  tool: "chosen", commands: "chosen", complex: "chosen", unlisted: "chosen", settings: "chosen", script: "chosen",
+  held: "chosen", tool: "chosen", commands: "chosen", complex: "chosen", unlisted: "chosen", settings: "chosen", script: "chosen",
   mentionsProtected: "chosen", searchGlob: "chosen", refusedBelow: "chosen",
 };
 function wholeCall(chosen: Facts, all: readonly Facts[]): Facts {
@@ -281,27 +296,30 @@ function wholeCall(chosen: Facts, all: readonly Facts[]): Facts {
   return facts as unknown as Facts;
 }
 
-/**
- * The paths, as `addPath` keeps them: one fact per place (`placeKey`), in the order first seen, certain if any is, unsure
- * if any is, a removal (of a shared folder) if any is. New objects: what the decisions met hold is not changed.
- */
+/** Two facts of one use of one place (`placeKey`) made one: certain if any is; a removal (of a shared folder) if any is. */
+function join(same: PathFact, path: PathFact): void {
+  if (!path.guessed) delete same.guessed;
+  if (path.removes) { same.removes = true; if (path.shared) same.shared = true; }
+}
+
+/** The paths, as `addPath` keeps them: one fact per use of a place, in the order first seen. New objects: what the decisions met hold is not changed. */
 function allPaths(given: readonly PathFact[]): PathFact[] {
   const paths = new Map<string, PathFact>();
   for (const path of given) {
     const same = paths.get(placeKey(path));
-    if (!same) { paths.set(placeKey(path), { ...path }); continue; }
-    if (!path.guessed) delete same.guessed;
-    if (path.unsure) same.unsure = true;
-    if (path.removes) { same.removes = true; if (path.shared) same.shared = true; }
+    if (same) join(same, path); else paths.set(placeKey(path), { ...path });
   }
   return [...paths.values()];
 }
 
 /** What one command of a line is judged by, once the whole line is read. */
 interface Analysed {
+  scriptAt: readonly string[];
   scratchScript: boolean; analysis: CommandAnalysis; paths: PathFact[]; words: string[]; redirected: readonly string[]; cwds: readonly string[]; cwdTrusted: boolean; opaque?: string; rule?: "allow" | "ask" | "deny"; heredoc?: boolean; settings?: string[];
   /** The ids of the user's allow rules that hold for this command; none where an ask or deny rule of theirs does too. */
   allows: readonly string[];
+  /** The ids of those that would, but do not name the protected file it uses: why it is asked about all the same. */
+  short: readonly string[];
 }
 
 /** A command line as it is read, command by command: what the steps of `judgeShell` share. */
@@ -387,7 +405,7 @@ function judgeShell(command: string, rules: Rules, env: Environment, offered: Su
   const exactRules = given ? [] : matchingRules(rules.commands.filter((rule) => rule.exact !== undefined), [], command);
   const exactRule = strongestRule(exactRules.map((rule) => rule.decision));
   const line: ShellLine = {
-    command, rules, env, given, offered, runners, facts: { tool: "bash", paths: [], commands: [], network: false },
+    command, rules, env, given, offered, runners, facts: { tool: "bash", paths: [], commands: [], scriptsAsked: [], network: false, ...(env.sandboxHolds ? { held: true } : {}) },
     cwds: [env.cwd], spelledCwds: new Map(), previous: ";", complex: parsed.complex, unlisted: new Set(), otherwiseOpaque: false,
     assignable: rules.assignable ?? DEFAULT_ASSIGNABLE, cdEnvironmentTouched: false, cwdUnknown: false, homeChanged: false,
     expansions: new Map(), analyses: [], absolute: new WeakSet(), unsettled: moved || parsed.unsettled === true,
@@ -396,7 +414,7 @@ function judgeShell(command: string, rules: Rules, env: Environment, offered: Su
   // A runner's command inherits what the line is.
   for (const run of runners) run.moved = line.unsettled;
   readingOnly(line);
-  return fixedProtections(line, exactRule, allowIds(exactRules)) ?? covered(line);
+  return saying(fixedProtections(line, exactRule, allowIds(exactRules)) ?? covered(line), lineSays(line));
 }
 
 /**
@@ -408,7 +426,7 @@ function judgeShell(command: string, rules: Rules, env: Environment, offered: Su
 function readingOnly({ rules, env, facts, analyses, complex }: ShellLine): void {
   if (!rules.pi) return;
   const close = (path: PathFact, namesOnly = false) => {
-    const open = path.zone === "readonly" ? openedByPi(path.resolved, rules, env) : undefined;
+    const open = path.zone === "readonly" && (path.access === "list" || path.access === "read") ? openedByPi(path.resolved, rules, env) : undefined;
     if (open === "list") path.zone = "outside";
     else if (open && !namesOnly) Object.assign(path, { zone: "outside", runs: true });
   };
@@ -419,6 +437,21 @@ function readingOnly({ rules, env, facts, analyses, complex }: ShellLine): void 
     // The `cd` that led there names the folder.
     for (const path of facts.paths) if (cwds.includes(path.resolved)) close(path);
   }
+}
+
+/**
+ * The words that name protected configuration a command runs, or may run in a sandbox (`judgedUse`); nothing in place of one that names it only from another
+ * folder (`cd .git/hooks && ./pre-commit`): a rule for `./pre-commit` would hold for a file of that name anywhere.
+ */
+const guardedScripts = (paths: readonly PathFact[], rules: Rules, env: Environment): (string | undefined)[] => paths.filter((path) => path.config && judgedUse(path, env.sandboxHolds) === "run")
+  .map((path) => (pathFact(path.raw, "run", env.start ?? env.cwd, rules, env).resolved === path.resolved ? unmark(path.raw).text : undefined));
+
+/** The rule to offer for a command. Where it runs protected configuration, one that names the file; the whole line where its words do not. */
+function ruleFor(words: readonly string[], whole: boolean, guarded: readonly (string | undefined)[], command: string): Suggestion {
+  const prefix = suggestPrefix(words, whole);
+  if (guarded.every((word) => word !== undefined && prefix.includes(word))) return { kind: "command", prefix };
+  const at = guarded.map((word) => (word === undefined ? -1 : words.indexOf(word)));
+  return at.includes(-1) ? { kind: "command-exact", text: command } : { kind: "command", prefix: words.slice(0, Math.max(...at) + 1) };
 }
 
 /** Reads one command of the line into its facts and what it is judged by, then follows what it leaves for the next. */
@@ -458,17 +491,23 @@ function readCommand(line: ShellLine, written: SimpleCommand): void {
   const git = simple.kinds[0] === "plain" ? gitOptions(simple.words) : undefined;
   const kept = git && !git.hides && git.keep.length > 1 ? git.keep.map((index) => simple.words[index]!) : undefined;
   const ruled = kept ? [...layers, { words: kept, text: kept.join(" ") }] : layers;
-  const matched = ruled.filter((layer) => layer.words.length).flatMap((layer) => matchingRules(prefixRules, layer.words, layer.text));
+  // To run protected configuration (a hook, a skill's script), an allow has to name the file: one for a program
+  // (`python3`, `npx tsx`) or for the scripts of a folder above it does not say so.
+  // What a listed runner runs is judged as a line of its own: only the paths of the runner itself count here.
+  const guarded = guardedScripts(listed && !("opaque" in listed) ? paths.filter((path) => reading.own.has(path)) : paths, rules, env);
+  const reaches = (item: CommandRule) => item.decision !== "allow" || guarded.every((word) => word !== undefined && item.prefix?.includes(word) === true);
+  const matching = ruled.filter((layer) => layer.words.length).flatMap((layer) => matchingRules(prefixRules, layer.words, layer.text)), matched = matching.filter(reaches);
   const byPrefix = strongest(matched.map((item) => item.decision));
   // A script is decided by a rule for the directory it really is in, links followed.
-  const script = line.cwdUnknown ? undefined : scriptOf(simple);
+  const script = line.cwdUnknown ? undefined : ruledByFolder(simple);
   const scriptAt = script === undefined ? [] : cwds.map((cwd) => resolveAbsolute(resolvePath(unmark(script).text, cwd, env), env));
   if (scriptAt.length === 1) facts.script ??= scriptAt[0];
   // Of the directory rules that hold, the most careful wins, whatever their order.
-  const scriptRules = script === undefined ? [] : rules.commands.filter((item) => item.scripts !== undefined && scriptAt.every((path) => path.startsWith(`${item.scripts}/`)));
+  const inFolder = script === undefined ? [] : rules.commands.filter((item) => item.scripts !== undefined && scriptAt.every((path) => path.startsWith(`${item.scripts}/`))), scriptRules = inFolder.filter(reaches);
   const byScripts = script === undefined ? undefined : strongest(scriptRules.map((item) => item.decision));
   // The user's allow rules that hold for this command, where no ask or deny rule of theirs does.
   const allows = strongest([byPrefix, byScripts]) === "allow" ? allowIds([...matched, ...scriptRules]) : [];
+  const short = allowIds([...matching, ...inFolder].filter((item) => !reaches(item)));
   // A runner is never taken off: the command inside only makes the judgement stricter,
   // by being network, dangerous (found in the analysis), or caught by an ask or deny rule.
   // A runner: the command inside is judged as a line of its own once this line is judged.
@@ -494,10 +533,11 @@ function readCommand(line: ShellLine, written: SimpleCommand): void {
   const { analysis, opaque } = reading;
   const rule = strongest([byPrefix, byScripts]);
   if (!rule && !opaque && analysis.kind === "unknown") {
-    // A script in the user's directories, not in a temporary one, may be allowed with its directory.
+    // A script in the user's directories, not in a temporary one, may be allowed with its directory; one that is protected
+    // configuration (a skill's, a hook) only by itself.
     const folder = scriptAt.length === 1 ? scriptAt[0]!.slice(0, scriptAt[0]!.lastIndexOf("/")) : undefined;
     const inTemporary = (env.temporary ?? []).some((directory) => `${folder}/`.startsWith(`${resolveAbsolute(directory, env)}/`));
-    if (folder && !inTemporary && ["trusted", "readonly"].includes(zoneOf(folder, "read", rules, env))) offer(line, { kind: "scripts", path: folder });
+    if (folder && !inTemporary && !guarded.length && ["trusted", "readonly"].includes(zoneOf(folder, "run", rules, env))) offer(line, { kind: "scripts", path: folder });
   }
   // `rm -rf` whose every target is certainly inside a temporary directory removes files there, judged as
   // any file change by the directory rules; the temporary directory itself and anything else stay dangerous.
@@ -512,7 +552,7 @@ function readCommand(line: ShellLine, written: SimpleCommand): void {
   // A script in a temporary folder is anyone's and short-lived: what is remembered of it stays the whole line.
   const head = scriptAtStart(simple.words)?.at(-1);
   const scratchScript = head !== undefined && (line.cwdUnknown || cwds.some((cwd) => temporary.some((directory) => resolveAbsolute(resolvePath(head, cwd, env), env).startsWith(directory))));
-  line.analyses.push({ scratchScript, analysis: scratch ? { ...analysis, kind: "file" } : analysis, paths, words: simple.words, redirected: simple.redirects.map((redirect) => redirect.target), cwds, cwdTrusted, opaque, rule, allows, ...(written.heredoc ? { heredoc: true } : {}), ...(bySettings ? { settings: bySettings } : {}) });
+  line.analyses.push({ scriptAt, scratchScript, analysis: scratch ? { ...analysis, kind: "file" } : analysis, paths, words: simple.words, redirected: simple.redirects.map((redirect) => redirect.target), cwds, cwdTrusted, opaque, rule, allows, short, ...(written.heredoc ? { heredoc: true } : {}), ...(bySettings ? { settings: bySettings } : {}) });
   facts.paths.push(...paths);
   if (simple.words.length) facts.commands.push({ words: simple.words, text: simple.text });
   if (analysis.kind === "network") facts.network = true;
@@ -520,12 +560,12 @@ function readCommand(line: ShellLine, written: SimpleCommand): void {
 }
 
 /**
- * Which facts are one: the same place, reached for the same access, in the same zone. The zone is part of it: two names of
- * one file through a link may be protected configuration under one and an ordinary file under the other, and the fact
- * that keeps only one zone lets the write through (`tee notes.txt alias.txt`, `alias.txt` protected and a
+ * Which facts are one: the same place, for the same use, in the same zone and as protected. The last two are part of it: two
+ * names of one file through a link may be protected configuration under one and an ordinary file under the other, and a
+ * fact that keeps only one of them lets the write through (`tee notes.txt alias.txt`, `alias.txt` protected and a
  * link to `notes.txt`, was allowed). `addPath` and `allPaths` both use it.
  */
-const placeKey = (fact: PathFact): string => `${fact.access}\u0000${fact.resolved}\u0000${fact.zone}`;
+const placeKey = (fact: PathFact): string => `${fact.access}\u0000${fact.resolved}\u0000${fact.zone}\u0000${fact.config}`;
 
 /**
  * A glob that ends in a `.` folder (`src/.` from `sr` and a star) is passed on with that `.`, though the listing leaves
@@ -541,7 +581,7 @@ function addPath(line: ShellLine, reading: CommandReading, fact: PathFact, guess
   // One fact per path and access: a removal stays one, whichever of the words came first.
   // A word of the other reading of ls or cp naming the same place makes it certain (a place known has its reading kept).
   if (known && reading.alone!.get(key) !== reading.macos) guessed = false;
-  if (known) { if (reading.fromOwnWord) reading.own.add(known); if (!guessed) delete known.guessed; if (fact.unsure) known.unsure = true; if (fact.removes) { known.removes = true; if (fact.shared) known.shared = true; } spelled(known); return; }
+  if (known) { if (reading.fromOwnWord) reading.own.add(known); join(known, { ...fact, guessed }); spelled(known); return; }
   const kept = guessed ? { ...fact, guessed: true } : fact;
   (reading.alone ??= new Map()).set(key, reading.macos);
   if (reading.fromOwnWord) reading.own.add(kept);
@@ -551,7 +591,7 @@ function addPath(line: ShellLine, reading: CommandReading, fact: PathFact, guess
 }
 
 /** Places that stay protected however a path to them is read. */
-const PROTECTED_ZONES: ReadonlySet<Zone> = new Set(["secret", "refused", "config"]);
+const staysProtected = (path: PathFact) => path.zone === "secret" || path.zone === "refused" || (path.config !== undefined && path.access !== "list" && path.access !== "read");
 
 /**
  * The paths a command names, in every directory it may run in: its words and its redirections, as written, as a glob's
@@ -571,14 +611,14 @@ function commandPaths(line: ShellLine, reading: CommandReading, listed: ReturnTy
   };
   const named = [
     // Each path still carries the kind of the word it was taken from.
-    ...analysis.paths.map((path) => ({ access: path.access, guessed: path.guessed, removes: path.removes, into: path.into, unsure: path.unsure, macos: path.macos, ...unmark(path.raw) })).filter((path) => path.kind !== "unfollowed")
-      .map((path) => ({ raw: path.text, access: path.access, glob: path.kind === "glob", guessed: path.guessed, removes: path.removes, into: path.into, unsure: path.unsure, macos: path.macos, ownWord: ownWords.has(path.text),
+    ...analysis.paths.map((path) => ({ access: path.access, guessed: path.guessed, removes: path.removes, into: path.into, macos: path.macos, ...unmark(path.raw) })).filter((path) => path.kind !== "unfollowed")
+      .map((path) => ({ raw: path.text, access: path.access, glob: path.kind === "glob", guessed: path.guessed, removes: path.removes, into: path.into, macos: path.macos, ownWord: ownWords.has(path.text),
         // A quoted `~` names a folder called `~` here, for a program this core models; one it does not may expand `~`
-        // itself (`unsure`), as ssh does. `~user` is set aside below (`known`), as before.
-        literal: path.tilde && !path.unsure && !line.cwdUnknown })),
+        // itself (`unknown`), as ssh does. `~user` is set aside below (`known`), as before.
+        literal: path.tilde && path.access !== "unknown" && path.access !== "run" && !line.cwdUnknown })),
     // /dev/null and the shell's own terminal and descriptors touch no file (`> /dev/stderr` is `>&2`), when written literally.
     ...simple.redirects.filter((redirect) => !(!redirect.glob && /^\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)$/.test(redirect.target)) && !redirect.unfollowed)
-      .map((redirect) => ({ raw: redirect.target, access: redirect.write ? "write" as const : "read" as const, glob: redirect.glob === true, guessed: undefined, removes: undefined, into: undefined, unsure: undefined, macos: undefined, ownWord: true, literal: false })),
+      .map((redirect) => ({ raw: redirect.target, access: redirect.write ? "write" as const : "read" as const, glob: redirect.glob === true, guessed: undefined, removes: undefined, into: undefined, macos: undefined, ownWord: true, literal: false })),
   ].filter(known);
   for (const cwd of line.cwds) {
     // A match such as `-rf` takes the place of the glob and is read as an option, unless the
@@ -589,7 +629,7 @@ function commandPaths(line: ShellLine, reading: CommandReading, listed: ReturnTy
       if (index === 0 || line.cwdUnknown || simple.kinds[index] !== "glob" || /^(?:[/~]|\.\.?\/)/.test(word) || (guard !== -1 && guard < index)) return;
       if (expand(line, word, cwd)?.some((match) => match.startsWith(`${base}/-`))) reading.opaque ??= "a glob match that would be read as an option";
     });
-    for (const { raw: written, access, glob, guessed, removes, into, unsure, macos, ownWord, literal } of named) {
+    for (const { raw: written, access, glob, guessed, removes, into, macos, ownWord, literal } of named) {
       reading.fromOwnWord = ownWord;
       reading.macos = macos;
       const raw = literal ? `./${written}` : written;
@@ -601,19 +641,16 @@ function commandPaths(line: ShellLine, reading: CommandReading, listed: ReturnTy
       // land in the folder itself (`docs/.`), beside what another source puts there.
       const landed = (into ?? []).flatMap((word) => { const { text, kind } = unmark(word); return kind === "glob" ? (expand(line, text, cwd) ?? []).map((match) => finalDot(text, match)) : kind === "plain" ? [text] : []; })
         .map((word) => word.replace(/\/+$/, "").split("/").pop()!).filter((word) => word !== "..");
-      // Every path of this word goes through here, as written, as a glob's matches, or where a copy lands: a mark of an
-      // unmodelled program is put on each (a glob's matches were built apart and lost it).
-      const marked = (path: PathFact): PathFact => (unsure ? { ...path, unsure } : path);
       // The folder itself is then not written: the facts are where the files land, so an answer about them holds.
       const put = (path: PathFact, follows = false) => {
-        if (landed.length && env.isDirectory?.(path.resolved)) for (const word of landed) addPath(line, reading, marked(fact(`${path.raw.replace(/\/+$/, "")}/${word}`)), guessed, relative, home);
-        else addPath(line, reading, marked(removes ? removing(path, cwd, rules, env, follows, spelledIn(line, cwd)) : path), guessed, relative, home);
+        if (landed.length && env.isDirectory?.(path.resolved)) for (const word of landed) addPath(line, reading, fact(`${path.raw.replace(/\/+$/, "")}/${word}`), guessed, relative, home);
+        else addPath(line, reading, removes ? removing(path, cwd, rules, env, follows, spelledIn(line, cwd)) : path, guessed, relative, home);
       };
       if (!glob) {
         put(fact(raw));
         // Read as under home too, only for what is protected there: a quoted `~/.ssh/id_rsa` is still refused.
         const atHome = literal ? fact(written) : undefined;
-        if (atHome && PROTECTED_ZONES.has(atHome.zone)) put(atHome);
+        if (atHome && staysProtected(atHome)) put(atHome);
         continue;
       }
       // A glob is judged by what it expands to. Unmatched, the shell passes it on as a literal name.
@@ -692,7 +729,7 @@ function fixedProtections(line: ShellLine, exactRule: RuleDecision | undefined, 
   // A heredoc's text is not among the words: where a part not followed has one, the whole line is looked at.
   const unread = complex || analyses.some((item) => item.opaque && item.heredoc) ? command : analyses.filter((item) => item.opaque).map((item) => item.words.join(" ")).join(" ; ");
   if (unfollowed && rawTextIsDangerous(unread)) return blame(decide(rules, facts, "confirm", "dangerous-command", `dangerous text in a complex command (${unfollowed})`), undefined);
-  const config = facts.paths.find((path) => path.zone === "config");
+  const config = facts.paths.find(isChange(facts));
   if (config) return blame(configQuestion(rules, facts, config, line.env), owner(config));
   if (exactRule === "ask" || analyses.some((item) => item.rule === "ask")) return decide(rules, facts, "ask", "user-ask-rule", "an ask rule matches this command");
   // An exact rule does not let through a protected file the line may read: that is asked about each time.
@@ -705,6 +742,34 @@ function fixedProtections(line: ShellLine, exactRule: RuleDecision | undefined, 
   return undefined;
 }
 
+/** Whether a command uses a protected file in a way that is not known. Where it certainly runs the file, that is known. */
+const unclear = ({ paths, rule }: Analysed, facts: Facts) => rule !== "allow"
+  && paths.some((path) => judgedUse(path, facts.held) !== path.access && !paths.some((other) => other.access === "run" && other.resolved === path.resolved));
+
+/**
+ * The question with all it has to say: its own reason, then every other, each once with all the uses known of its files.
+ * For the words only; nothing is decided by it.
+ */
+function saying(decision: Decision, says: readonly Said[]): Decision {
+  if (decision.kind === "allow" || decision.kind === "deny") return decision;
+  const all = new Map<Reason, Set<Access>>([[decision.reason, new Set()]]);
+  for (const { reason, uses } of says) all.set(reason, new Set([...(all.get(reason) ?? []), ...uses]));
+  return { ...decision, says: [...all].map(([reason, uses]) => ({ reason, uses: [...uses] })) };
+}
+/** What is said of a command that an unknown program possibly runs: that a file is changed or run there is as unknown as that. */
+const ifItRuns = (says: readonly Said[] = []): Said[] => says.map(({ reason, uses }) => ({ reason, uses: uses.map((use) => (use === "write" || use === "run" ? "unknown" : use)) }));
+/** What paths give to say: that protected configuration is or may be changed, and what is done where no folder covers it. */
+const pathsSay = (paths: readonly PathFact[], facts: Facts): Said[] => paths.flatMap((path): Said[] => (isChange(facts)(path) ? [{ reason: "protected-config", uses: [path.access] }]
+  : isUncovered(facts)(path) ? [{ reason: pathReason(path), uses: knownUses(path, facts.held) }] : []));
+/**
+ * What each command of the line gives to say, and not the way the line was judged: a part that is decided first, or that
+ * ends the judgement, hides no other. A dangerous command says only that it is one: what it does with its paths is
+ * counted as a change, to be careful, and is not known.
+ */
+const lineSays = ({ analyses, facts }: ShellLine): Said[] => analyses.filter((item) => item.analysis.kind !== "dangerous").flatMap((item): Said[] => [
+  ...(unclear(item, facts) ? [{ reason: "protected-use" as const, uses: [] }] : []), ...pathsSay(item.paths, facts),
+  ...(item.analysis.kind === "network" && item.rule !== "allow" ? [{ reason: "network-command" as const, uses: [] }] : [])]);
+
 /** Each command must be covered on its own: by a user rule, or by a built-in default. What is left, one answer settles. */
 function covered(line: ShellLine): Decision {
   const { command, rules, env, facts, analyses } = line;
@@ -712,20 +777,21 @@ function covered(line: ShellLine): Decision {
   let pending: Decision | undefined;
   // Each question names the allow rules that held for its own command.
   let item: Analysed;
-  const postpone = (decision: Decision) => { pending ??= overruling(decision, item.allows); };
+  const held = () => [...item.allows, ...item.short];
+  const postpone = (decision: Decision) => { pending ??= overruling(decision, held()); };
   // Everything this line still needs, so that one answer can settle the whole line (see `Decision.more`).
   const needed: Suggestion[] = [];
   let whole: Decision | undefined;
   for (item of analyses) {
     const { analysis, paths, words } = item;
-    const gap = uncovered(paths);
+    const gap = uncovered(paths, facts);
     // What we cannot see through is covered only by an exact rule, never by a prefix.
     if (item.opaque) {
       if (!whole && item.settings) facts.settings = item.settings;
-      postpone(whole ??= overruling(decide(rules, facts, "ask", "complex-shell", `${item.opaque}: ${words.join(" ")}`, { kind: "command-exact", text: command }), item.allows));
+      postpone(whole ??= overruling(decide(rules, facts, "ask", "complex-shell", `${item.opaque}: ${words.join(" ")}`, { kind: "command-exact", text: command }), held()));
       continue;
     }
-    needed.push(...paths.filter((path) => isUncovered(path) && !(path.removes && path.shared)).map((path) => directoryFor(path, rules, env)).filter((item) => item !== undefined));
+    needed.push(...paths.filter((path) => isUncovered(facts)(path) && !(path.removes && path.shared)).map((path) => directoryFor(path, rules, env)).filter((item) => item !== undefined));
     if (item.rule === "allow") {
       // A command rule covers the command; where its redirections write is still a path question.
       if (gap) postpone(pathQuestion(rules, facts, gap, env)); else allowReason = "user-allow-rule";
@@ -736,17 +802,21 @@ function covered(line: ShellLine): Decision {
       else if (analysis.kind === "file") allowReason = "inside-directory";
       continue;
     }
-    const prefix: Suggestion = { kind: "command", prefix: suggestPrefix(words, item.scratchScript) };
-    if (analysis.kind === "network") { needed.push(prefix); postpone(decide(rules, facts, "ask", "network-command", words.join(" "), prefix)); continue; }
+    const prefix = ruleFor(words, item.scratchScript, guardedScripts(paths, rules, env), command);
+    const needs = () => { needed.push(prefix); facts.scriptsAsked.push(...item.scriptAt); };
+    if (analysis.kind === "network") { needs(); postpone(decide(rules, facts, "ask", "network-command", words.join(" "), prefix)); continue; }
     const mentionsSecret = analysis.embedded.some((raw) => isSecret(resolvePath(raw, env.cwd, env), rules, env, writtenPath(raw, env.cwd, env)));
     // Only in the user's folders: what an unknown program does in /tmp, removing included, cannot be told from its name.
     // A redirection is the shell's write, judged already (`npm test > /tmp/x.log`).
     const named = new Set(analysis.paths.map((path) => unmark(path.raw).text));
     const shells = new Set(item.redirected.filter((target) => !named.has(target)));
-    const simpleEnough = rules.level === "relaxed" && !gap && item.cwdTrusted && !mentionsSecret && !paths.some((path) => !shells.has(path.raw) && onlyShared(path.resolved, rules, env));
+    const runs = paths.some((path) => need(path, facts).command);
+    const simpleEnough = rules.level === "relaxed" && !gap && !runs && item.cwdTrusted && !mentionsSecret && !paths.some((path) => !shells.has(path.raw) && onlyShared(path.resolved, rules, env));
     if (simpleEnough) { allowReason = "relaxed-simple-command"; continue; }
-    if (mentionsSecret) { postpone(whole ??= overruling(decide(rules, facts, "ask", "complex-shell", "a protected path is mentioned inside an argument", { kind: "command-exact", text: command }), item.allows)); continue; }
-    if (rules.level !== "relaxed" || !item.cwdTrusted) needed.push(prefix);
+    if (mentionsSecret) { postpone(whole ??= overruling(decide(rules, facts, "ask", "complex-shell", "a protected path is mentioned inside an argument", { kind: "command-exact", text: command }), held())); continue; }
+    if (rules.level !== "relaxed" || runs || !item.cwdTrusted) needs();
+    // Said before anything else the line needs.
+    if (unclear(item, facts)) { if (pending?.reason !== "protected-use") pending = overruling(decide(rules, facts, "ask", "protected-use", words.join(" "), prefix), held()); continue; }
     postpone(gap && rules.level === "relaxed" ? pathQuestion(rules, facts, gap, env) : decide(rules, facts, "ask", "no-command-rule", words.join(" "), prefix));
   }
   if (!pending) return allowing(decide(rules, facts, "allow", allowReason, command), analyses.flatMap((each) => each.allows));
@@ -794,7 +864,7 @@ function evaluateTool(call: ToolCall, rules: Rules, env: Environment, info: Tool
   const resolved = toolPaths(call, info, rules.tools);
   const { rule } = resolved;
   const facts: Facts = {
-    tool: resolved.ruleName, commands: [], network: false,
+    tool: resolved.ruleName, commands: [], scriptsAsked: [], network: false,
     paths: resolved.paths.map((path) => ({ ...pathFact(path.raw, path.access, env.cwd, rules, env), ...(path.guessed ? { guessed: true } : {}) })),
   };
   // Any string in the input of another extension's tool, at any depth, may still name a protected file: a guess, however
@@ -813,7 +883,7 @@ function evaluateTool(call: ToolCall, rules: Rules, env: Environment, info: Tool
   if (rule?.decision === "deny") return decide(rules, facts, "deny", "user-deny-rule", `a deny rule matches ${resolved.ruleName}`);
   if (stop.guess) return decide(rules, facts, "ask", "secret-guess", `may name a protected secret or something in a refused directory: ${stop.guess.resolved}`);
   if (!values) return decide(rules, facts, "ask", "secret-guess", `an input too large or too deep to look through for protected files`);
-  const config = facts.paths.find((path) => path.zone === "config");
+  const config = facts.paths.find(isChange(facts));
   if (config) return configQuestion(rules, facts, config, env);
   if (rule?.decision === "ask") return decide(rules, facts, "ask", "user-ask-rule", `an ask rule matches ${resolved.ruleName}`);
   // Pi's grep reads every file in a folder it searches: those `read` may not open are left out, or refused when its own glob picks them.
@@ -834,7 +904,7 @@ function evaluateTool(call: ToolCall, rules: Rules, env: Environment, info: Tool
   const below = listed && env.isDirectory?.(listed.resolved) === true ? refusedBelow(absolutize(listed.raw, env.cwd, env), rules, env)[0] : undefined;
   if (below) return decide(rules, { ...facts, refusedBelow: below }, "deny", "user-deny-rule", `a refused directory below the folder searched: ${below}`);
 
-  const gap = uncovered(facts.paths);
+  const gap = uncovered(facts.paths, facts);
   if (resolved.builtinFile || rule?.decision === "allow") {
     if (gap) return pathQuestion(rules, facts, gap, env);
     return decide(rules, facts, "allow", rule?.decision === "allow" ? "user-allow-rule" : "inside-directory", resolved.ruleName);
@@ -901,7 +971,7 @@ function protectedPieces(rules: Rules, env: Environment): Pieces {
       return [new RegExp(`${before}${literal(part)}${after}`, "i")];
     });
   });
-  const exceptions = new Set(rules.secretExceptions);
+  const exceptions = new Set(rules.secretExceptions.filter((pattern) => !rules.ownSecrets?.includes(pattern)));
   const each = (patterns: readonly string[]) => patterns.map(piecesOf).filter((pieces) => pieces.length > 0);
   const all = {
     closed: each([...rules.secrets.filter((pattern) => !exceptions.has(pattern)), ...rules.directories.filter((directory) => directory.access === "blocked").map((directory) => expandHome(directory.path, env.home))]),
@@ -933,6 +1003,7 @@ export function evaluate(call: ToolCall, rules: Rules, env: Environment, info?: 
   const shell = call.tool === "bash" && info?.builtin !== false && typeof input?.command === "string";
   const offered: Suggestion[] = [];
   let decision = shell ? evaluateShell(input.command as string, rules, env, offered) : evaluateTool(call, rules, env, info);
+  if (!shell) decision = saying(decision, pathsSay(decision.facts.paths, decision.facts));
   // A decision that can only be answered once has no place for an alternative: its type says so.
   if (offered.length && decision.kind === "ask" && decision.reason === "no-command-rule" && !decision.once) decision = { ...decision, alternatives: offered };
   // A line not followed may name, inside a program or a value, what only the user may decide about: not for the delegate.

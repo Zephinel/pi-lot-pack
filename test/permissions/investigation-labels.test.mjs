@@ -3,7 +3,7 @@
 // provider, and the command line only where it sends nothing.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readdir, rm } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -88,7 +88,6 @@ test("evaluate-look: the extension's look runs on a laid out tool, and an ask tu
   assert.deepEqual(result.finding.pathFields, ["resourceId"]);
   assert.equal(result.model, "faux/m");
   assert.deepEqual(await readdir(under), [], "the temporary directory is gone");
-  await rm(under, { recursive: true });
   const counts = score([result]);
   assert.deepEqual(counts.loosened.map((entry) => entry.id), [item.row.id]);
   assert.deepEqual(counts.pathExtra, [{ id: item.row.id, fields: ["resourceId"] }]);

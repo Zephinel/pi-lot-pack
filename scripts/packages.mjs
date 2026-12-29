@@ -46,6 +46,7 @@ export const SINGLES = [
     folders: ["extensions/toolsets", "extensions/shared", "src/toolsets", "src/permissions/evaluate"],
     extensions: ["./extensions/toolsets/index.ts"],
     readme: "extensions/toolsets/README.md",
+    image: "extensions/toolsets/images/main-page.png",
   },
   {
     name: "pi-lot-pack-super-footer",
@@ -78,6 +79,7 @@ export const SINGLES = [
     folders: ["extensions/sync", "extensions/shared"],
     extensions: ["./extensions/sync/index.ts"],
     readme: "extensions/sync/README.md",
+    image: "extensions/sync/images/main-page.png",
   },
 ];
 

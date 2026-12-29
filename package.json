@@ -1,6 +1,6 @@
 {
   "name": "pi-lot-pack",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Pi-lot Pack: the permissions, toolsets, super-footer, notifier, copy-shortcut and sync extensions for Pi.",
   "keywords": [
     "pi-package",
@@ -52,9 +52,9 @@
     "unbash": "6.0.6"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "^1.11.0",
-    "@earendil-works/pi-coding-agent": "^1.11.0",
-    "@earendil-works/pi-tui": "^1.11.0",
+    "@earendil-works/pi-ai": "^1.12.0",
+    "@earendil-works/pi-coding-agent": "^1.12.0",
+    "@earendil-works/pi-tui": "^1.12.0",
     "@stryker-mutator/core": "^10.2.0",
     "@stryker-mutator/tap-runner": "^10.2.0",
     "@types/node": "^24.19.5",

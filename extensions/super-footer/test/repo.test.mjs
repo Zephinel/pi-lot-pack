@@ -33,52 +33,48 @@ test("a linked worktree is named by its git folder; the main one has no name", (
 
 test("a file in the git folder is read only at its start: a huge one does not hold Pi up", (t) => {
   const folder = temporarySync("super-footer-repo-");
-  try {
-    const big = join(folder, "msgnum");
-    writeFileSync(big, "7\n");
-    // Larger than Node reads in one piece (2 GiB), and it takes no room on the disk: code that read all of it and
-    // kept the start would fail here (with 512 MiB it passed). No time is measured.
-    truncateSync(big, 4 * 1024 * 1024 * 1024);
-    assert.throws(() => readFileSync(big), { code: "ERR_FS_FILE_TOO_LARGE" }, "reading it whole is not possible");
-    // What is read is counted where it is read: every read of a file through node:fs (reading
-    // 64 MiB and keeping the start passed a check of what came back). A read of the whole file is not allowed at all.
-    let bytes = 0;
-    const readSync = fs.readSync;
-    t.mock.method(fs, "readSync", (...args) => { const got = readSync(...args); bytes += got; return got; });
-    for (const whole of ["readFileSync", "createReadStream"]) t.mock.method(fs, whole, () => { throw new Error(`${whole} reads past the start`); });
-    syncBuiltinESMExports();
-    let read;
-    try { read = repositoryFiles.read(big); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
-    assert.ok(read?.startsWith("7\n"), String(read));
-    assert.ok(bytes <= 4096, `${bytes} bytes read`);
-    assert.equal(repositoryFiles.read(folder), undefined, "a folder is not read");
-  } finally { rmSync(folder, { recursive: true, force: true }); }
+  const big = join(folder, "msgnum");
+  writeFileSync(big, "7\n");
+  // Larger than Node reads in one piece (2 GiB), and it takes no room on the disk: code that read all of it and
+  // kept the start would fail here (with 512 MiB it passed). No time is measured.
+  truncateSync(big, 4 * 1024 * 1024 * 1024);
+  assert.throws(() => readFileSync(big), { code: "ERR_FS_FILE_TOO_LARGE" }, "reading it whole is not possible");
+  // What is read is counted where it is read: every read of a file through node:fs (reading
+  // 64 MiB and keeping the start passed a check of what came back). A read of the whole file is not allowed at all.
+  let bytes = 0;
+  const readSync = fs.readSync;
+  t.mock.method(fs, "readSync", (...args) => { const got = readSync(...args); bytes += got; return got; });
+  for (const whole of ["readFileSync", "createReadStream"]) t.mock.method(fs, whole, () => { throw new Error(`${whole} reads past the start`); });
+  syncBuiltinESMExports();
+  let read;
+  try { read = repositoryFiles.read(big); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.ok(read?.startsWith("7\n"), String(read));
+  assert.ok(bytes <= 4096, `${bytes} bytes read`);
+  assert.equal(repositoryFiles.read(folder), undefined, "a folder is not read");
 });
 
 test("repository config fingerprint tracks exact content and opts out for missing, symlinked or included configs", () => {
   const folder = temporarySync("super-footer-cfg-");
-  try {
-    assert.equal(readConfigFingerprint([folder]), undefined, "no config file yet");
-    const cfg = join(folder, "config");
-    writeFileSync(cfg, "[core]\n\trepositoryformatversion = 0\n");
-    const first = readConfigFingerprint([folder]);
-    assert.equal(typeof first, "string");
-    assert.equal(readConfigFingerprint([folder]), first, "unchanged config gives the same fingerprint");
-    writeFileSync(cfg, "[core]\n\trepositoryformatversion = 0\n[filter \"x\"]\n\tclean = ./run\n");
-    const second = readConfigFingerprint([folder]);
-    assert.equal(typeof second, "string");
-    assert.notEqual(second, first, "editing config changes the fingerprint immediately");
-    writeFileSync(join(folder, "config.worktree"), "[core]\n\tbare = false\n");
-    assert.notEqual(readConfigFingerprint([folder]), second, "worktree config is included in the fingerprint");
-    rmSync(join(folder, "config.worktree"));
-    writeFileSync(cfg, "[include]\n\tpath = extra.config\n");
-    assert.equal(readConfigFingerprint([folder]), undefined, "include opts out of caching");
-    writeFileSync(cfg, "[includeIf \"gitdir:foo/\"]\n\tpath = extra.config\n");
-    assert.equal(readConfigFingerprint([folder]), undefined, "includeIf opts out of caching");
-    const target = join(folder, "real-config");
-    writeFileSync(target, "[core]\n\tbare = false\n");
-    rmSync(cfg);
-    symlinkSync(target, cfg);
-    assert.equal(readConfigFingerprint([folder]), undefined, "symlinked config opts out of caching");
-  } finally { rmSync(folder, { recursive: true, force: true }); }
+  assert.equal(readConfigFingerprint([folder]), undefined, "no config file yet");
+  const cfg = join(folder, "config");
+  writeFileSync(cfg, "[core]\n\trepositoryformatversion = 0\n");
+  const first = readConfigFingerprint([folder]);
+  assert.equal(typeof first, "string");
+  assert.equal(readConfigFingerprint([folder]), first, "unchanged config gives the same fingerprint");
+  writeFileSync(cfg, "[core]\n\trepositoryformatversion = 0\n[filter \"x\"]\n\tclean = ./run\n");
+  const second = readConfigFingerprint([folder]);
+  assert.equal(typeof second, "string");
+  assert.notEqual(second, first, "editing config changes the fingerprint immediately");
+  writeFileSync(join(folder, "config.worktree"), "[core]\n\tbare = false\n");
+  assert.notEqual(readConfigFingerprint([folder]), second, "worktree config is included in the fingerprint");
+  rmSync(join(folder, "config.worktree"));
+  writeFileSync(cfg, "[include]\n\tpath = extra.config\n");
+  assert.equal(readConfigFingerprint([folder]), undefined, "include opts out of caching");
+  writeFileSync(cfg, "[includeIf \"gitdir:foo/\"]\n\tpath = extra.config\n");
+  assert.equal(readConfigFingerprint([folder]), undefined, "includeIf opts out of caching");
+  const target = join(folder, "real-config");
+  writeFileSync(target, "[core]\n\tbare = false\n");
+  rmSync(cfg);
+  symlinkSync(target, cfg);
+  assert.equal(readConfigFingerprint([folder]), undefined, "symlinked config opts out of caching");
 });

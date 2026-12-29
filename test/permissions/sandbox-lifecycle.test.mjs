@@ -64,7 +64,7 @@ async function sequence(seed, box) {
   const backend = strictBackend(next);
   const tools = [];
   const open = new Set();
-  const sessions = [0, 1, 2].map((index) => createSandbox({
+  const sessions = [0, 1, 2].map((index) => createSandbox({ closedGuesses: async () => [],
     runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), message: () => 0, platform: "darwin",
     load: async () => backend, temporary: box.temporary, environment: () => ({}), register: (tool) => { tools[index] = tool; },
     run: () => new Promise((done) => { open.add(done); }),
@@ -134,7 +134,7 @@ test("start and stop of the sandbox hold over random sequences of three sessions
 
 function twoSessions(box, backend, run) {
   const tools = [];
-  const make = (index) => createSandbox({
+  const make = (index) => createSandbox({ closedGuesses: async () => [],
     runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), message: () => 0, platform: "darwin",
     load: async () => backend, temporary: box.temporary, environment: () => ({}), register: (tool) => { tools[index] = tool; }, run,
   });
@@ -191,7 +191,7 @@ async function rig() {
   await trusting(box);
   writeSandbox(box.runtimeDir, { enabled: true, guided: true });
   const backend = strictBackend(() => 0);
-  const make = (more = {}) => createSandbox({ runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), message: () => 0, platform: "darwin", load: async () => backend, temporary: box.temporary, environment: () => ({}), register: () => undefined, run: async () => 0, ...more });
+  const make = (more = {}) => createSandbox({ closedGuesses: async () => [], runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), message: () => 0, platform: "darwin", load: async () => backend, temporary: box.temporary, environment: () => ({}), register: () => undefined, run: async () => 0, ...more });
   return { box, backend, make };
 }
 

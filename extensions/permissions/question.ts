@@ -2,14 +2,13 @@
  * The question about a judged call: what the prompt shows and Approve for me reads, built once from the judgement, and
  * what the steps of the gate's `ask` share while it is asked.
  */
-import type { Decision, Facts, Reason, Rules, Suggestion } from "../../src/permissions/evaluate/types.ts";
-import type { ToolIdentity } from "../../src/permissions/catalog.ts";
+import type { Decision, Facts, Reason, Suggestion } from "../../src/permissions/evaluate/types.ts";
 import type { RuleEntry, RuleInput } from "../../src/permissions/rules/store.ts";
 import { PI_FILE_TOOLS } from "../../src/permissions/delegate/state.ts";
 import type { Decided } from "./delegate.ts";
 import { fromHome } from "../shared/paths.ts";
-import { categoryOf, inputLines, options, remembered, ruleFor, subject, text, title, why, type Category, type Choice, type SessionOffer } from "./copy.ts";
-import { protectedFiles } from "./answers.ts";
+import type { Item, Question, Verdict } from "../../src/permissions/verdict-start.ts";
+import { inputLines, labelFor, remembered, ruleFor, subject, text, title, why, type Category, type Choice } from "./copy.ts";
 import { summaryOf } from "./gate-log.ts";
 import type { GateContext, GateDependencies, GateEvent, Place } from "./gate.ts";
 
@@ -41,7 +40,7 @@ export interface AskRequest {
   /** The folder a scripts answer covers, which that option alone stores, under its own heading. */
   scripts?: { title: string; lines: string[] };
   options: { choice: Choice; label: string }[];
-  /** Whether the approve-for-me delegate may answer. */
+  /** Whether the approve-for-me delegate may answer (`Question.speaker`): nothing else decides it. */
   delegable: boolean;
   /** Rules offered instead of `suggestion`. */
   alternatives?: Suggestion[];
@@ -61,8 +60,8 @@ export interface AskRequest {
   said?: string;
   /** When Pi reads a note with a yes, if not once the call has run. */
   noteHelp?: string;
-  /** What allowing it means beyond the usual, shown before the reason in the warning color: running outside the sandbox. */
-  warning?: string;
+  /** What allowing it means beyond the usual, shown before the reason in the warning color: running outside the sandbox. Written by `warn` only. */
+  readonly warning?: string;
   /** One of the user's allow rules held for the command, and the reason above still asks. */
   overruled?: string;
   /** How often the user allowed this one call at a time before, shown from the third time. */
@@ -79,48 +78,20 @@ export interface Answer {
   notRun?: string;
 }
 
-export interface Judged {
-  decision: Decision;
-  version: number;
-  identity?: ToolIdentity;
-  schemaChanged: boolean;
-  /** The parameter names the tool had when it was allowed. */
-  allowedWith?: readonly string[];
-  /** The rules it was judged with: an answer that replaces one saved after them says so. */
-  entries: readonly RuleEntry[];
-  /** The permission mode it was judged in: only Strict turns a question into a refusal. */
-  level: Rules["level"];
-  /** What the call was asked about before changed while that question was open: this question says so. */
-  askedAgain?: true;
-}
-
-/** The model's ask about a call Approve for me did not allow: its words, what was found, and who hears where the question said the call runs and the note the user added to a yes. */
-export type ToUser = { said: string; found: readonly string[]; told?: (outside: boolean) => void; noted?: (note: string) => void };
+/** The model's ask about a call Approve for me did not allow: its words, what was found. */
+export type ToUser = { said: string; found: readonly string[] };
 
 /** A question on its way, from its judgement to its answer: what the steps of `ask` share. */
 export interface Asking {
   event: GateEvent;
   context: GateContext;
-  judged: Judged;
+  v: Verdict;
   place: Place;
   toUser?: ToUser;
+  /** What it asks and offers, as decided; `offer` changes what it offers. */
+  q: Question;
   /** The one question object: the prompt, Approve for me and the waiting box hold it, and later steps add to it. */
   request: AskRequest;
-  category: Category;
-  suggestion?: Suggestion;
-  more?: Suggestion[];
-  /** Names outside the whitelist the call is asked about for, and those of them that may go on the list now (2.1). */
-  unlisted: readonly string[];
-  listable: string[];
-  /** Which of `unlisted` may go on the list, counted now. */
-  counted: () => string[];
-  /** The options shown, for the names that may go on the list. */
-  optionsFor: (listable: string[]) => AskRequest["options"];
-  runsOutside: boolean;
-  /** Where the call runs once allowed, as the question shows it: compared when it is answered. */
-  sandboxed: { outside: boolean; contained: boolean };
-  /** What the question offers for the session: compared when it is shown and when it is answered. */
-  session?: SessionOffer;
   /** Approve for me's answer, when it gave one before the user answered. */
   decided?: Decided;
   /** Its answer, when the user did not wait for it: written next to the user's. */
@@ -132,9 +103,8 @@ export interface Asking {
 }
 
 /** What building a question asks of the gate's dependencies, each of which must answer at once. */
-export type QuestionDependencies = Pick<GateDependencies, "environment" | "assignable" | "lookOffer" | "habit" | "outside" | "inside" | "closesSecrets" | "sessionOffer">;
+export type QuestionDependencies = Pick<GateDependencies, "environment" | "habit">;
 
-/** The question about a judged call, built once: what the prompt shows and Approve for me reads. */
 /** The first of the user's allow rules that held for the command and did not let it through (`Decision.overruled`), as saved. */
 export function overruledRule(decision: Decision, entries: readonly RuleEntry[]): Extract<RuleInput, { type: "command" }> | undefined {
   const ids = decision.overruled;
@@ -143,45 +113,66 @@ export function overruledRule(decision: Decision, entries: readonly RuleEntry[])
   return found?.rule.type === "command" ? found.rule : undefined;
 }
 
-export function question(dependencies: QuestionDependencies, event: GateEvent, context: GateContext, judged: Judged, place: Place, toUser?: ToUser): Asking {
-  const { decision } = judged;
-  const category = categoryOf(decision);
-  // A rule that says "ask every time" gets no offer to remember. A decision that can only be answered once has none
-  // by its type.
-  const suggestion = decision.reason === "user-ask-rule" ? undefined : decision.suggestion;
-  const more = suggestion ? decision.more : undefined;
-  const files = protectedFiles(decision.facts).map((path) => fromHome(path, dependencies.environment(context.cwd).home));
-  // From the third question asked only because of a name outside the whitelist, it may go on the list (2.1).
-  // Worked out again when the question is shown: earlier answers in the line may have counted.
-  const unlisted = decision.facts.unlisted ?? [];
-  const countedNow = () => unlisted.filter((name) => (dependencies.assignable?.count(name) ?? 0) >= 2);
+/** The options that word the answers offered. */
+const optionsFor = (items: readonly Item[], request: Pick<AskRequest, "category" | "suggestion" | "more">, files: readonly string[]): AskRequest["options"] =>
+  items.map((item) => ({ choice: item.choice, label: labelFor(item, { category: request.category, offers: request.suggestion ? [request.suggestion, ...(request.more ?? [])] : [], files }) }));
+/** The protected files a session answer covers. */
+const filesOf = (items: readonly Item[]) => items.flatMap((item) => (item.choice === "session" ? item.save.flatMap(({ rule }) => (rule.type === "file" ? [rule.path] : [])) : []));
+
+/** Whether an answer is kept for later calls: a rule, or variables put on the list. */
+const isKept = (item: Item) => "save" in item || item.choice === "assignable";
+/**
+ * Writes what stands out before the reason, whole, from what the question knows now: that it is asked again, where the
+ * command runs and what a remembered answer does there, and what Approve for me found or why it did not answer.
+ */
+export function warn({ q, toUser, decided, heardBefore, request }: Asking): void {
+  const always = request.options.find((option) => option.choice === "always")?.label;
+  const lines = [
+    q.askedAgain && text.prompt.askedAgain,
+    q.notice === "secrets" ? text.sandbox.secretsOpen(always) : q.notice === "outside" ? text.sandbox.runsOutside(always) : q.kept && text.sandbox.staysInside(q.items.some(isKept)),
+    toUser && text.delegate.found(toUser.found),
+    // Refused again after the user allowed it, or left to the user.
+    heardBefore && text.delegate.found(decided?.judgement.flagged ?? []),
+    decided?.verdict === "human" && text.delegate.noAnswer(decided.judgement.concerns?.[0]),
+  ].filter(Boolean);
+  const written: { warning?: string } = request;
+  if (lines.length) written.warning = lines.join("\n");
+  else delete written.warning;
+}
+
+/** Changes what a question on its way offers: the answers and their words together. */
+export function offer(asking: Asking, items: readonly Item[]): void {
+  asking.q = { ...asking.q, items };
+  asking.request.options = optionsFor(items, asking.request, filesOf(items));
+  warn(asking);
+}
+
+/** The question about a judged call, drawn from its verdict, which decided it: what the prompt shows and Approve for me reads. */
+export function question(dependencies: QuestionDependencies, event: GateEvent, context: GateContext, v: Verdict, place: Place, toUser?: ToUser): Asking {
+  const q = v.rule.kind === "ask" || v.rule.kind === "confirm" ? v.rule.question() : undefined;
+  if (!q) throw new Error("only a call that is asked about has a question");
+  const { decision } = v;
+  const { category, items } = q;
+  const suggestion = q.offers[0];
+  const more = q.offers.length > 1 ? q.offers.slice(1) : undefined;
   const alternatives = decision.alternatives;
-  const listable = countedNow();
   // The options name a folder in the home folder from ~; what an answer stores is the suggestion as it is.
   const home = dependencies.environment(context.cwd).home;
   const named = <T extends Suggestion | undefined>(item: T): T => (item && "path" in item && typeof item.path === "string" ? { ...item, path: fromHome(item.path, home) } : item);
-  const lookOffered = category === "tool" && dependencies.lookOffer?.(decision.facts.tool) === true;
-  // The model's ask about a call Approve for me refused is about this call only.
-  const session = toUser ? undefined : dependencies.sessionOffer?.(decision, event);
-  // The options shown, built in one place: a once-only question keeps only the answers that save nothing.
-  // What an answer may do follows from them (`valid`).
-  const optionsFor = (listable: string[]) => {
-    const all = options(category, named(suggestion), files, more?.map(named), alternatives?.map(named), lookOffered, listable, session);
-    return decision.once ? all.filter((option) => option.choice === "once" || option.choice === "deny" || option.choice === "deny-stop") : all;
-  };
-  const offered = () => optionsFor(listable);
+  const files = filesOf(items).map((path) => fromHome(path, home));
+  const options = optionsFor(items, { category, suggestion, more }, files);
   // What a remembering answer stores, listed only when one is offered and where the options name it in short; judged as the options word it, from ~.
-  const remembers = offered().some((option) => option.choice === "session" || option.choice === "always");
-  // The folder of a scripts answer, which its fixed words do not name.
-  const scriptsOption = offered().find((option) => option.choice === "scripts");
+  const remembering = options.filter((option) => option.choice === "session" || option.choice === "always");
+  // The folders of a scripts answer, which its fixed words do not name.
+  const scriptsOption = options.find((option) => option.choice === "scripts");
   const scripts = scriptsOption ? { title: text.prompt.covers([scriptsOption.label]), lines: (alternatives ?? []).filter((item) => item.kind === "scripts").flatMap((item) => remembered(named(item))) } : undefined;
-  const remember = !remembers ? [] : category === "config" ? remembered(undefined, [], files) : remembered(named(suggestion), more?.map(named));
-  const rememberTitle = text.prompt.covers(offered().filter((option) => option.choice === "session" || option.choice === "always").map((option) => option.label));
+  const remember = !remembering.length ? [] : category === "config" ? remembered(undefined, [], files) : remembered(named(suggestion), more?.map(named));
+  const rememberTitle = text.prompt.covers(remembering.map((option) => option.label));
   const request: AskRequest = {
-    id: event.toolCallId, category, reason: decision.reason, tool: decision.facts.tool, title: title(category, decision.facts.tool),
-    why: judged.schemaChanged ? text.prompt.schemaChanged(judged.allowedWith, judged.identity?.params) : why(decision.reason, decision.facts),
+    id: event.toolCallId, category, reason: decision.reason, tool: decision.facts.tool, title: title(category, decision),
+    why: v.schemaChanged ? text.prompt.schemaChanged(v.allowedWith, v.identity?.params) : why(decision.reason, decision.facts, decision.says),
     summary: summaryOf(event, decision.facts), cwd: context.cwd, facts: decision.facts, suggestion, ...(more ? { more } : {}), ...(remember.length ? { remember, rememberTitle } : {}), ...(scripts?.lines.length ? { scripts } : {}),
-    options: offered(), delegable: decision.delegable, schemaChanged: judged.schemaChanged || undefined,
+    options, delegable: q.speaker === "delegate-first", ...(q.careful ? { careful: true } : {}), schemaChanged: v.schemaChanged || undefined,
     ...(alternatives ? { alternatives } : {}),
     parent: event.parentToolCallId, ...(decision.facts.tool === "bash" ? {} : { input: event.input }),
   };
@@ -197,39 +188,25 @@ export function question(dependencies: QuestionDependencies, event: GateEvent, c
     request.whole = [request.summary, ...inputLines(event.input, true)].join("\n");
   }
   // From the third time the user allows it one call at a time, the question says so when an "Always allow" choice is offered.
-  const alwaysLabel = request.options.find((option) => option.choice === "always")?.label;
+  const alwaysLabel = options.find((option) => option.choice === "always")?.label;
   const times = suggestion && !more?.length ? dependencies.habit?.(suggestion, place.project) ?? 0 : 0;
   if (times >= 3 && alwaysLabel) request.habit = text.prompt.habit(subject(named(suggestion)), times, alwaysLabel);
-  const overruled = overruledRule(decision, judged.entries);
+  const overruled = overruledRule(decision, v.entries);
   if (overruled) request.overruled = text.prompt.overruled(ruleFor(overruled, home), decision.kind === "confirm");
-  const runsOutside = dependencies.outside?.(event, decision) === true;
-  /** Where the call runs once allowed, as the question shows it: compared when it is answered. */
-  const sandboxed = { outside: runsOutside, contained: !runsOutside && dependencies.inside?.(event) === true };
-  toUser?.told?.(runsOutside);
   // What running outside means comes first and stands out, and the title says it.
-  if (runsOutside) {
-    // Without the sandbox mode nobody chose a sandbox: the question says what the call opens.
-    const open = dependencies.closesSecrets?.() === true;
-    request.title = open ? text.sandbox.secretsOpenTitle : text.sandbox.outsideTitle;
-    request.warning = open ? text.sandbox.secretsOpen(alwaysLabel) : text.sandbox.runsOutside(alwaysLabel);
-    request.careful = true;
-  }
-  // Why the model asks to run it outside, in its own words, one line of plain text: the user reads it as the model's.
+  // Without the sandbox mode nobody chose a sandbox: the question says what the call opens.
+  if (q.notice !== "none") request.title = q.notice === "secrets" ? text.sandbox.secretsOpenTitle : text.sandbox.outsideTitle;
+  // Why the model asked to run it outside, in its own words, one line of plain text: the user reads it as the model's.
   const reason = (event.input as { outsideSandbox?: unknown; outsideReason?: unknown } | null | undefined);
-  if (runsOutside && reason?.outsideSandbox === true && typeof reason.outsideReason === "string") {
+  if ((q.notice !== "none" || q.kept) && reason?.outsideSandbox === true && typeof reason.outsideReason === "string") {
     const said = reason.outsideReason.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
     if (said) request.said = text.sandbox.modelSays(said.length > 200 ? `${said.slice(0, 199)}…` : said);
   }
-  // One key does not answer what can only be allowed once, or what Approve for me did not allow.
-  if (decision.once) request.careful = true;
-  // Asked again because the call changed while the user answered: first, so that the new answer is read as one.
-  if (judged.askedAgain) request.warning = [text.prompt.askedAgain, request.warning].filter(Boolean).join("\n");
   if (toUser) {
     request.noteHelp = text.prompt.noteFirst;
-    request.careful = true;
-    // What running outside means stays, before what Approve for me found.
-    request.warning = [request.warning, text.delegate.found(toUser.found)].filter(Boolean).join("\n");
     request.said = text.delegate.piSays(toUser.said);
   }
-  return { event, context, judged, place, toUser, request, category, suggestion, more, unlisted, listable, counted: countedNow, optionsFor, runsOutside, sandboxed, heardBefore: false, ...(offered().some((option) => option.choice === session) ? { session } : {}) };
+  const asking: Asking = { event, context, v, place, toUser, q, request, heardBefore: false };
+  warn(asking);
+  return asking;
 }

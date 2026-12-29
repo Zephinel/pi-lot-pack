@@ -441,7 +441,7 @@ test("what this session decided is replayed in the order it was decided, whateve
 
 test("every file this extension keeps is changed by storage only", async () => {
   // Every file this extension keeps is changed by `storage/` only: no other code writes, renames or appends to one,
-  // or takes a file's lock. The log, only ever appended to, and the user's own export file are the exceptions.
+  // or takes a file's lock. The log and permission diagnostics, only ever appended to, and the user's own export file are the exceptions.
   const { readdir: list } = await import("node:fs/promises");
   const root = new URL("../../", import.meta.url);
   const writes = [];
@@ -455,7 +455,7 @@ test("every file this extension keeps is changed by storage only", async () => {
       for (const used of source.match(/\b(?:locked|lockedSync|replaceSync|lockfile)\b/g) ?? []) locks.push(`${where} ${used}`);
     }
   }
-  assert.deepEqual(writes.sort(), ["extensions/permissions/transfer.ts writeFile(", "src/permissions/audit-log.ts appendFile("]);
+  assert.deepEqual(writes.sort(), ["extensions/permissions/transfer.ts writeFile(", "src/permissions/audit-log.ts appendFile(", "src/permissions/diagnostics/writer.ts appendFile("]);
   assert.deepEqual(locks, [], "the files' lock is storage's own");
 });
 

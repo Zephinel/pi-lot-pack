@@ -25,7 +25,7 @@ export interface CommandAnalysis {
    * `macos`: the reading of `ls` or `cp` that alone names it, macOS's (true) or GNU's (false) (`MACOS`); a place both
    * readings name in other words is certain.
    */
-  paths: { raw: string; access: Access; guessed?: boolean; removes?: true; into?: readonly string[]; unsure?: true; macos?: boolean }[];
+  paths: { raw: string; access: Access; guessed?: boolean; removes?: true; into?: readonly string[]; macos?: boolean }[];
   /** Why the command cannot be judged from its arguments alone; only an exact rule covers it then. */
   opaque?: string;
   /** Directory the following commands run in, when this command is `cd`. */
@@ -69,14 +69,15 @@ const SHELL_OPTIONS: Record<string, { letters: string; long: readonly string[]; 
   zsh: { letters: "euxvnf", long: [], names: ["errexit", "nounset", "pipefail", "xtrace", "verbose"] },
   fish: { letters: "", long: [], names: [] }, ksh: { letters: "", long: [], names: [] },
 });
-export type ShellEntry = { kind: "script"; script: string; at: number } | { kind: "inline"; program: number } | { kind: "other"; stdin: boolean } | undefined;
+/** `checks`: with `-n` the shell only checks the script's syntax. */
+export type ShellEntry = { kind: "script"; script: string; at: number; checks?: true } | { kind: "inline"; program: number } | { kind: "other"; stdin: boolean } | undefined;
 export function shellEntry(simple: SimpleCommand): ShellEntry {
   const [first = "", ...args] = simple.words;
   const shell = name(unmark(first).text);
   if (!SHELLS.has(shell)) return undefined;
   const known = SHELL_OPTIONS[shell]!;
   const plain = args.map((word) => unmark(word).text);
-  let at = 0;
+  let at = 0, checks = false;
   for (; at < plain.length; at++) {
     const word = plain[at]!;
     if (word === "--" && shell !== "fish" && shell !== "ksh") { at++; break; }
@@ -92,6 +93,7 @@ export function shellEntry(simple: SimpleCommand): ShellEntry {
     const withName = letters.endsWith("o");
     const rest = withName ? letters.slice(0, -1) : letters;
     if (![...rest].every((letter) => known.letters.includes(letter))) return { kind: "other", stdin: letters.includes("s") };
+    checks ||= rest.includes("n");
     if (withName) {
       const option = plain[at + 1];
       // zsh's `-o stdin` makes it read the program from standard input (R2-a).
@@ -100,7 +102,7 @@ export function shellEntry(simple: SimpleCommand): ShellEntry {
     }
   }
   if (at >= plain.length) return { kind: "other", stdin: true };
-  return simple.kinds[at + 1] === "plain" ? { kind: "script", script: args[at]!, at: at + 1 } : { kind: "other", stdin: false };
+  return simple.kinds[at + 1] === "plain" ? { kind: "script", script: args[at]!, at: at + 1, ...(checks ? { checks } : {}) } : { kind: "other", stdin: false };
 }
 
 const ALWAYS_DANGEROUS = new Set(["sudo", "sudoedit", "doas", "su", "pkexec", "runuser", "systemd-run", "nsenter", "dd", "shutdown", "reboot", "halt", "mkfs"]);
@@ -188,9 +190,12 @@ function bothReadings(gnu: readonly Named[], macos: readonly Named[] | undefined
   return [...alone(gnu, false), ...alone(macos, true)];
 }
 /** A word taken for a path because it looks like one, where the command does not say what it is. Written as a path, it is one. */
-/** A path of a call that is not modelled: counted as written, to be careful, though it may as well be read (`PathFact.unsure`). */
-const guess = (raw: string) => ({ ...write(raw), unsure: true as const, ...(writtenAsPath(unmark(raw).text) ? {} : { guessed: true }) });
+const looksOnly = (raw: string) => (writtenAsPath(unmark(raw).text) ? {} : { guessed: true });
+/** A path of a call that is not modelled: it may be read, written or run. */
+const guess = (raw: string) => ({ raw, access: "unknown" as const, ...looksOnly(raw) });
 const list = (raw: string) => ({ raw, access: "list" as const });
+/** The file a command runs. Its arguments stay unknown, also when one of them is that file again. */
+const ran = (raw: string) => ({ raw, access: "run" as const, ...looksOnly(raw) });
 
 /**
  * What an option's value is, for the commands we call read-only: text (`data`, `data2` takes two
@@ -228,6 +233,10 @@ const OPTION_ROLES: Record<string, Partial<Record<Role, string>>> = table({
   // it is read as a file, which also covers GNU's reading; in a group (`-vSt`) the rest is GNU's suffix. macOS's mv has no
   // `-S`. Any other option with a value takes it after `=` (`--backup=numbered`, `--preserve=mode`).
   cp: { target: "-t --target-directory", data: "-S --suffix", optional: "--parents" }, mv: { target: "-t --target-directory", data: "-S --suffix" },
+  touch: { data: "-t -d --date --time -A", file: "-r --reference" }, mkdir: { data: "-m --mode" },
+  ln: { target: "-t --target-directory", data: "-S --suffix" }, install: { target: "-t --target-directory", data: "-m --mode -o --owner -g --group -S --suffix -B -f" },
+  curl: { data: "-A -b -c -C -d -D -e -E -F -H -K -m -P -Q -r -t -T -u -U -w -x -X -y -Y -z", write: "-o --output" },
+  wget: { data: "-a -A -B -D -e -i -I -l -o -P -Q -R -t -T -U -w -X", write: "-O --output-document" },
   git: {
     data: "-n -L -S -G --since --after --until --before --author --committer --grep --date --max-count --skip --diff-filter --word-diff-regex --inter-hunk-context --sort --contains --points-at --merged --no-merged --encoding",
     optional: "-U --unified --format --pretty --stat --abbrev --color --word-diff --find-renames --find-copies --relative --decorate",
@@ -545,12 +554,50 @@ export function unknownRunner(words: readonly string[], asked: readonly (readonl
   return undefined;
 }
 
-/** The script a command runs: `tests/run.sh …`, or a shell given a script file. */
-export function scriptOf(simple: SimpleCommand): string | undefined {
+// What a word may name: the word itself (an option never looks like a path); what follows `name=` (`--out=x`,
+// `out=x`, `PREFIX=x`), only with a name before the `=`, so that a message or an address is not cut at an `=` in it
+// (`git commit -m "fix: redirect=/dashboard"`, `open "https://…?file=.env"`), and again in what follows when that
+// starts with a name and `=` too (`--from-file=cfg=/etc/hosts`); else what follows a short option's letter when it
+// is written as a path (`-o/etc/x`, `-o~/x`, `-o/etc/x=1`), and what follows its letters when that starts with `~` or
+// `.` (`-xc~/x`, `-i.env`, `-xf.env`). After letters run together a `/` is not read: `-czf/etc/x` and `-Iinclude/x`
+// look alike, and the second names a folder in the project. A lone `/` is a separator (`awk -F/`, `sort -t/`), not
+// the root: a rule added to this reading, a patch; `-C/` is not read either.
+function readings(word: string): string[] {
+  const named = NAMED.exec(word);
+  if (named) return [...new Set([word, word.slice(named[0].length), word.slice(NAMES.exec(word)![0].length)])];
+  if (!/^-[A-Za-z]/.test(word)) return [word];
+  const attached = word.slice(2);
+  const after = /^-[A-Za-z]+([~.].*)/s.exec(word)?.[1];
+  return [...new Set([word, writtenAsPath(attached) && unmark(attached).text !== "/" ? attached : word, after ?? word])];
+}
+
+/** Programs that run the file they are given, apart from the interpreters whose inline code is known (`INLINE_FLAGS`). */
+const RUNS_FILE = new Set(["tsx", "ts-node"]);
+/** Interpreters whose first word may name something to do (`node inspect`, `bun test`), not a file: only a path counts there. */
+const HAS_SUBCOMMANDS = new Set(["node", "deno", "bun"]);
+/** Options of an interpreter that take no value and name no other file: after them the next word is the file it runs. One not here leaves that open. */
+const PLAIN_OPTIONS: Record<string, RegExp> = table({
+  python: /^-[bBdEiIOPqsSuv]+$/, python3: /^-[bBdEiIOPqsSuv]+$/,
+  node: /^--(?:no-warnings|enable-source-maps)$/,
+});
+
+/**
+ * Which file a command certainly runs: where it stands among the words. The one answer to that question; `undefined` where
+ * it is not certain (`python3 -X dev x.py`, `bun run x.ts`, `bash -n x.sh`, a glob), and the file is then an argument like any other, of
+ * which nothing is known. That only makes a question say less, it never leaves one out (`judgedUse`).
+ */
+export function runsFile(simple: SimpleCommand): number | undefined {
   const entry = shellEntry(simple);
-  if (entry) return entry.kind === "script" ? entry.script : undefined;
-  const first = simple.words[0] ?? "";
-  return simple.kinds[0] === "plain" && first.includes("/") ? first : undefined;
+  if (entry) return entry.kind === "script" && !entry.checks ? entry.at : undefined;
+  const first = unmark(simple.words[0] ?? "").text, program = name(first);
+  const interprets = program in INLINE_FLAGS;
+  // An interpreter named by its path (`/usr/bin/python3`) is the program that runs, not a file the call touches.
+  if (!interprets && !RUNS_FILE.has(program)) return first.includes("/") && simple.kinds[0] === "plain" ? 0 : undefined;
+  const next = simple.words.findIndex((word, index) => index > 0 && !PLAIN_OPTIONS[program]?.test(word));
+  const word = simple.words[next];
+  if (word === undefined || word.startsWith("-") || simple.kinds[next] !== "plain") return undefined;
+  // The first word after options is the file, whatever it looks like (`python3 pre-commit`, `php artisan`), but not where it may be a subcommand.
+  return (interprets && !HAS_SUBCOMMANDS.has(program)) || looksLikePath(word) ? next : undefined;
 }
 
 export function analyzeCommand(simple: SimpleCommand, depth = 0): CommandAnalysis {
@@ -605,7 +652,9 @@ export function analyzeCommand(simple: SimpleCommand, depth = 0): CommandAnalysi
   if (wrapper || program > 0) {
     const code = entry?.kind === "inline" ? args[program] : command === "eval" ? args.join(" ") : undefined;
     const kind = carriesDangerous(args, simple.piped) || (code !== undefined && runsDangerous(unmark(code).text, depth)) ? "dangerous" : wrapper ? "wrapper" : "inline-code";
-    return { ...none, kind, paths: args.filter((word, index) => index !== program && looksLikePath(word)).map(guess) };
+    // `python3 x.py -c y`: the option is the script's, but the line is still taken for inline code.
+    const runs = wrapper ? undefined : runsFile(simple);
+    return { ...none, kind, paths: args.flatMap((word, index): Named[] => (index === program ? [] : index + 1 === runs ? [ran(word)] : looksLikePath(word) ? [guess(word)] : [])) };
   }
 
   // `set -euo pipefail`: options that only make a script stop on errors or print what runs.
@@ -656,13 +705,13 @@ export function analyzeCommand(simple: SimpleCommand, depth = 0): CommandAnalysi
     return reader((rest.length || !recursive ? rest : ["."]).map(read));
   }
   if (command === "git") {
-    if (args[0] === "-C" || args[0]?.startsWith("--git-dir") || args[0]?.startsWith("--work-tree")) return unknownCommand(first, args);
+    if (args[0] === "-C" || args[0]?.startsWith("--git-dir") || args[0]?.startsWith("--work-tree")) return unknownCommand(simple);
     const [sub, ...rest] = parsed.operands;
     if (sub && GIT_NETWORK.has(sub)) return { ...none, kind: "network" };
-    if (sub === "branch" && (rest.length > 0 || options(args).some((word) => !/^(-a|-r|-v|-vv|--list|--all|--remotes|--show-current)$/.test(word)))) return unknownCommand(first, args);
-    if (sub === "remote" && rest.length > 0) return unknownCommand(first, args);
-    if (sub === "reflog" && rest[0] !== undefined && !GIT_REFLOG_READS.has(rest[0])) return unknownCommand(first, args);
-    if (!sub || !GIT_READONLY.has(sub)) return unknownCommand(first, args);
+    if (sub === "branch" && (rest.length > 0 || options(args).some((word) => !/^(-a|-r|-v|-vv|--list|--all|--remotes|--show-current)$/.test(word)))) return unknownCommand(simple);
+    if (sub === "remote" && rest.length > 0) return unknownCommand(simple);
+    if (sub === "reflog" && rest[0] !== undefined && !GIT_REFLOG_READS.has(rest[0])) return unknownCommand(simple);
+    if (!sub || !GIT_READONLY.has(sub)) return unknownCommand(simple);
     // `check-ignore` is asked about names; it opens none of them.
     if (sub === "check-ignore") return reader([read("."), ...rest.map(list)]);
     // `git <cmd> [<revision>…] [--] [<path>…]` says what a word is. After `--`, after `<revision>:`, and with
@@ -684,7 +733,7 @@ export function analyzeCommand(simple: SimpleCommand, depth = 0): CommandAnalysi
   // What is removed is marked as such: `rmdir`, `rm`, `unlink`, and what `trash` and `mv` take away.
   if (command === "rmdir" || command === "rm" || command === "unlink") return { ...none, kind: "file", paths: operands(args).map(removal) };
   if (command === "trash") return { ...none, kind: "file", paths: operands(args).flatMap(moved) };
-  if (WRITES_ARGUMENTS.has(command)) return { ...none, kind: "file", paths: operands(args).map(write) };
+  if (WRITES_ARGUMENTS.has(command)) return { ...none, kind: "file", paths: [...parsed.operands.map(write), ...parsed.paths] };
   if (command === "mv" || command === "cp") {
     // GNU's `--parents` puts each file under its whole path: not modelled (rare, GNU's only), so read as not followed.
     if (parsed.seen.has("--parents")) parsed.opaque ??= "--parents puts each file under its whole path";
@@ -702,13 +751,13 @@ export function analyzeCommand(simple: SimpleCommand, depth = 0): CommandAnalysi
 
   const sub = operands(args)[0];
   if (NETWORK.has(command) || (sub !== undefined && PACKAGE_MANAGERS[command]?.has(sub))) {
-    return { ...none, kind: "network", paths: args.filter(looksLikePath).map(guess) };
+    return { ...none, kind: "network", paths: args.filter(looksLikePath).map(unmodelled(first, args)) };
   }
 
   // A program we do not know may run what follows it (rtk, uv run, mise exec…): a dangerous command among its
   // arguments is dangerous, and a rule that allows the program does not let it through.
   if (carriesDangerous(args, simple.piped)) return { ...none, kind: "dangerous", paths: args.filter(looksLikePath).map(guess) };
-  return unknownCommand(first, args);
+  return unknownCommand(simple);
 }
 
 /** A name before `=`: an option's (`--out=`, `-o=`) or a word's (`out=`, `PREFIX=`); a message or an address has none. */
@@ -716,29 +765,50 @@ const NAMED = /^-{0,2}[A-Za-z_][\w.-]*=/;
 /** Names and `=` one after another (`--from-file=cfg=`): only what follows the last is read again, not every step. */
 const NAMES = /^-{0,2}[A-Za-z_][\w.-]*=(?:[A-Za-z_][\w.-]*=)*/;
 
+/**
+ * What a saved rule for the scripts of a folder is about: the script given to a shell, or the program itself where it is
+ * named by its path, an interpreter too (`.venv/bin/python -m pytest`), whatever file that then runs.
+ */
+export function ruledByFolder(simple: SimpleCommand): string | undefined {
+  const entry = shellEntry(simple), first = simple.words[0] ?? "";
+  if (entry) return entry.kind === "script" ? entry.script : undefined;
+  return simple.kinds[0] === "plain" && first.includes("/") ? first : undefined;
+}
+
+/**
+ * The words of a command that needs a rule which name what it certainly changes. A protected file among them is asked
+ * about as changed, and the command then runs where the change works; what is not named here is only possibly changed.
+ */
+function changed(first: string, args: readonly string[]): readonly string[] {
+  const { operands, paths, target } = readArguments(name(first), args);
+  switch (name(first)) {
+    // The mode or the owner, which stands before the files, does not look like a path.
+    case "chmod": case "chown": case "chgrp": return operands;
+    // A program of the project may have this name (`./install`).
+    case "ln": case "install": return first.includes("/") ? [] : [copying(operands, target).target?.raw ?? ""];
+    case "git": return operands[0] === "mv" || (operands[0] === "rm" && !args.includes("--cached")) ? operands.slice(1) : [];
+    default: return paths.filter(({ access }) => access === "write").map(({ raw }) => raw);
+  }
+}
+/** What a word of such a command names. */
+function unmodelled(first: string, args: readonly string[]): (raw: string) => Named {
+  const certain = changed(first, args);
+  return (raw) => (certain.includes(raw) ? { ...guess(raw), access: "write" } : guess(raw));
+}
+
 /** A command we do not model: every path-like argument counts, including `--flag=value` values. */
-function unknownCommand(first: string, args: readonly string[]): CommandAnalysis {
-  // What a word may name: the word itself (an option never looks like a path); what follows `name=` (`--out=x`,
-  // `out=x`, `PREFIX=x`), only with a name before the `=`, so that a message or an address is not cut at an `=` in it
-  // (`git commit -m "fix: redirect=/dashboard"`, `open "https://…?file=.env"`), and again in what follows when that
-  // starts with a name and `=` too (`--from-file=cfg=/etc/hosts`); else what follows a short option's letter when it
-  // is written as a path (`-o/etc/x`, `-o~/x`, `-o/etc/x=1`), and what follows its letters when that starts with `~` or
-  // `.` (`-xc~/x`, `-i.env`, `-xf.env`). After letters run together a `/` is not read: `-czf/etc/x` and `-Iinclude/x`
-  // look alike, and the second names a folder in the project. A lone `/` is a separator (`awk -F/`, `sort -t/`), not
-  // the root: a rule added to this reading, a patch; `-C/` is not read either.
-  const values = args.flatMap((word) => {
-    const named = NAMED.exec(word);
-    if (named) return [...new Set([word, word.slice(named[0].length), word.slice(NAMES.exec(word)![0].length)])];
-    if (!/^-[A-Za-z]/.test(word)) return [word];
-    const attached = word.slice(2);
-    const after = /^-[A-Za-z]+([~.].*)/s.exec(word)?.[1];
-    return [...new Set([word, writtenAsPath(attached) && unmark(attached).text !== "/" ? attached : word, after ?? word])];
+function unknownCommand(simple: SimpleCommand): CommandAnalysis {
+  const [first = "", ...args] = simple.words;
+  const runs = runsFile(simple), named = unmodelled(first, args);
+  const paths = simple.words.flatMap((word, index): Named[] => {
+    // Of a file that is run only the word itself is; whatever else the word may name is unknown as in any other word.
+    if (index === runs) return [ran(word), ...(index === 0 ? [] : readings(word).filter((value) => value !== word && looksLikePath(value)).map(guess))];
+    // A program named by its path is a file that runs, also one that then runs another (`./node_modules/.bin/tsx x.ts`).
+    if (index === 0) return !first.includes("/") || name(first) in INLINE_FLAGS || SHELLS.has(name(first)) ? [] : [simple.kinds[0] === "plain" ? ran(word) : guess(word)];
+    return readings(word).filter(looksLikePath).map(named);
   });
-  // A shell or an interpreter named by its path (`/bin/bash`) is the program that runs, not a file the call touches.
-  const interpreter = SHELLS.has(name(first)) || name(first) in INLINE_FLAGS;
-  const candidates = [first.includes("/") && !interpreter ? first : "", ...values].filter(looksLikePath);
   const embedded = args.filter((word) => !looksLikePath(word) || /\s|[('"]/.test(word)).flatMap(embeddedPaths);
-  return { kind: "unknown", paths: candidates.map(guess), embedded };
+  return { kind: "unknown", paths, embedded };
 }
 
 

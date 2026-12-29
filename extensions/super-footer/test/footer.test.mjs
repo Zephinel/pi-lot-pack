@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -26,7 +26,7 @@ mkdirSync(join(OWN_HOME, "Development", "pi-lot-pack", ".git"), { recursive: tru
 writeFileSync(join(OWN_HOME, "Development", "pi-lot-pack", ".git", "HEAD"), "ref: refs/heads/main\n");
 mkdirSync(join(OWN_HOME, "Development", "pi-lot-pack", ".git", "refs"));
 process.env.HOME = OWN_HOME;
-process.once("exit", () => { process.env.HOME = HOME_BEFORE; rmSync(OWN_HOME, { recursive: true, force: true }); });
+process.once("exit", () => { process.env.HOME = HOME_BEFORE; });
 
 const TOLD_REPLACED = Symbol.for("super-footer.told-replaced");
 try { initTheme(); } catch { /* already */ }
@@ -154,7 +154,6 @@ function harness({ mode = "tui", packages = [], statuses = new Map(), context = 
       writeFileSync(file, JSON.stringify({ ...saved, [folder]: decision }));
     },
     writeSettings: (text) => { mkdirSync(join(agentDir, "pi-lot-pack"), { recursive: true }); writeFileSync(join(agentDir, "pi-lot-pack", "super-footer.json"), text); },
-    done: () => rmSync(agentDir, { recursive: true, force: true }),
   };
 }
 
@@ -165,7 +164,6 @@ test("outside the terminal view it sets no footer and says nothing", () => {
   pi.emit("agent_settled");
   assert.equal(pi.record.footer, undefined);
   assert.deepEqual(pi.notices, []);
-  pi.done();
 });
 
 test("two rows at every width, none wider than the width, with wide characters and long notices", () => {
@@ -181,7 +179,6 @@ test("two rows at every width, none wider than the width, with wide characters a
   const wide = pi.record.footer.render(160).map(plain).join("\n");
   for (const shown of ["~/Development/pi-lot-pack", "main", "footer design", "claude-opus-5-5", "thinking high", "context 38%", "permissions: sandbox paused"]) assert.match(wide, new RegExp(shown.replace(/[$]/g, "\\$")));
   assert.match(pi.record.footer.render(40).filter(Boolean)[1], /permissions/, "a narrow footer still shows the permission notice");
-  pi.done();
 });
 
 test("tokens and cost count every usage of the session file, as Pi's own footer does", () => {
@@ -198,7 +195,6 @@ test("tokens and cost count every usage of the session file, as Pi's own footer 
   const pi = harness({ entries });
   pi.emit("session_start", { reason: "startup" });
   assert.match(pi.record.footer.render(120).filter(Boolean)[1], /\$1\.84/);
-  pi.done();
 });
 
 test("a failure while drawing shows one plain line instead of stopping Pi", () => {
@@ -208,7 +204,6 @@ test("a failure while drawing shows one plain line instead of stopping Pi", () =
   assert.equal(lines.length, 1);
   assert.match(lines[0], /~\/Development\/pi-lot-pack {2}claude-opus-5-5/);
   assert.deepEqual(pi.record.footer.render(5).map(visibleWidth), [5]);
-  pi.done();
 });
 
 test("a bad settings file is told once and the last good settings stay; a fixed file redraws", () => {
@@ -229,7 +224,6 @@ test("a bad settings file is told once and the last good settings stay; a fixed 
   pi.emit("agent_settled");
   assert.ok(pi.record.renders > before, "the footer is drawn again");
   assert.deepEqual(pi.record.footer.render(120).map((line) => line.replace(/\x1b\[[0-9;]*m/g, "")), ["main"]);
-  pi.done();
 });
 
 test("the sync extension is told at load and on its hello that the footer reads its settings file again itself", () => {
@@ -241,7 +235,6 @@ test("the sync extension is told at load and on its hello that the footer reads 
   assert.deepEqual(told, [handles], "once at load, before any session");
   events.emit("sync:hello", { v: 1 });
   assert.deepEqual(told, [handles, handles]);
-  pi.done();
 });
 
 test("a sync that changed the settings file draws the new settings at once; one that changed other files reads nothing", () => {
@@ -269,7 +262,6 @@ test("a sync that changed the settings file draws the new settings at once; one 
   const file = join(pi.agentDir, "pi-lot-pack", "super-footer.json");
   assert.deepEqual(pi.notices, [[words.notices.badSettings(file, words.settings.notJson, true), "warning"]]);
   assert.deepEqual(pi.record.footer.render(120).map((line) => line.replace(/\x1b\[[0-9;]*m/g, "")), ["main"]);
-  pi.done();
 });
 
 test("a sync's change after the session ended, or outside the terminal view, is read when the next session starts", () => {
@@ -282,13 +274,11 @@ test("a sync's change after the session ended, or outside the terminal view, is 
   pi.emit("session_start", { reason: "startup" });
   const file = join(pi.agentDir, "pi-lot-pack", "super-footer.json");
   assert.deepEqual(pi.notices, [[words.notices.badSettings(file, words.settings.notJson, true), "warning"]], "said by the next session");
-  pi.done();
   const rpc = harness({ mode: "rpc" });
   rpc.emit("session_start", { reason: "startup" });
   rpc.writeSettings("{ broken");
   rpc.events.emit("sync:changed", { v: 1, paths: ["pi-lot-pack/super-footer.json"] });
   assert.deepEqual(rpc.notices, []);
-  rpc.done();
 });
 
 test("another extension that sets its own footer is told once per Pi process, without a name; /reload and a session switch are not", async () => {
@@ -342,7 +332,6 @@ test("another extension that sets its own footer is told once per Pi process, wi
   await switched.commands.get("super-footer").handler("check", switched.ctx);
   assert.ok(!switched.notices.at(-1)[0].includes(words.check.replaced), switched.notices.at(-1)[0]);
   delete globalThis[TOLD_REPLACED];
-  for (const one of [first, again, handedBack, reloaded, switched]) one.done();
 });
 
 test("a new theme is drawn, and taking the footer away stops its listener", () => {
@@ -357,7 +346,6 @@ test("a new theme is drawn, and taking the footer away stops its listener", () =
   assert.equal(pi.record.branchListeners, 1);
   pi.record.footer.dispose();
   assert.equal(pi.record.branchListeners, 0);
-  pi.done();
 });
 
 const plain = (line) => line.replace(/\x1b\[[0-9;]*m/g, "");
@@ -375,7 +363,6 @@ test("a session switch or /reload keeps the last good settings of a broken file,
   assert.deepEqual(next.record.footer.render(80).map(plain), ["claude-opus-5-5"], "still one row, the last good one");
   next.emit("agent_settled");
   assert.deepEqual(next.notices, []);
-  first.done();
 });
 
 test("a file that cannot be read is told once, however many turns go by", { skip: process.getuid?.() === 0 }, () => {
@@ -387,7 +374,6 @@ test("a file that cannot be read is told once, however many turns go by", { skip
   for (let turn = 0; turn < 4; turn += 1) { pi.emit("input", { text: "hi" }); pi.emit("agent_settled"); }
   chmodSync(file, 0o600);
   assert.deepEqual(pi.notices, [[words.notices.badSettings(file, words.settings.unreadable, true), "warning"]]);
-  pi.done();
 });
 
 test("the texts of other extensions reach the screen without their escapes and hidden characters, sorted by key", () => {
@@ -397,7 +383,6 @@ test("the texts of other extensions reach the screen without their escapes and h
   const line = pi.record.footer.render(160).filter(Boolean)[1];
   assert.doesNotMatch(line, /\x1b\[31m|\u202e|\]8;;/);
   assert.match(plain(line), /red turned link {2}z-last/);
-  pi.done();
 });
 
 /** Another extension as the protocol asks: it listens at load and answers each hello with what it has. */
@@ -412,7 +397,6 @@ test("the hello at session start reaches an extension that listens from load, an
   pi.emit("session_start", { reason: "startup" });
   assert.match(plain(pi.record.footer.render(160).filter(Boolean)[1]), /todo 3\/7$/);
   assert.deepEqual(pi.notices, [], "at the first start the items are only noted");
-  pi.done();
 });
 
 test("after /reload only the items this Pi process has not seen are told, once, in one notice", () => {
@@ -432,7 +416,6 @@ test("after /reload only the items this Pi process has not seen are told, once, 
   assert.deepEqual(reloaded.notices, [[words.notices.newSegments(["brand.new"]), "info"]]);
   reloaded.emit("session_shutdown");
   assert.equal(time.pending, 0, "no timer left after shutdown");
-  first.done();
 });
 
 test("a good change of the settings is said only in the turn that used the skill", () => {
@@ -450,7 +433,6 @@ test("a good change of the settings is said only in the turn that used the skill
   pi.writeSettings(settingsText({ hide: [] }));
   pi.emit("agent_settled");
   assert.equal(pi.notices.length, 1, "the next turn is quiet again");
-  pi.done();
 });
 
 test("git runs at start and after tools that change files, not after read, and not outside a repository", async () => {
@@ -476,7 +458,6 @@ test("git runs at start and after tools that change files, not after read, and n
   assert.doesNotMatch(plain(pi.record.footer.render(160)[0]), /~1/, "outside a repository the state is gone");
   pi.emit("session_shutdown");
   assert.equal(time.pending, 0);
-  pi.done();
 });
 
 test("what Pi is doing: the tools running, gone when Pi settles; under another extension's page the footer leaves room and says nothing of waiting", () => {
@@ -493,7 +474,6 @@ test("what Pi is doing: the tools running, gone when Pi settles; under another e
   assert.doesNotMatch(plain(pi.record.footer.render(160).join("\n")), /waiting/);
   pi.emit("agent_settled");
   assert.doesNotMatch(plain(pi.record.footer.render(160)[0]), /running/);
-  pi.done();
 });
 
 test("/super-footer check says what the footer reads and shows; another word is refused", async () => {
@@ -512,7 +492,6 @@ test("/super-footer check says what the footer reads and shows; another word is 
   }
   await command.handler("menu", pi.ctx);
   assert.deepEqual(pi.notices.at(-1), [words.command.unknownArgument("menu"), "warning"]);
-  pi.done();
 });
 
 test("a session that ends before the reload notice is due leaves no timer and says nothing", () => {
@@ -524,7 +503,6 @@ test("a session that ends before the reload notice is due leaves no timer and sa
   assert.equal(time.pending, 0);
   time.pass(5000);
   assert.deepEqual(pi.notices, []);
-  pi.done();
 });
 
 test("the repository's own filter programs are switched off for git status; when its config cannot be read, git status does not run", async () => {
@@ -544,7 +522,6 @@ test("the repository's own filter programs are switched off for git status; when
   await tick();
   assert.equal(pi.record.gitRuns, 1, "no status without the list of filters");
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("in the turn that used the skill, the end of the turn says how the settings are, each time, also a change read mid-turn", () => {
@@ -563,7 +540,6 @@ test("in the turn that used the skill, the end of the turn says how the settings
   pi.emit("input", { text: "and go on", source: "interactive", streamingBehavior: "steer" });
   pi.emit("agent_settled");
   assert.deepEqual(pi.notices.at(-1), [words.notices.settingsUsed(file), "info"], "read when the user spoke mid-turn, still said at the end");
-  pi.done();
 });
 
 test("an item may not take a built-in module's id", () => {
@@ -574,7 +550,6 @@ test("an item may not take a built-in module's id", () => {
   const top = plain(pi.record.footer.render(160)[0]);
   assert.match(top, /main/);
   assert.doesNotMatch(top, /release\/1\.0|clean/);
-  pi.done();
 });
 
 test("the check says why an item is not shown: hidden by the settings, no place in the rows, or no room", async () => {
@@ -588,7 +563,6 @@ test("the check says why an item is not shown: hidden by the settings, no place 
   const [report] = pi.notices.at(-1);
   assert.ok(report.includes(words.check.segment("a.one", "A one", words.check.why.noPlace)), report);
   assert.ok(report.includes(words.check.segment("b.two", "B two", words.check.why.hidden)), report);
-  pi.done();
 });
 
 test("tokens, cache reads and writes and the latest cache hit are counted as Pi's own footer counts them", () => {
@@ -605,7 +579,6 @@ test("tokens, cache reads and writes and the latest cache hit are counted as Pi'
   const row = plain(pi.record.footer.render(200).filter(Boolean)[1]);
   assert.match(row, /↑2\.6k ↓500/);
   assert.match(row, /R13k W1\.0k hit 75%/);
-  pi.done();
 });
 
 /** What `/super-footer check` says now. */
@@ -664,7 +637,6 @@ test("a change in the repository's git folders, made outside Pi's tools, reads g
   assert.deepEqual(open(), []);
   time.pass(5000);
   assert.equal(time.pending, 0);
-  pi.done();
 });
 
 test("git status runs in any repository, trusted or not: it runs only git, with its protection", async () => {
@@ -676,7 +648,6 @@ test("git status runs in any repository, trusted or not: it runs only git, with 
   assert.equal(pi.record.gitRuns, 1, "no Trust decision saved, and Pi trusts the project on its own");
   assert.ok((await checked(pi)).includes(words.check.notTrusted([])));
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("pr and runtime run only in a project with a saved Trust decision from Pi, read once a session; the check names the placed ones", async () => {
@@ -694,7 +665,6 @@ test("pr and runtime run only in a project with a saved Trust decision from Pi, 
   pi.emit("session_start", { reason: "startup" });
   assert.ok((await checked(pi)).includes(TRUSTED_HERE));
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("git status runs only while git.status or git.lines is in a row: nothing drawn, nothing run", async () => {
@@ -712,7 +682,6 @@ test("git status runs only while git.status or git.lines is in a row: nothing dr
   await tick();
   assert.ok(pi.record.allArgs.some((args) => args.includes("status")), "placed: it starts when the settings are read");
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("outside a repository the check says only runtime runs: pr needs a repository", async () => {
@@ -722,8 +691,6 @@ test("outside a repository the check says only runtime runs: pr needs a reposito
   pi.emit("session_start", { reason: "startup" });
   assert.ok((await checked(pi)).includes(words.check.trusted(realpathSync(folder).replace(process.env.HOME, "~"), ["runtime"])));
   pi.emit("session_shutdown");
-  pi.done();
-  rmSync(folder, { recursive: true, force: true });
 });
 
 test("a trust file that cannot be read now is read again later, not kept as untrusted for the session", async () => {
@@ -734,7 +701,6 @@ test("a trust file that cannot be read now is read again later, not kept as untr
   writeFileSync(join(pi.agentDir, "trust.json"), JSON.stringify({ [realpathSync(join(process.env.HOME, "Development"))]: true }));
   assert.ok((await checked(pi)).includes(words.check.trusted("~/Development", ["pr", "runtime"])));
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("a nearer Do not trust, a session Pi does not trust, or a trust file that cannot be read trusts nothing", async () => {
@@ -748,7 +714,6 @@ test("a nearer Do not trust, a session Pi does not trust, or a trust file that c
     pi.emit("session_start", { reason: "startup" });
     assert.ok((await checked(pi)).includes(words.check.notTrusted([])), why);
     pi.emit("session_shutdown");
-    pi.done();
   }
 });
 
@@ -760,7 +725,6 @@ test("a filter name that -c cannot spell keeps git status from running", async (
   await tick();
   assert.equal(pi.record.gitRuns, 0);
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("a skill message whose turn never ran leaves no mark: the next turn tells a bad file as usual", () => {
@@ -778,7 +742,6 @@ test("a skill message whose turn never ran leaves no mark: the next turn tells a
   pi.emit("agent_settled");
   const file = join(pi.agentDir, "pi-lot-pack", "super-footer.json");
   assert.deepEqual(pi.notices, [[words.notices.badSettings(file, words.settings.notJson, true), "warning"]]);
-  pi.done();
 });
 
 test("a trusted repository whose git folder is outside every trusted folder is not trusted: gh reads that folder's config", async () => {
@@ -795,9 +758,6 @@ test("a trusted repository whose git folder is outside every trusted folder is n
   pi.emit("session_start", { reason: "startup" });
   assert.ok((await checked(pi)).includes(words.check.trusted(realpathSync(project).replace(process.env.HOME, "~"), ["pr", "runtime"])));
   pi.emit("session_shutdown");
-  pi.done();
-  rmSync(outside, { recursive: true, force: true });
-  rmSync(project, { recursive: true, force: true });
 });
 
 test("a trusted folder inside an untrusted repository is not trusted: the repository's own folder must be", async () => {
@@ -812,8 +772,6 @@ test("a trusted folder inside an untrusted repository is not trusted: the reposi
   pi.emit("session_start", { reason: "startup" });
   assert.ok(!(await checked(pi)).includes(words.check.notTrusted([])));
   pi.emit("session_shutdown");
-  pi.done();
-  rmSync(outer, { recursive: true, force: true });
 });
 
 test("NO_COLOR draws text only; a color set of the footer's own draws its colors; 256 colors draw no true color", () => {
@@ -826,7 +784,6 @@ test("NO_COLOR draws text only; a color set of the footer's own draws its colors
     bare.writeSettings(settings);
     bare.emit("session_start", { reason: "startup" });
     assert.doesNotMatch(bare.record.footer.render(120).join(""), /\x1b/);
-    bare.done();
   } finally {
     if (before === undefined) delete process.env.NO_COLOR; else process.env.NO_COLOR = before;
   }
@@ -835,12 +792,10 @@ test("NO_COLOR draws text only; a color set of the footer's own draws its colors
   tokyo.emit("session_start", { reason: "startup" });
   // tokyo-night's accent, #7aa2f7, is the branch.
   assert.match(tokyo.record.footer.render(120)[0], /48;2;122;162;247m(?:\x1b\[[0-9;]*m)*main/);
-  tokyo.done();
   const old = harness({ colorMode: "256color" });
   old.writeSettings(settings);
   old.emit("session_start", { reason: "startup" });
   assert.doesNotMatch(old.record.footer.render(120).join(""), /38;2;/);
-  old.done();
 });
 
 test("the frame clock runs only while a moving effect is on screen, effects are full and Pi works; it stops after", () => {
@@ -864,7 +819,6 @@ test("the frame clock runs only while a moving effect is on screen, effects are 
   pi.record.footer.render(120);
   assert.equal(time.pending, 0, "calm: nothing moves");
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("a module's own moving effect runs the frame clock with every switch off, only while Pi works", () => {
@@ -885,7 +839,6 @@ test("a module's own moving effect runs the frame clock with every switch off, o
   pi.record.footer.render(120);
   assert.equal(time.pending, 0, "a rainbow stands still: no clock");
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("with 256 colors nothing moves: no frame clock, however full the effects", () => {
@@ -899,7 +852,6 @@ test("with 256 colors nothing moves: no frame clock, however full the effects", 
   pi.record.footer.render(120);
   assert.equal(time.pending, 0);
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("taking the footer away stops the frame clock", () => {
@@ -913,7 +865,6 @@ test("taking the footer away stops the frame clock", () => {
   assert.equal(time.pending, 1);
   pi.record.footer.dispose();
   assert.equal(time.pending, 0);
-  pi.done();
 });
 
 test("the clock wakes only for a time module on screen: each minute, each second only while Pi works, never after", () => {
@@ -922,7 +873,6 @@ test("the clock wakes only for a time module on screen: each minute, each second
   none.emit("session_start", { reason: "startup" });
   none.record.footer.render(160);
   assert.equal(time.pending, 0, "no time module: no clock");
-  none.done();
 
   const later = clock();
   const pi = harness({ branch: null, time: later, start: Date.parse("2026-11-08T14:32:10") });
@@ -950,7 +900,6 @@ test("the clock wakes only for a time module on screen: each minute, each second
   assert.equal(pi.record.renders, settled, "no wake each second once Pi settles");
   pi.emit("session_shutdown");
   assert.equal(later.pending, 0, "nothing left after shutdown");
-  pi.done();
 });
 
 test("the rows above the input box are drawn at once, before the footer: Pi draws them first", () => {
@@ -959,7 +908,6 @@ test("the rows above the input box are drawn at once, before the footer: Pi draw
   pi.emit("session_start", { reason: "startup" });
   assert.match(plain(pi.record.widget.view.render(120).join("\n")), /pi-lot-pack/);
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("what Pi does between tools: waits for the model, thinks, writes, compacts; each with its effect", () => {
@@ -999,7 +947,6 @@ test("what Pi does between tools: waits for the model, thinks, writes, compacts;
   pi.emit("session_compact", {});
   assert.doesNotMatch(line(), new RegExp(words.modules.activity.compacting));
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("the line under the input box: put in, flowing while Pi works, Pi's own at rest; on another extension's input box too, and kept on top", async () => {
@@ -1032,7 +979,6 @@ test("the line under the input box: put in, flowing while Pi works, Pi's own at 
   pi.emit("agent_settled");
   assert.equal(pi.record.editor, undefined, "taken out");
   pi.emit("session_shutdown");
-  pi.done();
   // Another extension's input box: the line goes on it, its own drawing kept, and it goes back when the line is off.
   const { CustomEditor } = await import("@earendil-works/pi-coding-agent");
   class Prompt extends CustomEditor { render(width) { return super.render(width).map((line, at) => (at === 1 ? `❯ ${line}` : line)); } }
@@ -1079,7 +1025,6 @@ test("the line under the input box: put in, flowing while Pi works, Pi's own at 
   other.emit("agent_settled");
   assert.equal(other.record.editor, theirs, "theirs again");
   other.emit("session_shutdown");
-  other.done();
 });
 
 // The session switched while the line waited for a frame to go on another extension's
@@ -1101,7 +1046,6 @@ test("a session switch while the line waits leaves the next session able to put 
   time.pass(0);
   assert.notEqual(pi.record.editor, theirs, "on top again after another extension puts its box in");
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("after a stop the speed is no longer marked live: the guess from what came, as Pi's count is not the answer's", () => {
@@ -1119,7 +1063,6 @@ test("after a stop the speed is no longer marked live: the guess from what came,
   // 400 characters, about 100 tokens, over 2 seconds from the first: 50 a second, not marked as live.
   assert.match(plain(pi.record.footer.render(80)[0]), /(?<!~)50 tok\/s/);
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("a moving effect in a row above the input box runs on the frame clock as one in the footer does", () => {
@@ -1135,7 +1078,6 @@ test("a moving effect in a row above the input box runs on the frame clock as on
   time.pass(400);
   assert.notEqual(pi.record.widget.view.render(120)[0], first, "the effect moved");
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("blank lines between rows, three rows too; under another extension's page both the footer and the rows above the input box leave the room", () => {
@@ -1158,7 +1100,6 @@ test("blank lines between rows, three rows too; under another extension's page b
   pi.emit("session_start", { reason: "new" });
   assert.equal(pi.record.footer.render(120).length, 3);
   pi.emit("session_shutdown");
-  pi.done();
 });
 
 test("speed is the output of Pi's last answer over its time; context.left follows Pi's compaction settings", () => {
@@ -1186,12 +1127,10 @@ test("speed is the output of Pi's last answer over its time; context.left follow
   assert.match(line, /(?<!~)62 tok\/s/);
   // 200k window, 30k kept free for this model, 76.4k used.
   assert.match(line, /94k to compaction/);
-  pi.done();
   const off = harness({ piSettings: { compaction: { enabled: false } } });
   off.writeSettings(settingsText({ rows: [{ left: ["context.left"], right: ["*"] }] }));
   off.emit("session_start", { reason: "startup" });
   assert.doesNotMatch(plain(off.record.footer.render(160)[0]), /compaction/);
-  off.done();
 });
 
 test("another extension cannot send an item as one of the user's custom modules", () => {
@@ -1203,7 +1142,6 @@ test("another extension cannot send an item as one of the user's custom modules"
   const line = plain(pi.record.footer.render(160)[0]);
   assert.match(line, /mine/);
   assert.doesNotMatch(line, /forged/);
-  pi.done();
 });
 
 test("git.lines runs only when a row shows it, after status, with the repository's filters switched off", async () => {
@@ -1229,7 +1167,6 @@ test("git.lines runs only when a row shows it, after status, with the repository
   assert.ok(lines, "shown: run");
   assert.deepEqual(lines.slice(0, 4), ["-c", "filter.evil.clean=", "-c", "filter.evil.process="]);
   assert.match(plain(pi.record.footer.render(160)[0]), /\+3 −1/);
-  pi.done();
 });
 
 test("a row may stand above the input box: drawn by a widget there and not in the footer; gone when no row asks for it", () => {
@@ -1248,7 +1185,6 @@ test("a row may stand above the input box: drawn by a widget there and not in th
   pi.writeSettings(settingsText({ rows: [{ left: ["cwd"], right: ["model"] }] }));
   pi.emit("agent_settled");
   assert.equal(pi.record.widget, undefined, "no row above: the widget is taken away");
-    pi.done();
 });
 
 // Another extension's lines (its todo list) stood between the row above the input box and the input
@@ -1302,7 +1238,6 @@ for (const layout of ["inline", "fullscreen"]) {
       assert.match(plain(widgets.draw().at(-1)), /pi-lot-pack/, "the row is the last line above the input box");
       pi.time.pass(1000);
     }
-    pi.done();
   });
 }
 
@@ -1324,7 +1259,6 @@ test("the row above the input box stops going back when another extension keeps 
   widgets.draw();
   pi.time.pass(1);
   assert.equal(widgets.order().at(-1), "super-footer", "after the wait it goes back again");
-  pi.done();
 });
 
 test("with a terminal view that does not show where the row stands, the row is drawn and nothing else is done", () => {
@@ -1336,7 +1270,6 @@ test("with a terminal view that does not show where the row stands, the row is d
   assert.match(plain(first.render(120)[0]), /pi-lot-pack/);
   pi.time.pass(5000);
   assert.equal(pi.record.widget.view, first, "not set again");
-  pi.done();
 });
 
 // The wait after the fifth time was a timer nobody held, and it asked the old terminal view for
@@ -1362,7 +1295,6 @@ test("when the session ends no timer of the extension is left, and nothing asks 
   assert.equal(pi.time.pending, 0, "none set after the end");
   pi.time.pass(5000);
   assert.equal(widgets.frames(), frames, "no frame asked for");
-  pi.done();
 });
 
 // A check of the test above found that nothing it did after the end tried to set a timer (the row was waiting already).
@@ -1382,7 +1314,6 @@ test("after the session ended, a drawing of the old row that would move it back 
   assert.equal(pi.time.pending, 0, "none set after the end");
   pi.time.pass(5000);
   assert.equal(widgets.frames(), frames, "no frame asked for");
-  pi.done();
 });
 
 test("a row above the input box that Pi takes away ends what it waited for", async () => {
@@ -1403,7 +1334,6 @@ test("a row above the input box that Pi takes away ends what it waited for", asy
   const frames = widgets.frames();
   pi.time.pass(2100);
   assert.equal(widgets.frames(), frames, "and asks for no frame");
-  pi.done();
 });
 
 test("a part of Pi's terminal view that cannot be read stops no frame: the row is drawn, and found past that part", async () => {
@@ -1416,7 +1346,6 @@ test("a part of Pi's terminal view that cannot be read stops no frame: the row i
   assert.match(plain(widgets.draw()[0]), /pi-lot-pack/);
   pi.time.pass(1);
   assert.deepEqual(widgets.order(), ["todos", "super-footer"], "the part that cannot be read is passed over");
-  pi.done();
 });
 
 // The list the row stands in is read on every frame: if reading it goes wrong after the row was found, the frame is drawn.
@@ -1434,7 +1363,6 @@ test("a list of Pi's that goes wrong when it is read stops no frame: the row is 
   assert.doesNotThrow(() => { lines = row.render(120); });
   assert.match(plain(lines[0]), /pi-lot-pack/);
   widgets.container().children = list;
-  pi.done();
 });
 
 test("the check says that an item had no room in a row above the input box too", async () => {
@@ -1449,58 +1377,54 @@ test("the check says that an item had no room in a row above the input box too",
   const [report] = pi.notices.at(-1);
   assert.ok(report.includes(words.check.segment("review.item", "review item", words.check.why.noRoom)), report);
   assert.ok(report.includes(words.check.status("status.permissions", "permissions: sandbox on", words.check.why.noRoom)), report);
-  pi.done();
 });
 
 test("filter config is reused while .git/config is unchanged, invalidated when edited, and never cached with include", async () => {
   const repoDir = temporarySync("super-footer-filter-cache-");
-  try {
-    mkdirSync(join(repoDir, ".git", "refs"), { recursive: true });
-    writeFileSync(join(repoDir, ".git", "HEAD"), "ref: refs/heads/main\n");
-    writeFileSync(join(repoDir, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n");
-    let configCalls = 0;
-    let configOut = "";
-    const time = clock();
-    const pi = harness({
-      cwd: repoDir,
-      time,
-      filters: () => { configCalls += 1; return { stdout: configOut, code: configOut ? 0 : 1, killed: false, truncated: false }; },
-    });
-    pi.emit("session_start", { reason: "startup" });
-    time.pass(300);
-    await tick();
-    assert.equal(configCalls, 1, "first run reads git config");
-    assert.equal(pi.record.gitRuns, 1);
+  mkdirSync(join(repoDir, ".git", "refs"), { recursive: true });
+  writeFileSync(join(repoDir, ".git", "HEAD"), "ref: refs/heads/main\n");
+  writeFileSync(join(repoDir, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n");
+  let configCalls = 0;
+  let configOut = "";
+  const time = clock();
+  const pi = harness({
+    cwd: repoDir,
+    time,
+    filters: () => { configCalls += 1; return { stdout: configOut, code: configOut ? 0 : 1, killed: false, truncated: false }; },
+  });
+  pi.emit("session_start", { reason: "startup" });
+  time.pass(300);
+  await tick();
+  assert.equal(configCalls, 1, "first run reads git config");
+  assert.equal(pi.record.gitRuns, 1);
 
-    // Unchanged .git/config: second refresh skips git config completely.
-    pi.emit("tool_execution_end", { toolName: "edit" });
-    time.pass(300);
-    await tick();
-    assert.equal(configCalls, 1, "second run reuses cached filter overrides");
-    assert.equal(pi.record.gitRuns, 2);
+  // Unchanged .git/config: second refresh skips git config completely.
+  pi.emit("tool_execution_end", { toolName: "edit" });
+  time.pass(300);
+  await tick();
+  assert.equal(configCalls, 1, "second run reuses cached filter overrides");
+  assert.equal(pi.record.gitRuns, 2);
 
-    // Editing .git/config invalidates the cache immediately and picks up new filters.
-    writeFileSync(join(repoDir, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n[filter \"evil\"]\n\tclean = ./evil.sh\n");
-    configOut = "local\tfilter.evil.clean ./evil.sh\n";
-    pi.emit("tool_execution_end", { toolName: "bash" });
-    time.pass(300);
-    await tick();
-    assert.equal(configCalls, 2, "edited .git/config re-runs git config");
-    assert.equal(pi.record.gitRuns, 3);
-    assert.match(pi.record.lastStatusArgs.join(" "), /-c filter\.evil\.clean= -c filter\.evil\.process=/);
+  // Editing .git/config invalidates the cache immediately and picks up new filters.
+  writeFileSync(join(repoDir, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n[filter \"evil\"]\n\tclean = ./evil.sh\n");
+  configOut = "local\tfilter.evil.clean ./evil.sh\n";
+  pi.emit("tool_execution_end", { toolName: "bash" });
+  time.pass(300);
+  await tick();
+  assert.equal(configCalls, 2, "edited .git/config re-runs git config");
+  assert.equal(pi.record.gitRuns, 3);
+  assert.match(pi.record.lastStatusArgs.join(" "), /-c filter\.evil\.clean= -c filter\.evil\.process=/);
 
-    // Adding [include] opts out of caching so every refresh runs git config.
-    writeFileSync(join(repoDir, ".git", "config"), "[include]\n\tpath = extra.config\n");
-    pi.emit("tool_execution_end", { toolName: "edit" });
-    time.pass(300);
-    await tick();
-    assert.equal(configCalls, 3);
-    pi.emit("tool_execution_end", { toolName: "edit" });
-    time.pass(300);
-    await tick();
-    assert.equal(configCalls, 4, "with [include], git config runs every time");
+  // Adding [include] opts out of caching so every refresh runs git config.
+  writeFileSync(join(repoDir, ".git", "config"), "[include]\n\tpath = extra.config\n");
+  pi.emit("tool_execution_end", { toolName: "edit" });
+  time.pass(300);
+  await tick();
+  assert.equal(configCalls, 3);
+  pi.emit("tool_execution_end", { toolName: "edit" });
+  time.pass(300);
+  await tick();
+  assert.equal(configCalls, 4, "with [include], git config runs every time");
 
-    pi.emit("session_shutdown");
-    pi.done();
-  } finally { rmSync(repoDir, { recursive: true, force: true }); }
+  pi.emit("session_shutdown");
 });

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition,
-  getAgentDir, getPackageDir, type ExtensionAPI, type ExtensionContext,
+  getAgentDir, getPackageDir, VERSION, type ExtensionAPI, type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 
 import { createAssignableCounts } from "../../src/permissions/assignable-counts.ts";
@@ -19,6 +19,7 @@ import { zoneOf } from "../../src/permissions/evaluate/paths.ts";
 import type { Environment } from "../../src/permissions/evaluate/types.ts";
 import { piPackage, skillReads } from "../../src/permissions/rules/directories.ts";
 import { createRulesStore, findProjectRoot } from "../../src/permissions/rules/store.ts";
+import { createDiagnosticsState } from "../../src/permissions/storage/diagnostics.ts";
 import { layoutOf } from "../../src/permissions/storage/layout.ts";
 import { createSettingsStore, type Notice } from "../../src/permissions/storage/settings.ts";
 import { registerApprovalTool } from "./approval-tool.ts";
@@ -31,6 +32,8 @@ import { environmentFor } from "./environment.ts";
 import { createMessages } from "./messages.ts";
 import type { ClassifierRegistry, Decided, Spent } from "./delegate.ts";
 import { createGate, preloadEvaluate, type AskRequest, type GateContext, type Place, type Responder } from "./gate.ts";
+import type { Asking } from "./question.ts";
+import type { Diagnostics, DiagnosticsOptions } from "./diagnostics.ts";
 import type { Guide } from "./guide.ts";
 import { createHabits } from "./habits.ts";
 import { hideValues } from "./hidden.ts";
@@ -39,6 +42,7 @@ import { listenForFooter } from "./footer-hello.ts";
 import { NOTE_MESSAGE, STATUS_KEY, STATUS_KEYS } from "./manifest.ts";
 import { APPROVAL_TOOL, callNamed, toModel } from "./model-copy.ts";
 import type { SharedNote } from "../../src/permissions/sandbox/coordinator.ts";
+import type { DiagnosticsControl } from "./pages/diagnostics.ts";
 import type { PageContext } from "./pages/main.ts";
 import { createSandbox, isOwnBash, type SandboxOptions } from "./sandbox.ts";
 import type { Running } from "./sites.ts";
@@ -52,6 +56,7 @@ import { searchOnly } from "./search-only.ts";
 import { givePath } from "./native-path.ts";
 import { requireInSubagents } from "../shared/subagents.ts";
 import { table } from "../../src/permissions/evaluate/table.ts";
+import { sessionRun, type DelegateStep, type Run } from "./witness.ts";
 
 /**
  * What this extension says on Pi's event bus, for any other extension to hear (a notifier's adapter does): a question
@@ -82,6 +87,8 @@ export interface PermissionsOptions {
   packageRoot?: string;
   /** Stand-ins for the sandbox trial's package, platform and process, for tests. */
   sandbox?: Pick<SandboxOptions, "load" | "platform" | "temporary" | "run" | "domains" | "environment">;
+  /** Stand-ins for permission diagnostics' chance and writing, for tests. */
+  diagnostics?: Pick<DiagnosticsOptions, "random" | "writer">;
 }
 
 export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions = {}) {
@@ -153,6 +160,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     onSaveFailed: () => current?.ui.notify(text.entry.saveFailed, "warning"),
     onSecretsNotClosed: () => current?.ui.notify(text.sandbox.secretsNotClosed, "warning"),
     projectRoot: () => loaded?.project,
+    closedGuesses: (command, cwd) => gate.closedGuesses(command, cwd),
     // Pi's shell settings, as its own bash gets them.
     shell: () => { try { const settings = pi.getSettings?.() as { shellPath?: string; shellCommandPrefix?: string } | undefined; return { shellPath: settings?.shellPath, commandPrefix: settings?.shellCommandPrefix }; } catch { return {}; } },
     // What another extension of the session limits commands to: then they run in a sandbox where they can only read.
@@ -208,6 +216,64 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     return waiting.then(() => ready(work)) as Promise<Awaited<T>>;
   }
 
+  /**
+   * Permission diagnostics (`diagnostics.ts`), loaded once the user has them on, here or in another window: until then
+   * nothing of them is made, and what is told below goes nowhere.
+   */
+  const collecting = createDiagnosticsState(layout);
+  let run: Run = { kind: "unknown", screen: false };
+  let endRun = () => undefined as void;
+  let diagnosticsLoaded: Promise<Diagnostics> | undefined;
+  let diagnosticsInstance: Diagnostics | undefined;
+  const loadDiagnostics = () => (diagnosticsLoaded ??= import("./diagnostics.ts").then(async ({ createDiagnostics }) => {
+    const known = await commit().catch(() => undefined);
+    return (diagnosticsInstance = createDiagnostics({
+      state: collecting, names: { home, user: userName, host: hostname() },
+      session: () => ({ ...(current ? { manager: current.sessionManager } : {}), cwd: current?.cwd ?? "", ...(loaded ? { project: loaded.project } : {}), run }),
+      tools: () => pi.getAllTools(), ownBash: isOwnBash, fromExtension: messages.fromExtension,
+      about: () => ({ pi: VERSION, commit: known ?? null, node: process.versions.node, platform: process.platform, sandbox_ready: sandbox.state().ready }),
+      onStopped: (why) => current?.ui?.notify(text.diagnostics.paused(why), "warning"),
+      ...options.diagnostics,
+    }));
+  }));
+  /** Tells them something. An error there is only theirs. */
+  const diagnose = (work: (diagnostics: Diagnostics) => void) => { if (diagnosticsInstance) try { work(diagnosticsInstance); } catch { /* only what is collected is missing something */ } };
+  /** Loads them where they are on; nothing that waits for it can fail by it. */
+  const startDiagnostics = async () => {
+    try { if (collecting.current()) (await loadDiagnostics()).started(rules.current()); } catch { /* nothing is collected */ }
+  };
+  const diagnosticsControl: DiagnosticsControl = {
+    state: () => {
+      const status = diagnosticsInstance?.status();
+      const bytes = collecting.size();
+      const found = collecting.look(true).is;
+      const paused = found === "unreadable" ? "unknown" as const : status?.stopped ?? (bytes === undefined ? "unwritable" as const : status?.full ? "full" as const : undefined);
+      return { on: found === "on" || found === "unreadable", bytes, folder: layout.diagnostics, lost: status?.lost ?? 0, ...(paused ? { paused } : {}) };
+    },
+    // Where an answer can come from a program, nobody may have seen what is collected.
+    canTurnOn: () => current?.mode === "tui" && current.hasUI,
+    turnOn: async () => {
+      if (!diagnosticsControl.canTurnOn()) return false;
+      try { collecting.enable(); } catch { return false; }
+      await startDiagnostics();
+      return collecting.current(true) !== undefined;
+    },
+    turnOff: async () => {
+      let saved = true;
+      try { collecting.disable(); } catch { saved = false; }
+      await diagnosticsInstance?.stopped();
+      return saved;
+    },
+    clear: async () => {
+      let done = true;
+      try { collecting.clear(); } catch { done = false; }
+      // Where it failed, the same collection may go on, with what this window knows of it; a new one is noticed by itself.
+      if (done) await diagnosticsInstance?.stopped();
+      await startDiagnostics();
+      return done;
+    },
+  };
+
   // Approve for me: it answers (6b), only once the user agreed to what it sends, which is its switch.
   // In print, JSON and RPC sessions also the flag of this run is needed. Pi gives a flag's value from the command
   // line only to the runtime of the run's own session; a subagent's session, made anew, has the default, off.
@@ -224,12 +290,13 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     message: (context) => latestMessage((context as ExtensionContext).sessionManager, messages.fromExtension),
     describe: (tool) => { const found = pi.getAllTools().find((item) => item.name === tool); return found && { source: found.sourceInfo?.source, description: found.description }; },
     destructive: (tool) => catalog.identify(tool)?.destructive === true,
+    note: (event, step: DelegateStep) => diagnose((diagnostics) => diagnostics.witness()?.delegate(event, step)),
   }))));
   const delegate = {
-    decide(request: AskRequest, context: GateContext, place: Place): Promise<Decided> | undefined {
-      if (!rules.current().delegate.answering) return undefined;
-      if (delegateInstance) return delegateInstance.decide(request, context, place);
-      return loadDelegate().then((loadedDelegate) => loadedDelegate.decide(request, context, place)) as Promise<Decided>;
+    decide(request: AskRequest, context: GateContext, place: Place, asking: Pick<Asking, "v" | "q" | "event">): Promise<Decided> | undefined {
+      if (!rules.current().delegate.answering) { diagnose((diagnostics) => diagnostics.witness()?.delegate(asking.event, { state: "not-built", why: "off" })); return undefined; }
+      if (delegateInstance) return delegateInstance.decide(request, context, place, asking);
+      return loadDelegate().then((loadedDelegate) => loadedDelegate.decide(request, context, place, asking)) as Promise<Decided>;
     },
     forget(): void { delegateInstance?.forget(); },
     spent: (): Spent => delegateInstance?.spent() ?? { asked: 0, reused: 0, failed: 0, cost: 0 },
@@ -264,8 +331,9 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   let ownAtTurn: boolean | undefined;
   const runsOwnBash = (event: { parentToolCallId?: string }) => (event.parentToolCallId !== undefined || ownAtTurn !== false) && ownBash();
   const commandOf = (event: { input?: unknown }) => { const command = (event.input as { command?: unknown } | null | undefined)?.command; return typeof command === "string" ? command : ""; };
-  /** Whether the model asked to run this bash call outside the sandbox. */
-  const askedOutside = (event: { input?: unknown }) => (event.input as { outsideSandbox?: unknown } | null | undefined)?.outsideSandbox === true;
+  /** What the sandbox needs to know of a call: whether this extension's bash runs it, and its command. */
+  const shellCall = (event: { toolName: string; input?: unknown; parentToolCallId?: string }) => (event.toolName === "bash" ? { own: runsOwnBash(event), command: commandOf(event) } : { own: false, command: "" });
+  const boxOf = ({ own, command }: ReturnType<typeof shellCall>) => sandbox.snapshot(own, command, rules.current().rules.level);
   /** What reading the skills Pi loaded needs, resolved; as Pi said before this turn. No question is asked about these reads. */
   let loadedSkills: readonly string[] = [];
   // The temporary directories are resolved once, not on the way of every call.
@@ -288,8 +356,8 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     rules, catalog, log, message: messages.spoken, delivered: messages.delivered,
     environment: environmentAt,
     responders: options.responders ?? [lazyAsker],
-    delegate: (request, context, place) => {
-      const deciding = delegate.decide(request, context, place);
+    delegate: (request, context, place, asking) => {
+      const deciding = delegate.decide(request, context, place, asking);
       // A call it did not allow can be asked about from now on: the tool for it is offered to the model.
       return deciding?.then((decided) => {
         if (!decided) return undefined as unknown as Decided;
@@ -309,9 +377,10 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
       return { ...held, context: own.context, end: () => { held.end(); own.end(); } };
     },
     onAnswered: () => habits.count(),
+    witness: () => diagnosticsInstance?.witness(),
     lookOffer: (tool) => lookHints.has(tool),
     habit: (suggestion, project) => habits.habit(suggestion, project),
-    onLook: async (context, tool) => { const { startLook } = await import("./pages/investigation.ts"); await startLook(context as unknown as PageContext, lookDependencies, tool); },
+    onLook: async (context, tool) => { const { startLook } = await import("./pages/investigation.ts"); await startLook(context as unknown as PageContext, lookDependencies, tool, context.signal ? { signal: context.signal } : {}); },
     onRecorded: ({ decision, outcome, by, answer, project, kept }) => {
       // Counted by the id of the entry, which a reading of the log finds again: a decision's entry always has one.
       const id = kept?.id;
@@ -326,22 +395,15 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     onToolDecided: (tool) => { void investigations().then((looks) => looks.decidedByHand([tool])).catch(() => undefined); },
     // A no pauses the sandbox until the user's next message; a no to the model's request to run a command
     // outside it means "stay in it", and the sandbox goes on.
-    onDenied: (event) => { if (event.toolName === "bash" && askedOutside(event)) return; if (sandbox.state().ready) pauseSandbox(); },
+    onDenied: (_event, pauses) => { if (pauses && sandbox.state().ready) pauseSandbox(); },
     assignable: assignableCounts,
-    sandbox: (decision, event) => sandbox.takes(decision, event.toolCallId, runsOwnBash(event), commandOf(event), askedOutside(event)),
-    // In place of a rule that would not come up again, what may hold for the rest of the session.
-    sessionOffer: (decision, event) => (event.toolName === "bash" ? sandbox.offer(decision, runsOwnBash(event), commandOf(event), askedOutside(event)) : undefined),
-    forSession: async (choice, decision, event) => {
-      const runs = await sandbox.forSessionChosen(choice, decision, event.toolCallId, runsOwnBash(event), commandOf(event), askedOutside(event));
-      showStatus();
-      return runs ? undefined : text.sandbox.notRun(sandbox.whyNotRun());
-    },
-    sessionAllows: (decision, event) => event.toolName === "bash" && sandbox.folders(decision, runsOwnBash(event), commandOf(event), askedOutside(event)),
-    inside: (event) => event.toolName === "bash" && sandbox.holds(runsOwnBash(event)),
-    closesSecrets: () => sandbox.closesSecrets(),
-    outside: (event, decision) => event.toolName === "bash" && sandbox.goesOutside(runsOwnBash(event), commandOf(event), askedOutside(event), decision.facts.paths),
+    box: (event) => boxOf(shellCall(event)),
+    record: (id, binding) => sandbox.record(id, binding),
+    // In place of a rule that would not come up again, what may hold for the rest of the session. Pi may run another bash
+    // once the sandbox has started: the call is the one it was.
+    activate: async (choice, event) => { const call = shellCall(event); await sandbox.activate(choice); showStatus(); return boxOf(call); },
+    whyNotRun: () => sandbox.whyNotRun(),
     onNote: (event, call, note) => keep(event.toolCallId, { text: toModel.note(call, note), details: { about: [callNamed(call)], note } }),
-    onAllowed: (event, decision, shownOutside) => { if (event.toolName === "bash") sandbox.approve(event.toolCallId, runsOwnBash(event), commandOf(event), askedOutside(event), decision.facts.paths, shownOutside); },
   });
 
   const sandboxLine = () => {
@@ -387,6 +449,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   rules.onChange((snapshot) => {
     if (snapshot.paused && snapshot.paused !== pausedSaid) current?.ui?.notify(text.settings.paused(snapshot.paused), "warning");
     pausedSaid = snapshot.paused;
+    diagnose((diagnostics) => diagnostics.rules(snapshot));
     showStatus();
   });
 
@@ -482,7 +545,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     // This extension's own ask-for-approval tool, and the tool sets' own tool, are not ones to decide about.
     toolNames: () => pi.getAllTools().filter((tool) => !catalog.identify(tool.name)?.builtin && tool.name !== LOADOUT_TOOL && !(tool.name === APPROVAL_TOOL && approval.own())).map((tool) => tool.name),
     identify: (name: string) => catalog.identify(name),
-    look: lookDependencies,
+    look: lookDependencies, diagnostics: diagnosticsControl,
     ruleCount: (id: string) => habits.ruleCount(id),
   });
 
@@ -528,6 +591,8 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     releaseTyping = context.hasUI ? watchTyping(context.ui) : () => undefined;
     hidden.learn(context.cwd);
     lent.bind(context.sessionManager);
+    endRun();
+    ({ run, end: endRun } = sessionRun(context, options.sandbox?.environment?.()));
     // Before anything waits: Pi awaits this handler before its first request, which then has this bash.
     sandbox.preload(context.cwd);
     releaseSubagents();
@@ -553,6 +618,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     void commit().then((known) => { if (known) log.record({ kind: "session", time, ...(session ? { session } : {}), commit: known }); }, () => undefined);
     const started = (async (): Promise<Loaded> => {
       const [{ project, read }] = await Promise.all([rulesLoaded, sandboxStarted.catch(() => undefined), preloadEvaluate()]);
+      await startDiagnostics();
       if (rules.current().delegate.answering) { void loadDelegate().catch(() => undefined); void ensureThinking().catch(() => undefined); }
       const guide = read.guideDue && hasUI ? await import("./guide.ts").then(({ prepareGuide }) => prepareGuide(context, event.reason === "startup", project, { rules, home, resolve, temporary })).catch(() => undefined) : undefined;
       return { project, ...(session ? { session } : {}), ...(guide ? { guide } : {}) };
@@ -567,28 +633,30 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   });
   // Tools are looked up again each turn. `mcp_servers_change` is deliberately not handled: in Pi,
   // handling it declares this extension to be the one that connects MCP servers.
-  pi.on("turn_start", () => { catalog.invalidate(); ownAtTurn = ownBash(); });
+  pi.on("turn_start", () => { catalog.invalidate(); ownAtTurn = ownBash(); diagnose((diagnostics) => diagnostics.toolsChanged()); if (!diagnosticsInstance && collecting.current()) void startDiagnostics(); });
   pi.on("context_with_system", (event) => {
     const messages = hidden.request(event.messages);
     return messages === event.messages ? undefined : { messages };
   });
   // What is still queued when the run ends was not delivered (an aborted run hands it back to the editor).
-  pi.on("agent_end", () => { messages.runEnded(); sandbox.runEnded(); gate.runEnded(); notes.clear(); });
+  pi.on("agent_end", () => { messages.runEnded(); sandbox.runEnded(); gate.runEnded(); notes.clear(); diagnose((diagnostics) => diagnostics.runEnded()); });
   // The model is told where sandboxed commands can write and which sites they can read, once the sandbox has started.
   pi.on("before_agent_start", (event) => {
     loadedSkills = skillReads(event.systemPromptOptions?.skills ?? [], home, (options.environment?.(home) ?? environmentFor(home, home)).realpath);
     // From the start and whatever happens later: its place in a request never moves, so a provider's cached prefix stays.
     if (event.systemPromptOptions?.sections) event.systemPromptOptions.sections.hidden_values = toModel.hidden.note;
-    return ready(() => {
+    const sections = () => ready(() => {
     const boundary = ownBash() ? sandbox.boundary() : undefined;
       if (boundary) event.systemPromptOptions.sections.sandbox = toModel.sandbox(boundary.writable, boundary.domains);
       else if (ownBash() && sandbox.closesSecrets()) event.systemPromptOptions.sections.secrets_closed = toModel.secretsClosed;
     });
+    // Permission diagnostics turned on in another window since this session began.
+    return !diagnosticsInstance && collecting.current() ? startDiagnostics().then(sections) : sections();
   });
   // The user writes again: a turn they stopped is over, and the sandbox takes questions over again. A message typed
   // while the model works is queued; it is the next message when it reaches the model.
-  pi.on("input", (event) => { messages.input(event as Parameters<typeof messages.input>[0]); showStatus(); });
-  pi.on("message_start", (event) => { messages.reached((event as { message?: Parameters<typeof messages.reached>[0] }).message); showStatus(); });
+  pi.on("input", (event) => { messages.input(event as Parameters<typeof messages.input>[0]); diagnose((diagnostics) => diagnostics.input(event)); showStatus(); });
+  pi.on("message_start", (event) => { messages.reached((event as { message?: Parameters<typeof messages.reached>[0] }).message); diagnose((diagnostics) => diagnostics.reached(event.message as Parameters<Diagnostics["reached"]>[0])); showStatus(); });
   // The guide, if it is due: Pi awaits this before each request to the model, after the user's message is shown.
   pi.on("context", async (_event, context) => {
     if (context?.hasUI) await ready((session) => session.guide?.(context));
@@ -598,20 +666,24 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
     // A call with the id of an earlier one that was allowed and then blocked by someone else.
     notes.delete(event.toolCallId);
     // Never a throw or a rejection at Pi, which would show the raw error: an error here blocks the call.
-    const cannotJudge = () => ({ block: true as const, reason: text.entry.cannotJudge });
+    const cannotJudge = () => refusedBy("error", { block: true as const, reason: text.entry.cannotJudge });
+    /** The call as the model wrote it: its hidden values are never told. */
+    let seen: unknown = event.input;
+    /** Stopped by something else than the rules, which the gate does not see: only permission diagnostics are told. */
+    const refusedBy = <T>(why: string, stop: T): T => { if (stop) diagnose((diagnostics) => diagnostics.refused({ ...event, input: seen }, context.cwd, why)); return stop; };
     const proceed = () => {
       const unusable = hidden.check(event);
-      if (unusable) return unusable;
+      if (unusable) return refusedBy("hidden-value", unusable);
       // The path of a file tool, as the file Pi opens: what is judged below is what runs.
       const given = givePath(event, context.cwd, (tool) => catalog.identify(tool), environmentAt);
-      if (given && "block" in given) return given;
+      if (given && "block" in given) return refusedBy("path", given);
       const judged = given?.judged;
       // The set may have changed while a question waited. A call that goes on gets its hidden values last of all;
       // the gate keeps its own copy of the input, as a log line can be written after the call went on.
       const finish = (stop: { block: true; reason: string } | undefined) => {
-        if (stop) return stop;
+        if (stop) return refusedBy("tool-set", stop);
         hidden.restore(event);
-        return searchOnly(event, context.cwd, { catalog, rules, environment: environmentAt, unseenAllowed: (id) => gate.unseenAllowed(id) }, judged);
+        return refusedBy("search-not-listed", searchOnly(event, context.cwd, { catalog, rules, environment: environmentAt, unseenAllowed: (id) => gate.unseenAllowed(id) }, judged));
       };
       const after = (result: Awaited<ReturnType<typeof gate.check>>) => {
         if (result) return result;
@@ -621,6 +693,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
       // The gate's own copy, with the path as the judgement reads it.
       const input = structuredClone(event.input);
       if (judged !== undefined) (input as { path: string }).path = judged;
+      seen = input;
       const result = ready((session) => gate.check({ toolName: event.toolName, input, toolCallId: event.toolCallId, parentToolCallId: event.parentToolCallId }, context, session));
       return result instanceof Promise ? result.then(after).catch(cannotJudge) : after(result);
     };
@@ -628,8 +701,8 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
       // Asking the user is what the question does anyway: this extension's own ask-for-approval tool is not asked about.
       if (event.toolName === APPROVAL_TOOL && approval.own()) return undefined;
       const outside = limit(event, context);
-      if (outside instanceof Promise) return outside.then((blocked) => blocked ?? proceed()).catch(cannotJudge);
-      if (outside) return outside;
+      if (outside instanceof Promise) return outside.then((blocked) => refusedBy("tool-set", blocked) ?? proceed()).catch(cannotJudge);
+      if (outside) return refusedBy("tool-set", outside);
       return proceed();
     } catch {
       return cannotJudge();
@@ -637,22 +710,28 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   });
   // How the call ran, for the log: only queued, never its output, and Pi's result stays as it is.
   pi.on("tool_result", (event) => {
-    try { gate.finished(event.toolCallId, event.isError === true, event.toolName === "bash" ? sandbox.ran(event.toolCallId) : undefined); } catch { /* a log that fails affects nothing but the log */ }
+    try {
+      const ran = event.toolName === "bash" ? sandbox.ran(event.toolCallId) : undefined;
+      gate.finished(event.toolCallId, event.isError === true, ran);
+      diagnose((diagnostics) => diagnostics.ran(event.toolCallId, ran?.command));
+    } catch { /* a log that fails affects nothing but the log */ }
     const kept = notes.get(event.toolCallId);
     if (kept !== undefined && notes.delete(event.toolCallId)) kept.forEach(send);
     return undefined;
   });
+  pi.on("tool_execution_end", (event) => { diagnose((diagnostics) => diagnostics.ended(event)); });
   pi.on("session_shutdown", async () => {
     // The session is over: nothing shows on its screen any more, and Pi's context of it can no longer be read once this ends.
     current = undefined;
     releaseSubagents();
     releaseTyping();
+    endRun();
     // Let the log write its last lines; two seconds at most. Answers are saved when given.
     // A look at a tool's code that is still running stops, and is kept as stopped.
     // An answer still waiting for the model's judgement is written now, without it.
     try {
       gate.writeWaiting();
-      await Promise.race([Promise.all([log.flush(), looks?.then((loaded) => loaded.shutdown()), sandbox.stop()]), new Promise((done) => setTimeout(done, 2000).unref())]);
+      await Promise.race([Promise.all([log.flush(), diagnosticsInstance?.close(), looks?.then((loaded) => loaded.shutdown()), sandbox.stop()]), new Promise((done) => setTimeout(done, 2000).unref())]);
     } finally {
       // Last: until the sandbox is down, what this lends still holds.
       lent.release();
@@ -668,7 +747,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
       // Opened before the first message: the guide first, as it would have come then.
       if (!args.trim() && context.hasUI) await session.guide?.(context);
       const dependencies = pageDependencies(session);
-      const open = async (target: unknown, start?: "tools" | "log" | "delegate") => {
+      const open = async (target: unknown, start?: "tools" | "log" | "delegate" | "diagnostics") => {
         onPage = context;
         try { await (await pages()).openPermissions(target as PageContext, dependencies, start); }
         catch { context.ui.notify(statusText(rules.current(), log.summary(), { folders: sandbox.state().folders, sandbox: sandbox.state().forSession })); }
@@ -678,7 +757,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
       const sessionFolders = { allowed: () => ({ folders: sandbox.state().folders, sandbox: sandbox.state().forSession }), forget: async () => { await sandbox.forget(); showStatus(); } };
       const passSandbox = { on: () => sandbox.state().inPass, enabled: () => sandbox.switchedOn(), running: () => sandbox.state().ready, used: () => sandbox.state().usedInPass, set: (on: boolean, session: boolean) => sandbox.passInSandbox(on, session) };
       const { runCommand } = await import("./commands.ts");
-      await runCommand(args, context, { rules, log, home, temporary: () => (temporaryDirs ??= temporary()), layout, open, describeDelegate, sessionFolders, passSandbox });
+      await runCommand(args, context, { rules, log, home, temporary: () => (temporaryDirs ??= temporary()), layout, open, describeDelegate, sessionFolders, passSandbox, diagnostics: diagnosticsControl });
       showStatus();
       habits.count();
     },
@@ -688,6 +767,8 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   return {
     /** Whether this session's files are read and its sandbox started: for tests, which then need not count turns. */
     loaded: () => loaded !== undefined,
+    /** Permission diagnostics, where they are or were on in this process: for tests. */
+    diagnostics: () => diagnosticsLoaded,
     gate, rules, log, catalog, delegate, sandbox, /** Resolves when the answers have been counted after the last one. */ counted: () => habits.counted(),
     /** For tests: resolves when no look at a tool's code is running and what came of it is counted. */
     investigations: { settled: async () => { if (looks) await (await looks).settled(); await habits.counted(); }, deciding: () => loadedLooks?.waiting().map((item) => item.tool) ?? [] },

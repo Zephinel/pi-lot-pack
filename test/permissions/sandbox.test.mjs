@@ -7,10 +7,11 @@ import { endsAfter, settled, stays, tick, until } from "../support/time.mjs";
 import { evaluate } from "../../src/permissions/evaluate/index.ts";
 import { createReadOnlyFilter } from "../../src/permissions/sandbox/network.ts";
 import { text } from "../../extensions/permissions/copy.ts";
-import { BASIC_DOMAINS, alwaysOutside, neverOpened, sandboxAllows, sandboxConfig, untranslatable, writesRemote, xcrunCache } from "../../src/permissions/sandbox/policy.ts";
+import { BASIC_DOMAINS, alwaysOutside, neverOpened, sandboxAllows, protectionsUnder, sandboxConfig, readOnlyHolds, untranslatable, writesRemote, xcrunCache } from "../../src/permissions/sandbox/policy.ts";
 import { HOME, PROJECT, fakeEnvironment, rulesFor } from "./support/corpus-fixture.mjs";
 import { layoutOf, putSandbox, readSandbox, readSettings, writeSettings } from "./support/settings.mjs";
 import { settingsText } from "../../src/permissions/storage/settings.ts";
+import { judgeCall } from "../../src/permissions/verdict.ts";
 import { DEFAULT_SECRETS } from "../../src/permissions/evaluate/index.ts";
 
 // Synthetic values only.
@@ -205,7 +206,7 @@ test("sandboxed commands can keep temporary files in /tmp at every level, strict
 
 // --- Scripted Pi sandbox runs, with a stand-in for the sandbox package. ---
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { OWN_ENTRY, machine, startPi, trusting } from "./support/fake-pi.mjs";
@@ -341,14 +342,14 @@ test("the command runs wrapped, with TMPDIR set, secret-looking variables left o
 test("what the sandbox took over runs in it, whatever is said about the call later", async () => {
   const { pi, runs } = await trial();
   assert.equal(await pi.bash("npm test"), undefined);
-  pi.permissions.sandbox.approve("call-1", true, "git push origin main");
+  pi.permissions.sandbox.record("call-1", { kind: "outside", consented: false });
   await pi.registered[0].execute("call-1", { command: "true" }, undefined, undefined, pi.context);
   assert.equal(runs.length, 1, "in the sandbox");
 });
 
 test("a verdict for a call that never ran ends with the run it was given in", async () => {
   const { pi, runs } = await trial();
-  pi.permissions.sandbox.approve("call-9", true, "git push origin main");
+  pi.permissions.sandbox.record("call-9", { kind: "outside", consented: false });
   await pi.fire("agent_end", { messages: [] });
   await pi.registered[0].execute("call-9", { command: "true" }, undefined, undefined, pi.context);
   assert.equal(runs.length, 1, "not outside: the verdict was of an earlier run");
@@ -451,16 +452,17 @@ test("session offer, not on macOS: the same questions offer to allow, for this s
   assert.equal(pi.ui.selects.length, 1, "not asked");
   assert.equal(lastLog(pi).reason, "session-folders");
   assert.equal(lastLog(pi).by, "rule");
-  // A push, a write outside the folders: asked as before.
+  // A push, a write outside the folders, a file that only a sandbox would keep closed: asked as before.
   await pi.bash("git push");
   await pi.bash("cp a.txt /work/Outside/a.txt");
-  assert.equal(pi.ui.selects.length, 3);
+  await pi.bash("prettier --write .vscode/settings.json");
+  assert.equal(pi.ui.selects.length, 4);
   // The text status lists it; forget takes it back.
   assert.match(await pi.command("status"), /commands that name only the folders that you let Pi use/);
   await pi.command("forget");
   assert.doesNotMatch(pi.ui.status.get("permissions") ?? "", /this session/);
   await pi.bash("make build");
-  assert.equal(pi.ui.selects.length, 4, "asked again");
+  assert.equal(pi.ui.selects.length, 5, "asked again");
   // Strict never lets it decide, and offers nothing for it.
   const strict = await trial({ on: false, platform: "linux", level: "strict" });
   assert.equal((await strict.pi.bash(LOCAL))?.block, true);
@@ -682,7 +684,7 @@ test("a session closed before its rules are loaded never starts the sandbox", as
   await switchedOn(box);
   const backend = heldBackend();
   const { createSandbox } = await import("../../extensions/permissions/sandbox.ts");
-  const sandbox = createSandbox({ runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => backend, temporary: box.temporary });
+  const sandbox = createSandbox({ closedGuesses: async () => [], runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => backend, temporary: box.temporary });
   let rulesLoaded;
   const loading = new Promise((done) => { rulesLoaded = done; });
   const starting = sandbox.start({ cwd: box.project, sessionId: "s1" }, loading);
@@ -702,7 +704,7 @@ test("a start that comes while a stop still cleans up waits for it, so the clean
   let resets = 0;
   backend.reset = () => { resets++; return new Promise((done) => { releaseReset = done; }); };
   const { createSandbox } = await import("../../extensions/permissions/sandbox.ts");
-  const sandbox = createSandbox({ runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => backend, temporary: box.temporary });
+  const sandbox = createSandbox({ closedGuesses: async () => [], runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => backend, temporary: box.temporary });
   await sandbox.start({ cwd: box.project, sessionId: "s1" });
   assert.equal(sandbox.state().ready, true);
   const stopping = sandbox.stop();
@@ -725,7 +727,7 @@ test("a second stop waits for the first one's clean-up, so a start after both is
   let resetsDone = 0;
   backend.reset = () => new Promise((done) => { releaseReset = () => { resetsDone++; done(); }; });
   const { createSandbox } = await import("../../extensions/permissions/sandbox.ts");
-  const sandbox = createSandbox({ runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => backend, temporary: box.temporary });
+  const sandbox = createSandbox({ closedGuesses: async () => [], runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => backend, temporary: box.temporary });
   await sandbox.start({ cwd: box.project, sessionId: "s1" });
   const first = sandbox.stop();
   let secondDone = false;
@@ -1056,6 +1058,13 @@ test("macOS, the real package: a write the user allowed once lands in a read-onl
     assert.equal(await pi.bash(command), undefined, "allowed once");
     await pi.registered[0].execute("call-1", { command }, undefined, undefined, pi.context);
     assert.ok(existsSync(join(closed, "a")), "the write landed");
+    // Also a write only guessed, in a folder further down: the user was asked about it.
+    await mkdir(join(closed, "sub"));
+    await writeFile(join(box.project, "to.sh"), 'echo x > "$1"\n');
+    const guessed = `bash to.sh ${closed}/sub/a`;
+    assert.equal(await pi.call("bash", { command: guessed }, "call-3"), undefined, "allowed once");
+    await pi.registered[0].execute("call-3", { command: guessed }, undefined, undefined, pi.context).catch(() => undefined);
+    assert.ok(existsSync(join(closed, "sub", "a")), "the guessed write landed");
     await writeFile(join(box.project, "w.sh"), `echo x > '${closed}/b'\n`);
     await pi.registered[0].execute("call-2", { command: "bash w.sh" }, undefined, undefined, pi.context);
     assert.ok(!existsSync(join(closed, "b")), "a write it did not allow stays closed");
@@ -1462,7 +1471,8 @@ test("a site not on the list is asked about on the spot; for this session, it is
   assert.equal(await ask({ host: "example.org", port: 443 }), true);
   assert.equal(pi.ui.selects.length, 1);
   assert.match(pi.ui.selects[0].title, SITE_TITLE);
-  assert.deepEqual(pi.ui.selects[0].options, ["Allow while this command runs", "Allow for this session", "Always allow example.org", "Deny, and pause the sandbox until your next message"]);
+  assert.match(pi.ui.selects[0].title, /With the first option, any command in this sandbox can reach this site until no commands are running\.$/);
+  assert.deepEqual(pi.ui.selects[0].options, ["Allow until no sandbox commands are running", "Allow for this session", "Always allow example.org", "Deny, and pause the sandbox until your next message"]);
   // It is said on the bus as a question about its site only, and its dialog is this extension's own: a notifier's
   // adapter tells it once.
   const told = () => pi.events.filter((one) => one.channel.startsWith("permissions:"));
@@ -1502,7 +1512,7 @@ test("while the command runs, it is not asked again; once the commands are done,
   let release;
   const running = new Promise((done) => { release = done; });
   const run = async (_wrapped, _cwd, _env, options) => { await running; options.onData(Buffer.from("done\n")); return 0; };
-  const pi = await startPi(box, { answer: pick("Allow while this command runs"), sandbox: { load: async () => backend, platform: "darwin", temporary: box.temporary, run } });
+  const pi = await startPi(box, { answer: pick("Allow until no sandbox commands are running"), sandbox: { load: async () => backend, platform: "darwin", temporary: box.temporary, run } });
   await pi.permissions.sandbox.whenStarted();
   const ask = backend.initialized[0].ask;
   assert.equal(await pi.bash("npm test"), undefined);
@@ -1516,6 +1526,41 @@ test("while the command runs, it is not asked again; once the commands are done,
   await call;
   assert.equal(await ask({ host: "example.org", port: 443 }), true);
   assert.equal(pi.ui.selects.filter((item) => SITE_TITLE.test(item.title)).length, 2, "asked again afterwards");
+});
+
+test("a site allowed until no sandbox commands are running is open to a command that starts later, and is asked about again once the last one ended", async () => {
+  const box = await machine();
+  await switchedOn(box);
+  const backend = fakeBackend(), release = {};
+  const run = async (wrapped) => { await new Promise((done) => { release[/first|later|next/.exec(JSON.stringify(wrapped))[0]] = done; }); return 0; };
+  const pi = await startPi(box, { answer: pick("Allow until no sandbox commands are running"), sandbox: { load: async () => backend, platform: "darwin", temporary: box.temporary, run } });
+  await pi.permissions.sandbox.whenStarted();
+  const ask = () => backend.initialized[0].ask({ host: "example.org", port: 443 });
+  const questions = () => pi.ui.selects.filter((item) => SITE_TITLE.test(item.title)).length;
+  const start = async (id, command) => {
+    assert.equal(await pi.call("bash", { command }, id), undefined);
+    const running = pi.registered[0].execute(id, { command }, undefined, undefined, pi.context);
+    await until(() => release[command.split(" ").at(-1)], `${command} runs`);
+    return running;
+  };
+  const first = { done: undefined }, later = { done: undefined };
+  first.done = start("a", "npm run first");
+  await until(() => release.first, "the first runs");
+  assert.equal(await ask(), true);
+  later.done = start("b", "npm run later");
+  await until(() => release.later, "the later one runs");
+  release.first();
+  await first.done;
+  assert.deepEqual([await ask(), questions()], [true, 1], "one of them still runs");
+  release.later();
+  await later.done;
+  await settled();
+  // The next batch starts without it.
+  const next = { done: start("c", "npm run next") };
+  await until(() => release.next, "the next one runs");
+  assert.deepEqual([await ask(), questions()], [true, 2], "a command that started after all had ended");
+  release.next();
+  await next.done;
 });
 
 test("a question still open when the commands are done goes away, as a no; two connections at once share one question", async () => {
@@ -1997,6 +2042,10 @@ test("8.3: what the user types with ! is not the extension's, and file tools are
   pi.ui.answer = () => undefined;
   assert.equal((await pi.call("write", { path: join(pi.context.cwd, "..", "outside", "x.txt"), content: "x" }))?.block, true);
   assert.equal(pi.ui.selects.length, asked + 1, "asked, as without the sandbox");
+  // Where a command would run outside for it, a file tool does not: its question speaks of no sandbox.
+  assert.equal((await pi.call("write", { path: join(pi.context.cwd, ".git", "hooks", "pre-commit"), content: "x" }))?.block, true);
+  assert.equal(pi.ui.selects.length, asked + 2);
+  assert.doesNotMatch(pi.ui.selects.at(-1).title, /sandbox/);
 });
 
 test("of two calls at once, only the one that asked runs outside the sandbox", async () => {
@@ -2158,6 +2207,10 @@ test("the guide lists neither TMPDIR (the sandbox sets its own) nor the SSH agen
   const variables = pi.ui.selects.find((item) => /Should commands in the sandbox see it\?/.test(item.title)).title;
   assert.match(variables, /GH_TOKEN/);
   assert.doesNotMatch(variables, /TMPDIR|SSH_AUTH_SOCK/);
+  // Closed, no command is told where the agent is.
+  assert.equal(await pi.call("bash", { command: "npm test" }, "call-c"), undefined);
+  await pi.registered[0].execute("call-c", { command: "npm test" }, undefined, undefined, pi.context);
+  assert.ok(backend.wrapped.at(-1).custom.credentials.envVars.some((item) => item.name === "SSH_AUTH_SOCK"), "the agent's socket is withheld");
   await pi.page("", "Sandbox", "SSH agent");
   assert.equal(await pi.call("bash", { command: "npm test" }, "call-s"), undefined);
   await pi.registered[0].execute("call-s", { command: "npm test" }, undefined, undefined, pi.context);
@@ -2258,6 +2311,333 @@ test("a write to such a path is not the sandbox's to take over; allowed (asked o
   assert.match(pi.ui.selects.at(-1).title, /runs outside the sandbox/);
 });
 
+test("running a loaded skill's own script: the question speaks of no change to it, and the command stays in the sandbox", async () => {
+  for (const place of ["home", "project"]) {
+    const { pi, box, backend } = await trial();
+    const folder = join(box[place], ".agents", "skills", "tc");
+    await mkdir(join(folder, "scripts"), { recursive: true });
+    for (const name of ["SKILL.md", "scripts/run.py"]) await writeFile(join(folder, name), "x");
+    const filePath = join(folder, "SKILL.md");
+    await pi.fire("before_agent_start", { systemPromptOptions: { sections: {}, skills: [{ name: "tc", description: "d", filePath, baseDir: folder, disableModelInvocation: false, sourceInfo: { path: filePath, source: "local", scope: place === "home" ? "user" : "project", origin: "top-level" } }] } });
+    const script = `python3 ${folder}/scripts/run.py --format json README.md`;
+    // Alone, and with a program after it that cannot be read.
+    for (const [id, command] of [["run-a", script], ["run-b", `${script} > /tmp/scan.json; python3 - <<'PY'\nprint(1)\nPY`]]) {
+      const asked = pi.ui.selects.length;
+      assert.equal(await pi.call("bash", { command }, id), undefined);
+      assert.equal(pi.ui.selects.length, asked + 1, "running a skill's script is asked about");
+      const { title, options } = pi.ui.selects.at(-1);
+      assert.doesNotMatch([title, ...options].join("\n"), /changes? to|reads this file to decide|possibly changes a file|runs outside the sandbox/);
+      const before = backend.wrapped.length;
+      await pi.registered[0].execute(id, { command }, undefined, undefined, pi.context);
+      assert.equal(backend.wrapped.length, before + 1, "it ran in the sandbox");
+      assert.ok(!shown(backend.wrapped.at(-1).custom.filesystem.allowWrite).some((entry) => entry.includes("skills")), "the skill's folder is not opened for changes");
+    }
+  }
+});
+
+test("a write only guessed takes no command out of the sandbox: judged as what the sandbox leaves of it, and run there or not at all", async () => {
+  const { pi, backend, box } = await trial();
+  let n = 0;
+  /** Calls the command and runs it: how many questions came, the last one, and whether it ran in the sandbox. */
+  const go = async (command) => {
+    const id = `guess-${++n}`, asked = pi.ui.selects.length, before = backend.wrapped.length;
+    const result = await pi.call("bash", { command }, id);
+    if (result === undefined) await pi.registered[0].execute(id, { command }, undefined, undefined, pi.context).catch(() => undefined);
+    const questions = pi.ui.selects.slice(asked);
+    return { questions: questions.length, said: questions.map(({ title, options }) => [title, ...options].join("\n")).join("\n"), inside: backend.wrapped.length > before };
+  };
+  // What it does with a protected file is not known: asked about as that, not as a change, and a yes runs it in the sandbox.
+  for (const command of ["git add .agents/skills/x/SKILL.md", "shellcheck .git/hooks/pre-commit", "git add .pi/settings.json", `mytool ${box.home}/.agents/skills/tc/SKILL.md`]) {
+    const { questions, said, inside } = await go(command);
+    assert.deepEqual([questions, inside], [1, true], command);
+    assert.match(said, /does not show if it runs something there or only reads it/, command);
+    assert.doesNotMatch(said, /changes? to this|reads this file to decide|possibly changes a file|runs outside the sandbox/, command);
+    assert.ok(!shown(backend.wrapped.at(-1).custom.filesystem.allowWrite).some((entry) => entry.includes("skills")), "nothing is opened for changes");
+  }
+  assert.deepEqual(await go("prettier --check .vscode/settings.json"), { questions: 0, said: "", inside: true });
+  // What else the line does is in the question too.
+  const both = await go(`git add .pi/settings.json && echo x > ${box.outside}/a.txt`);
+  assert.deepEqual([both.questions, both.inside], [1, true]);
+  for (const words of [/does not show if it runs something there/, /changes files outside the folders/]) assert.match(both.said, words);
+  // Outside the folders it still asks, about reading, and runs in the sandbox.
+  const outside = await go(`python3 -u ${box.home}/.agents/skills/tc/run.py`);
+  assert.deepEqual([outside.questions, outside.inside], [1, true]);
+  assert.doesNotMatch(outside.said, /changes? to|reads this file to decide|possibly changes a file|runs outside the sandbox/);
+  assert.ok(!shown(backend.wrapped.at(-1).custom.filesystem.allowWrite).some((entry) => entry.includes("skills")), "nothing is opened for changes");
+  // A change the command shows is asked about and runs outside, also beside a guess.
+  for (const command of ["echo x > .git/hooks/pre-commit", "shellcheck .git/hooks/a; cp a.txt .git/hooks/b"]) {
+    const certain = await go(command);
+    assert.deepEqual([certain.questions, certain.inside], [1, false], command);
+    assert.match(certain.said, /runs outside the sandbox/, command);
+  }
+  // A folder on the way to protected files, most of which may be changed: asked about, as without this.
+  const loose = await go("mytool .git");
+  assert.equal(loose.questions, 1);
+  assert.match(loose.said, /runs outside the sandbox/);
+  await pi.permissions.rules.apply({ kind: "add", scope: "global", rule: { type: "command", prefix: ["shellcheck", ".git/hooks/pre-commit"], decision: "allow" } });
+  assert.deepEqual(await go("shellcheck .git/hooks/pre-commit"), { questions: 0, said: "", inside: true }, "allowed by a rule");
+  // Allowed because the sandbox stops the write: when it ends before the command starts, the command does not run.
+  assert.equal(await pi.call("bash", { command: "shellcheck .git/hooks/pre-commit" }, "late"), undefined);
+  await pi.permissions.sandbox.stop();
+  await assert.rejects(pi.registered[0].execute("late", { command: "shellcheck .git/hooks/pre-commit" }, undefined, undefined, pi.context));
+  // Without the sandbox nothing stops it: asked about as a change.
+  const asked = pi.ui.selects.length;
+  await pi.call("bash", { command: "git add .pi/settings.json" }, "off");
+  assert.equal(pi.ui.selects.length, asked + 1);
+  assert.match(pi.ui.selects.at(-1).title, /controls what runs later|reads this file/);
+});
+
+test("a guess counts as a change, as without the sandbox, where the sandbox does not decide: a protection it cannot hold, Strict, the model's ask to run outside", async () => {
+  const guess = "git add .pi/settings.json";
+  const outside = await trial();
+  assert.equal(await outside.pi.call("bash", { command: guess, outsideSandbox: true, outsideReason: "needed" }, "o"), undefined);
+  assert.match(outside.pi.ui.selects.at(-1).title, /runs outside the sandbox[\s\S]*It possibly changes a file or folder that tells Pi, git or your shell what to run\./);
+  const { pi } = await trial();
+  await pi.permissions.rules.apply({ kind: "add", scope: "global", rule: { type: "secret", pattern: "credentials.json" } });
+  assert.equal(await pi.call("bash", { command: guess }, "h"), undefined);
+  assert.match(pi.ui.selects.at(-1).title, /runs outside the sandbox[\s\S]*It possibly changes a file or folder that tells Pi, git or your shell what to run\./);
+  const strict = await trial({ level: "strict" });
+  assert.match((await strict.pi.call("bash", { command: guess }, "s")).reason, /controls what runs later/);
+});
+
+test("a guess is closed for its own call, also where the call opens the folder around it or nothing else closes it", async () => {
+  const { pi, backend, box } = await trial();
+  const run = async (command, id) => {
+    assert.equal(await pi.call("bash", { command }, id), undefined, command);
+    await pi.registered[0].execute(id, { command }, undefined, undefined, pi.context);
+    return backend.wrapped.at(-1).custom.filesystem;
+  };
+  // The write that is allowed opens the folder that also holds the protected file.
+  const info = join(box.outside, ".git", "info");
+  await mkdir(info, { recursive: true });
+  const sums = await run(`shasum ${info}/attributes > ${info}/attributes.sha256`, "sums");
+  assert.ok(shown(sums.allowWrite).includes(`=${info}`));
+  assert.ok(shown(sums.denyWrite).includes(`=${info}/attributes`));
+  // Allowed for a guess alone, nothing around the protected file is opened.
+  assert.ok(!shown((await run(`shellcheck ${info}/attributes`, "alone")).allowWrite).includes(`=${info}`));
+  // A repository deep in a temporary folder, whose hooks no rule closes; and a place only the package closes.
+  const hook = join(box.temporary, "a", "b", ".git", "hooks", "pre-commit");
+  assert.ok(shown((await run(`shellcheck ${hook}`, "deep")).denyWrite).includes(`=${hook}`));
+  assert.doesNotMatch(pi.ui.selects.at(-1).title, /runs outside the sandbox|reads this file to decide|possibly changes a file/);
+  assert.ok(shown((await run("prettier --check .vscode/settings.json", "code")).denyWrite).includes(`=${box.project}/.vscode/settings.json`));
+});
+
+test("a write the command shows beside a guess at the same file is a change: it runs outside, and the question says so", async () => {
+  const { pi, backend } = await trial();
+  for (const [id, command] of [["one", "prettier --check .vscode/settings.json && cp a.json .vscode/settings.json"], ["two", "cp a.json .vscode/settings.json && prettier --check .vscode/settings.json"], ["three", "prettier --check .vscode/s.json > .vscode/s.json"], ["four", "prettier --check .git/hooks/a && cp a .git/hooks/a"]]) {
+    const asked = pi.ui.selects.length, before = backend.wrapped.length;
+    assert.equal(await pi.call("bash", { command }, id), undefined);
+    assert.equal(pi.ui.selects.length, asked + 1, command);
+    assert.match(pi.ui.selects.at(-1).title, /runs outside the sandbox/, command);
+    await pi.registered[0].execute(id, { command }, undefined, undefined, pi.context).catch(() => undefined);
+    assert.equal(backend.wrapped.length, before, command);
+  }
+});
+
+test("where a call runs follows from what was asked: a change that was allowed, a folder the question was about, or nothing", async () => {
+  const { pi } = await trial();
+  const agree = (label) => { pi.ui.answer = (_title, options) => options.find((option) => option.startsWith(label)) ?? options[0]; };
+  agree("Allow changes to this file for this session");
+  assert.equal(await pi.call("bash", { command: "echo x > .git/hooks/pre-commit" }, "yes"), undefined);
+  agree("Allow once");
+  const judge = (command) => {
+    const snapshot = pi.permissions.rules.current();
+    const box = pi.permissions.sandbox.snapshot(true, command, snapshot.rules.level);
+    return { box, verdict: judgeCall({ call: { tool: "bash", input: { command } }, snapshot, env: { ...fakeEnvironment(pi.context.cwd), realpath: (path) => path }, box, occasion: "call", look: () => false, count: () => 0 }) };
+  };
+  const goes = (command) => { const { box, verdict } = judge(command); return verdict.binding(box, undefined).kind === "outside"; };
+  assert.equal(goes("cp a .git/hooks/pre-commit"), true, "a change, allowed for this session");
+  assert.equal(goes("prettier --write .git/hooks/pre-commit"), false, "not known to be the change that was allowed");
+  assert.equal(goes("prettier --write .vscode/settings.json"), false, "only guessed");
+  assert.equal(goes("prettier --write /elsewhere/.vscode/settings.json"), true, "the question is about changing that folder");
+  // Only a guess at a file named by a protection is held; one at a folder on the way to it is asked about as a change.
+  const holds = (...paths) => judge(`mytool ${paths.join(" ")}`).verdict.decision.facts.held === true;
+  assert.deepEqual([holds(".pi/a"), holds(".git"), holds(".pi/a", ".git")], [true, false, false]);
+});
+
+test("a call that stays in the sandbox for a guess never runs outside it, also when a rule of the user's allows it", async () => {
+  const { pi, box } = await trial();
+  await writeFile(join(box.project, "check.sh"), "touch ran.txt\n");
+  await pi.permissions.rules.apply({ kind: "add", scope: "global", rule: { type: "command", prefix: ["bash", "check.sh"], decision: "allow" } });
+  for (const [id, file] of [["code", ".vscode/settings.json"], ["hook", ".git/hooks/a"]]) assert.equal(await pi.call("bash", { command: `bash check.sh ${file}` }, id), undefined);
+  await pi.permissions.sandbox.stop();
+  for (const [id, file] of [["code", ".vscode/settings.json"], ["hook", ".git/hooks/a"]]) await assert.rejects(pi.registered[0].execute(id, { command: `bash check.sh ${file}` }, undefined, undefined, pi.context));
+  assert.equal(existsSync(join(box.project, "ran.txt")), false);
+});
+
+/** A session in which Approve for me refuses every call, and the user allows what is asked about. */
+async function refusedTrial() {
+  const modelRegistry = {
+    findOfType: (type, provider, model) => (type === "classifier" ? { provider, id: model } : undefined),
+    async classify(_model, context) { return { stopReason: "stop", usage: { cost: { total: 0 } }, answers: Object.fromEntries(Object.keys(context.questions).map((key) => [key, { type: "bool", probability: key === "no_system" ? 0.9 : 0.01 }])) }; },
+  };
+  const trialled = await trial({ modelRegistry, mode: "tui" });
+  const { pi } = trialled;
+  await pi.permissions.rules.apply({ kind: "delegate", settings: { answering: { provider: "typesafe", model: "jev-latest", sends: SENDS } } });
+  pi.say("tidy the skill");
+  pi.ui.answer = (_title, options) => options.find((option) => option.startsWith("Allow once")) ?? options[0];
+  const approve = (call) => pi.tools.find((item) => item.name === "request_approval").execute("t", { call, reason: "It is the task." }, undefined, undefined, pi.context);
+  return { ...trialled, approve };
+}
+
+test("a call the user allowed at the model's request, to run in the sandbox, is asked about anew when the sandbox ended before it came again", async () => {
+  for (const ends of [false, true]) {
+    const { pi, box, backend, approve } = await refusedTrial();
+    const command = `mytool ${box.outside}/a.txt`;
+    assert.equal((await pi.call("bash", { command }, "first"))?.block, true);
+    await approve("first");
+    const asked = pi.ui.selects.length;
+    assert.doesNotMatch(pi.ui.selects.at(-1).title, /runs outside the sandbox/);
+    if (ends) await pi.permissions.sandbox.stop();
+    assert.equal(await pi.call("bash", { command }, "again"), undefined);
+    assert.equal(pi.ui.selects.length, asked + (ends ? 1 : 0), ends ? "asked anew" : "runs as allowed");
+    if (ends) continue;
+    const before = backend.wrapped.length;
+    await pi.registered[0].execute("again", { command }, undefined, undefined, pi.context).catch(() => undefined);
+    assert.equal(backend.wrapped.length, before + 1, "in the sandbox");
+  }
+});
+
+test("a yes given before the model makes the call again is for that call in that folder, and a rule that refuses it since wins", async () => {
+  for (const [what, blocked] of [["nothing", undefined], ["another folder", /request_approval/], ["a refusal", /rule/]]) {
+    const { pi, box, approve } = await refusedTrial();
+    const call = { command: `make build > ${box.home}/built.txt` };
+    assert.equal((await pi.call("bash", call, "first"))?.block, true);
+    await approve("first");
+    const asked = pi.ui.selects.length;
+    if (what === "another folder") pi.context.cwd = box.outside;
+    if (what === "a refusal") await pi.permissions.rules.apply({ kind: "add", scope: "global", rule: { type: "command", prefix: ["make"], decision: "deny" } });
+    const result = await pi.call("bash", call, "again");
+    if (blocked) assert.match(result?.reason ?? "", blocked, what); else assert.equal(result, undefined);
+    assert.equal(pi.ui.selects.length, asked, what);
+  }
+});
+
+test("a file the user allowed changes to for this session can be changed, and only it", async () => {
+  for (const file of [".agents/skills/demo/SKILL.md", ".pi/settings.json", ".git/hooks/a"]) {
+    const { pi, box, backend } = await trial();
+    pi.ui.answer = (_title, options) => options.find((option) => option.startsWith("Allow changes to this file for this session")) ?? options[0];
+    const goes = async (command, id) => {
+      assert.equal(await pi.call("bash", { command }, id), undefined, command);
+      const before = backend.wrapped.length;
+      await pi.registered[0].execute(id, { command }, undefined, undefined, pi.context).catch(() => undefined);
+      return backend.wrapped.length > before ? "in the sandbox" : "outside";
+    };
+    assert.equal(await goes(`touch ${file}`, "first"), "outside");
+    const asked = pi.ui.selects.length;
+    assert.equal(await goes(`touch ${file}`, "second"), "outside");
+    assert.equal(pi.ui.selects.length, asked);
+    assert.equal(await goes(`git add ${file}.other`, "other"), "in the sandbox");
+    assert.ok(shown(backend.wrapped.at(-1).custom.filesystem.denyWrite).includes(`=${box.project}/${file}.other`));
+  }
+  // In a folder that is not open: asked about the folder, and then it runs where the change works.
+  const { pi, box, backend } = await trial();
+  pi.ui.answer = (_title, options) => options.find((option) => option.startsWith("Allow changes to this file for this session")) ?? options[0];
+  const command = `touch ${box.outside}/.git/info/attributes`;
+  for (const id of ["first", "second"]) {
+    assert.equal(await pi.call("bash", { command }, id), undefined);
+    assert.match(pi.ui.selects.at(-1).title, /runs outside the sandbox/);
+    await pi.registered[0].execute(id, { command }, undefined, undefined, pi.context).catch(() => undefined);
+  }
+  assert.equal(backend.wrapped.length, 0);
+});
+
+test("a file whose changes were allowed for this session: a use that shows no change is not asked about and stays in the sandbox", async () => {
+  for (const level of ["balanced", "relaxed"]) for (const file of [".agents/skills/x/SKILL.md", ".git/hooks/pre-commit", ".pi/settings.json"]) {
+    const { pi, backend } = await trial({ level });
+    pi.ui.answer = (_title, options) => options.find((option) => option.startsWith("Allow changes to this file for this session")) ?? options.find((option) => option.startsWith("Allow once"));
+    assert.equal(await pi.bash(`echo y > ${file}`), undefined);
+    for (const [command, balanced, relaxed, outside = false] of [
+      [`git add ${file}`, 0, 0], [`foo ${file}`, 0, 0], [`prettier --write ${file}`, 0, 0], [`foo ${file} && curl https://example.com`, 0, 0],
+      // What shows a change of it makes it: outside, where that works.
+      [`echo x > ${file}`, 0, 0, true], [`cp a.txt ${file} && git add ${file}`, 1, 0, true], [`chmod +x ${file}`, 1, 0, true],
+      // Changing a file is not running it.
+      [`bash ${file}`, 1, 1],
+    ]) {
+      const asked = pi.ui.selects.length, wrapped = backend.wrapped.length;
+      assert.equal(await pi.call("bash", { command }, command), undefined, command);
+      assert.equal(pi.ui.selects.length - asked, level === "balanced" ? balanced : relaxed, `${level}: ${command}`);
+      await pi.registered[0].execute(command, { command }, undefined, undefined, pi.context).catch(() => undefined);
+      assert.equal(backend.wrapped.length === wrapped, outside, `${level}: ${command}`);
+    }
+  }
+});
+
+test("a folder opened inside a repository's own folder keeps what is protected there closed, named in the command or not", async () => {
+  // As a folder open for good; one opened for a call is below. Only what lies in the folder and is not of a repository further down.
+  const within = (folder) => { const denied = shown(sandboxConfig(rulesFor("balanced", "read-and-change", { directories: [{ path: folder, access: "read-and-change" }] }), { home: HOME, scratch: "/tmp" }).filesystem.denyWrite); return denied.filter((entry) => /^=?\/x\/\.(git|agents)\//.test(entry) && !entry.startsWith(`${folder}/**`) && !entry.startsWith(`=${folder}/.`) && !entry.startsWith(`${folder}/.`)); };
+  assert.deepEqual(within("/x/.git/info"), ["=/x/.git/info/attributes"]);
+  assert.deepEqual(within("/x/.git").sort(), ["/x/.git/modules/**/config", "/x/.git/modules/**/hooks/**", "=/x/.git/config", "=/x/.git/hooks", "=/x/.git/info/attributes"]);
+  assert.deepEqual(within("/x/.git/modules/sub"), ["/x/.git/modules/**/hooks/**", "/x/.git/modules/**/config"]);
+  assert.deepEqual(within("/x/.agents"), ["=/x/.agents/skills"]);
+  assert.deepEqual(within("/x/.git/objects"), []);
+  const { pi, box, backend } = await trial();
+  const info = join(box.outside, ".git", "info");
+  await mkdir(info, { recursive: true });
+  const command = `touch ${info}/notes`;
+  assert.equal(await pi.call("bash", { command }, "notes"), undefined);
+  await pi.registered[0].execute("notes", { command }, undefined, undefined, pi.context);
+  const { allowWrite, denyWrite } = backend.wrapped.at(-1).custom.filesystem;
+  assert.ok(shown(allowWrite).includes(`=${info}`));
+  assert.ok(shown(denyWrite).includes(`=${info}/attributes`));
+});
+
+test("while the sandbox is paused, a guess is asked about as without it", async () => {
+  const { pi } = await trial({ level: "relaxed" });
+  assert.equal(await pi.call("bash", { command: "git add .pi/settings.json" }, "before"), undefined);
+  assert.equal(pi.ui.selects.length, 1);
+  assert.doesNotMatch(pi.ui.selects.at(-1).title, /reads this file to decide|possibly changes a file|runs outside the sandbox/);
+  pi.permissions.sandbox.pause();
+  assert.equal(await pi.call("bash", { command: "git add .pi/settings.json" }, "paused"), undefined);
+  assert.equal(pi.ui.selects.length, 2);
+  assert.match(pi.ui.selects.at(-1).title, /^Pi wants to run a command outside the sandbox\n[^]*It possibly changes a file or folder that tells Pi, git or your shell what to run\./);
+});
+
+test("in a read-only set, a script that is protected configuration still asks where its folder was only saved as open to be read", () => {
+  const folder = `${HOME}/.agents/skills/x/scripts`;
+  const directories = [{ path: PROJECT, access: "read-and-change" }, { path: folder, access: "read-only" }, { path: "/work/Outside", access: "read-only" }];
+  const holds = (command, sandboxHolds) => readOnlyHolds(evaluate({ tool: "bash", input: { command } }, rulesFor("balanced", "read-and-change", { directories }), { ...fakeEnvironment(), ...(sandboxHolds ? { sandboxHolds } : {}) }, { builtin: true }));
+  for (const command of [`python3 ${folder}/other.py`, `${folder}/other.py`, `python3 -u ${folder}/other.py`]) for (const held of [false, true]) assert.equal(holds(command, held), false, command);
+  // Only given to a program, which may run it: the same.
+  for (const held of [false, true]) assert.equal(holds(`shellcheck ${folder}/other.py`, held), false);
+  for (const command of ["python3 /work/Outside/x.py", "python3 scripts/x.py"]) assert.equal(holds(command), true, `${command}: as before`);
+  // One file by two names, one of them a skill's: in either order it is the skill's.
+  const linked = { ...fakeEnvironment(), realpath: (path) => (path === `${folder}/x.py` ? "/work/Outside/x.py" : path) };
+  for (const names of [["/work/Outside/x.py", `${folder}/x.py`], [`${folder}/x.py`, "/work/Outside/x.py"]]) {
+    const command = names.map((name) => `python3 ${name}`).join("; ");
+    assert.equal(readOnlyHolds(evaluate({ tool: "bash", input: { command } }, rulesFor("balanced", "read-and-change", { directories }), linked, { builtin: true })), false, command);
+  }
+});
+
+test("macOS, the real package: a guess that was a change after all fails in the sandbox, names the file, and the rest of the command stays", { skip: realSkip }, async () => {
+  const { box, pi, run } = await realSandbox();
+  try {
+    await mkdir(join(box.project, ".git", "hooks"), { recursive: true });
+    await writeFile(join(box.project, ".git", "hooks", "pre-commit"), "old\n");
+    await writeFile(join(box.project, "fix.sh"), `for f in "$@"; do echo new > "$f"; done\n`);
+    const asked = pi.ui.selects.length;
+    pi.ui.answer = (_title, options) => options.find((option) => option.startsWith("Allow once")) ?? options[0];
+    const result = await run("bash fix.sh a.txt .git/hooks/pre-commit");
+    assert.equal(pi.ui.selects.length, asked + 1);
+    assert.doesNotMatch(pi.ui.selects.at(-1).title, /runs outside the sandbox/);
+    assert.equal(await readFile(join(box.project, "a.txt"), "utf8"), "new\n");
+    assert.equal(await readFile(join(box.project, ".git", "hooks", "pre-commit"), "utf8"), "old\n", "the protected file is as it was");
+    assert.match(result, /pre-commit: Operation not permitted|<sandbox_violations>[\s\S]*pre-commit/);
+    // The folder around it, opened for a write the user allowed, does not open the protected file.
+    const info = join(box.outside, ".git", "info");
+    await mkdir(info, { recursive: true });
+    await writeFile(join(info, "attributes"), "old\n");
+    await run(`bash fix.sh ${info}/attributes > ${info}/out.txt`);
+    assert.equal(existsSync(join(info, "out.txt")), true, "the write that was allowed lands");
+    assert.equal(await readFile(join(info, "attributes"), "utf8"), "old\n");
+    // Nor when the command does not name it.
+    await writeFile(join(box.project, "hidden.sh"), `echo x > '${info}/attributes'\n`);
+    await run(`bash hidden.sh > ${info}/more.txt`);
+    assert.equal(existsSync(join(info, "more.txt")), true);
+    assert.equal(await readFile(join(info, "attributes"), "utf8"), "old\n");
+  } finally { await pi.permissions.sandbox.stop(); }
+});
+
 // Review of part B.
 test("a site allowed for a session is not allowed in the next one", async () => {
   const { pi, backend } = await trial();
@@ -2328,7 +2708,7 @@ test("sessions in one process share the one sandbox: set up by the first, kept w
   assert.equal(backend.initialized.length, 1, "set up once");
   assert.equal(child.permissions.sandbox.state().ready, true);
   // A site asked about while both are there: the session that can ask does.
-  parent.ui.answer = pick("Allow while this command runs");
+  parent.ui.answer = pick("Allow until no sandbox commands are running");
   assert.equal(await backend.initialized[0].ask({ host: "example.org", port: 443 }), true);
   assert.equal(parent.ui.selects.length, 1);
   await child.permissions.sandbox.stop();
@@ -2384,7 +2764,7 @@ test("a cache folder is checked as the sandbox will take it: a link followed by 
 
 const twoSandboxes = async (backend, box) => {
   const { createSandbox } = await import("../../extensions/permissions/sandbox.ts");
-  const options = { runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => {}, message: () => 0, platform: "darwin", load: async () => backend, temporary: box.temporary };
+  const options = { closedGuesses: async () => [], runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => {}, message: () => 0, platform: "darwin", load: async () => backend, temporary: box.temporary };
   return [createSandbox(options), createSandbox(options)];
 };
 
@@ -2460,7 +2840,7 @@ test("allowed while the command runs ends when the process's commands are done, 
   const backend = fakeBackend();
   let release;
   const sandbox = { load: async () => backend, platform: "darwin", temporary: box.temporary, environment: () => ({ PATH: "" }), run: async () => new Promise((done) => { release = () => done(0); }) };
-  const parent = await startPi(box, { sessionId: "bf2-parent", answer: pick("Allow while this command runs"), sandbox });
+  const parent = await startPi(box, { sessionId: "bf2-parent", answer: pick("Allow until no sandbox commands are running"), sandbox });
   await parent.permissions.sandbox.whenStarted();
   const child = await startPi(box, { sessionId: "bf2-child", hasUI: false, mode: "print", sandbox });
   await child.permissions.sandbox.whenStarted();
@@ -2950,6 +3330,7 @@ test("in the terminal a site is asked about as every other question: a title, th
   const text = screen.join("\n");
   assert.match(text, /Pi wants to reach example\.org from the sandbox/);
   assert.match(text, /curl -sI https:\/\/example\.org/, "the command that wants it");
+  assert.match(text.replace(/\s+/g, " "), /With the first option, any command in this sandbox can reach this site until no commands are running\./);
   assert.match(text, /deny/, "Esc says what it does");
   assert.match(text, /tab allow, add a note/, "Tab adds a note to the yes for the commands running");
 });
@@ -3238,7 +3619,7 @@ test("a sandbox part that cannot be read, a blank entry too, is not used in part
     const box = await machine();
     putSandbox(box.runtimeDir, part);
     const text = readFileSync(settingsFile(box), "utf8");
-    const sandbox = createSandbox({ runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => fakeBackend(), temporary: box.temporary });
+    const sandbox = createSandbox({ closedGuesses: async () => [], runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => fakeBackend(), temporary: box.temporary });
     assert.deepEqual([sandbox.settings().domains ?? [], sandbox.settings().writable ?? [], sandbox.settings().allSites ?? false], [[], [], false], JSON.stringify(part));
     assert.equal(sandbox.state().broken, true);
     assert.equal(await sandbox.update({ add: { domains: ["b.example"] } }), "not-saved");
@@ -3254,7 +3635,7 @@ test("a sandbox setting saved here and taken back in another window, the file as
   const before = { enabled: false, writable: [] };
   putSandbox(file, before);
   const { createSandbox } = await import("../../extensions/permissions/sandbox.ts");
-  const sandbox = createSandbox({ runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => fakeBackend(), temporary: box.temporary });
+  const sandbox = createSandbox({ closedGuesses: async () => [], runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => fakeBackend(), temporary: box.temporary });
   assert.deepEqual(sandbox.settings().writable, []);
   assert.equal(await sandbox.update({ add: { writable: ["/work/cache"] } }), "saved");
   assert.deepEqual(readSandbox(file).writable, ["/work/cache"]);
@@ -3270,7 +3651,7 @@ test("a save of the sandbox's file waits for another Pi's save and keeps what th
   const file = box.runtimeDir;
   putSandbox(file, { enabled: false, domains: ["a.example"] });
   const { createSandbox } = await import("../../extensions/permissions/sandbox.ts");
-  const sandbox = createSandbox({ runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => fakeBackend(), temporary: box.temporary });
+  const sandbox = createSandbox({ closedGuesses: async () => [], runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => fakeBackend(), temporary: box.temporary });
   const { anotherSaves, meanwhile } = await import("../support/another-window.mjs");
   // Another Pi holds the file while it saves: the site taken back, the SSH agent opened.
   const other = await anotherSaves(settingsFile(box), withSandbox(box, { enabled: false, domains: [], sshAgent: true }));
@@ -3285,7 +3666,7 @@ test("two Pi windows taking back different sites both stay taken back; a variabl
   const file = box.runtimeDir;
   putSandbox(file, { enabled: false, domains: ["a.example", "b.example"], keep: ["A_TOKEN", "B_TOKEN"] });
   const { createSandbox } = await import("../../extensions/permissions/sandbox.ts");
-  const make = () => createSandbox({ runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => fakeBackend(), temporary: box.temporary });
+  const make = () => createSandbox({ closedGuesses: async () => [], runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => fakeBackend(), temporary: box.temporary });
   const first = make();
   const second = make();
   // Both pages show both sites; each takes back one.
@@ -3315,6 +3696,25 @@ test("/tmp is writable in the sandbox with its top level closed only, a folder o
   assert.ok(denied.includes("/tmp/proj/**/.git/hooks/**") && denied.includes("=/tmp/proj/.pi"));
 });
 
+test("a script in a folder open only to be read keeps its question: that the folder may be read says nothing about running what is in it", () => {
+  const extra = { directories: [{ path: PROJECT, access: "read-and-change" }, { path: "/work/Outside", access: "read-only" }] };
+  for (const level of ["relaxed", "balanced"]) {
+    for (const command of ["python3 /work/Outside/x.py", "/work/Outside/x.sh", "cd /work/Outside && python3 x.py", "python3 /work/Outside/x.py < /work/Outside/x.py", "cat /work/Outside/x.py; bash /work/Outside/x.py"]) assert.equal(allows(command, level, extra), false, `${level} ${command}`);
+    assert.equal(allows("cd /work/Outside && make", level, extra), true, "a program that names no script there is taken, as before");
+  }
+  assert.equal(allows("python3 scripts/x.py"), true, "a script of the project is taken");
+  // One script of a skill was allowed always: its folder is saved as open to be read, and the script beside it still asks.
+  const folder = `${HOME}/.agents/skills/x/scripts`;
+  const saved = { directories: [{ path: PROJECT, access: "read-and-change" }, { path: folder, access: "read-only" }], commands: [{ id: "one", prefix: ["python3", `${folder}/run.py`], decision: "allow" }] };
+  for (const level of ["relaxed", "balanced"]) {
+    const judge = (command) => evaluate({ tool: "bash", input: { command } }, rulesFor(level, "read-and-change", saved), fakeEnvironment(), { builtin: true });
+    assert.equal(judge(`python3 ${folder}/run.py`).kind, "allow");
+    const beside = judge(`python3 ${folder}/other.py`);
+    assert.equal(beside.kind, "ask");
+    for (const held of [true, false]) assert.equal(sandboxAllows(beside, level, `python3 ${folder}/other.py`, held), false);
+  }
+});
+
 test("a line that also removes in /tmp is not taken by the sandbox; a read-only folder inside /tmp stays closed there", () => {
   const rules = rulesFor("balanced", "read-and-change", { directories: [{ path: PROJECT, access: "read-and-change" }, { path: "/tmp", access: "read-and-change", shared: true }] });
   for (const command of ["make build; rm /tmp/a.txt", "curl https://example.com; rm /tmp/a.txt", "echo $X; rm /tmp/a.txt"]) {
@@ -3322,4 +3722,35 @@ test("a line that also removes in /tmp is not taken by the sandbox; a read-only 
   }
   const closed = rulesFor("balanced", "read-and-change", { directories: [{ path: PROJECT, access: "read-and-change" }, { path: "/tmp", access: "read-and-change", shared: true }, { path: "/tmp/ro", access: "read-only" }] });
   assert.ok(shown(sandboxConfig(closed, { home: HOME, scratch: "/tmp", temporary: ["/tmp"] }).filesystem.denyWrite).includes("=/tmp/ro"));
+});
+
+test("what lies in a read-only folder inside /tmp is closed, not what lies in a folder whose name only starts the same", async () => {
+  const { pi, box } = await trial();
+  await pi.permissions.rules.apply({ kind: "add", scope: "global", rule: { type: "directory", path: join(box.shared, "ro"), access: "read-only" } });
+  const { belowClosed } = pi.permissions.sandbox.snapshot(true, "foo", "balanced");
+  assert.deepEqual(["ro/sub/a", "ro-too/sub/a", "a"].map((path) => belowClosed(join(realpathSync(box.shared), path))), [true, false, false]);
+});
+
+test("a folder that commands may change has its protections closed at any depth, unless it is or holds a temporary one", () => {
+  const closed = (...how) => shown(protectionsUnder(rulesFor("balanced"), "/x/p", ...how));
+  assert.ok(closed(false).includes("/x/p/**/.git/hooks/**") && closed(false).includes("=/x/p/.git/hooks"));
+  for (const how of [[false, true], [true]]) assert.ok(!closed(...how).includes("/x/p/**/.git/hooks/**") && closed(...how).includes("=/x/p/.git/hooks"));
+});
+
+test("in a read-only tool set the sandbox takes a line that is not followed only where it has a command", () => {
+  const holds = (command) => readOnlyHolds(evaluate({ tool: "bash", input: { command } }, rulesFor("balanced"), { ...fakeEnvironment(), sandboxHolds: true }, { builtin: true }));
+  assert.deepEqual([holds("foo $X"), holds("> $X")], [true, false]);
+});
+
+test("what was said about where a call runs holds over an earlier word that said nothing, and of a run that is over nothing is left for the log", async () => {
+  const { pi, backend } = await trial();
+  const run = async (id, ...bindings) => { for (const binding of bindings) pi.permissions.sandbox.record(id, binding); await pi.registered[0].execute(id, { command: "pwd" }, undefined, undefined, pi.context); return shown(backend.wrapped.at(-1).custom.filesystem.allowWrite); };
+  const limited = { kind: "inside", writes: [], limit: { network: true } };
+  const usual = await run("call-a", { kind: "unbound" });
+  const alone = await run("call-b", limited);
+  assert.notDeepEqual(alone, usual);
+  assert.deepEqual(await run("call-c", { kind: "unbound" }, limited), alone);
+  assert.notEqual(pi.permissions.sandbox.ran("call-a"), undefined);
+  await pi.fire("agent_end", { messages: [] });
+  assert.equal(pi.permissions.sandbox.ran("call-c"), undefined);
 });

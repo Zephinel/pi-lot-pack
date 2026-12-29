@@ -67,7 +67,6 @@ async function withFakeCommands(commandNames, callback) {
     } else {
       process.env.PATH = previousPath;
     }
-    rmSync(home, { recursive: true, force: true });
   }
 }
 

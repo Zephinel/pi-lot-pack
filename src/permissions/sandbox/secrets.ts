@@ -16,7 +16,7 @@
 import { closeSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-export interface SecretRules { secrets: readonly string[]; secretExceptions: readonly string[]; directories?: readonly { path: string; access: string }[] }
+export interface SecretRules { secrets: readonly string[]; secretExceptions: readonly string[]; ownSecrets?: readonly string[]; directories?: readonly { path: string; access: string }[] }
 
 /**
  * Programs and the stored logins they open. `git` is not one: it reaches them through `ssh`, or through a helper of
@@ -69,6 +69,8 @@ export function secretsProfile(rules: SecretRules, where: { home: string; resolv
     for (const path of found.paths) for (let folder = dirname(path); folder !== "/" && folder !== "."; folder = dirname(folder)) around.add(folder);
   }
   const open = (where.secrets === false ? [] : rules.secretExceptions).flatMap((pattern) => filtersOf(pattern)?.filters ?? []);
+  // What no exception opens, closed again after them.
+  const own = where.secrets === false ? [] : (rules.ownSecrets ?? []).flatMap((pattern) => filtersOf(pattern)?.filters ?? []);
   const unique = (items: readonly string[]) => [...new Set(items)].join(" ");
   const logins = Object.entries(where.programs ?? {}).flatMap(([name, programs]) => ((where.logins ?? STORED_LOGINS)[name] ?? []).filter((file) => secrets.includes(file)).flatMap((file) => (filtersOf(file)?.filters ?? [])
     .flatMap((filter) => programs.map((program) => `(allow file-read-data file-write-data file-write-unlink (require-all ${filter} (process-path ${text(program)})))`))));
@@ -80,7 +82,7 @@ export function secretsProfile(rules: SecretRules, where: { home: string; resolv
   // An empty rule would close everything. The last rule that matches wins, so what opens comes before the refused folders.
   const profile = ["(version 1)(allow default)",
     ...(closed.length ? [`(deny file-read-data ${unique(closed)})`, `(deny file-write-data ${unique(closed)})`, `(deny file-write-unlink ${unique([...fixed, ...[...around].map((folder) => `(literal ${text(folder)})`)])})`] : []),
-    ...(closed.length && open.length ? [`(allow file-read-data file-write-data file-write-unlink ${unique(open)})`] : []),
+    ...(closed.length && open.length ? [`(allow file-read-data file-write-data file-write-unlink ${unique(open)})`, ...(own.length ? [`(deny file-read-data file-write-data file-write-unlink ${unique(own)})`] : [])] : []),
     ...(closed.length ? [...new Set(logins)] : []),
     ...(refused.length ? [`(deny file-read-data file-write* ${unique(refused.map((path) => `(subpath ${text(path)})`))})`] : []),
     ...(aroundRefused.size ? [`(deny file-write-unlink ${unique([...aroundRefused].map((folder) => `(literal ${text(folder)})`))})`] : []),

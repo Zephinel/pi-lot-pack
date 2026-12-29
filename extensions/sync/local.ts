@@ -22,7 +22,7 @@ import { basename, dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 
 import type { Item } from "./manifest.ts";
-import { anyCase, below, cleanPath, inHome, isOwn, isSystemFile, isUnfinished, joinPath, localPath, matches, ownFolder, sessionsFolder, settingsPath, unfinishedIn } from "./paths.ts";
+import { anyCase, below, cleanPath, diagnosticsPaths, inHome, isOwn, isSystemFile, isUnfinished, joinPath, localPath, matches, ownFolder, sessionsFolder, settingsPath, unfinishedIn } from "./paths.ts";
 import { parseObject, project, viewText, type JsonObject } from "./transform.ts";
 
 /** Pi's own settings, relative to the agent folder: written under Pi's lock. */
@@ -43,7 +43,7 @@ export interface LocalFile {
   readonly object?: JsonObject;
 }
 
-export type LocalProblem = "link" | "not-json" | "name" | "unreadable" | "pi-folder" | "own" | "sessions" | "settings";
+export type LocalProblem = "link" | "not-json" | "name" | "unreadable" | "pi-folder" | "own" | "diagnostics" | "sessions" | "settings";
 
 export interface Scanned {
   /** By the item's path of each file (in the agent folder, or after `~/`). */
@@ -79,11 +79,12 @@ export function realOf(file: string): string {
 
 /**
  * Why the file or folder at `path` of an item, really at `real`, is not synced; `undefined` when it is. The sync's own
- * files never sync, Pi's sessions only by themselves, Pi's settings only as `settings.json` (which is written under Pi's
+ * files and permission diagnostics never sync, Pi's sessions only by themselves, Pi's settings only as `settings.json` (which is written under Pi's
  * lock), and an item in the home folder never reaches into the Pi folder or holds it.
  */
 function refused(places: Places, path: string, real: string): Refused | undefined {
   if (places.own.some((own) => below(own, real) !== undefined)) return "own";
+  if (places.diagnostics.some((kept) => below(anyCase(kept), anyCase(real)) !== undefined)) return "diagnostics";
   if (inHome(path) && (below(places.agent, real) !== undefined || below(real, places.agent) !== undefined)) return "pi-folder";
   if (below(places.sessions, real) !== undefined) return "sessions";
   // In any letter case: a name not there yet that a system without letter case would take for it.
@@ -91,13 +92,14 @@ function refused(places: Places, path: string, real: string): Refused | undefine
   return undefined;
 }
 
-type Refused = "own" | "pi-folder" | "sessions" | "settings";
+type Refused = "own" | "diagnostics" | "pi-folder" | "sessions" | "settings";
 
 /** Where the Pi folder, the sync's own files, Pi's sessions and Pi's settings really are: each also through links. */
-interface Places { readonly agent: string; readonly own: readonly string[]; readonly sessions: string; readonly settings: string }
+interface Places { readonly agent: string; readonly own: readonly string[]; readonly diagnostics: readonly string[]; readonly sessions: string; readonly settings: string }
 const placesOf = (agentDir: string): Places => ({
   agent: realOf(agentDir),
   own: [realOf(ownFolder(agentDir)), realOf(settingsPath(agentDir))],
+  diagnostics: diagnosticsPaths(agentDir).map(realOf),
   sessions: realOf(sessionsFolder(agentDir)),
   settings: realOf(join(agentDir, PI_SETTINGS)),
 });

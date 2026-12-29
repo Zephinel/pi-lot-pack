@@ -11,10 +11,11 @@ import test from "node:test";
 
 import { PUBLIC_DOCS } from "../../scripts/public-files.mjs";
 
-import { ANSWERED, WHY, options, text, title, why } from "../../extensions/permissions/copy.ts";
+import { ANSWERED, WHY, labelFor, text, title, why } from "../../extensions/permissions/copy.ts";
 import { FOUND, LOOK_ENDED, NO_ANSWER, delegateText } from "../../extensions/permissions/delegate-copy.ts";
 import { BECAUSE, FLAGGED, blocked, refusedByDelegate, toModel } from "../../extensions/permissions/model-copy.ts";
 import { question } from "../../extensions/permissions/question.ts";
+import { judgeCall } from "../../src/permissions/verdict.ts";
 import { LEVEL_CHOICES, ruleFor, rulesText } from "../../extensions/permissions/rules-copy.ts";
 import { sandboxText } from "../../extensions/permissions/sandbox-copy.ts";
 import { words as copyShortcutWords } from "../../extensions/copy-shortcut/copy.ts";
@@ -437,8 +438,7 @@ test("wording: parameterized copy functions render whole sentences across edge v
   assert.equal(sharedWords.prompt.covers(["A", "B"]), "“A” and “B” cover:");
   assert.equal(sharedWords.prompt.covers(["A", "B", "C"]), "“A”, “B” and “C” cover:");
 
-  const varOption = options("command", undefined, [], [], [], false, ["A", "B", "C"]).find((o) => o.choice === "assignable");
-  assert.equal(varOption.label, "Allow, and let commands start with A, B and C");
+  assert.equal(labelFor({ choice: "assignable", names: ["A", "B", "C"] }, { category: "command", offers: [], files: [] }), "Allow, and let commands start with A, B and C");
   assert.match(text.page.batch.changeTitle(["a"]), /^Change 1 selected item to:\n\na$/);
   assert.match(text.page.batch.changeTitle(["b", "a"]), /^Change 2 selected items to:\n\na, b$/);
 
@@ -675,7 +675,15 @@ test("wording: parameterized copy functions render whole sentences across edge v
 
   // Mode choices, shared copy, toolset copy rendered checks.
   for (const choice of LEVEL_CHOICES) checkText(choice.help, `LEVEL_CHOICES[${choice.level}]`);
-  checkText(title("path", "bash"), "title(path, bash)");
+  const PATH_REASONS = ["outside-directories", "readonly-directory", "protected-config"], facts = { tool: "bash", paths: [], commands: [], network: false };
+  for (const uses of [[], ["list"], ["read"], ["write"], ["run"], ["unknown"], ["run", "write"], ["run", "unknown"]]) {
+    const says = [...PATH_REASONS.map((reason) => ({ reason, uses })), { reason: "protected-use", uses: [] }];
+    for (const category of ["dangerous", "command", "config", "path", "tool"]) checkText(title(category, { facts, says }), `title(${category}, ${uses})`);
+    for (const reason of [...PATH_REASONS, "protected-use", "network-command"]) {
+      for (const given of [says, says.slice(0, 3), says.slice(1), says.filter((each) => each.reason === reason)]) checkText(why(reason, facts, given), `why(${reason}, ${uses})`);
+      checkText(blocked({ kind: "deny", reason, facts, says }, "rule"), `blocked(${reason}, ${uses})`, NO_SECOND_PERSON);
+    }
+  }
   checkText(sharedWords.page.batch.title, "shared.batch.title");
   checkText(sharedWords.page.batch.noneTicked, "shared.batch.noneTicked");
   for (const limit of ["all", "read-only", "off"]) for (const has of [true, false]) checkText(toolsetWords.page.bashHelp(limit, has), `toolsets.bashHelp(${limit}, ${has})`);
@@ -685,22 +693,27 @@ test("wording: parameterized copy functions render whole sentences across edge v
   }
 });
 
+test("wording: what is said of a read-only tool set and the sandbox", () => {
+  for (const remembers of [true, false]) checkText(sandboxText.sandbox.staysInside(remembers), `sandbox.staysInside(${remembers})`);
+});
+
 test("wording: prompt warnings and habit hints only name an Always allow button that is actually offered", () => {
-  const baseDeps = {
-    environment: (cwd) => ({ cwd, home: "/home/u", realpath: (p) => p, temporary: [] }),
-    outside: () => true,
-  };
-  const event = { toolName: "bash", input: { command: "docker ps" }, toolCallId: "c1" };
+  const environment = (cwd) => ({ cwd, home: "/home/u", realpath: (p) => p, temporary: [] });
+  const eventOf = (command) => ({ toolName: "bash", input: { command }, toolCallId: "c1" });
+  /** A command the user listed as one that runs outside the sandbox, or with the secrets open where there is none. */
+  const verdictOf = (command, closesSecrets, extra = {}) => judgeCall({
+    call: { tool: "bash", input: { command } },
+    snapshot: { version: 1, rules: { level: "balanced", directories: [{ path: "/work", access: "read-and-change" }], secrets: [".env"], secretExceptions: [], configPaths: [], commands: [], tools: [], ...extra }, entries: [], tools: [], session: {} },
+    env: environment("/work"),
+    box: { level: "balanced", own: true, mac: closesSecrets, enabled: !closesSecrets, live: !closesSecrets, paused: false, holdsAll: true, closesSecrets, useInPass: false, folders: false, readOnly: false, listed: true, belowClosed: () => false },
+    occasion: "call", look: () => false, count: () => 0,
+  });
   const context = { cwd: "/work", hasUI: true };
   const place = { project: "/work" };
 
   // 1. Command with an "always" option: warning and habit quote its exact label.
   for (const closesSecrets of [false, true]) {
-    const judged = {
-      decision: { kind: "ask", reason: "no-command-rule", delegable: false, facts: { tool: "bash", paths: [], commands: [], network: false }, suggestion: { kind: "command", prefix: ["docker", "ps"] } },
-      level: "balanced",
-    };
-    const asked = question({ ...baseDeps, closesSecrets: () => closesSecrets, habit: () => 3 }, event, context, judged, place);
+    const asked = question({ environment, habit: () => 3 }, eventOf("docker ps"), context, verdictOf("docker ps", closesSecrets), place);
     const always = asked.request.options.find((option) => option.choice === "always");
     assert.ok(always, "always option offered");
     assert.ok(asked.request.warning.includes(`“${always.label}”`), `warning quotes exact label "${always.label}": ${asked.request.warning}`);
@@ -711,13 +724,15 @@ test("wording: prompt warnings and habit hints only name an Always allow button 
   }
 
   // 2. Dangerous / once-only / user-ask-rule: no "always" option offered -> warning must not mention "Always allow", habit omitted.
-  for (const [label, decision] of [
-    ["dangerous", { kind: "confirm", reason: "dangerous-command", delegable: false, facts: { tool: "bash", paths: [], commands: [], network: false } }],
-    ["once-only", { kind: "ask", reason: "no-command-rule", once: true, delegable: false, facts: { tool: "bash", paths: [], commands: [], network: false }, suggestion: { kind: "command", prefix: ["docker", "ps"] } }],
-    ["user-ask-rule", { kind: "ask", reason: "user-ask-rule", delegable: false, facts: { tool: "bash", paths: [], commands: [], network: false }, suggestion: { kind: "command", prefix: ["docker", "ps"] } }],
+  for (const [label, command, is, extra] of [
+    ["dangerous", "sudo docker ps", (decision) => decision.kind === "confirm"],
+    ["once-only", "caffeinate docker ps", (decision) => decision.once === true, { commands: [{ prefix: ["docker", "ps"], decision: "deny" }] }],
+    ["user-ask-rule", "docker ps", (decision) => decision.reason === "user-ask-rule", { commands: [{ prefix: ["docker", "ps"], decision: "ask" }] }],
   ]) {
     for (const closesSecrets of [false, true]) {
-      const asked = question({ ...baseDeps, closesSecrets: () => closesSecrets, habit: () => 5 }, event, context, { decision, level: "balanced" }, place);
+      const verdict = verdictOf(command, closesSecrets, extra);
+      assert.ok(is(verdict.decision), `${label}: ${JSON.stringify(verdict.decision)}`);
+      const asked = question({ environment, habit: () => 5 }, eventOf(command), context, verdict, place);
       assert.equal(asked.request.options.some((option) => option.choice === "always"), false, label);
       assert.doesNotMatch(asked.request.warning, /Always allow/, `${label} (closesSecrets=${closesSecrets}): ${asked.request.warning}`);
       assert.equal(asked.request.habit, undefined, `${label}: no habit hint without Always allow`);
@@ -732,6 +747,7 @@ test("wording fence: no user-facing copy file introduces banned phrasing", { ski
     { path: "extensions/permissions/sandbox-copy.ts" },
     { path: "extensions/permissions/delegate-copy.ts" },
     { path: "extensions/permissions/rules-copy.ts" },
+    { path: "extensions/permissions/diagnostics-copy.ts" },
     { path: "extensions/shared/copy.ts" },
     { path: "extensions/notifier/copy.ts" },
     { path: "extensions/copy-shortcut/copy.ts" },
@@ -911,9 +927,9 @@ test("wording fence: published docs follow plain wording, American spelling, and
     .flatMap((p) => extractLiterals(readFileSync(p, "utf8")))
     .map((literal) => literal.toLowerCase());
   const labelChecks = [
-    ["docs/permissions/settings-page.md", literalsOf("extensions/permissions/copy.ts", "extensions/permissions/sandbox-copy.ts", "extensions/permissions/delegate-copy.ts", "extensions/permissions/rules-copy.ts")],
+    ["docs/permissions/settings-page.md", literalsOf("extensions/permissions/copy.ts", "extensions/permissions/sandbox-copy.ts", "extensions/permissions/delegate-copy.ts", "extensions/permissions/rules-copy.ts", "extensions/permissions/diagnostics-copy.ts")],
     ["docs/super-footer/settings-page.md", literalsOf("extensions/super-footer/copy.ts")],
-    ["extensions/permissions/README.md", literalsOf("extensions/permissions/copy.ts", "extensions/permissions/sandbox-copy.ts", "extensions/permissions/delegate-copy.ts", "extensions/permissions/rules-copy.ts")],
+    ["extensions/permissions/README.md", literalsOf("extensions/permissions/copy.ts", "extensions/permissions/sandbox-copy.ts", "extensions/permissions/delegate-copy.ts", "extensions/permissions/rules-copy.ts", "extensions/permissions/diagnostics-copy.ts")],
     ["extensions/notifier/README.md", literalsOf("extensions/notifier/copy.ts")],
     ["extensions/sync/README.md", literalsOf("extensions/sync/copy.ts")],
   ];

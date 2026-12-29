@@ -14,6 +14,7 @@ import { createReadToolDefinition } from "@earendil-works/pi-coding-agent";
 import { dependencyDir, findOperations, lsOperations, packageDirOf, readOperations } from "../../src/investigation/scope.ts";
 import { text } from "../../extensions/permissions/copy.ts";
 import { capability } from "../../extensions/shared/capabilities.ts";
+import { onStop } from "../../extensions/shared/stop.ts";
 import { BUILTINS, builtin, machine, startPi, trusting } from "./support/fake-pi.mjs";
 
 /** An extension package on disk: its code, a dependency, a secret, and a link that points out of it. */
@@ -1192,10 +1193,13 @@ test("once a tool has been allowed one call at a time three times, its question 
   faux.setResponses([step(report())]);
   for (let i = 0; i < 3; i++) { assert.equal(await pi.call("frob_tool", { target: "README.md" }), undefined); await pi.permissions.counted(); }
   assert.ok(asked.every((options) => !options.includes(LOOK)), "not before it is a habit");
-  assert.equal(await pi.call("frob_tool", { target: "README.md" }), undefined, "the call runs");
-  assert.ok(asked.at(-1).includes(LOOK));
+  // Another call waits with its own question: the look's comes before it.
+  const before = pi.ui.selects.length;
+  assert.deepEqual(await Promise.all([pi.call("frob_tool", { target: "README.md" }, "look"), pi.call("bash", { command: "sudo ls" }, "behind")]), [undefined, undefined], "the calls run");
+  assert.ok(asked.at(-2).includes(LOOK));
   await asksModel(used, 0);
-  assert.ok(consentOf(pi.ui.selects, "frob_tool"), "the look's one question comes right after");
+  assert.ok(consentOf(pi.ui.selects, "frob_tool"));
+  assert.deepEqual(pi.ui.selects.slice(before).map(({ title }) => title.split("\n")[0].replace(/^(Let a model read the code of).*/, "$1")), ["Pi wants to use the tool frob_tool", "Let a model read the code of", "Pi wants to run a dangerous command"]);
   // Not offered for a tool already looked at, nor for Pi's own tools; a cancelled look is offered again.
   await pi.permissions.investigations.settled();
   await pi.call("frob_tool", { target: "README.md" });
@@ -1242,16 +1246,17 @@ test("only a result counts as looked at: after a look that failed or that the us
   assert.ok(asked.at(-1).includes(LOOK), "offered again after the user stopped it");
 });
 
-test("one answer shared by two calls starts one look", async () => {
+test("of two calls of one tool, only the one whose answer asks for a look starts one; a no to its question reads nothing", async () => {
   const LOOK = "Allow once, and let a model read its code to suggest a rule";
-  const { pi } = await setUp({ answer: (title, options) => (title.startsWith("Let a model read the code of") ? undefined : options.includes(LOOK) ? LOOK : options.find((option) => option === "Allow once")) });
+  let looks = 0;
+  const { pi, used } = await setUp({ answer: (title, options) => (title.startsWith("Let a model read the code of") ? undefined : options.includes(LOOK) && !looks++ ? LOOK : options.find((option) => option === "Allow once")) });
   for (let i = 0; i < 3; i++) { await pi.call("frob_tool", { target: "README.md" }); await pi.permissions.counted(); }
+  const before = pi.ui.selects.length;
   const [first, second] = await Promise.all([pi.call("frob_tool", { target: "a.txt" }), pi.call("frob_tool", { target: "b.txt" })]);
   assert.deepEqual([first, second], [undefined, undefined]);
-  // Until the first look's question; a second one would come right behind it, and for that there is only a moment to wait.
-  await waitUntil(async () => !(!consentOf(pi.ui.selects, "frob_tool")), "what the test waits for");
   await settled();
-  assert.equal(pi.ui.selects.filter((dialog) => dialog.title.startsWith("Let a model read the code of frob_tool?")).length, 1);
+  assert.deepEqual(pi.ui.selects.slice(before).map(({ title }) => title.split("\n")[0].replace(/^(Let a model read the code of).*/, "$1")), ["Pi wants to use the tool frob_tool", "Let a model read the code of", "Pi wants to use the tool frob_tool"]);
+  assert.equal(used.length, 0);
 });
 
 // The live view of a look was lost in the refactor. Started from the tools page it opens at once
@@ -2733,4 +2738,29 @@ test("reviewed one by one, what was left undecided still waits; what was decided
   await until(page);
   assert.deepEqual(pi.permissions.investigations.deciding(), []);
   assert.equal(pi.ui.widget(HINT), undefined, "Later ends it");
+});
+
+test("a stop of Pi takes away the look's questions, both of them, so that nothing waits behind them and no model reads, nor after a yes that comes too late", async () => {
+  const LOOK = "Allow once, and let a model read its code to suggest a rule";
+  for (const [change, late] of [[false, false], [true, false], [false, true]]) {
+    const stop = new AbortController(), seen = [];
+    const { pi, used } = await setUp({ answer: (title, options, opts) => {
+      const consent = title.startsWith("Let a model read the code of");
+      if (consent && change && !seen.length) { seen.push("consent"); return options.find((option) => /another model/i.test(option)); }
+      if (options.includes(LOOK)) return LOOK;
+      if (options.includes("Allow once")) return "Allow once";
+      seen.push(`${consent ? "consent" : "models"}: ${opts?.signal ? "open" : "cannot be taken away"}`);
+      // As Pi's own dialog: a stop closes it, without an answer.
+      return opts?.signal && new Promise((resolve) => { onStop(opts.signal, () => resolve(late ? options[0] : undefined)); if (!stop.signal.aborted) stop.abort(); });
+    } });
+    for (let i = 0; i < 3; i++) { await pi.call("frob_tool", { target: "README.md" }); await pi.permissions.counted(); }
+    pi.context.signal = stop.signal;
+    const asked = pi.ui.selects.length;
+    const [look, behind] = await Promise.all([pi.call("frob_tool", { target: "README.md" }, "look"), pi.call("bash", { command: "sudo ls" }, "behind")]);
+    assert.deepEqual([look, behind?.block], [undefined, true], "the call runs, and the one behind is over");
+    await settled();
+    assert.deepEqual(seen, change ? ["consent", "models: open", "consent: open"] : ["consent: open"]);
+    assert.ok(!pi.ui.selects.slice(asked).some(({ title }) => title.includes("dangerous")), "nobody is asked about a call that is over");
+    assert.equal(used.length, 0);
+  }
 });

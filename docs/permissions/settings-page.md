@@ -2,7 +2,7 @@
 
 What the [Permissions README](../../extensions/permissions/README.md#the-settings-page) sums up, in full.
 
-[Permission mode](#permission-mode) · [Sandbox](#sandbox) · [Approve for me](#approve-for-me) · [Folders Pi can work in](#folders-pi-can-work-in) · [Rules for commands](#rules-for-commands) · [Tools from extensions](#tools-from-extensions) · [Passwords and keys](#passwords-and-keys) · [Recent decisions](#recent-decisions) · [Allowed for this session only](#allowed-for-this-session-only)
+[Permission mode](#permission-mode) · [Sandbox](#sandbox) · [Approve for me](#approve-for-me) · [Folders Pi can work in](#folders-pi-can-work-in) · [Rules for commands](#rules-for-commands) · [Tools from extensions](#tools-from-extensions) · [Passwords and keys](#passwords-and-keys) · [Recent decisions](#recent-decisions) · [Allowed for this session only](#allowed-for-this-session-only) · [Permission diagnostics](#permission-diagnostics)
 
 ![The /permissions settings page](../../extensions/permissions/images/main-page.png)
 
@@ -125,3 +125,14 @@ The row on the main page counts decisions from the last 7 days. The page lists t
 ![The page of what you allowed for this session only: a folder and a command](../../extensions/permissions/images/session.png)
 
 What you allowed for this session only: commands, tools, folders and files, a permission mode chosen for this session, and the sandbox turned on for this session. A new session starts without these. Remove one, or **Remove all of these**. The mode's row asks whether to return to your saved permission mode. `/permissions forget` removes all of them.
+
+## Permission diagnostics
+
+Off by default. When they are on, Pi saves details of permission decisions on this computer, so that you can find out why a call was asked about, allowed or denied: the call, the rules then, your latest messages, what Approve for me received and answered, your answer, and how the call ended. Nothing is uploaded, and no decision changes.
+
+- **Permission diagnostics** turns them on or off. Turning them on shows what is saved and asks you to confirm, each time. This works only in Pi's terminal. They stay on in every Pi window and new session until you turn them off.
+- **Delete the saved diagnostics…** deletes them after a question, and says so when some could not be deleted. Your rules and the recent decisions stay. While Pi cannot read whether diagnostics are on, collecting is paused and nothing is deleted. To delete the files in that case, turn diagnostics off first. Turning them off deletes no saved files.
+
+Messages that you wrote before you turned diagnostics on, or before you deleted what was saved, are not saved.
+
+Passwords, keys and email names are replaced where they are recognized. Some can remain, so treat the files as private. At 1 GB, collecting pauses, and nothing is deleted. What is not hidden, and what Pi can open in You Shall Pass, is in [known limits](limits.md#permission-diagnostics).

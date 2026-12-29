@@ -4,7 +4,7 @@
  * on this machine, given the glob the extension makes.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -126,29 +126,27 @@ test(`real Pi ${VERSION}: grep leaves the secret files out, refuses a glob that 
 for (const { version, grep } of versions) {
   test(`Pi ${version}'s grep with the glob the extension makes shows no secret`, async () => {
     const place = world();
-    try {
-      for (const [root, given] of [[place.project, undefined], [place.home, undefined], [place.project, "!dist/**"], [place.project, "!*.js"]]) {
-        const env = environmentFor(place.project, place.home, [], version, 0);
-        const rules = { level: "balanced", directories: [], secrets: DEFAULT_SECRETS, secretExceptions: DEFAULT_SECRET_EXCEPTIONS, configPaths: [], commands: [], tools: [] };
-        const plan = searchPlan(root, given, rules, env);
-        assert.equal(plan.kind, "hide", `${root} ${given}`);
-        const result = await grep(root).execute("id", { pattern: "SENTINEL", glob: plan.glob }, undefined, undefined, { cwd: root });
-        const text = result.content.map((part) => part.text).join("\n");
-        noSecret(text);
-        assert.match(text, /SENTINEL_EXAMPLE/);
-        // The model's own glob leaves out what it left out alone.
-        const alone = given && await grep(root).execute("id", { pattern: "SENTINEL", glob: given }, undefined, undefined, { cwd: root });
-        if (alone) assert.equal(/SENTINEL_DIST/.test(text), /SENTINEL_DIST/.test(alone.content.map((part) => part.text).join("\n")), `${version} ${given}`);
-      }
-      // A glob that picks every file picks .env too, as this Pi's ripgrep lists it: refused, not rewritten.
+    for (const [root, given] of [[place.project, undefined], [place.home, undefined], [place.project, "!dist/**"], [place.project, "!*.js"]]) {
       const env = environmentFor(place.project, place.home, [], version, 0);
       const rules = { level: "balanced", directories: [], secrets: DEFAULT_SECRETS, secretExceptions: DEFAULT_SECRET_EXCEPTIONS, configPaths: [], commands: [], tools: [] };
-      const picked = searchPlan(place.project, "*", rules, env);
-      assert.equal(picked.kind, "picked", `${version}: glob *`);
-      assert.equal(picked.protection, "secret");
-      assert.ok([".env", ".env.local", "sub/.env", "upper/.ENV"].map((name) => join(place.project, name)).includes(picked.file), picked.file);
-      assert.equal(searchPlan(place.project, "./*.ts", rules, env).kind, "plain", `${version}: ./*.ts`);
-    } finally { rmSync(place.root, { recursive: true, force: true }); }
+      const plan = searchPlan(root, given, rules, env);
+      assert.equal(plan.kind, "hide", `${root} ${given}`);
+      const result = await grep(root).execute("id", { pattern: "SENTINEL", glob: plan.glob }, undefined, undefined, { cwd: root });
+      const text = result.content.map((part) => part.text).join("\n");
+      noSecret(text);
+      assert.match(text, /SENTINEL_EXAMPLE/);
+      // The model's own glob leaves out what it left out alone.
+      const alone = given && await grep(root).execute("id", { pattern: "SENTINEL", glob: given }, undefined, undefined, { cwd: root });
+      if (alone) assert.equal(/SENTINEL_DIST/.test(text), /SENTINEL_DIST/.test(alone.content.map((part) => part.text).join("\n")), `${version} ${given}`);
+    }
+    // A glob that picks every file picks .env too, as this Pi's ripgrep lists it: refused, not rewritten.
+    const env = environmentFor(place.project, place.home, [], version, 0);
+    const rules = { level: "balanced", directories: [], secrets: DEFAULT_SECRETS, secretExceptions: DEFAULT_SECRET_EXCEPTIONS, configPaths: [], commands: [], tools: [] };
+    const picked = searchPlan(place.project, "*", rules, env);
+    assert.equal(picked.kind, "picked", `${version}: glob *`);
+    assert.equal(picked.protection, "secret");
+    assert.ok([".env", ".env.local", "sub/.env", "upper/.ENV"].map((name) => join(place.project, name)).includes(picked.file), picked.file);
+    assert.equal(searchPlan(place.project, "./*.ts", rules, env).kind, "plain", `${version}: ./*.ts`);
   });
 }
 

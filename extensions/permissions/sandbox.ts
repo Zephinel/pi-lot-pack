@@ -16,11 +16,11 @@ import { createBashToolDefinition, createLocalBashOperations, getShellConfig, ty
 import type { CommandEnd, CommandRun } from "../../src/permissions/audit-log.ts";
 import { resolveAbsolute } from "../../src/permissions/evaluate/paths.ts";
 import { tooBroad } from "../../src/permissions/rules/directories.ts";
-import type { Decision, PathFact, Rules } from "../../src/permissions/evaluate/types.ts";
+import type { Rules } from "../../src/permissions/evaluate/types.ts";
 import { coordinatorOf, noteKeepers, type Hold, type SandboxCoordinator, type SharedNote } from "../../src/permissions/sandbox/coordinator.ts";
 import { filterEnvironment, secretKind } from "../../src/permissions/sandbox/environment.ts";
 import { createReadOnlyFilter } from "../../src/permissions/sandbox/network.ts";
-import { alwaysOutside, blockedBy, neverOpened, notAboutTheCommand, protectionsUnder, READ_ONLY_CLOSES, readOnlyHolds, sandboxAllows, sandboxConfig, untranslatable, writesRemote, xcrunCache, type Literal, type SandboxConfig } from "../../src/permissions/sandbox/policy.ts";
+import { alwaysOutside, blockedBy, notAboutTheCommand, protectionsUnder, READ_ONLY_CLOSES, sandboxConfig, untranslatable, xcrunCache, type Literal, type SandboxConfig } from "../../src/permissions/sandbox/policy.ts";
 import { programsOnPath, secretsProfile, STORED_LOGINS } from "../../src/permissions/sandbox/secrets.ts";
 import { CACHES, RECOMMENDED_SITES, SITE_GROUPS, groupsFor } from "../../src/permissions/sandbox/sites.ts";
 import { holdsAsSeen, type Write } from "../../src/permissions/storage/document.ts";
@@ -28,7 +28,8 @@ import { layoutOf } from "../../src/permissions/storage/layout.ts";
 import { createSettingsStore, type Read, type SettingsStore } from "../../src/permissions/storage/settings.ts";
 import { isRecord } from "../../src/permissions/storage/shapes.ts";
 import { told, type Told } from "../../src/permissions/system-error.ts";
-import { text, type SessionOffer } from "./copy.ts";
+import { startFor, type Binding, type Box, type OutsideRoute, type SessionOffer } from "../../src/permissions/verdict-start.ts";
+import { text } from "./copy.ts";
 import { toModel } from "./model-copy.ts";
 import { removeAtEnd } from "../shared/capabilities.ts";
 import { onStop } from "../shared/stop.ts";
@@ -123,6 +124,8 @@ export interface SandboxOptions {
   environment?: () => Record<string, string | undefined>;
   /** The project's root, whose files suggest groups of sites (8.5); undefined until the session's files are read. */
   projectRoot?: () => string | undefined;
+  /** What a command that starts now is only guessed to change of what is protected, by the rules of now, resolved: it is closed for it. */
+  closedGuesses: (command: string, cwd: string) => Promise<readonly string[]>;
   /** Runs the wrapped command; a test hands in a stand-in. Default: Pi's own local shell. */
   run?: (wrapped: string, cwd: string, env: Record<string, string>, options: Run) => Promise<number | null>;
 }
@@ -239,6 +242,9 @@ function darwinUserTemp(): string | undefined {
   return userTempRead.value;
 }
 
+/** Works a value out once, when it is first asked for. */
+const once = <T>(work: () => T): (() => T) => { let done: { value: T } | undefined; return () => (done ??= { value: work() }).value; };
+
 export function createSandbox(options: SandboxOptions) {
   const store = options.settings ?? createSettingsStore(layoutOf(options.runtimeDir));
   let settings: SandboxSettings = { enabled: false };
@@ -284,32 +290,14 @@ export function createSandbox(options: SandboxOptions) {
   /** The user said no: until their next message the sandbox takes nothing over, every call is asked about as usual. */
   let pausedAt: number | undefined;
   const paused = () => pausedAt === options.message();
-  /**
-   * What the gate decided about a call, for when it runs: one verdict per call, given once and used once, and only in
-   * the run it was given in.
-   * - `taken`: let through because it runs in the sandbox; it never runs outside it, whatever starts or stops later.
-   * - `outside`: a push and the like allowed by a rule, the user or Approve for me; the sandbox's network only reads.
-   * - `writes`: writes outside the sandbox's folders the user allowed; that call's sandbox lets them through.
-   */
-  /** `consented`: the user or Approve for me answered a question that said it runs outside, or the user listed the command. */
-  type Verdict = { taken: true } | { outside: true; consented: boolean } | { writes: string[] };
-  const verdicts = new Map<string, Verdict>();
+  /** Where the gate said a call runs, for when it starts: said once and used once, and only in the run it was said in. */
+  const bindings = new Map<string, Binding>();
   /** How the commands that ended went, by call id, until Pi's result takes them or the run ends. */
   const ended = new Map<string, { started: number; command: CommandRun }>();
-  /** The first verdict holds: a call the sandbox took over is not let out by what is said about it later. */
-  const give = (id: string, verdict: Verdict) => { if (!verdicts.has(id)) verdicts.set(id, verdict); };
-  /**
-   * Whether a call runs outside the sandbox once allowed: the model asked for it, the user listed its command
-   * or it writes to a remote in a way this knows. Judged in full as without the sandbox.
-   */
-  /** Whether a call writes, as its command shows, where the sandbox never lets it: the protected configuration and the package's own list. */
+  /** The first holds: a call the sandbox took over is not let out by what is said about it later. */
+  const give = (id: string, binding: Binding) => { if (binding.kind !== "unbound" && !bindings.has(id)) bindings.set(id, binding); };
   /** A file is opened with its folder; a folder too broad to trust keeps only the file open. */
   const folderOf = (path: string) => { try { if (statSync(path).isDirectory()) return path; } catch { /* not there yet */ } const folder = dirname(path); return tooBroad(folder, options.home) ? path : folder; };
-  /** The package's deny wins, so a folder under a closed one cannot be opened alone: a call that needs it runs outside, also once it is allowed. */
-  const underClosed = (path: string) => configFor(scratch, fresh().writable).closedInShared.some((folder) => folderOf(path).startsWith(`${folder}/`));
-  const writesClosed = (paths: readonly PathFact[]) => paths.some((path) => path.access === "write" && (path.zone === "config" || neverOpened(path.resolved) || (!path.guessed && underClosed(path.resolved))));
-  const goesOutside = (ownBash: boolean, command: string, asked = false, paths: readonly PathFact[] = []) => ownBash
-    && ((live() && (asked || alwaysOutside(command, fresh().outside ?? []) || writesRemote(command) || writesClosed(paths))) || ((asked || alwaysOutside(command, fresh().outside ?? [])) && closesSecrets()));
 
   /**
    * The sandbox's part of the saved settings: none is no setting; saved settings that cannot be used are the
@@ -360,7 +348,7 @@ export function createSandbox(options: SandboxOptions) {
     return resolveAbsolute(opened.startsWith("/") ? opened : `/${opened}`, environmentFor(options.home, options.home));
   };
   /** The sandbox's configuration for the rules now: paths resolved as the default mode resolves them. */
-  const configFor = (directory: string, writable?: readonly string[]) => {
+  const configFor = (directory: string, writable?: readonly string[], limit: Box["readOnly"] = options.readOnly?.() ?? false) => {
     const env = environmentFor(options.home, options.home);
     const userTemp = darwinUserTemp();
     const xcrun = userTemp ? xcrunCache(resolveAbsolute(userTemp, env)) : [];
@@ -373,7 +361,6 @@ export function createSandbox(options: SandboxOptions) {
     const sites = [...(current.groups ?? []).flatMap((group) => SITE_GROUPS[group]?.sites ?? []), ...(current.allSites ? RECOMMENDED_SITES : []), ...(current.domains ?? [])];
     config.network.allowedDomains = [...new Set([...config.network.allowedDomains, ...sites, ...(options.domains ?? [])])];
     // A read-only tool set: a folder of its own and nothing else, not /tmp, where a project can be; the network only if the set says so (`offline`).
-    const limit = options.readOnly?.();
     if (limit) {
       config.filesystem.allowWrite = [{ path: resolveAbsolute(readOnlyFolder(), env), literal: true }, ...xcrun];
       // Literally, as the package spells them: `/tmp/claude` and its `/private` twin are both on its list.
@@ -441,14 +428,6 @@ export function createSandbox(options: SandboxOptions) {
   const tried = new Map<string, Promise<boolean>>();
   let notClosed = false;
   const darwin = () => (options.platform ?? process.platform) === "darwin";
-  /**
-   * Whether a running sandbox would take this question over, as `takes` judges it: what a question may offer for the
-   * session, and what the folders answered for the session allow where none runs.
-   */
-  // `held`: a sandbox runs the command, which keeps the network to reading and stops writes to protected configuration.
-  const wouldTake = (decision: Decision, command: string, held: boolean) => (held || (!decision.facts.network && ![decision.reason, ...(decision.also ?? [])].includes("network-command")))
-    && sandboxAllows(decision, options.rules().level, command, held)
-    && !alwaysOutside(command, fresh().outside ?? []) && !writesClosed(decision.facts.paths) && !notHeld().length;
   /** Whether a command here runs with the secrets closed: on macOS, without the sandbox mode, not in You Shall Pass. */
   const closesSecrets = () => darwin() && !live() && !passing() && !notClosed;
   /**
@@ -491,12 +470,14 @@ export function createSandbox(options: SandboxOptions) {
 
   async function runCommand(id: string, params: unknown, signal: AbortSignal | undefined, onUpdate: unknown, context: { cwd?: string } | undefined, noted: Noted) {
     const cwd = context?.cwd ?? process.cwd();
-    const verdict = verdicts.get(id);
-    verdicts.delete(id);
-    const mine = verdict !== undefined && "taken" in verdict;
+    const binding = bindings.get(id) ?? { kind: "unbound" as const };
+    bindings.delete(id);
     const shell = options.shell?.() ?? {};
     // Pi's own bash does not know the parameter that asks for this.
-    const { outsideSandbox: _asked, outsideReason: _why, ...given } = (params ?? {}) as Record<string, unknown>;
+    const { outsideSandbox: asked, outsideReason: _why, ...given } = (params ?? {}) as Record<string, unknown>;
+    const commandText = String(given.command ?? "");
+    // How it starts is decided once, from the sandbox as it is now.
+    const how = startFor(binding, api.snapshot(true, commandText, options.rules().level), backend !== undefined && share !== undefined, asked === true);
     /**
      * Under `profile` with `sandbox-exec`: the secrets closed with the variables that look like them taken away, or only
      * the refused folders closed. Told to the model when that may have stopped it.
@@ -516,38 +497,35 @@ export function createSandbox(options: SandboxOptions) {
         },
       };
     };
-    // A run outside that someone agreed to runs as it is: a program that starts its own sandbox cannot start inside another.
-    const consented = alwaysOutside(String(given.command ?? ""), fresh().outside ?? []) || (verdict !== undefined && "outside" in verdict && verdict.consented);
     /**
      * As Pi's own bash runs it. Without consent (You Shall Pass, an allow by a rule) the refused folders stay closed on
      * macOS. With the switch on, the log says that it ran outside, and how it ended.
      */
-    const outside = async () => {
-      const profile = consented ? undefined : await closedProfile(cwd, false);
+    const outside = async (route: OutsideRoute) => {
+      const profile = route === "host" ? undefined : await closedProfile(cwd, false);
       if (!settings.enabled && !profile) return piBash(cwd, shell).execute(id, given as never, signal, onUpdate as never, context as never);
       const operations = profile ? closedRun(profile, false) : createLocalBashOperations({ shellPath: shell.shellPath });
       if (settings.enabled) noted.where = "outside";
       return piBash(cwd, { ...shell, operations: settings.enabled ? noting(operations, noted) : operations }).execute(id, given as never, signal, onUpdate as never, context as never);
     };
-    // In a read-only tool set nothing runs outside while the sandbox can hold it, whatever was asked for.
-    const limit = options.readOnly?.();
-    // You Shall Pass runs commands as Pi does without this extension; the sandbox's switch stays as the user set it.
-    if ((verdict !== undefined && "outside" in verdict || bypassed()) && !(limit && live())) return outside();
-    if (!live() || !backend || !share) {
-      if (mine) { noted.where = "inside"; noted.end = { end: "not-started" }; throw new Error(text.sandbox.notRun(failure ?? text.sandbox.gone)); }
-      // Without the sandbox: with the secrets closed, unless the model asked or the user listed the command.
-      if (_asked === true || alwaysOutside(String(given.command ?? ""), fresh().outside ?? [])) return outside();
+    if (how.kind === "not-started") { noted.where = "inside"; noted.end = { end: "not-started" }; throw new Error(text.sandbox.notRun(failure ?? text.sandbox.gone)); }
+    if (how.kind === "secrets-profile") {
       const profile = await closedProfile(cwd, true);
-      if (!profile) return outside();
+      if (!profile) return outside(how.fallback);
       noted.where = "secrets-closed";
       return createBashToolDefinition(cwd, { ...shell, operations: noting(closedRun(profile, true), noted) }).execute(id, given as never, signal, onUpdate as never, context as never);
     }
+    if (how.kind !== "inside") return outside(how.kind);
     noted.where = "inside";
-    const sandbox = backend;
-    const shared = share;
+    const sandbox = backend!;
+    const shared = share!;
+    const { limit } = how;
     // Fixed when the call starts, so that a later session does not take it over.
     const current = fresh();
-    const at = { directory: limit ? readOnlyFolder() : scratch, keep: current.keep, writable: current.writable, sshAgent: current.sshAgent === true, allowed: !limit && verdict !== undefined && "writes" in verdict ? verdict.writes : undefined };
+    const at = { directory: limit ? readOnlyFolder() : scratch, keep: current.keep, writable: current.writable, sshAgent: current.sshAgent === true, allowed: how.writes, limit };
+    // What the command that starts now is only guessed to change of what is protected is closed for it, whatever else is
+    // open to it and however it was let through: worked out here, and nowhere before.
+    const guessed = how.closeGuesses ? (await options.closedGuesses(commandText, cwd)).map((path): Literal => ({ path, literal: true })) : [];
     const local = createLocalBashOperations({ shellPath: shell.shellPath });
     const operations: BashOperations = {
       async exec(command, where, run) {
@@ -561,14 +539,14 @@ export function createSandbox(options: SandboxOptions) {
           // With the SSH agent opened, ssh is told where its socket is.
           const keep = [...(at.keep ?? []), ...(at.sshAgent ? ["SSH_AUTH_SOCK"] : [])];
           const { env, removed } = filterEnvironment({ PIP_USE_DEPRECATED: "legacy-certs", ...environment(), ...run.env }, { cwd: where, keep });
-          const { config, closedInShared } = configFor(at.directory, at.writable);
+          const { config, closedInShared } = configFor(at.directory, at.writable, at.limit);
           // What the user allowed this call to write, resolved as the default mode resolves it.
           const resolvedEnv = environmentFor(options.home, options.home);
           // A file is opened with its folder, for this call: many programs write beside a file and rename (sed -i).
           // A path that is still a link is one being removed: the question was about the link, so its folder opens, not where it leads.
           const isLink = (path: string) => { try { return lstatSync(path).isSymbolicLink(); } catch { return false; } };
           const aroundLink = (path: string) => { const folder = dirname(path); return tooBroad(folder, options.home) ? path : folder; };
-          const opened = (at.allowed ?? []).map((path): Literal => ({ path: isLink(path) ? aroundLink(path) : folderOf(resolveAbsolute(path, resolvedEnv)), literal: true }));
+          const opened = at.allowed.map((path): Literal => ({ path: isLink(path) ? aroundLink(path) : folderOf(resolveAbsolute(path, resolvedEnv)), literal: true }));
           noted.opened = opened.map((entry) => entry.path);
           // A folder opened for this call keeps its hooks and the like closed, as any folder commands may change.
           // /tmp itself, opened for one removal, stays a temporary folder.
@@ -579,7 +557,7 @@ export function createSandbox(options: SandboxOptions) {
           if (sharedTemporary.some((folder) => here.startsWith(`${folder}/`))) guarded.push(...protectionsUnder(options.rules(), here, false));
           // The package lets a deny win: a read-only folder in /tmp that the user opened for this call gives way.
           const reopened = (path: string) => closedInShared.includes(path) && opened.some((entry) => entry.path === path);
-          const filesystem = { ...config.filesystem, allowWrite: [...config.filesystem.allowWrite, ...opened], denyWrite: [...config.filesystem.denyWrite.filter((entry) => typeof entry === "string" || !reopened(entry.path)), ...guarded] };
+          const filesystem = { ...config.filesystem, allowWrite: [...config.filesystem.allowWrite, ...opened], denyWrite: [...config.filesystem.denyWrite.filter((entry) => typeof entry === "string" || !reopened(entry.path)), ...guarded, ...guessed] };
           // Withheld inside the sandbox as well: the package builds some values from the host's own.
           const custom: Custom = { filesystem, credentials: { envVars: removed.map((name) => ({ name, mode: "deny" as const })) } };
           // The shell set in Pi runs the command inside the sandbox too, not only the wrapper.
@@ -641,7 +619,7 @@ export function createSandbox(options: SandboxOptions) {
     if (readSettings().read.domains?.includes(key)) return true;
     const refuse = (reason: string) => (from.askCallbackDenyReason ? { allow: false as const, reason } : false);
     // You Shall Pass asks nothing: the model is told how to reach the site outside the sandbox.
-    if (passing()) return refuse(text.sandbox.passNotListed(host));
+    if (passing()) return refuse(text.sandbox.passNotListed(host, options.readOnly?.() !== undefined));
     // While the user is asked, the commands' time limits stop.
     const asking = (by: number) => { shared.asking += by; for (const told of shared.onAsking) told(); };
     asking(1);
@@ -771,50 +749,34 @@ export function createSandbox(options: SandboxOptions) {
     preload(cwd: string): void {
       register(cwd);
     },
-    /** For the gate: the sandbox takes this question over. Marks the call, which then never runs outside it. */
-    takes(decision: Decision, id: string, ownBash: boolean, command = "", asked = false): boolean {
-      if (!live() || paused() || !ownBash) return false;
-      if (options.readOnly?.()) {
-        if (!readOnlyHolds(decision)) return false;
-      } else {
-        if (!sandboxAllows(decision, options.rules().level, command, true)) return false;
-        // To run outside, it is judged as without the sandbox.
-        if (asked || alwaysOutside(command, fresh().outside ?? []) || writesClosed(decision.facts.paths)) return false;
-      }
-      // A protection the sandbox cannot hold (a pattern of the user's own): the usual questions come instead.
-      if (notHeld().length) return false;
-      give(id, { taken: true });
-      return true;
-    },
     /**
-     * For a question: what it may offer for the rest of the session in place of a rule. With the switch off, a
-     * question the sandbox would take over offers to turn it on; where no sandbox can run, to allow such commands. Must
-     * answer at once.
+     * The sandbox as it is now for one call. `own`: this extension's bash runs it. What reads a list, the settings or the
+     * disk is worked out only when it is asked for, in the turn this was read in.
      */
-    offer(decision: Decision, ownBash: boolean, command = "", asked = false): SessionOffer | undefined {
-      // On macOS with the switch on, the sandbox is starting, paused or failed: its own line says so.
-      // A question that can only be answered once offers nothing more.
-      if (decision.once || !ownBash || asked || passing() || options.readOnly?.() || (darwin() && settings.enabled) || session.folders) return undefined;
-      // Without a sandbox, a command known to use the network is not among them: nothing would keep it to reading.
-      return wouldTake(decision, command, darwin()) ? (darwin() ? "sandbox" : "folders") : undefined;
+    snapshot(own: boolean, command: string, level: Rules["level"]): Box {
+      const rules = options.rules();
+      const now = once(fresh), limit = once(() => options.readOnly?.() ?? false as const), listed = once(() => alwaysOutside(command, now().outside ?? [])), holdsAll = once(() => !untranslatable(rules, options.home).length);
+      const closedFolders = once(() => configFor(scratch, now().writable).closedInShared.map((folder) => `${folder}/`));
+      return {
+        level, own, mac: darwin(), enabled: settings.enabled, live: live(), paused: paused(), closesSecrets: closesSecrets(), folders: session.folders,
+        get useInPass() { return session.inPass ?? now().inPass === true; },
+        get holdsAll() { return holdsAll(); }, get readOnly() { return limit(); }, get listed() { return listed(); },
+        belowClosed: (path) => closedFolders().some((folder) => folderOf(path).startsWith(folder)),
+      };
     },
+    /** What the gate decided about where a call runs, for when it starts. The first that is said about it holds. */
+    record: give,
     /**
-     * The user chose what `offer` offered. `sandbox`: turned on for this session, not saved, and this call runs in it;
-     * `false` when it cannot (it did not start, or cannot hold this call), and the call does not run elsewhere.
+     * The user chose what a question offered for the session. `sandbox`: turned on for this session, not saved; done once it
+     * runs or could not start.
      */
-    async forSessionChosen(choice: SessionOffer, decision: Decision, id: string, ownBash: boolean, command = "", asked = false): Promise<boolean> {
-      if (choice === "folders") { session.folders = true; return true; }
+    async activate(choice: SessionOffer): Promise<void> {
+      if (choice === "folders") { session.folders = true; return; }
       if (!session.on) {
         session.on = true;
         settings = { ...settings, enabled: true };
         if (last) await start(last);
       } else await started;
-      return api.takes(decision, id, ownBash, command, asked);
-    },
-    /** Where no sandbox runs: whether the user allowed this call for the session, by answering `folders`. Must answer at once. */
-    folders(decision: Decision, ownBash: boolean, command = "", asked = false): boolean {
-      if (!session.folders || live() || !ownBash || asked || options.readOnly?.()) return false;
-      return wouldTake(decision, command, false);
     },
     /** Why a call chosen to run in the sandbox for the session cannot run in it, for the model. */
     whyNotRun(): Told {
@@ -832,35 +794,14 @@ export function createSandbox(options: SandboxOptions) {
       settings = { ...settings, enabled: readSettings().read.enabled };
       if (last) await (settings.enabled ? start(last) : stop(true));
     },
-    /** For the gate: a call it allowed, by a rule, the user or Approve for me. A push and the like then runs outside the sandbox. */
-    approve(id: string, ownBash: boolean, command: string, asked = false, paths: readonly PathFact[] = [], told: boolean | undefined): void {
-      // You Shall Pass allows every call without a question, so no write and no run outside was agreed to: only the
-      // model's request and the user's list of commands that run outside take a command out of the sandbox.
-      if (passing()) {
-        const listed = alwaysOutside(command, fresh().outside ?? []);
-        if (asked || listed) give(id, { outside: true, consented: listed });
-        return;
-      }
-      // Rules and lists may have changed while a question was open: a call stays where the question said it would run.
-      // `undefined`: no question was shown, so it is worked out now.
-      if (told === undefined ? goesOutside(ownBash, command, asked, paths) : told && ownBash && (live() || closesSecrets())) { give(id, { outside: true, consented: told === true || alwaysOutside(command, fresh().outside ?? []) }); return; }
-      // The writes the question was about, outside the sandbox's folders: opened for this call. What is protected,
-      // refused or a secret is not among them, nor a word only guessed to be a path.
-      const writes = paths.filter((path) => path.access === "write" && (path.zone === "outside" || path.zone === "readonly") && !path.guessed).map((path) => path.resolved);
-      if (live() && ownBash && writes.length) give(id, { writes });
-    },
-    /** The run is over: a verdict for a call that never ran, one another extension blocked after this one, goes. */
-    runEnded(): void { verdicts.clear(); ended.clear(); },
+    /** The run is over: what was said of a call that never ran, one another extension blocked after this one, goes. */
+    runEnded(): void { bindings.clear(); ended.clear(); },
     /** What is known of how this call's command went, once, for the log. Nothing for a command run with the switch off. */
     ran(id: string): { started: number; command: CommandRun } | undefined {
       const known = ended.get(id);
       ended.delete(id);
       return known;
     },
-    /** Whether the question about this call says that, once allowed, it runs outside the sandbox. */
-    goesOutside,
-    /** Whether this extension's bash, once allowed and not said to run outside, runs the call in the sandbox. */
-    holds: (ownBash: boolean) => live() && ownBash && !bypassed(),
     /** Until the user's next message. */
     pause(): void { pausedAt = options.message(); },
     state: () => ({ enabled: settings.enabled, forSession: session.on, inPass: inPass(), inPassForSession: session.inPass !== undefined, usedInPass: usedInPass(), folders: session.folders, broken: (fresh(), broken), ready: live(), failure, paused: paused(), available: (options.platform ?? process.platform) === "darwin", untranslatable: live() ? notHeld() : [] }),

@@ -1,6 +1,7 @@
 /** Path resolution, glob matching and zones. Pure apart from the injected `realpath`. */
 import { DEFAULT_CONFIG_PATHS, TRUSTED_ONLY } from "./defaults.ts";
 import { unmark } from "./shell.ts";
+import { judgedUse } from "./need.ts";
 import type { Access, DirectoryRule, Environment, PathFact, Rules, Zone } from "./types.ts";
 
 export function expandHome(value: string, home: string): string {
@@ -80,8 +81,7 @@ export function contains(directory: string, candidate: string): boolean {
   return candidate === directory || candidate.startsWith(directory === "/" ? "/" : `${directory}/`);
 }
 
-function globSource(pattern: string, home: string): string {
-  const expanded = expandHome(pattern, home);
+function globBody(expanded: string): string {
   let source = "";
   for (let i = 0; i < expanded.length; i++) {
     const char = expanded[i]!;
@@ -92,7 +92,11 @@ function globSource(pattern: string, home: string): string {
     else if (char === "?") source += "[^/]";
     else source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
   }
-  return `^(?:${expanded.startsWith("/") ? "" : "(?:.*/)?"}${source})$`;
+  return source;
+}
+function globSource(pattern: string, home: string): string {
+  const expanded = expandHome(pattern, home);
+  return `^(?:${expanded.startsWith("/") ? "" : "(?:.*/)?"}${globBody(expanded)})$`;
 }
 
 const globCache = new Map<string, RegExp>();
@@ -143,9 +147,7 @@ function compiledGlobs(patterns: readonly string[], home: string): RegExp | null
 }
 
 /** A folder's protection holds for the folder too: replaced whole, what is in it changes (`mv scripts .git/hooks`). */
-function namesConfig(pattern: string, path: string, home: string): boolean {
-  return globMatches(pattern, path, home) || (pattern.endsWith("/**") && globMatches(pattern.slice(0, -3), path, home));
-}
+const naming = (pattern: string): string[] => (pattern.endsWith("/**") ? [pattern, pattern.slice(0, -3)] : [pattern]);
 /**
  * The folders on the way to what a built-in pattern protects (`.git`, on the way to `.git/config`): written whole, they write what
  * is protected in them (a tree copied or unpacked there, a `.git` file that points git elsewhere). Each
@@ -156,22 +158,47 @@ function containers(pattern: string): string[] {
   const parts = pattern.split("/");
   return parts.slice(1, -1).flatMap((part, index) => (/[*?[]/.test(part) ? [] : [parts.slice(0, index + 2).join("/")]));
 }
-function protectsConfig(pattern: string, path: string, home: string): boolean {
-  return namesConfig(pattern, path, home) || (DEFAULT_CONFIG_PATHS.includes(pattern) && containers(pattern).some((folder) => globMatches(folder, path, home)));
+const protecting = (pattern: string): string[] => [...naming(pattern), ...(DEFAULT_CONFIG_PATHS.includes(pattern) ? containers(pattern) : [])];
+const protectingAny = new WeakMap<readonly string[], Map<string, RegExp>>();
+/**
+ * Whether a list of patterns can protect a path at all, in one expression with one start: most paths are nothing of the
+ * kind, and a wildcard can name thousands of them. Where it holds, each pattern is looked at.
+ */
+function mayProtect(patterns: readonly string[], path: string, home: string): boolean {
+  let byHome = protectingAny.get(patterns);
+  if (!byHome) { byHome = new Map(); protectingAny.set(patterns, byHome); }
+  let any = byHome.get(home);
+  if (!any) {
+    any = new RegExp(`^(?:.*/)?(?:${patterns.flatMap(protecting).map((form) => globBody(expandHome(form, home).replace(/^\*\*\//, ""))).join("|")})$`, "i");
+    byHome.set(home, any);
+  }
+  return any.test(path);
 }
 /**
- * A path's zone, and whether it is protected configuration only as a folder on the way to it: no pattern names it as
- * resolved or as written (a dotfile reached through a link is named), so an answer about it is not remembered.
+ * Where a path is, and whether it is protected configuration, as resolved or as written (a dotfile reached through a
+ * link). `container`: only as a folder on the way to it, which no pattern names, so an answer about it is not remembered.
  */
-export function zoned(resolved: string, access: Access, rules: Rules, env: Environment, written: string): { zone: Zone; container?: true } {
+export function zoned(resolved: string, access: Access, rules: Rules, env: Environment, written: string): Pick<PathFact, "zone" | "config" | "agreed"> {
   const zone = zoneOf(resolved, access, rules, env, written);
-  const named = (path: string) => rules.configPaths.some((pattern) => namesConfig(pattern, path, env.home));
-  return zone === "config" && !named(resolved) && !named(written) ? { zone, container: true } : { zone };
+  const places = [...new Set([resolved, written])].filter((path) => mayProtect(rules.configPaths, path, env.home));
+  const matches = (forms: (pattern: string) => string[], pattern: string) => places.some((path) => forms(pattern).some((form) => globMatches(form, path, env.home)));
+  const matched = places.length ? rules.configPaths.filter((pattern) => matches(protecting, pattern)) : [];
+  if (zone === "secret" || zone === "refused" || !matched.length || (matched.every((pattern) => TRUSTED_ONLY.includes(pattern)) && onlyTemporary(resolved, resolvedDirectories(rules.directories, env), env))) return { zone };
+  const config = { config: rules.configPaths.some((pattern) => matches(naming, pattern)) ? "named" as const : "container" as const, ...(rules.configExceptions?.includes(resolved) ? { agreed: true as const } : {}) };
+  const use = judgedUse({ access, ...config }, env.sandboxHolds);
+  // To run a protected script of a loaded skill takes a rule or an answer that names it (`need`), not its folder, which is
+  // open to be read.
+  const at = use === "run" && inLoadedSkill(resolved, env) ? "read" : use;
+  return { zone: at === access ? zone : zoneOf(resolved, at, rules, env, written), ...config };
 }
+
+/** Whether a path is what no exception opens: what this extension collected about the calls themselves. */
+export const keptClosed = (path: string, rules: Pick<Rules, "ownSecrets">, home: string): boolean => !!rules.ownSecrets?.length && compiledProtects(rules.ownSecrets, home)?.test(path) === true;
 
 function secretHere(path: string, rules: Rules, env: Environment): boolean {
   const secrets = compiledProtects(rules.secrets, env.home);
   if (!secrets || !secrets.test(path)) return false;
+  if (keptClosed(path, rules, env.home)) return true;
   const exceptions = compiledGlobs(rules.secretExceptions, env.home);
   return !(exceptions && exceptions.test(path));
 }
@@ -204,7 +231,7 @@ function resolvedDirectories(directories: readonly DirectoryRule[], env: Environ
   return cached;
 }
 
-/** Zone of an already resolved path. Secrets win, then protected configuration when written. */
+/** Zone of an already resolved path. Secrets win. */
 export function zoneOf(resolved: string, access: Access, rules: Rules, env: Environment, written?: string): Zone {
   if (access !== "list" && isSecret(resolved, rules, env, written)) return "secret";
   // A refused directory is refused for everything in it, also for its names, and whatever directory Pi may work in lies around or inside it.
@@ -226,22 +253,19 @@ export function zoneOf(resolved: string, access: Access, rules: Rules, env: Envi
     }
   }
   if (hasBlocked) return "refused";
-  if (access === "write" && !rules.configExceptions?.includes(resolved)) {
-    const matched = rules.configPaths.filter((pattern) => protectsConfig(pattern, resolved, env.home) || (written !== undefined && written !== resolved && protectsConfig(pattern, written, env.home)));
-    if (matched.length && !(matched.every((pattern) => TRUSTED_ONLY.includes(pattern)) && onlyTemporary(resolved, dirs, env))) return "config";
-  }
   // A built-in shared rule (/tmp) gives way to any folder the user or the baseline set inside it.
   if (hasOwn ? hasOwnTrusted : hasSharedTrusted) return "trusted";
   if (hasAny) return "readonly";
-  if (access !== "write") {
+  if (access === "list" || access === "read") {
     const open = openInPi(resolved, rules, env);
     if (open === "read" || open === access) return "readonly";
   }
   // Below every folder of the user's: only what no rule speaks of. A file it names, whose real place was judged above, or a
   // folder's names; never reading a whole folder, as a search that follows a link inside it leaves every path unseen.
   const opens = access === "list" || (access === "read" && env.isDirectory?.(resolved) !== true);
-  return opens && env.loadedSkills?.some((path) => contains(path, resolved)) ? "readonly" : "outside";
+  return opens && inLoadedSkill(resolved, env) ? "readonly" : "outside";
 }
+const inLoadedSkill = (resolved: string, env: Environment): boolean => env.loadedSkills?.some((path) => contains(path, resolved)) === true;
 
 /**
  * What keeps `read` from a path: a secret, or a folder the user refused. Whatever else reads a file is judged by this

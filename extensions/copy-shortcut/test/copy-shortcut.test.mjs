@@ -3,7 +3,6 @@ import { EventEmitter } from "node:events";
 import {
   chmodSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -19,7 +18,6 @@ process.env.HOME = home;
 process.env.PI_CODING_AGENT_DIR = join(home, "agent");
 const { default: copyShortcutExtension } = await import("../index.ts");
 const { copyToClipboard } = await import("../../shared/clipboard.ts");
-test.after(() => rmSync(home, { recursive: true, force: true }));
 
 function createCopyHarness() {
   const tmp = temporarySync("copy-shortcut-test-");
@@ -68,7 +66,6 @@ cat > "${clipboardPath}"
     },
     cleanup() {
       process.env.PATH = oldPath;
-      rmSync(tmp, { recursive: true, force: true });
     },
   };
 }

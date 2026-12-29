@@ -9,6 +9,7 @@ import type { ToolIdentity } from "../../../src/permissions/catalog.ts";
 import type { Investigation } from "../../../src/investigation/store.ts";
 import type { RuleDecision } from "../../../src/permissions/evaluate/types.ts";
 import { neverAssignable } from "../../../src/permissions/evaluate/variables.ts";
+import { keptClosed } from "../../../src/permissions/evaluate/paths.ts";
 import { allowChangesNothing, namesOnePush, typedPrefix } from "../../../src/permissions/evaluate/commands.ts";
 import { ruleKey, ruleOf, stillFor, type StoredToolRule } from "../../../src/permissions/rules/model.ts";
 import { mergeToolRules, toolRuleApplies, type Change, type RuleEntry, type RuleInput, type RulesStore, type Scope, type Seen as RulesSeen } from "../../../src/permissions/rules/store.ts";
@@ -24,6 +25,7 @@ import { dialogs, type Acted, type Batch, type Dialogs, type Option, type Shown 
 import { confirmPass } from "./setup.ts";
 import { openDelegate, type DelegateContext } from "./delegate.ts";
 import type { Spent } from "../delegate.ts";
+import { openDiagnostics, type DiagnosticsControl } from "./diagnostics.ts";
 import { openSandbox, sandboxedInPass, type SandboxControl } from "./sandbox.ts";
 
 export interface PageContext extends LookContext {
@@ -51,6 +53,8 @@ export interface PageDependencies {
   sandbox?: SandboxControl;
   /** How an allow rule fared in the log (`RuleEntry.id`). Absent, the rule list says nothing of it. */
   ruleCount?: (id: string) => RuleCount;
+  /** Permission diagnostics. Absent, the page has no row for them. */
+  diagnostics?: DiagnosticsControl;
 }
 
 /** What the pages read, as each store knows it when a page is shown: what is chosen there is saved from it. */
@@ -98,14 +102,14 @@ const idOf = (entry: RuleEntry) => `rule:${entry.scope}:${ruleKey(entry.rule)}`;
  * `start`: a page to open at once instead of the main one; `round`, the window about what waits once looks have ended
  *, on its own.
  */
-export async function openPermissions(context: PageContext, dependencies: PageDependencies, start?: "tools" | "log" | "delegate" | "round", over = false): Promise<void> {
+export async function openPermissions(context: PageContext, dependencies: PageDependencies, start?: "tools" | "log" | "delegate" | "diagnostics" | "round", over = false): Promise<void> {
   // One flow in the extension's one view: each page takes the place of the last, and Pi's editor never shows between
   // them. `over`: opened while another view is on the screen, it is drawn over that one.
   const shown = hold(context, { over });
   try { await openPages(shown.context, dependencies, start); } finally { shown.end(); }
 }
 
-async function openPages(context: PageContext, dependencies: PageDependencies, start?: "tools" | "log" | "delegate" | "round"): Promise<void> {
+async function openPages(context: PageContext, dependencies: PageDependencies, start?: "tools" | "log" | "delegate" | "diagnostics" | "round"): Promise<void> {
   const { rules, log } = dependencies;
   const ui = pagesOf(context, rules, dependencies.sandbox);
   const entries = (type: RuleInput["type"]) => rules.current().entries.filter((entry) => entry.rule.type === type);
@@ -634,7 +638,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
       // A protected file Pi did not open: it can be let in from here, as on its page.
       const secret = found.reason === "secret-path" ? found.paths?.map((path) => path.slice(path.indexOf(":") + 1))[0] : undefined;
       const root = dependencies.projectRoot();
-      const openAnyway = secret ? (secret.startsWith(`${root}/`) ? page.log.openInProject(secret.slice(root.length + 1)) : page.log.openAnyway(fromHome(secret, dependencies.home))) : undefined;
+      const openAnyway = secret && !keptClosed(secret, rules.current().rules, dependencies.home) ? (secret.startsWith(`${root}/`) ? page.log.openInProject(secret.slice(root.length + 1)) : page.log.openAnyway(fromHome(secret, dependencies.home))) : undefined;
       return {
         // When, what happened and how it was decided first; then the call, and why it was asked.
         title: [page.log.headline(found), found.summary, page.log.why(found.reason), found.result ? page.log.ran(found.result, dependencies.home) : ""].filter(Boolean).join("\n\n"),
@@ -668,6 +672,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
   const doors: Record<string, () => Promise<unknown>> = {
     directories, protected: protectedPaths, commands, tools, session: sessionGrants, log: recent,
     delegate: () => openDelegate(context as unknown as DelegateContext, ui, { rules, spent: dependencies.delegateSpent ?? (() => ({ asked: 0, reused: 0, failed: 0, cost: 0 })), notSaved: page.settingNotSaved }),
+    diagnostics: () => (dependencies.diagnostics ? openDiagnostics(context, ui, dependencies.diagnostics, dependencies.home) : Promise.resolve()),
     sandbox: () => (dependencies.sandbox ? openSandbox(context, ui, dependencies.sandbox) : Promise.resolve()),
     // The modes in their order, each with what it does, the cursor on the one in use. A change that
     // cannot be saved is said here, since the page's own lines were drawn before.
@@ -732,6 +737,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
       ...(lost ? [page.logLost(lost)] : []),
     ];
     const sandbox = dependencies.sandbox;
+    const diagnostics = dependencies.diagnostics?.state();
     // A page that hands something to the editor leaves the pages, so the editor is what the user sees next.
     const door = (id: string, label: string, value: string, description: string, group?: string): Option => ({ id, label, value, description, opens: true, ...(group ? { group } : {}), act: async (): Promise<Acted> => ((await doors[id]!()) === "leave" ? "leave" : undefined) });
     return {
@@ -748,6 +754,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
         door("protected", page.rows.protected, page.rows.protectedValue(count("secret", OWN) + count("exception", OWN), count("secret", ["built-in"]) + count("exception", ["built-in"])), page.rows.protectedHelp),
         door("log", page.rows.log, page.rows.logValue(decidedThisWeek), page.rows.logHelp, page.groups.happened),
         door("session", page.rows.session, `${snapshot.entries.filter((entry) => entry.scope === "session").length + (sandbox?.state().folders ? 1 : 0) + (sandbox?.state().forSession ? 1 : 0)}`, page.rows.sessionHelp),
+        ...(diagnostics ? [door("diagnostics", text.diagnostics.row, text.diagnostics.value(diagnostics.on, diagnostics.bytes, diagnostics.paused), text.diagnostics.rowHelp)] : []),
       ],
     };
   }, { main: true });

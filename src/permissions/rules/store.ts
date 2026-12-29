@@ -24,7 +24,7 @@ import type { CommandRule, DirectoryRule, Level, Rules } from "../evaluate/types
 import { DEFAULT_ASSIGNABLE, neverAssignable } from "../evaluate/variables.ts";
 import { documentOf, entryId, save, type NotSaved, type Write } from "../storage/document.ts";
 import { createKept, type DocumentWrite, type Seen as KeptSeen, type Written } from "../storage/kept.ts";
-import { layoutOf } from "../storage/layout.ts";
+import { diagnosticsSecrets, layoutOf } from "../storage/layout.ts";
 import { createSettingsStore, readAssignable, type Health, type Notice, type SettingsStore } from "../storage/settings.ts";
 import { isRecord } from "../storage/shapes.ts";
 import { piFolders } from "./directories.ts";
@@ -249,7 +249,8 @@ export function createRulesStore(options: RulesStoreOptions): RulesStore {
     for (const path of options.shared?.change ?? []) if (effective !== "strict" && !own.has(real(path))) directories.push({ path, access: "read-and-change", shared: true });
     for (const path of options.shared?.read ?? []) if (!own.has(real(path))) directories.push({ path, access: "read-only", shared: true });
     const pi = options.pi && { folder: homeRelative(options.pi.folder), reads: [...piFolders(real(options.pi.folder), context.cwd, real(options.home), real), ...(options.pi.package?.() ?? []).map(real)] };
-    const builtIn = builtInSecrets(pi?.folder);
+    const ownSecrets = diagnosticsSecrets(options.runtimeDir);
+    const builtIn = [...builtInSecrets(pi?.folder), ...ownSecrets];
     const tools = [...global.tools, ...project.tools, ...session.tools];
     const time = now();
     const expiring = global.expiring ?? [];
@@ -260,6 +261,7 @@ export function createRulesStore(options: RulesStoreOptions): RulesStore {
       directories,
       ...(pi ? { pi } : {}),
       secrets: [...new Set([...builtIn, ...(global.secrets ?? [])])],
+      ownSecrets,
       secretExceptions: [...new Set([...DEFAULT_SECRET_EXCEPTIONS, ...lasting.map((item) => item.pattern), ...(global.exceptions ?? [])])],
       configPaths: [...builtInConfigPaths(pi?.folder), `${options.runtimeDir}/**`],
       configExceptions: [...(global.files ?? []), ...(project.files ?? []), ...(session.files ?? [])],

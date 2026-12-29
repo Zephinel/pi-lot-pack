@@ -6,7 +6,7 @@
 
 ![A permission question for git push](images/question.png)
 
-The question offers to allow once, for this session, or always (a command in this project, any other call everywhere), or to deny. A dangerous command can be allowed once only, and a change to protected configuration once or for this session. `tab` on **Allow once** or **Deny** lets you add a note for Pi. With **Allow once**, the call runs unchanged and Pi reads the note afterward. With **Deny**, the note is the reason. When the sandbox asks about a site, `tab` works the same on **Allow while this command runs** and **Deny**. Pi reads the note after the command ends. `escape` denies and stops the turn.
+The question offers to allow once, for this session, or always (a command in this project, any other call everywhere), or to deny. A dangerous command can be allowed once only, and a change to protected configuration once or for this session. `tab` on **Allow once** or **Deny** lets you add a note for Pi. With **Allow once**, the call runs unchanged and Pi reads the note afterward. With **Deny**, the note is the reason. When the sandbox asks about a site, `tab` works the same on **Allow until no sandbox commands are running** and **Deny**. Pi reads the note after the command ends. `escape` denies and stops the turn.
 
 ## Install
 
@@ -33,7 +33,7 @@ In every mode but You Shall Pass:
 
 - **Files with passwords or keys**, such as `.env` and `~/.ssh`, stay blocked unless you allow one.
 - **A dangerous command**, such as a recursive removal or a force push, needs a confirmation that allows it once only (denied at `strict`).
-- **Protected configuration**, such as `.git/hooks` or Pi's own settings, is asked about before it is written (denied at `strict`).
+- **Protected configuration**, such as `.git/hooks` or Pi's own settings, is asked about before it is written (denied at `strict`). To run such a file, for example a script of a skill, Pi needs your answer or a rule that names the file.
 - **Pi's own files** can be read without asking: its documents, settings, extensions and skills, and earlier sessions in the current folder. It can list the file names in the rest of its folder. A command that runs in their folders and can change them, such as `npm run build`, is asked about, even when one of your rules allows it. Files there that can hold a key, such as `models.json`, are asked about too. Pi's logins stay blocked.
 
 Always:
@@ -69,6 +69,7 @@ Pi's footer shows one line: the permission mode, then items needing attention su
 | **Passwords and keys** | Files such as `.env` and SSH keys. Built-in rules block them |
 | **Recent decisions** | What was allowed or blocked in the last 7 days, and why |
 | **Allowed for this session only** | What you allowed for this session only. A new session starts without these |
+| **Permission diagnostics** | Saves details of permission decisions on this computer, so that you can find out why Pi asked. Off by default |
 
 Every page, setting and choice: [the settings page in full](../../docs/permissions/settings-page.md).
 
@@ -85,6 +86,7 @@ Every page, setting and choice: [the settings page in full](../../docs/permissio
 | `/permissions tools` | Rules for tools that extensions add, and reading a tool's code with a model |
 | `/permissions log` | Recent decisions, and a way to stop being asked about one |
 | `/permissions delegate [off]` | Approve for me (`off` turns it off). `pi --approve-for-me` also lets it answer in print, JSON and RPC mode for that run |
+| `/permissions diagnostics [on\|off\|status\|clear]` | Permission diagnostics: turn them on (after you confirm) or off, see how much is saved, or delete it |
 | `/permissions export [file]` | Save your rules to a file (default: `pi-permissions.json` in the current folder) |
 | `/permissions import <file> [--yes]` | Load rules from an exported file. Looser rules are listed and confirmed first unless `--yes` is given |
 | `/permissions help` | One page of help |
@@ -110,6 +112,7 @@ Under Pi's agent folder (`~/.pi/agent` unless Pi is configured otherwise), in `p
 | `state/investigations.json` | Looks at tools' code |
 | `state/variables.json` | How often a command was allowed that was asked about only because of a variable |
 | `logs/log.<date>.jsonl` | One line per decision, one file per day |
+| `diagnostics/`, `state/diagnostics.json` | [Permission diagnostics](../../docs/permissions/settings-page.md#permission-diagnostics), and whether they are on. Only there once you turned them on |
 
 ## Limits
 

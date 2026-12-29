@@ -9,6 +9,8 @@ import { createDelegate } from "../../extensions/permissions/delegate.ts";
 import { describeDelegate } from "../../extensions/permissions/pages/delegate.ts";
 import * as state from "../../src/permissions/delegate/state.ts";
 import { createRulesStore } from "../../src/permissions/rules/store.ts";
+import { delegateEligible } from "../../src/permissions/verdict.ts";
+import { asGate } from "./support/asking.mjs";
 import { writeSettings } from "./support/settings.mjs";
 import { hiddenRanges, redactCommand, redactInput } from "../../src/redact/index.ts";
 import { readsSource } from "../support/mutation.mjs";
@@ -23,10 +25,11 @@ const SENDS = state.SENDS;
 /** An agreement as each version of the code reads it: the old fields for older code, `answering` for the current. */
 const agreed = { mode: "on", ...jev, bar: "high", command: "text", headless: true, agreed: { ...jev, command: "text" }, answering: { ...jev, sends: SENDS } };
 
-const asked = (command, extra = {}) => ({
-  id: "c1", category: "command", reason: "no-command-rule", tool: "bash", title: "t", why: "w", summary: command, whole: command, cwd: PROJECT,
-  facts: { tool: "bash", network: false, paths: [], commands: [{ words: command.split(" "), text: command }] }, options: [], delegable: true, ...extra,
-});
+const asked = (command, extra = {}) => {
+  const request = { id: "c1", category: "command", reason: "no-command-rule", tool: "bash", title: "t", why: "w", summary: command, whole: command, cwd: PROJECT,
+  facts: { tool: "bash", network: false, paths: [], commands: [{ words: command.split(" "), text: command }] }, options: [], delegable: true, ...extra };
+  return { ...request, delegable: delegateEligible(request, request.category) };
+};
 function recording() {
   const sent = [];
   return {
@@ -35,9 +38,9 @@ function recording() {
     classify: async (_model, context) => { sent.push(context.state); return { stopReason: "stop", answers: {} }; },
   };
 }
-const delegateOf = (settings, registry, message = "please deploy the app") => createDelegate({
+const delegateOf = (settings, registry, message = "please deploy the app") => asGate(createDelegate({
   settings, level: () => "balanced", places: () => places, registry: () => registry, message: () => message, describe: () => undefined,
-});
+}));
 const ui = { hasUI: true, cwd: PROJECT };
 const place = { project: PROJECT };
 
@@ -175,7 +178,7 @@ test("a session without a UI sends nothing, a subagent's task included", async (
 // The flag of one run lifts only the bar on sessions without a screen and RPC; it is read each time, and only a
 // plain true counts. The agreement is still needed, and what is open to it does not change.
 test("the run's flag lets it answer without a screen and over RPC, with the agreement only, and only on true", async () => {
-  const flaggedWith = (settings, registry, flag) => createDelegate({ settings, level: () => "balanced", places: () => places, registry: () => registry, message: () => "please deploy the app", describe: () => undefined, flagged: flag });
+  const flaggedWith = (settings, registry, flag) => asGate(createDelegate({ settings, level: () => "balanced", places: () => places, registry: () => registry, message: () => "please deploy the app", describe: () => undefined, flagged: flag }));
   for (const context of [{ hasUI: false, mode: "print", cwd: PROJECT }, { hasUI: false, mode: "json", cwd: PROJECT }, { hasUI: true, mode: "rpc", cwd: PROJECT }]) {
     const registry = recording();
     await flaggedWith(() => agreed, registry, () => true).decide(asked("npm run deploy"), context, place);
@@ -469,7 +472,7 @@ test("the fingerprint is the same under Pi's loader (jiti) and Node", async () =
 test("the code that builds what is sent is pinned: a change to it decides whether users agree again", { skip: readsSource }, async () => {
   // When this fails: if the change sends anything more or hides less, raise REVISION in state.ts (every user agrees
   // once more); then put the new value here.
-  assert.deepEqual({ code: await codeOf(), revision: state.REVISION }, { code: "89f4a6942df1", revision: 3 });
+  assert.deepEqual({ code: await codeOf(), revision: state.REVISION }, { code: "8f0da86f9b0e", revision: 3 });
 });
 
 // Findings written as failing tests by the reviewer, then fixed.

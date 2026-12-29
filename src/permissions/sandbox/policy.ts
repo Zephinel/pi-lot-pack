@@ -3,6 +3,7 @@
  * sandbox lets a command touch. Pure: no disk, no sandbox; the extension runs it.
  */
 import { DEFAULT_CONFIG_PATHS, TRUSTED_ONLY } from "../evaluate/defaults.ts";
+import { need, type Need } from "../evaluate/need.ts";
 import { parseShell } from "../evaluate/shell.ts";
 import type { Decision, Level, Reason, Rules } from "../evaluate/types.ts";
 import { table } from "../evaluate/table.ts";
@@ -122,6 +123,9 @@ export function alwaysOutside(command: string, entries: readonly string[]): bool
     && prefixes.some((words) => words.every((word, index) => part.words[index] === word)));
 }
 
+/** What a path may need for a sandbox to take the question over: nothing of its own. */
+const TAKES: ReadonlySet<Need["what"]> = new Set(["nothing", "command"]);
+
 /** Whether what a line that cannot be read names keeps the question with the user. */
 const keepsQuestion = (facts: Decision["facts"], holdsWrites: boolean) => facts.mentionsProtected !== undefined && !(holdsWrites && facts.mentionsProtected === "readable");
 
@@ -141,11 +145,7 @@ export function sandboxAllows(decision: Decision, level: Level, text = "", holds
   const { facts } = decision;
   // A removal in /tmp is the user's to allow, whatever else the line does: the sandbox would let it through.
   if (facts.paths.some((path) => path.removes && path.shared)) return false;
-  for (const path of facts.paths) {
-    if (path.zone === "trusted" || (path.runs && holdsWrites)) continue;
-    if (path.zone === "readonly" && path.access !== "write") continue;
-    return false;
-  }
+  if (!facts.paths.every((path) => TAKES.has(need(path, { held: holdsWrites }).what))) return false;
   // Network commands go to the sandbox, whose network layer lets them read; a write to a remote that is known keeps the question.
   if (writesRemote(text || facts.commands.map((command) => command.words.join(" ")).join("\n"))) return false;
   return facts.commands.length > 0;
@@ -156,17 +156,16 @@ export function sandboxAllows(decision: Decision, level: Level, text = "", holds
  * changed here (see `READ_ONLY_CLOSES`), and nothing runs outside it: a write in or out of the folders cannot land, and
  * a write to a site is refused by the network layer, with the network on or off. So the answer changes nothing,
  * and nobody is asked. What the sandbox does not hold still asks: the user's own rule, a protected name in a line that
- * cannot be read, and a read outside the folders. A program that is not modelled has its paths marked as written only
- * to be careful (`PathFact.unsure`): any of them may be what it reads, also when the user's rule lets it run. A hidden read in a line with no path is a known limit, as in the normal sandbox.
+ * cannot be read, and a read outside the folders. What a program that is not modelled does with its paths is not known
+ * (`unknown`): any of them may be what it reads, also when the user's rule lets it run. A hidden read in a line with no path is a known limit, as in the normal sandbox.
  */
 export function readOnlyHolds(decision: Decision): boolean {
   if (decision.kind !== "ask" || decision.facts.tool !== "bash" || keepsQuestion(decision.facts, true)) return false;
   const reasons = [decision.reason, ...(decision.also ?? [])];
   if (!reasons.every((reason) => PARTS_TAKEN_OVER.has(reason))) return false;
-  // A line not fully read: any of its paths may be read.
+  // A line not fully read: a path it writes may be read as well.
   const unread = reasons.includes("complex-shell");
-  const read = decision.facts.paths.filter((path) => !path.runs && (path.access !== "write" || path.unsure || unread));
-  return decision.facts.commands.length > 0 && read.every((path) => path.zone === "trusted" || path.zone === "readonly");
+  return decision.facts.commands.length > 0 && decision.facts.paths.every((path) => TAKES.has(need(unread && path.access === "write" ? { ...path, access: "unknown" } : path, { held: true, readOnly: true }).what));
 }
 
 /**
@@ -256,7 +255,7 @@ const anywhere = (rules: Rules) => rules.configPaths.filter((pattern) => pattern
  * package itself). A folder whose name has wildcard characters gets literal
  * paths only, as the package would read them as a pattern.
  */
-export function protectionsUnder(rules: Rules, root: string, temporary: boolean, holdsTemporary = false): Entry[] {
+function below(rules: Rules, root: string, temporary: boolean, holdsTemporary: boolean): Entry[] {
   const wild = PATTERN.test(root) || /[[\]{}]/.test(root);
   return anywhere(rules).flatMap((pattern): Entry[] => {
     if (temporary && TRUSTED_ONLY.includes(pattern)) return [];
@@ -270,6 +269,23 @@ export function protectionsUnder(rules: Rules, root: string, temporary: boolean,
     return temporary || holdsTemporary || wild ? [top] : [top, `${root}/**/${rest}`];
   });
 }
+
+/**
+ * The built-in protections inside a folder that itself lies in what they are named by: `/x/.git/info` holds
+ * `attributes`, `/x/.git` its hooks. One that is such a protection, or lies in one (`/x/.pi`), stays closed whole: opened for
+ * changes, it is protected as before, and each change a command shows is asked about.
+ */
+function within(rules: Rules, folder: string): Entry[] {
+  const parts = folder.split("/").slice(0, -1);
+  return parts.map((_part, index) => parts.slice(0, index + 1).join("/")).flatMap((around) => below(rules, around, false, true)).filter((entry) => {
+    if (typeof entry !== "string") return entry.path.startsWith(`${folder}/`) || `${folder}/`.startsWith(`${entry.path}/`);
+    const start = entry.slice(0, entry.search(PATTERN));
+    return start.startsWith(`${folder}/`) || `${folder}/`.startsWith(start);
+  });
+}
+
+/** Every built-in protection in a folder commands may change, for one call or for good: those below it, and those it lies among. */
+export const protectionsUnder = (rules: Rules, root: string, temporary: boolean, holdsTemporary = false): Entry[] => [...below(rules, root, temporary, holdsTemporary), ...within(rules, root)];
 
 const atHome = (value: string, home: string) => (value === "~" ? home : value.startsWith("~/") ? `${home}/${value.slice(2)}` : value);
 

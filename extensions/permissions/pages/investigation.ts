@@ -60,7 +60,7 @@ export async function lookable(dependencies: LookDependencies): Promise<{ name: 
  * The one question before anything is sent. It names the directories, what is left out, the model and its
  * thinking; the model can be changed, and the question then names the new one. Resolves to the model chosen, or undefined.
  */
-async function consent(context: LookContext, dependencies: LookDependencies, tools: readonly string[], roots: readonly string[]): Promise<{ model: Model; thinking: ThinkingLevel } | undefined> {
+async function consent(context: LookContext, dependencies: LookDependencies, tools: readonly string[], roots: readonly string[], signal?: AbortSignal): Promise<{ model: Model; thinking: ThinkingLevel } | undefined> {
   const available = context.modelRegistry?.getAvailable() ?? [];
   const first = context.model ?? available[0];
   if (!first || !context.modelRegistry) { context.ui.notify(words.noModel, "warning"); return undefined; }
@@ -69,12 +69,13 @@ async function consent(context: LookContext, dependencies: LookDependencies, too
   const thinkingFor = (): ThinkingLevel => (model.reasoning === false ? "off" : thinking);
   // Nothing is kept by these questions: what they show is what is sent, once agreed to.
   const ask = dialogs(context, { fresh: async () => undefined, seen: () => undefined });
+  const on = signal ? { signal } : {};
   const another = async () => {
-    const chosen = await ask.ask(() => ({ title: words.whichModel, actions: available.map((item, place) => ({ id: `${place}`, label: label(item) })) }));
+    const chosen = await ask.ask(() => ({ title: words.whichModel, actions: available.map((item, place) => ({ id: `${place}`, label: label(item) })) }), on);
     if (chosen !== undefined) model = available[Number(chosen)] ?? model;
   };
-  const picked = await ask.ask(() => ({ title: words.consent(tools, roots.map((root) => fromHome(root, dependencies.home)), label(model), thinkingFor()), actions: [{ id: "start", label: words.start(label(model), model === context.model, tools.length) }, { id: "another", label: words.another, again: true, act: another }, { id: "cancel", label: words.cancel }] }));
-  return picked === "start" ? { model, thinking: thinkingFor() } : undefined;
+  const picked = await ask.ask(() => ({ title: words.consent(tools, roots.map((root) => fromHome(root, dependencies.home)), label(model), thinkingFor()), actions: [{ id: "start", label: words.start(label(model), model === context.model, tools.length) }, { id: "another", label: words.another, again: true, act: another }, { id: "cancel", label: words.cancel }] }), on);
+  return picked === "start" && !signal?.aborted ? { model, thinking: thinkingFor() } : undefined;
 }
 
 /** The look at `tool`, with what the user confirmed; undefined when there is nothing to read. */
@@ -91,8 +92,8 @@ async function jobOf(context: LookContext, dependencies: LookDependencies, tool:
   };
 }
 
-/** How a look is started. `fromToolSets`: its result shows on the tool's row there, with no window for deciding. */
-export interface LookStart { roots?: string[]; earlier?: Investigation["finding"]; watch?: boolean; fromToolSets?: boolean }
+/** How a look is started. `signal` takes its questions away, for a look asked for in a question during a task. `fromToolSets`: its result shows on the tool's row there, with no window for deciding. */
+export interface LookStart { signal?: AbortSignal; roots?: string[]; earlier?: Investigation["finding"]; watch?: boolean; fromToolSets?: boolean }
 
 /**
  * Asks, then starts the look in the background. `watch`, for a look started from the pages: its live view opens at once,
@@ -118,7 +119,7 @@ async function starting(context: LookContext, dependencies: LookDependencies, to
   const dir = await packageDirOf(info?.sourceInfo ?? {}).catch(() => undefined);
   if (!identity || !info || !dir) return false;
   const roots = [...new Set([dir, ...(more.roots ?? [])])];
-  const chosen = await consent(context, dependencies, [tool], roots);
+  const chosen = await consent(context, dependencies, [tool], roots, more.signal);
   const job = chosen && await jobOf(context, dependencies, tool, roots, chosen, more.earlier, more.fromToolSets);
   if (!job) return false;
   (await dependencies.investigations()).start(job);

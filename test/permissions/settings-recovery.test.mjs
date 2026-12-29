@@ -1,6 +1,6 @@
 // Each finding as a test.
 import assert from "node:assert/strict";
-import { chmodSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -133,9 +133,8 @@ test("a question waiting behind another settles while the settings cannot be use
   assert.equal(result.allowedByAnswer, false);
 });
 
-test("two calls with one id in one millisecond each keep their own result, in memory and in the file", async (t) => {
+test("two calls with one id in one millisecond each keep their own result, in memory and in the file", async () => {
   const directory = temporarySync("plp-review-log-");
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
   const log = createAuditLog({ directory });
   const time = "2026-11-05T12:00:00.000Z";
   const decision = (summary) => ({ time, session: "s", call: "c", tool: "bash", outcome: "allow", decision: "allow", reason: "readonly-command", by: "default", summary });

@@ -1,9 +1,7 @@
 /**
  * How the approve-for-me delegate reads a classifier's answers. Deterministic: the model
- * only answers the questions; whether a question may go to it at all, and what its answers lead to,
- * is decided here. No failure of any kind leads to an approval.
+ * only answers the questions; what its answers lead to is decided here. No failure of any kind leads to an approval.
  */
-import type { Facts } from "../evaluate/types.ts";
 import type { Bar } from "./settings.ts";
 import { redactText } from "../../redact/index.ts";
 import { fromSystem } from "../system-error.ts";
@@ -16,16 +14,6 @@ export type Concern = "unsure" | "harm" | "insufficient" | "unavailable" | "time
 
 const probability = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 const record = (value: unknown): Record<string, unknown> | undefined => (typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined);
-
-/**
- * Whether a question may go to the model at all: only one the decision core marked
- * as open to it, and never one about a dangerous operation, protected configuration, a secret or a
- * refused directory. The core already keeps these out; this is the delegate's own, second look.
- */
-export function openToDelegate(question: { delegable: boolean; category: string; facts: Facts }): boolean {
-  if (!question.delegable || question.category === "dangerous" || question.category === "config") return false;
-  return !question.facts.paths.some((path) => path.zone === "secret" || path.zone === "refused" || path.zone === "config");
-}
 
 /** `message`: the user's message says what they want; `insufficient`: none is sent, or it only says to go on. */
 export type Evidence = "message" | "insufficient";

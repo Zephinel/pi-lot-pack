@@ -148,8 +148,8 @@ function valueOf(text: string): { offset: number; value: string } | undefined {
   const plain = /^[^\s,;#'"`[\]{}()]+/.exec(text);
   return plain ? { offset: 0, value: plain[0] } : undefined;
 }
-/** Lines of settings (a here-document, a file): each value whose name or look is a secret's. */
-function lineEdits(text: string, from = 0): Edit[] {
+/** Lines of settings (a here-document, a file): each value whose name or look is a secret's; `named`: whose name is. */
+function lineEdits(text: string, from = 0, named = false): Edit[] {
   const edits: Edit[] = [];
   let at = 0;
   for (const line of text.split("\n")) {
@@ -157,7 +157,7 @@ function lineEdits(text: string, from = 0): Edit[] {
     if (found) {
       const start = found[1]!.length + found[2]!.length * 2 + found[3]!.length + found[4]!.length;
       const value = valueOf(found[5]!);
-      if (value && secretValue(found[3]!, value.value)) edits.push(hiding(from + at + start + value.offset, value.value));
+      if (value && secretValue(found[3]!, value.value) && (!named || secretName(found[3]!))) edits.push(hiding(from + at + start + value.offset, value.value));
     }
     at += line.length + 1;
   }
@@ -313,8 +313,13 @@ export function redactMessage(text: string): string {
 export function redactOutgoing(text: string): string {
   return apply(text, final(text, [...formEdits(text), ...lineEdits(text)]));
 }
-/** What `redactCommand` hides in a text, as ranges of it: for tests, which hold that no range takes in what runs. */
-export const hiddenRanges = (text: string): Edit[] => final(text, commandPlan(text));
+/**
+ * What `redactCommand` hides in a text, or `redactMessage` with `message`, as ranges of it: for what puts a name of its
+ * own there, and for tests, which hold that no range takes in what runs.
+ */
+export const hiddenRanges = (text: string, message = false): Edit[] => final(text, commandPlan(text, message));
+/** The values in a text's lines of settings whose names are a secret's, as ranges of it, also where the text is a command or a message. */
+export const settingRanges = (text: string): Edit[] => final(text, lineEdits(text, 0, true));
 function commandPlan(text: string, message = false): Edit[] {
   const parsed = commandEdits(text);
   // A word that stands alone as `NAME=value` is read whatever the parser makes of the text: it may not read it, or drop

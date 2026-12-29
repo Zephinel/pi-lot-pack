@@ -16,17 +16,17 @@ const SETTINGS = { state: "Sandbox", caches: "Cache folders it can change", site
 
 export const sandboxText = {
   site: {
-    title: (host: string) => `A command in the sandbox wants to reach ${host}. This site is not on the sandbox's list.\nIf you allow it, the command can download from the site, for example with git. It can also send data to the site.`,
+    title: (host: string) => `A command in the sandbox wants to reach ${host}. This site is not on the sandbox's list.\nIf you allow it, the command can download from the site, for example with git. It can also send data to the site. With the first option, any command in this sandbox can reach this site until no commands are running.`,
     /** The same question as the others in the terminal: a title, the commands running, and why. */
     heading: (host: string) => `Pi wants to reach ${host} from the sandbox`,
-    why: "This site is not on the sandbox's list. If you allow it, commands can download from it, for example with git. They can also send data to it.",
+    why: "This site is not on the sandbox's list. If you allow it, commands can download from it, for example with git. They can also send data to it. With the first option, any command in this sandbox can reach this site until no commands are running.",
     unknownCommand: "a command in the sandbox",
     /** Under the box for a note: what becomes of the commands, and when Pi reads it. */
     noteHelp: "The command continues as it is. Pi reads your note afterward.",
     whyHelp: "The command cannot reach the site. Pi reads your reason afterward.",
     /** Esc in the question: the same as Deny. */
     escape: "deny, and pause the sandbox",
-    once: "Allow while this command runs", session: "Allow for this session", always: (host: string) => `Always allow ${host}`, no: "Deny, and pause the sandbox until your next message", refused: (host: string) => `The user did not allow ${host}. Do not try to reach it another way, and ask the user if it is needed.`,
+    once: "Allow until no sandbox commands are running", session: "Allow for this session", always: (host: string) => `Always allow ${host}`, no: "Deny, and pause the sandbox until your next message", refused: (host: string) => `The user did not allow ${host}. Do not try to reach it another way, and ask the user if it is needed.`,
   },
   sandbox: {
     /** Said once when a no pauses the sandbox, so the line in the status bar is not a surprise. */
@@ -45,9 +45,11 @@ export const sandboxText = {
     secretsNotClosed: "Commands on this computer could not be blocked from password and key files. Commands run as usual, and your permission rules still apply.",
     notListed: (host: string) => `${host} is not on the sandbox's list of sites. Ask the user to allow it.`,
     /** For the model: in You Shall Pass with the sandbox, nobody is asked about a site. */
-    passNotListed: (host: string) => `${host} is not on the sandbox's list of sites. In You Shall Pass the user is not asked. If the command needs this site, run it again with outsideSandbox: true and outsideReason.`,
+    passNotListed: (host: string, kept = false) => `${host} is not on the sandbox's list of sites. In You Shall Pass the user is not asked. ${kept ? "In this tool set, commands do not run outside the sandbox. If the command needs this site, tell the user." : "If the command needs this site, run it again with outsideSandbox: true and outsideReason."}`,
     readOnly: (host: string) => `the sandbox allows reading from ${host}, but not writing to it`,
     runsOutside: (alwaysLabel?: string) => `If you allow it, the command runs outside the sandbox, with your full access.${alwaysLabel ? ` “${alwaysLabel}” lets Pi run it outside again without asking.` : ""}`,
+    /** In a read-only tool set, about a command that would run outside with another one. `remembers`: an answer it offers is kept for later. */
+    staysInside: (remembers: boolean) => `In this tool set, commands run in the sandbox and cannot change your files.${remembers ? " If Pi remembers your answer, it can run this command outside the sandbox in your other tool sets without asking." : ""}`,
     outsideTitle: "Pi wants to run a command outside the sandbox",
     secretsOpenTitle: "Pi wants to run a command with access to your password and key files",
     secretsOpen: (alwaysLabel?: string) => `If you allow it, this command can read and change your password and key files.${alwaysLabel ? ` “${alwaysLabel}” lets Pi run it with access to those files again without asking.` : ""}`,

@@ -91,7 +91,7 @@ test("in the sandbox, a site question that fails is not said to the model as the
     async reset() {},
   };
   const { createSandbox } = await import("../../extensions/permissions/sandbox.ts");
-  const sandbox = createSandbox({ runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => backend, temporary: box.temporary, askSite: async () => { throw new Error("dialog disconnected"); } });
+  const sandbox = createSandbox({ closedGuesses: async () => [], runtimeDir: box.runtimeDir, home: box.home, rules: () => rulesFor("balanced"), register: () => undefined, message: () => 0, platform: "darwin", load: async () => backend, temporary: box.temporary, askSite: async () => { throw new Error("dialog disconnected"); } });
   await sandbox.start({ cwd: box.project, sessionId: "s1" }, Promise.resolve());
   const answer = await asked[0]({ host: "example.test", port: 443 });
   assert.equal(answer.allow, false);

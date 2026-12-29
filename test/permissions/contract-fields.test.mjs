@@ -123,7 +123,7 @@ test("the GNU target folder of cp and mv is where the files go, in each spelling
 test("an option of cp and mv that is not followed makes every word a guess, also the value attached to it", () => {
   const decision = bash("cp --target=vault a.txt", { refused: ["vault"] });
   assert.equal(decision.reason, "secret-guess");
-  assert.deepEqual(decision.facts.paths.map((path) => `${path.access}${path.unsure ? "?" : ""} ${path.resolved}`).sort(), ["write? /work/project/a.txt", "write? /work/project/vault"]);
+  assert.deepEqual(decision.facts.paths.map((path) => `${path.access} ${path.resolved}`).sort(), ["unknown /work/project/a.txt", "unknown /work/project/vault"]);
 });
 
 // M6: hiding a command's secrets. The values are short, so that no detector of random-looking text hides them instead.
@@ -347,7 +347,7 @@ test("One file under two names: a write through the protected name is asked abou
     const rules = rulesFor("balanced", "read-and-change", { commands: exact ? [{ exact: line, decision: "allow" }] : [], configPaths: [...rulesFor("balanced").configPaths, `${PROJECT}/alias.txt`] });
     const decision = evaluate({ tool: "bash", input: { command: line } }, rules, env, { builtin: true });
     assert.deepEqual([decision.kind, decision.reason], ["ask", "protected-config"], line);
-    assert.ok(decision.facts.paths.some((path) => path.zone === "config" && path.access === "write" && path.resolved === `${PROJECT}/notes.txt`), line);
+    assert.ok(decision.facts.paths.some((path) => path.config && path.access === "write" && path.resolved === `${PROJECT}/notes.txt`), line);
   }
 });
 
@@ -378,17 +378,17 @@ test("the facts kept where two parts name one place", () => {
   // Written by the line, removed in a shared folder by what the runner runs: a shared removal (the sandbox reads both).
   const removed = bash("touch /tmp/x && rtk rm /tmp/x").facts.paths.find((path) => path.resolved === "/tmp/x");
   assert.deepEqual([removed.removes, removed.shared], [true, true]);
-  // A guess by the line, certain in what the runner runs: certain; unsure in either: unsure.
-  const named = bash("mytool a.txt; rtk tee a.txt").facts.paths.filter((path) => path.resolved === "/work/project/a.txt" && path.access === "write");
-  assert.deepEqual(named.map((path) => [path.guessed ?? false, path.unsure ?? false]), [[false, true]]);
-  // Neither mark is made up: a removal in the project is not shared, a path certain in both parts is not unsure.
+  // A guess by the line, certain in what the runner runs: certain.
+  const named = bash("mytool a.txt; rtk tee a.txt").facts.paths.filter((path) => path.resolved === "/work/project/a.txt");
+  assert.deepEqual(named.map((path) => [path.access, path.guessed ?? false]).sort(), [["unknown", true], ["write", false]]);
+  // Neither mark is made up: a removal in the project is not shared, a path certain in both parts is no guess.
   const own = bash("touch a.txt && rtk rm a.txt").facts.paths.find((path) => path.resolved === "/work/project/a.txt");
   assert.deepEqual([own.removes, own.shared ?? false], [true, false]);
-  assert.deepEqual(bash("cat a.txt; rtk cat a.txt").facts.paths.map((path) => [path.access, path.unsure ?? false, path.guessed ?? false, path.removes ?? false]), [["read", false, false, false]]);
+  assert.deepEqual(bash("cat a.txt; rtk cat a.txt").facts.paths.map((path) => [path.access, path.guessed ?? false, path.removes ?? false]), [["read", false, false]]);
   // A guess in both parts stays a guess.
-  assert.deepEqual(bash("mytool a.txt && rtk mytool2 a.txt").facts.paths.map((path) => [path.access, path.guessed ?? false]), [["write", true]]);
-  const script = bash("echo x > /work/Outside/check.ts; npx tsx /work/Outside/check.ts").facts.paths.filter((path) => path.resolved === "/work/Outside/check.ts" && path.access === "write");
-  assert.deepEqual(script.map((path) => path.unsure ?? false), [true]);
+  assert.deepEqual(bash("mytool a.txt && rtk mytool2 a.txt").facts.paths.map((path) => [path.access, path.guessed ?? false]), [["unknown", true]]);
+  const script = bash("echo x > /work/Outside/check.ts; npx tsx /work/Outside/check.ts").facts.paths.filter((path) => path.resolved === "/work/Outside/check.ts");
+  assert.deepEqual(script.map((path) => path.access).sort(), ["run", "write"], "each use of the file is kept");
 });
 
 test("cp and mv with an option not followed: every word is a guess, the target and an abbreviation's value among them", () => {
@@ -426,8 +426,8 @@ test("A guessed refusal in what an unknown program runs: asked once, also about 
 });
 
 test("cp and mv: a long option not known, with a path for its value, makes that path a guess; cp alone names nothing", () => {
-  assert.ok(facts("cp --target-dirctory=./out a.txt").includes("write /work/project/out"));
-  assert.ok(bash("cp --target-dirctory=./out a.txt").facts.paths.some((path) => path.resolved === "/work/project/out" && path.unsure));
+  assert.ok(facts("cp --target-dirctory=./out a.txt").includes("unknown /work/project/out"));
+  assert.ok(bash("cp --target-dirctory=./out a.txt").facts.paths.some((path) => path.resolved === "/work/project/out" && path.access === "unknown"));
   assert.deepEqual(bash("cp").facts.paths, []);
 });
 
@@ -619,7 +619,7 @@ test("A folder on the way to protected configuration, written whole, is asked ab
   // Removing such a folder stays a dangerous command where it was one; its fact says what it is.
   for (const line of ["rm -rf .git", "rm -rf vendor/x/.git", "rm -rf .agents"]) {
     const decision = bash(line);
-    assert.deepEqual([decision.kind, decision.facts.paths.map((path) => path.zone)], ["confirm", ["config"]], line);
+    assert.deepEqual([decision.kind, decision.facts.paths.map((path) => path.config !== undefined)], ["confirm", [true]], line);
   }
   // A folder a pattern names itself is asked about as before, and may be remembered (`.pi`, also `~/.pi`; `.git/hooks`).
   for (const line of ["cp -R /tmp/x/hooks .git/", "cp -R /tmp/x/.pi ./", "mkdir -p ~/.pi"]) assert.deepEqual([bash(line).reason, bash(line).once], ["protected-config", undefined], line);
@@ -642,7 +642,7 @@ test("A folder on the way to protected configuration, written whole, is asked ab
 // mutants changed without changing the decision's kind. The sandbox, the delegate, the read-only tool set and the
 // question read these.
 const call = (tool, input, extra = {}, level = "balanced") => evaluateCorpusCase({ tool, dir: "read-and-change", input, ...extra }, level);
-const zoned = (decision) => decision.facts.paths.map((path) => `${path.access}${path.removes ? "-remove" : ""}${path.guessed ? "?" : ""}${path.unsure ? "~" : ""} ${path.zone} ${path.resolved}`);
+const zoned = (decision) => decision.facts.paths.map((path) => `${path.access}${path.removes ? "-remove" : ""}${path.guessed ? "?" : ""} ${path.zone} ${path.resolved}`);
 
 test("The places ordinary lines and tools name, with their zone and marks", () => {
   for (const [decision, want, what] of [
@@ -661,11 +661,11 @@ test("The places ordinary lines and tools name, with their zone and marks", () =
     [bash("git -C /etc status"), ["read outside /etc"], "the folder git runs in, and nothing else"],
     [bash("git diff /etc/a"), ["read trusted /work/project", "read outside /etc/a"], "a word after git diff written as a path is a path, no guess"],
     [bash("git -c user.name=x commit -m msg"), [], "words that name no file are no guess"],
-    [bash("mytool https://example.com out.txt -v"), ["write?~ trusted /work/project/out.txt"], "an address and an option are no file"],
+    [bash("mytool https://example.com out.txt -v"), ["unknown? trusted /work/project/out.txt"], "an address and an option are no file"],
     [bash("mytool 'read(\".env\")'"), [], "a word with .env inside it does not end in an extension"],
-    [bash("/work/Outside/run.sh"), ["write~ outside /work/Outside/run.sh"], "a program run by its path is that file"],
-    [bash("env -C /etc cat hosts"), ["write~ outside /etc"], "what runs in another folder may change anything there"],
-    [bash("mytool -o/etc/x out=/etc/y"), ["write~ outside /etc/x", "write?~ trusted /work/project/out=/etc/y", "write~ outside /etc/y"], "a short option's value written as a path, and what follows a name's ="],
+    [bash("/work/Outside/run.sh"), ["run outside /work/Outside/run.sh"], "a program run by its path is that file"],
+    [bash("env -C /etc cat hosts"), ["unknown outside /etc"], "what runs in another folder may change anything there"],
+    [bash("mytool -o/etc/x out=/etc/y"), ["unknown outside /etc/x", "unknown? trusted /work/project/out=/etc/y", "unknown outside /etc/y"], "a short option's value written as a path, and what follows a name's ="],
     [call("read", { path: "src/index.ts" }), ["read trusted /work/project/src/index.ts"], "a file tool reads its path"],
     [call("grep", { path: "." }), ["read trusted /work/project"], "a search reads its folder"],
     [call("grep", { pattern: "API_KEY", glob: ".env*" }), ["read trusted /work/project", "read secret /work/project/.env"], "a search reads the files its glob picks"],

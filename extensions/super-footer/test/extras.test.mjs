@@ -1,7 +1,7 @@
 // The background programs of phase 5: pr and runtime only in a trusted folder, the user's own commands only
 // once allowed, or said when they first run.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -68,7 +68,7 @@ function harness({ settings = {}, repositoryTrusted = false, folderTrusted = fal
     extras, time, runs, notices, agentDir,
     set: (next) => { current = { ...current, ...next }; },
     allowedFile: allowedPath(agentDir),
-    done: () => { extras.dispose(); rmSync(agentDir, { recursive: true, force: true }); },
+    done: () => extras.dispose(),
   };
 }
 
@@ -243,7 +243,6 @@ test("dispose stops every program and timer", async () => {
   const before = pi.runs.length;
   await pi.time.pass(120_000);
   assert.equal(pi.runs.length, before);
-  rmSync(pi.agentDir, { recursive: true, force: true });
 });
 
 test("a poll never waits past Node's timer limit: a longer or broken interval waits the longest, never 1 ms", async () => {
@@ -268,6 +267,5 @@ test("the file of allowed commands keeps the keys it does not know", () => {
   return import("../allowed.ts").then(({ changeChoices }) => {
     changeChoices(file, (next) => { next.allowed.add(JSON.stringify(K8S)); });
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { note: "mine", commands: [K8S], mode: "ask", seen: [] });
-    rmSync(dir, { recursive: true, force: true });
   });
 });

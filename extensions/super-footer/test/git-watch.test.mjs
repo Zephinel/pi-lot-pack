@@ -2,7 +2,7 @@
 // user's own `!git push` left the footer at ⇡1 until the next turn (Pi tells an extension only of its own tools).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { realpathSync, rmSync, watch as fsWatch, writeFileSync } from "node:fs";
+import { realpathSync, watch as fsWatch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -112,6 +112,5 @@ test("a real push is heard: it moves only refs/remotes, which Pi's own watch of 
     await until(() => heard.includes("remotes/origin/main") && told > 0, "the push heard");
   } finally {
     stop?.();
-    rmSync(base, { recursive: true, force: true });
   }
 });

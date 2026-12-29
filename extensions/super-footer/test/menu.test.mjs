@@ -85,7 +85,7 @@ function harness({ width = 100, rows = 40, statuses = new Map() } = {}) {
       return { go, shown, close };
     },
     // As Pi does on a session's end: the footer goes, and with it what it said.
-    done: () => { for (const handler of handlers.get("session_shutdown") ?? []) handler({}, ctx); record.footer?.dispose?.(); rmSync(agentDir, { recursive: true, force: true }); },
+    done: () => { for (const handler of handlers.get("session_shutdown") ?? []) handler({}, ctx); record.footer?.dispose?.(); },
   };
 }
 
@@ -155,7 +155,6 @@ test("a save keeps what else the file holds, is in use at once, and the next rea
   assert.equal(store.current.join, "dot");
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { mine: { a: 1 }, presets: { balanced: { palette: "nord", join: "dot" } } });
   assert.equal(store.refresh().changed, false);
-  rmSync(dir, { recursive: true, force: true });
 });
 
 test("a save writes through a link and leaves it a link; a broken link is not replaced", () => {
@@ -172,7 +171,6 @@ test("a save writes through a link and leaves it a link; a broken link is not re
   const broken = store.save((document) => { document.glyphs = "unicode"; });
   assert.equal(broken.ok, false);
   assert.ok(lstatSync(file).isSymbolicLink());
-  rmSync(dir, { recursive: true, force: true });
 });
 
 test("a save that would leave the file out of use, or overwrite one that is not JSON, writes nothing", () => {
@@ -185,7 +183,6 @@ test("a save that would leave the file out of use, or overwrite one that is not 
   writeFileSync(file, settingsText({ join: "touch" }));
   assert.equal(store.save((document) => { document.glyphs = "nerd"; }).ok, false);
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { presets: { balanced: { join: "touch" } } });
-  rmSync(dir, { recursive: true, force: true });
 });
 
 test("the page in the terminal is thin: the presets and Custom, the browser, the font, the commands and the check; Enter puts a preset in use and the page stays", async () => {

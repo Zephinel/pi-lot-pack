@@ -5,7 +5,6 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -56,7 +55,6 @@ async function withNotifier(config, callback, piOverrides = {}, terminal = undef
       process.env.HOME = previousHome;
     }
     process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-    rmSync(home, { recursive: true, force: true });
   }
 }
 
@@ -436,7 +434,6 @@ test("the debug log moves aside at its limit, loses nothing to a window doing th
   } finally {
     process.env.HOME = previous;
     process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-    rmSync(home, { recursive: true, force: true });
   }
 });
 
@@ -465,7 +462,6 @@ test("two windows that move the log aside in the same millisecond keep both file
     Object.defineProperty(process, "pid", pid);
     process.env.HOME = previous;
     process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-    rmSync(home, { recursive: true, force: true });
   }
 });
 

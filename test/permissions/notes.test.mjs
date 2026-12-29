@@ -139,7 +139,7 @@ test("in the chat a note has a title in the user's words, the call and the note;
 });
 
 test("a question whose no is named no takes a reason as Deny does, and says in the box what its answers do", async () => {
-  const asked = opened({ options: [{ choice: "once", label: "Allow while this command runs" }, { choice: "no", label: "Deny" }], noteHelp: "It goes on.", whyHelp: "It cannot reach the site." });
+  const asked = opened({ options: [{ choice: "once", label: "Allow until no sandbox commands are running" }, { choice: "no", label: "Deny" }], noteHelp: "It goes on.", whyHelp: "It cannot reach the site." });
   asked.press(TAB);
   assert.ok(shows(asked.screen(), "It goes on.") && !shows(asked.screen(), prompt.noteHelp));
   asked.press(ESC, DOWN);
@@ -199,16 +199,18 @@ test("a later call with the same id, blocked or allowed plainly, does not take a
   assert.deepEqual(pi.sent, []);
 });
 
-test("calls that share one answer share no note", async () => {
+test("the same call twice: the note goes with the one it was typed for", async () => {
   const box = await machine();
   await trusting(box);
-  const pi = await startPi(box, { answer: pick(NOTE) });
+  let asked = 0;
+  const pi = await startPi(box, { answer: (...given) => pick(asked++ ? "Allow once" : NOTE)(...given) });
   pi.ui.typed.push("a note");
   const both = await Promise.all([pi.call("bash", { command: "npm test" }, "c1"), pi.call("bash", { command: "npm test" }, "c2")]);
   both.forEach((result) => allowed(result));
-  assert.equal(pi.ui.selects.length, 1, "asked once");
-  ran(pi, "c1");
+  assert.equal(pi.ui.selects.length, 2, "each is asked about");
   ran(pi, "c2");
+  assert.equal(pi.sent.length, 0);
+  ran(pi, "c1");
   assert.equal(pi.sent.length, 1);
 });
 

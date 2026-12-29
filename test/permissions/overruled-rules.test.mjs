@@ -145,7 +145,7 @@ test("the log names the overruled rules only for a question the user answered on
   const decision = { kind: "confirm", reason: "dangerous-command", overruled: ["a"], facts: { tool: "bash", paths: [], commands: [], network: false } };
   const event = { toolName: "bash", toolCallId: "c", input: { command: "git push --force" } };
   records.record(at, event, decision, "deny", "user", "deny", undefined, 1200);
-  // Stopped or cancelled before it was drawn, answered for another call, or let through again after an approval.
+  // Stopped or cancelled before it was drawn, or let through again after an approval.
   records.record(at, event, decision, "deny", "user", "deny-stop");
   records.record(at, event, { ...decision, kind: "allow", reason: "user-allow-rule" }, "allow", "user", "approved");
   records.record(at, event, decision, "deny", "default", undefined, undefined, 1200);

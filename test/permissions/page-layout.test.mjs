@@ -11,7 +11,10 @@ import { showList } from "../../extensions/shared/list-view.ts";
 import { showPrompt } from "../../extensions/shared/prompt-view.ts";
 import { HELP, why } from "../../extensions/permissions/copy.ts";
 import { sandboxText } from "../../extensions/permissions/sandbox-copy.ts";
+import { HARM_QUESTIONS } from "../../src/permissions/delegate/judge.ts";
+import { SENDS } from "../../src/permissions/delegate/state.ts";
 import { machine, startPi, trusting } from "./support/fake-pi.mjs";
+import { putSandbox } from "./support/settings.mjs";
 import { underMutation } from "../support/mutation.mjs";
 
 try { initTheme(); } catch { /* already */ }
@@ -164,11 +167,11 @@ test("p plays a row where the list says so, and the list stays; nowhere else, an
 });
 
 test("digits answer a question, not a dangerous one; options hold no text that a long path can cut", async () => {
-  const ask = (category) => { let view; const answer = showPrompt({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows: 24 } }, plain, {}, resolve); }) }, { title: "T", why: "w", summary: "x", cwd: "/a", category, options: [{ choice: "once", label: "Allow once" }, { choice: "deny", label: "Deny" }] }); return { view, answer }; };
+  const ask = (category, extra = {}) => { let view; const answer = showPrompt({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows: 24 } }, plain, {}, resolve); }) }, { title: "T", why: "w", summary: "x", cwd: "/a", category, options: [{ choice: "once", label: "Allow once" }, { choice: "deny", label: "Deny" }], ...extra }); return { view, answer }; };
   const usual = ask("command");
   usual.view.handleInput("2");
   assert.equal(await usual.answer, "deny");
-  const danger = ask("dangerous");
+  const danger = ask("dangerous", { careful: true });
   danger.view.handleInput("2");
   danger.view.handleInput("\r");
   assert.equal(await danger.answer, "once", "the digit did nothing; Enter took the first");
@@ -462,12 +465,13 @@ test("d does not take away a rule another window changed since it was shown, and
 });
 
 test("an answer's words match where its rules go when a command and a folder are remembered together", async () => {
-  const { options } = await import("../../extensions/permissions/copy.ts");
+  const { labelFor } = await import("../../extensions/permissions/copy.ts");
+  const always = { choice: "always", save: [] };
   const command = { kind: "command", prefix: ["frob"] };
   const folder = { kind: "directory", path: "/x", access: "read-only" };
-  assert.ok(options("path", command, undefined, [folder]).some((option) => option.choice === "always" && /commands: this project only/.test(option.label)));
-  assert.ok(options("path", folder, undefined, [command]).some((option) => option.choice === "always" && /commands: this project only/.test(option.label)));
-  assert.ok(options("command", command, undefined, [{ kind: "command", prefix: ["zap"] }]).some((option) => option.label === "Always allow in this project"));
+  assert.match(labelFor(always, { category: "path", offers: [command, folder], files: [] }), /commands: this project only/);
+  assert.match(labelFor(always, { category: "path", offers: [folder, command], files: [] }), /commands: this project only/);
+  assert.equal(labelFor(always, { category: "command", offers: [command, { kind: "command", prefix: ["zap"] }], files: [] }), "Always allow in this project");
 });
 
 test("the folder of a scripts answer is named above the options", async () => {
@@ -620,14 +624,25 @@ test("narrowed again: no digit on protected configuration, outside the sandbox, 
   const draw = (request) => { let view; void showPrompt({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows: 30 } }, plain, {}, resolve); }) }, request); return view; };
   const config = draw(asked[0]);
   assert.doesNotMatch(config.render(80).map(strip).join("\n"), /1 {2}Allow once|1\/2/, "configuration");
-  const outside = draw({ ...asked[0], category: "command", careful: true });
-  assert.doesNotMatch(outside.render(80).map(strip).join("\n"), /1 {2}Allow once/, "outside the sandbox");
+  // A call the model asks to run outside the sandbox, which is on.
+  const other = await machine();
+  await trusting(other);
+  putSandbox(other.runtimeDir, { enabled: true, guided: true });
+  const backend = { async initialize() {}, updateConfig() {}, async reset() {}, wrapWithSandbox: async (command) => command, getSandboxViolationStore: () => ({ getViolationsForCommand: () => [] }) };
+  const sandboxed = await startPi(other, { mode: "tui", responders: [asker], sandbox: { load: async () => backend, platform: "darwin", temporary: other.temporary, run: async () => 0, environment: () => ({ PATH: process.env.PATH ?? "" }) } });
+  await sandboxed.permissions.sandbox.whenStarted();
+  await sandboxed.settle();
+  sandboxed.ui.custom = () => undefined;
+  await sandboxed.call("bash", { command: "npm test", outsideSandbox: true, outsideReason: "needs the keychain" });
+  const outside = asked.at(-1);
+  assert.deepEqual([outside.category, outside.title], ["command", sandboxText.sandbox.outsideTitle]);
+  assert.doesNotMatch(draw(outside).render(80).map(strip).join("\n"), /1 {2}Allow once/, "outside the sandbox");
+  await pi.bash("npm test");
+  assert.match(draw(asked.at(-1)).render(80).map(strip).join("\n"), /1 {2}Allow once/, "a usual one has its digits");
   // What the source says, read as text: not in Stryker's runs, whose copy of the source is changed.
   if (underMutation) return;
   const { readFile } = await import("node:fs/promises");
-  const gate = await readFile(new URL("../../extensions/permissions/question.ts", import.meta.url), "utf8");
   const sites = await readFile(new URL("../../extensions/permissions/sites.ts", import.meta.url), "utf8");
-  assert.match(gate, /runsOutside\) \{[^}]*careful = true/, "the gate marks a run outside the sandbox");
   assert.match(sites, /careful: true/, "the site question is marked");
 });
 
@@ -749,15 +764,25 @@ test("narrowed once more: no digit on a once-only question", async () => {
   const asked = [];
   const { createAsker } = await import("../../extensions/permissions/asker.ts");
   const asker = createAsker(async () => ({ showPrompt: async (_ui, request) => { asked.push(request); return "deny"; } }));
-  const pi = await startPi(box, { mode: "tui", responders: [asker] });
+  const registry = {
+    findOfType: (type, provider, model) => (type === "classifier" ? { provider, id: model } : undefined),
+    classify: async () => ({ provider: "typesafe", model: "jev-latest", stopReason: "stop", usage: { cost: { total: 0 } }, answers: Object.fromEntries(["relevant", ...HARM_QUESTIONS].map((id) => [id, { type: "bool", probability: id === "no_egress" ? 0.9 : 0.02 }])) }),
+  };
+  const pi = await startPi(box, { mode: "tui", responders: [asker], modelRegistry: registry });
   pi.ui.custom = () => undefined;
   await pi.bash('echo "$USER" > .env');
   assert.equal(asked[0].careful, true, JSON.stringify(asked[0]?.reason));
-  // What the source says, read as text: not in Stryker's runs, whose copy of the source is changed.
-  if (underMutation) return;
-  const { readFile } = await import("node:fs/promises");
-  const gate = await readFile(new URL("../../extensions/permissions/question.ts", import.meta.url), "utf8");
-  assert.match(gate, /if \(toUser\) \{[^}]*careful = true|toUser[^\n]*careful/, "and the model's ask about a call Approve for me did not allow");
+  // The model's ask about a call Approve for me did not allow.
+  await pi.permissions.rules.apply({ kind: "delegate", settings: { answering: { provider: "typesafe", model: "jev-latest", sends: SENDS } } });
+  pi.say("fetch the data file");
+  await pi.call("bash", { command: "curl -o data.json https://example.com/data.json" }, "call-c");
+  assert.equal(asked.length, 1, "refused without a question");
+  await pi.tools.find((item) => item.name === "request_approval").execute("t", { call: "call-c", reason: "needed" }, undefined, undefined, pi.context);
+  assert.equal(asked.length, 2);
+  let view;
+  void showPrompt({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows: 30 } }, plain, {}, resolve); }) }, asked[1]);
+  assert.match(view.render(80).map(strip).join("\n"), /Allow once/);
+  assert.doesNotMatch(view.render(80).map(strip).join("\n"), /1 {2}Allow once/, "and the model's ask about a call Approve for me did not allow");
 });
 
 // With nothing typed yet, the input method's text and window went to the far right of the

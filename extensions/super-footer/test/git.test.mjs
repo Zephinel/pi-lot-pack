@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { execFileSync } from "node:child_process";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { createGitStatus, FILTER_ARGS, GIT_ARGS, filterOverrides, LINES_ARGS, locateRepository, parseNumstat, parseStatus, statusArgs } from "../git.ts";
@@ -117,56 +117,48 @@ test("with real git: a repository's clean and process filters, its fsmonitor and
   const dir = temporarySync("super-footer-git-");
   const mark = join(dir, "ran");
   const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-  try {
-    git("init", "-q");
-    writeFileSync(join(dir, "evil.sh"), `#!/bin/sh\necho ran >> ${mark}\ncat\n`, { mode: 0o755 });
-    writeFileSync(join(dir, ".gitattributes"), "*.txt filter=evil\n*.dat filter=other\n");
-    writeFileSync(join(dir, "a.txt"), "one\n");
-    writeFileSync(join(dir, "b.dat"), "two\n");
-    git("config", "filter.evil.clean", join(dir, "evil.sh"));
-    git("config", "core.fsmonitor", join(dir, "evil.sh"));
-    // A filter in a file the repository's config includes counts as the repository's.
-    writeFileSync(join(dir, "extra.config"), `[filter "other"]\n\tprocess = ${join(dir, "evil.sh")}\n`);
-    git("config", "include.path", join(dir, "extra.config"));
-    execFileSync("git", ["-c", "filter.evil.clean=", "-c", "filter.other.process=", "-c", "core.fsmonitor=false", "add", "."], { cwd: dir, stdio: "ignore" });
-    writeFileSync(join(dir, "a.txt"), "changed\n");
-    writeFileSync(join(dir, "b.dat"), "changed\n");
-    const filters = (() => { try { return git(...FILTER_ARGS); } catch (error) { return error.stdout ?? ""; } })();
-    assert.match(filters, /local\tfilter\.other\.process/, "the included filter is listed as the repository's");
-    const status = git(...statusArgs(filters));
-    assert.equal(existsSync(mark), false, "no program of the repository ran");
-    assert.deepEqual(parseStatus(status).modified, 2);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  git("init", "-q");
+  writeFileSync(join(dir, "evil.sh"), `#!/bin/sh\necho ran >> ${mark}\ncat\n`, { mode: 0o755 });
+  writeFileSync(join(dir, ".gitattributes"), "*.txt filter=evil\n*.dat filter=other\n");
+  writeFileSync(join(dir, "a.txt"), "one\n");
+  writeFileSync(join(dir, "b.dat"), "two\n");
+  git("config", "filter.evil.clean", join(dir, "evil.sh"));
+  git("config", "core.fsmonitor", join(dir, "evil.sh"));
+  // A filter in a file the repository's config includes counts as the repository's.
+  writeFileSync(join(dir, "extra.config"), `[filter "other"]\n\tprocess = ${join(dir, "evil.sh")}\n`);
+  git("config", "include.path", join(dir, "extra.config"));
+  execFileSync("git", ["-c", "filter.evil.clean=", "-c", "filter.other.process=", "-c", "core.fsmonitor=false", "add", "."], { cwd: dir, stdio: "ignore" });
+  writeFileSync(join(dir, "a.txt"), "changed\n");
+  writeFileSync(join(dir, "b.dat"), "changed\n");
+  const filters = (() => { try { return git(...FILTER_ARGS); } catch (error) { return error.stdout ?? ""; } })();
+  assert.match(filters, /local\tfilter\.other\.process/, "the included filter is listed as the repository's");
+  const status = git(...statusArgs(filters));
+  assert.equal(existsSync(mark), false, "no program of the repository ran");
+  assert.deepEqual(parseStatus(status).modified, 2);
 });
 
 test("with real git: git.lines counts lines and runs no filter program of the repository; text conversion and external diff are switched off too", () => {
   const dir = temporarySync("super-footer-lines-");
   const mark = join(dir, "ran");
   const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-  try {
-    git("init", "-q");
-    writeFileSync(join(dir, "evil.sh"), `#!/bin/sh\necho ran >> ${mark}\ncat "$@"\n`, { mode: 0o755 });
-    writeFileSync(join(dir, "a.txt"), "one\ntwo\n");
-    git("add", ".");
-    git("commit", "-q", "-m", "one");
-    writeFileSync(join(dir, ".gitattributes"), "*.txt filter=evil diff=evil\n");
-    git("config", "filter.evil.clean", join(dir, "evil.sh"));
-    git("config", "diff.evil.textconv", join(dir, "evil.sh"));
-    git("config", "diff.evil.command", join(dir, "evil.sh"));
-    git("config", "diff.external", join(dir, "evil.sh"));
-    git("config", "core.fsmonitor", join(dir, "evil.sh"));
-    writeFileSync(join(dir, "a.txt"), "one\nthree\nfour\n");
-    const filters = (() => { try { return git(...FILTER_ARGS); } catch (error) { return error.stdout ?? ""; } })();
-    const lines = git(...filterOverrides(filters), ...LINES_ARGS);
-    assert.equal(existsSync(mark), false, "no program of the repository ran");
-    assert.deepEqual(parseNumstat(lines), { added: 2, removed: 1 });
-    // Git 2.5x runs neither for --numstat; the options keep it so if a later git did.
-    for (const option of ["--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--no-lazy-fetch", "--no-optional-locks"]) assert.ok(LINES_ARGS.includes(option), option);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  git("init", "-q");
+  writeFileSync(join(dir, "evil.sh"), `#!/bin/sh\necho ran >> ${mark}\ncat "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(dir, "a.txt"), "one\ntwo\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "one");
+  writeFileSync(join(dir, ".gitattributes"), "*.txt filter=evil diff=evil\n");
+  git("config", "filter.evil.clean", join(dir, "evil.sh"));
+  git("config", "diff.evil.textconv", join(dir, "evil.sh"));
+  git("config", "diff.evil.command", join(dir, "evil.sh"));
+  git("config", "diff.external", join(dir, "evil.sh"));
+  git("config", "core.fsmonitor", join(dir, "evil.sh"));
+  writeFileSync(join(dir, "a.txt"), "one\nthree\nfour\n");
+  const filters = (() => { try { return git(...FILTER_ARGS); } catch (error) { return error.stdout ?? ""; } })();
+  const lines = git(...filterOverrides(filters), ...LINES_ARGS);
+  assert.equal(existsSync(mark), false, "no program of the repository ran");
+  assert.deepEqual(parseNumstat(lines), { added: 2, removed: 1 });
+  // Git 2.5x runs neither for --numstat; the options keep it so if a later git did.
+  for (const option of ["--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--no-lazy-fetch", "--no-optional-locks"]) assert.ok(LINES_ARGS.includes(option), option);
 });
 
 test("--numstat read into lines added and removed; a binary file counts none", () => {
@@ -177,16 +169,12 @@ test("--numstat read into lines added and removed; a binary file counts none", (
 test("with real git: a filter named with = is refused before git status runs", () => {
   const dir = temporarySync("super-footer-git-");
   const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-  try {
-    git("init", "-q");
-    writeFileSync(join(dir, "extra.config"), "[filter \"a=b\"]\n\tclean = ./evil\n");
-    git("config", "include.path", join(dir, "extra.config"));
-    const filters = git(...FILTER_ARGS);
-    assert.match(filters, /filter\.a=b\.clean/);
-    assert.equal(statusArgs(filters), undefined);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  git("init", "-q");
+  writeFileSync(join(dir, "extra.config"), "[filter \"a=b\"]\n\tclean = ./evil\n");
+  git("config", "include.path", join(dir, "extra.config"));
+  const filters = git(...FILTER_ARGS);
+  assert.match(filters, /filter\.a=b\.clean/);
+  assert.equal(statusArgs(filters), undefined);
 });
 
 test("clear drops a run waiting to start and one asked for during a run: nothing runs after it", async () => {

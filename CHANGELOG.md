@@ -1,6 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+### What you need to do
+
+These steps are for an update from 0.1.0. The files are in the folder `pi-lot-pack/` of Pi's agent folder, which is `~/.pi/agent` unless you set `PI_CODING_AGENT_DIR`.
+
+Close Pi, then do what applies to you:
+
+- **Update Pi to 1.11.0 or later.** An earlier Pi changes some file names, such as `@types/global.d.ts`, before it opens them. The file that is judged is then not the file that Pi opens.
+- **If you use tool sets and installed `pi-lot-pack-permissions` alone,** install `pi-lot-pack-toolsets` too. If you listed single extensions of `pi-lot-pack` in Pi's settings, add `extensions/toolsets/index.ts` to the list. Tool sets are now an extension of their own. Without it, no tool set limits Pi, even in a session that had one.
+- **If you changed or made tool sets,** move `permissions/state/toolsets.json` to `toolsets.json`. If one of them is named `pure-pi`, rename it in the file, and use the new name in each command or script that starts Pi with `--toolset pure-pi`. Pi does not find the old name and starts without the limits of your set. `/toolset pure-pi` now restarts Pi without extensions.
+- **If you changed settings of pi-notifier,** rename `pi-notifier.json` to `notifier.json`. Until then, the default settings apply.
+- **If your Pi settings name the notifier by a path,** change `extensions/pi-notifier/` to `extensions/notifier/`.
+
+Start Pi again, then do what applies to you:
+
+- **If a session was in a limited tool set during the update,** its other tools stay off, even in `normal`. Start a new session to use them.
+- **If you used Approve for me,** open `/permissions` and turn it on again. It sends more to the model now, so it is off until you agree.
+- **If you set `suppressWhenFocused`,** open `/notifier` and choose under `When Pi is in front`. This setting is for sounds and desktop notifications, and works only in Ghostty outside tmux. The terminal bell and your own command now run even while Pi is in front.
+- **If you installed Notifier and Permissions as single packages,** open `/notifier` and connect Permissions under `Connect your extensions`. Until then, permission questions send no notification.
+- **If you set `trusted` for Super Footer** to show `pr` or `runtime`, run Pi's `/trust` in each project that you trust, then restart Pi.
 
 ### New extension: sync
 
@@ -11,25 +31,26 @@
 
 ### Tool sets
 
-- Tool sets (`/toolset`) are now a separate extension (`toolsets`, package `pi-lot-pack-toolsets`). `pi-lot-pack` still includes everything. If you installed only `pi-lot-pack-permissions`, install `pi-lot-pack-toolsets` too to keep `/toolset`. Tool sets are saved in `~/.pi/agent/pi-lot-pack/toolsets.json`, and the old `permissions/state/toolsets.json` is not read. Move it there before starting Pi again to keep your tool sets.
+- Tool sets (`/toolset`) are now a separate extension (`toolsets`, package `pi-lot-pack-toolsets`). `pi-lot-pack` still includes everything. Tool sets are saved in `~/.pi/agent/pi-lot-pack/toolsets.json`, and the old `permissions/state/toolsets.json` is not read.
 - `pi --toolset` applies to every session this Pi opens, including earlier sessions that had another set, until you switch there. Its set resumes when the session is reopened without the flag.
-- A tool set no longer turns tools off in Pi. The model does not see tools outside the set, and calls to them are refused, so none go missing after a resume, `/tree`, or switching back to `normal`. `grep`, `find` and `ls` turned on by `read-only` stay on in that session. If a session is still in a limited set when you update, switch it to `normal` and send a message first, or its tools stay off.
+- A tool set no longer turns tools off in Pi. The model does not see tools outside the set, and calls to them are refused, so none go missing after a resume, `/tree`, or switching back to `normal`. `grep`, `find` and `ls` turned on by `read-only` stay on in that session.
 - `/toolset pi-only` is now `/toolset pure-pi`, and its sessions are saved in `~/.pi/agent/pure-pi-sessions/`. Earlier ones stay in `pi-only-sessions/`.
 
 ### Notifier
 
-- pi-notifier is now Notifier, named `notifier` everywhere: command `/notifier`, skill `/skill:notifier`, events `notifier:hello`, `notifier:declare`, `notifier:notify` and `notifier:dialog`, and files `notifier.json`, `notifier-local.json`, `notifier-adapters/`, `notifier-sounds/` and `notifier.debug.log` in `~/.pi/agent/pi-lot-pack/`. The old names are not read, so extensions emitting `pi-notifier:*` must update. Until you rename your files by dropping `pi-`, notifications use defaults and your adapters are not read. If your Pi settings reference this package by path, change `extensions/pi-notifier/` to `extensions/notifier/`.
-- Any extension's events can trigger notifications through an adapter JSON file written by `/skill:notifier`. `Connect your extensions` in `/notifier` lists unconnected extensions. Notifier no longer hardcodes the permission extension or subagents: `workflow-permission:*`, `permissions:ui_prompt`, `permissions:decision` and `permissionRequestSource` are no longer read, and subagent completion fires only via an adapter or the extension itself. If you installed Notifier and Permissions as separate packages, connect Permissions there too because only `pi-lot-pack` ships its adapter.
+- pi-notifier is now Notifier, named `notifier` everywhere: command `/notifier`, skill `/skill:notifier`, events `notifier:hello`, `notifier:declare`, `notifier:notify` and `notifier:dialog`, and files `notifier.json`, `notifier-local.json`, `notifier-adapters/`, `notifier-sounds/` and `notifier.debug.log` in `~/.pi/agent/pi-lot-pack/`. The old names are not read.
+- Any extension's events can trigger notifications through an adapter JSON file written by `/skill:notifier`. `Connect your extensions` in `/notifier` lists unconnected extensions. Notifier no longer hardcodes the permission extension or subagents: `workflow-permission:*`, `permissions:ui_prompt`, `permissions:decision` and `permissionRequestSource` are no longer read, and subagent completion fires only via an adapter or the extension itself. Only `pi-lot-pack` comes with the adapter of Permissions.
 - `whenInFront` replaces `suppressWhenFocused`, `playWhenFocused` and `PI_FOCUSED`, which are not read. It says whether a sound plays and a desktop notification is shown while the Pi window is in front, and works in Ghostty.
-- The variables `{toolSummary}`, `{toolNameSuffix}`, `{scopeSuffix}` and `{error}` are empty now: a notification no longer shows the text of a command or an error, which can hold a key. Use `{message}`.
+- The variables `{toolName}`, `{toolNameSuffix}`, `{toolSummary}`, `{permissionScope}`, `{permissionResult}`, `{scopeSuffix}` and `{error}` are empty now, in titles, messages and the arguments of your command. A notification no longer shows the text of a command or an error, which can hold a key. Use `{message}` for what happened.
 - Import sounds of your own, hear an event's sound with `p`, and send notifications through Rex. Sounds play one after another, and the page says what does not work and how to fix it.
 - A session without a UI, such as `pi -p` or a background subagent, sends nothing.
 
 ### Permissions
 
+- `/permissions diagnostics` saves details of permission decisions on your computer, so that you can find out why a call was asked about, allowed or denied. It is off by default. Turning it on shows what is saved and asks you to confirm. Nothing is uploaded, and no decision changes. Passwords and keys are replaced where they are recognized, but some can remain ([known limits](docs/permissions/limits.md#permission-diagnostics)).
 - Where Super Footer draws the footer, the permission status splits into separate modules (`status.permissions`, `status.permissions-delegate`, `status.permissions-problems`, `status.permissions-reading` and `status.permissions-sandbox`) that you place and style independently. "approve for me is deciding" is now `permissions-deciding`. A style or position on `status.permissions` applies only to the mode, so apply the same to the others to keep them together. Without Super Footer, the status stays one line.
 - A permission question can be answered with a note for Pi. `tab` on **Allow once** or **Deny** opens a text box. With **Allow once**, the call runs unchanged and Pi reads the note afterward. Before, `tab` denied whatever was chosen.
-- When the sandbox asks about a site, `tab` on **Allow while this command runs** or **Deny** adds a note too. Pi reads it once the command has run.
+- When the sandbox asks about a site, `tab` on **Allow until no sandbox commands are running** or **Deny** adds a note too. Pi reads it once the command has run.
 - The `Tools from extensions` row of `/permissions` now counts the same tools as its page. It shows how many tools there are, how many are set and how many are not set. A tool that you allowed before it changed counts as not set, as on its page. Earlier versions counted only the tools that had a saved rule.
 - `f` on the `Tools from extensions` page shows only the tools that are not set, then only those set to allow, ask or deny. A line above the list says how many there are of each.
 - A tool that you allowed before it changed now reads `not set · asks again because the tool changed` in the list, to match the count on the `/permissions` page.
@@ -45,11 +66,23 @@
 - `Rules for commands` marks an allow rule `allow (asked every time it matched)` when log entries show it matched at least once yet never ran unasked. The rule's page shows allowed and asked counts plus the last command asked about.
 - Builtins that only print, such as `whence` and `umask`, run without a question. In `relaxed`, more ways of giving a path to an unknown program are recognized, so more of those commands trigger a question.
 - A question that ends because Pi stopped the call no longer pauses the sandbox.
-- A file whose name starts with `@` or holds a Unicode space, such as `@types/global.d.ts`, now opens with `read`, `edit` and the other file tools, as in Pi 1.11.0. Before, the path was changed to the spelling earlier Pi used: such a file was not found, and `write` wrote to the other name. The file that is judged is still the file that Pi opens. Update Pi to 1.11.0 together with this package: earlier Pi changes such paths, and they are then judged as other files.
+- A file whose name starts with `@` or holds a Unicode space, such as `@types/global.d.ts`, now opens with `read`, `edit` and the other file tools, as in Pi 1.11.0. Before, the path was changed to the spelling earlier Pi used: such a file was not found, and `write` wrote to the other name. The file that is judged is still the file that Pi opens.
 - `git push -uf`, other groups of short options with `f`, and `git push --mirror` are dangerous commands now, as `git push --force` is. They need a confirmation each time, even when a rule allows `git push`. Before, Approve for me could allow them.
 - A question about a push that names its branch, such as `git push origin main`, offers a rule for that push alone instead of for every `git push`. An allow rule of this form, including one that you saved before, covers only those words. With one more word (`--delete`, `--tags`, another branch), Pi asks.
-- Approve for me sends more of what it decides about: up to 16,000 characters of a command (before 2,000), and up to 8,000 of your latest message (before 1,000) and of each input of a tool from an extension (before 200). Because more is sent, Approve for me is off after the update until you agree again. Open `/permissions` and turn on `Approve for me`.
+- Approve for me sends more of what it decides about: up to 16,000 characters of a command (before 2,000), and up to 8,000 of your latest message (before 1,000) and of each input of a tool from an extension (before 200).
 - Approve for me no longer answers for a command that is too long to send in full. Nothing is sent, and you are asked. Before, the model got only the first part.
+- Running a script no longer asks to allow changes to it, for example when Pi runs a script that comes with a skill. A rule that allows `python3` now also lets it run a script in a folder where Pi can only read. With the sandbox on, a command that only possibly changes a protected file, such as `git add .agents/skills/x/SKILL.md`, still asks, but it stays in the sandbox, which blocks such a change. Before, it ran outside the sandbox. **Always allow in this project** ends the question for that file.
+- A question no longer says more than Pi knows. When Pi cannot tell what a program or a tool does with a file, the question says that the file is possibly changed. Before, it said that the file is changed, also where the program only reads it. `ls` outside your folders is said to read file names, and commands such as `curl` and `npm install` are said to be able to use the network.
+- A command that runs scripts from two folders offers one answer for both, **Always allow scripts from these folders in this project**, and saves both. Before, the answer was listed twice and saved the first folder only.
+- When you choose to let a model read a tool's code, the question about that comes next. Before, other questions that were waiting came first. The question also closes when Pi stops.
+- `touch -r FILE` counts FILE as read, not as changed, so a hook or a file in a folder where Pi can only read no longer asks. `touch --reference=FILE` is now checked the same way. Before, that file was not checked.
+- For a script outside the folders that Pi can change, **Always allow** now saves the script and lets Pi read the folder. Before, it also let Pi change files in the folder. Another script in that folder is asked about separately, including at `relaxed`.
+- Pi now asks before it runs a hook or a script of a skill that is named without a path, such as `cd .git/hooks && bash pre-commit`. Before, the `relaxed` level and the sandbox let it run.
+- The sandbox now also protects a folder that is protected itself, such as `/work/tool/.pi`, when a rule lets Pi change files there.
+- With the sandbox on, **Allow changes to this file for this session** now works each time for files in `.agents/skills` and `.pi`. Before, the first change worked, and later changes failed. A command that only possibly changes the file, such as `git add`, runs in the sandbox without a question.
+- **Allow once** runs only the tool call shown. If Pi asks to run the same call twice, you can allow or deny each one. A rule you save still applies to later calls it covers. Approve for me checks again when the call, its tool, its resolved paths, or where it runs changes. The temporary site option now says how long other sandbox commands can use the same site.
+- If a rule decides a call while Pi is waiting to ask you, Pi is told to make the call again, or why the call is blocked. Allowing two identical calls once each lets Pi retry both. A question that Pi stops or cannot show keeps your earlier answer. If you deny a call or close its question, your earlier answers that allowed it and were not used no longer count.
+- In a read-only tool set with the sandbox on, a question about a command that Pi wants to run outside the sandbox now says that the command runs in the sandbox and cannot change your files. Before, the question said that it runs outside, but it did not.
 - When you allow a blocked command that must run outside the sandbox, Pi can make the call again with its reason worded differently. Before, you were asked a second time.
 - When a model reads a tool's code, a file that is not there in the folders you confirmed is reported as missing instead of refused, and a name written with another spelling, such as a straight apostrophe for a curly one, is found as with Pi's own `read`.
 - Pi reads its own files without asking, in every permission mode: its documents, settings, extensions and skills, and earlier sessions in the current folder. It can also list the file names in the rest of its folder, as `ls ~/.pi/agent` does. Changing the files still asks, and so does a command that can change them, such as `npm run build` in an extension's folder. Files there that can hold a key (`models.json`, `mcp.json`), other projects' sessions and the permission log ask as before. In the macOS sandbox, a complex command that names only these files runs without a question too.
@@ -89,7 +122,7 @@
 - The pages of `/permissions` and `/toolset` open and go back faster, and Pi no longer pauses after you answer a permission question when the log is large.
 - Folders and files are chosen by browsing instead of typing a path, and `New folder…` creates one.
 - The sandbox runtime is 0.0.84 and `unbash` 6.0.6.
-- Built and tested with Pi 1.11.0.
+- Built and tested with Pi 1.12.0.
 
 ## 0.1.1
 

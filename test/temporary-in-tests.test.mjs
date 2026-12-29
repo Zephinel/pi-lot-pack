@@ -1,6 +1,6 @@
-// No test makes a folder in the temporary folder by itself: test/support/temporary.mjs makes it and takes it away
-// (it says why). This scans every test file and its support files, of every extension. A guard against doing so by
-// mistake, not a proof: it reads the text.
+// No test makes a folder in the temporary folder by itself, or removes one it was given: test/support/temporary.mjs
+// makes it and takes it away when the process ends (it says why). This scans every test file and its support files, of
+// every extension. A guard against doing so by mistake, not a proof: it reads the text.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +15,17 @@ const RULES = [
   // Any folder made by mkdtemp but in test/support/temporary.mjs (one made in $TMPDIR was not found).
   [/\bmkdtemp(?:Sync)?\b/, "a folder of its own: temporary or temporarySync of test/support/temporary.mjs ({ short: true } for a short path)"],
 ];
+// The names a file gives to folders of temporary.mjs, and what removes one of them whole. At the end of a test something it
+// started can still write there (a sound's command, a session just closed): the removal then failed with ENOTEMPTY.
+const GIVEN = /^=\s*(?:await\s+)?(?:realpathSync\(\s*)?(?:await\s+)?temporary(?:Sync)?\(/;
+const REMOVED = /\brm(?:Sync)?\(\s*(?:\w+\.)*(\w+)\s*,\s*\{[^}]*\brecursive:\s*true\b/g;
+/** The removals of a name whose last value before them came from temporary.mjs: another test may use the same name for a folder inside its own. */
+function removals(text) {
+  return [...text.matchAll(REMOVED)].filter(({ 1: name, index }) => {
+    const last = [...text.slice(0, index).matchAll(new RegExp(`\\b${name}\\s*(?==[^=>])`, "g"))].at(-1);
+    return last !== undefined && GIVEN.test(text.slice(last.index + last[0].length));
+  }).map((match) => ({ line: text.slice(0, match.index).split("\n").length, text: match[0] }));
+}
 const found = (file) => readFileSync(file, "utf8").split("\n").flatMap((line, index) => {
   if (/^\s*(?:\/\/|\*|\/\*)/.test(line)) return [];
   return RULES.filter(([pattern]) => pattern.test(line)).map(([, use]) => `${file}:${index + 1}: ${use}\n    ${line.trim().slice(0, 160)}`);
@@ -24,6 +35,18 @@ test("no test makes a folder in the temporary folder but through test/support/te
   assert.ok(files.length > 60, `${files.length} test files found`);
   const lines = files.flatMap(found);
   assert.equal(lines.length, 0, `\n${lines.join("\n")}`);
+});
+
+test("no test removes a folder that test/support/temporary.mjs gave it", () => {
+  const lines = files.flatMap((file) => removals(readFileSync(file, "utf8")).map((one) => `${file}:${one.line}: leave it: it goes when the process ends. To test a folder that goes away, make one inside it\n    ${one.text}`));
+  assert.equal(lines.length, 0, `\n${lines.join("\n")}`);
+});
+
+test("the scan of removals finds what it is for", () => {
+  for (const wrong of ['const home = temporarySync("x-");\ntry {} finally { rmSync(home, { recursive: true, force: true }); }', 'const root = realpathSync(temporarySync("x-"));\nrmSync(place.root, { force: true, recursive: true });', 'const under = await temporary("x-");\nawait rm(under, { recursive: true });', 'function harness({ dir = temporarySync("x-") }) {\n  return { done: () => rmSync(dir, {\n    recursive: true,\n  }) };\n}'])
+    assert.equal(removals(wrong).length, 1, wrong);
+  for (const right of ['const drive = join(temporarySync("x-"), "drive");\nrmSync(drive, { recursive: true });', 'const home = temporarySync("x-");\nrmSync(join(home, "agent"), { recursive: true });', 'const home = temporarySync("x-");\nrmSync(file, { force: true });', 'const home = temporarySync("x-");\n}\nconst home = join(box, "home");\nrmSync(home, { recursive: true });', 'const home = temporarySync("x-");\nrmSync(home, { recursive: false });'])
+    assert.equal(removals(right).length, 0, right);
 });
 
 test("the scan finds what it is for", () => {

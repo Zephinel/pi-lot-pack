@@ -13,16 +13,17 @@ export const BECAUSE: Record<Reason, string> = {
   "deny-rule-guess": "It looks like it runs a command that one of the user's rules denies.",
   "shared-removal": "It removes files in /tmp, where other programs also keep their files.",
   "dangerous-command": "It can delete or overwrite a lot at once.",
-  "protected-config": "It changes a file that controls what runs later, such as a startup script or Pi's own settings.",
+  "protected-config": "It possibly changes a file that controls what runs later, such as a startup script or Pi's own settings.",
   "user-ask-rule": "One of the user's rules says to ask about this each time.",
   "user-allow-rule": "One of the user's rules allows this.",
   "inside-directory": "It uses only files in the folders that the user lets Pi use.",
   "readonly-command": "It only reads.",
   "outside-directories": "It uses files outside the folders that the user lets Pi use.",
-  "readonly-directory": "It changes files in a folder where the user lets Pi only read.",
-  "network-command": "It uses the network or installs something.",
+  "readonly-directory": "It possibly changes files in a folder where the user lets Pi only read.",
+  "network-command": "It can use the network or install something.",
   "complex-shell": "The command is too complex to tell what it does.",
   "no-command-rule": "No rule covers this command.",
+  "protected-use": "The command uses a file or folder that controls what runs later, and does not show if it runs something there or only reads it.",
   "no-tool-rule": "No rule covers this tool.",
   "secret-guess": "One of its inputs looks like a file with passwords or keys, or a path in a folder that the user blocked.",
   "unseen-search": "It searches a folder whose files could not all be checked. The search possibly reads files with passwords or keys.",
@@ -31,6 +32,12 @@ export const BECAUSE: Record<Reason, string> = {
   sandbox: "It runs in the sandbox.",
   "session-folders": "It names only files in the folders that the user lets Pi use, and the user allowed such commands for this session.",
 };
+/** The same where the call certainly changes the file, not only possibly: what a program or a tool that Pi does not know does with it is not known. */
+const CERTAIN: Partial<Record<Reason, string>> = {
+  "protected-config": "It changes a file that controls what runs later, such as a startup script or Pi's own settings.",
+  "readonly-directory": "It changes files in a folder where the user lets Pi only read.",
+};
+const because = ({ reason, says }: Decision): string => (says?.some((each) => each.reason === reason && each.uses.includes("write")) ? CERTAIN[reason] : undefined) ?? BECAUSE[reason];
 
 /** What the model is told after the user said no (as ohmyjev and pi-permission-auto-review do): not to get there another way. */
 const SAME_RESULT = "Do not try to get the same result with another command, tool, path or encoding.";
@@ -65,7 +72,7 @@ export function refusedByDelegate(decision: Decision, flagged: readonly string[]
   const way = canAsk
     ? ` If it is needed, call ${APPROVAL_TOOL} with call "${call}" and a reason for the user that says what the call does and how that relates to what was found. The user then decides.`
     : " If it is needed, say so in your reply. This session cannot show a question.";
-  return `This call was blocked. ${BECAUSE[decision.reason]} Approve for me, which answers for the user, did not allow it${why}. ${SAME_RESULT}${way}`;
+  return `This call was blocked. ${because(decision)} Approve for me, which answers for the user, did not allow it${why}. ${SAME_RESULT}${way}`;
 }
 
 /**
@@ -78,7 +85,7 @@ export function blocked(decision: Decision, how: "denied" | "cancelled" | "unsho
 }
 
 function blockedFor(decision: Decision, how: Parameters<typeof blocked>[1], note?: string): string {
-  const base = `This call was blocked. ${BECAUSE[decision.reason]}`;
+  const base = `This call was blocked. ${because(decision)}`;
   if (how === "cancelled") return `${base} The user cancelled the question.${NO_WORKAROUND}`;
   if (how === "unshown") return `${base} The question to the user could not be shown.${NO_WORKAROUND}`;
   if (how === "denied") {
@@ -143,7 +150,7 @@ export const toModel = {
   /** A path of Pi's file tools that no spelling lets Pi and the judgement read as the same file. Nothing ran. */
   unopenable: "This call was blocked. This path cannot be checked as Pi opens it. Nothing ran. Write the full path, from the root or from the folder that Pi works in, without ~ or file://.",
   /** The bash parameter with which the model asks to run a command outside the sandbox. */
-  outsideSandbox: "Run this command outside the sandbox, with the user's full access. Only after the sandbox stopped it. It is judged as a command run without the sandbox.",
+  outsideSandbox: "Run this command outside the sandbox, with the user's full access. Only after the sandbox stopped it. It is judged as a command run without the sandbox. It has no effect while the sandbox runs and the user's tool set allows only read-only commands.",
   /** With it, why, in the model's words: the question shows it to the user. */
   outsideReason: "With outsideSandbox: one short sentence for the user on why this command must run outside the sandbox.",
   /** A site refused because commands may only read now, and the user turned the network off for them. */
@@ -157,6 +164,8 @@ export const toModel = {
     "Only HTTP and HTTPS go through: ssh, and git remotes written as git@host: or ssh://, cannot connect. Such a git command fails with an error such as \"Could not resolve hostname\" or \"Operation not permitted\", often without <sandbox_violations>: that is the sandbox, not the network. Run the same command again with outsideSandbox: true. Do not change the remote.",
     "When the sandbox stops something, the command's output ends with <sandbox_violations>, naming what was stopped. Do not work around it by other commands, tools, paths or encodings.",
     "If the command is needed as it is, run it again with outsideSandbox: true and outsideReason saying why in one sentence. It is judged as a command run without the sandbox. When the user is asked, the user sees that it runs outside the sandbox and reads your reason. In You Shall Pass the user is not asked, and the run outside is only logged. Use it only after the sandbox stopped the command.",
+    // For every tool set: this section is written once a turn, and the user can change the set at any time.
+    "While the sandbox runs and the user's tool set allows only read-only commands, outsideSandbox has no effect: every command stays in the sandbox. Do not set it then. If the task needs more, tell the user, who can change the tool set.",
   ].join("\n"),
   /** The system prompt's section while bash runs with password and key files blocked, without the sandbox mode. */
   secretsClosed: [

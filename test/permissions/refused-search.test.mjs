@@ -4,7 +4,7 @@
  * You Shall Pass refuses a search it cannot list, with why (A3). Real Pi sessions and Pi's grep of each version.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -85,40 +85,35 @@ test(`real Pi ${VERSION}: a search of the project leaves the refused folders out
     assert.match((await pi.run("fetch_note", { request: { file: "notes.txt" } })).text, /RAN NOTES_MARK/);
   } finally {
     await pi.end();
-    rmSync(place.root, { recursive: true, force: true });
   }
 });
 
 for (const { version, grep } of versions) {
   test(`Pi ${version}'s grep with the glob the extension makes shows nothing of a refused folder`, async () => {
     const place = world();
-    try {
-      const rules = { level: "balanced", directories: place.rules.directories, secrets: DEFAULT_SECRETS, secretExceptions: DEFAULT_SECRET_EXCEPTIONS, configPaths: [], commands: [], tools: [] };
-      for (const [root, given] of [[place.project, undefined], [join(place.home, "alias"), undefined], [place.home, undefined], [place.project, "!dist/**"]]) {
-        const env = environmentFor(place.project, place.home, [], version, 0);
-        for (const kept of [rules, { ...rules, secrets: [] }]) {
-          const plan = searchPlan(root, given, kept, env);
-          assert.equal(plan.kind, "hide", `${version} ${root} ${given}: the folders are left out whole, not file by file`);
-          const result = await grep(root).execute("id", { pattern: "MARK", glob: plan.glob }, undefined, undefined, { cwd: root });
-          const text = result.content.map((part) => part.text).join("\n");
-          assert.doesNotMatch(text, kept.secrets.length ? HIDDEN : /PRIVATE_MARK/, `${version} ${root} ${given}:\n${text}`);
-          assert.match(text, /PUBLIC_MARK/);
-          assert.equal(/DIST_MARK/.test(text), given === undefined || version === "1.5.0", `${version} ${given}: the model's own glob still leaves out what it did`);
-        }
+    const rules = { level: "balanced", directories: place.rules.directories, secrets: DEFAULT_SECRETS, secretExceptions: DEFAULT_SECRET_EXCEPTIONS, configPaths: [], commands: [], tools: [] };
+    for (const [root, given] of [[place.project, undefined], [join(place.home, "alias"), undefined], [place.home, undefined], [place.project, "!dist/**"]]) {
+      const env = environmentFor(place.project, place.home, [], version, 0);
+      for (const kept of [rules, { ...rules, secrets: [] }]) {
+        const plan = searchPlan(root, given, kept, env);
+        assert.equal(plan.kind, "hide", `${version} ${root} ${given}: the folders are left out whole, not file by file`);
+        const result = await grep(root).execute("id", { pattern: "MARK", glob: plan.glob }, undefined, undefined, { cwd: root });
+        const text = result.content.map((part) => part.text).join("\n");
+        assert.doesNotMatch(text, kept.secrets.length ? HIDDEN : /PRIVATE_MARK/, `${version} ${root} ${given}:\n${text}`);
+        assert.match(text, /PUBLIC_MARK/);
+        assert.equal(/DIST_MARK/.test(text), given === undefined || version === "1.5.0", `${version} ${given}: the model's own glob still leaves out what it did`);
       }
-    } finally { rmSync(place.root, { recursive: true, force: true }); }
+    }
   });
 }
 
 test("the listing just before a search runs is read from the disk, not kept from the judgement", () => {
   const place = world();
-  try {
-    const env = environmentFor(place.project, place.home, [], undefined, 0);
-    const before = env.search.files(place.project, undefined);
-    writeFileSync(join(place.project, "later.txt"), "x\n");
-    assert.equal(before.includes(join(place.project, "later.txt")), false);
-    assert.equal(env.search.files(place.project, undefined, true).includes(join(place.project, "later.txt")), true);
-  } finally { rmSync(place.root, { recursive: true, force: true }); }
+  const env = environmentFor(place.project, place.home, [], undefined, 0);
+  const before = env.search.files(place.project, undefined);
+  writeFileSync(join(place.project, "later.txt"), "x\n");
+  assert.equal(before.includes(join(place.project, "later.txt")), false);
+  assert.equal(env.search.files(place.project, undefined, true).includes(join(place.project, "later.txt")), true);
 });
 
 test("You Shall Pass: a search it cannot list is refused at the judgement, with why, and not as Strict", async () => {
@@ -144,14 +139,12 @@ test("You Shall Pass: a search it cannot list is refused at the judgement, with 
 
 test("a refused folder written in other letters or another Unicode form is the same folder: this disk does not tell them apart", () => {
   const place = world();
-  try {
-    const cafe = "caf\u00e9";
-    mkdirSync(join(place.project, cafe));
-    writeFileSync(join(place.project, cafe, "d.txt"), "PRIVATE_MARK\n");
-    const rules = { level: "balanced", directories: [...place.rules.directories, { path: join(place.project, cafe), access: "blocked" }], secrets: DEFAULT_SECRETS, secretExceptions: DEFAULT_SECRET_EXCEPTIONS, configPaths: [], commands: [], tools: [] };
-    const env = environmentFor(place.project, place.home, [], undefined, 0);
-    for (const path of ["private/p.txt", "PRIVATE/p.txt", "Private/p.txt", `${cafe}/d.txt`, `${cafe.normalize("NFD")}/d.txt`, "CAF\u00c9/d.txt"]) {
-      assert.equal(evaluate({ tool: "read", input: { path } }, rules, env, { builtin: true }).kind, "deny", path);
-    }
-  } finally { rmSync(place.root, { recursive: true, force: true }); }
+  const cafe = "caf\u00e9";
+  mkdirSync(join(place.project, cafe));
+  writeFileSync(join(place.project, cafe, "d.txt"), "PRIVATE_MARK\n");
+  const rules = { level: "balanced", directories: [...place.rules.directories, { path: join(place.project, cafe), access: "blocked" }], secrets: DEFAULT_SECRETS, secretExceptions: DEFAULT_SECRET_EXCEPTIONS, configPaths: [], commands: [], tools: [] };
+  const env = environmentFor(place.project, place.home, [], undefined, 0);
+  for (const path of ["private/p.txt", "PRIVATE/p.txt", "Private/p.txt", `${cafe}/d.txt`, `${cafe.normalize("NFD")}/d.txt`, "CAF\u00c9/d.txt"]) {
+    assert.equal(evaluate({ tool: "read", input: { path } }, rules, env, { builtin: true }).kind, "deny", path);
+  }
 });

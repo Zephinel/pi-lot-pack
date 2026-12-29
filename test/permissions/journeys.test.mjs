@@ -391,14 +391,28 @@ test("J9: the known shell bypasses all ask or deny", async () => {
   assert.equal(pi.ui.selects.length, 7, "each one was put to the user");
 });
 
-test("J10: parallel calls prompt one at a time and identical rule keys are merged", async () => {
+test("J10: parallel calls prompt one at a time; allowed once each has its own question, a saved rule serves the next it covers", async () => {
+  for (const [answer, questions] of [["Allow once", 3], ["Allow for this session", 2]]) {
+    const box = await machine();
+    await trusting(box);
+    const pi = await startPi(box, { answer: pick(answer) });
+    const results = await Promise.all([pi.bash("npm test"), pi.bash("npm test -- --coverage"), pi.bash("make build")]);
+    assert.deepEqual(results, [undefined, undefined, undefined], answer);
+    assert.equal(pi.ui.selects.length, questions, answer);
+    assert.equal(pi.ui.maxShowing, 1, "one prompt on screen at a time");
+  }
+});
+
+test("J10: stopped at the first of several calls, none of them is shown or runs, until the user's next message", async () => {
   const box = await machine();
   await trusting(box);
-  const pi = await startPi(box, { answer: pick("Allow once") });
-  const results = await Promise.all([pi.bash("npm test"), pi.bash("npm test -- --coverage"), pi.bash("make build")]);
-  assert.deepEqual(results, [undefined, undefined, undefined]);
-  assert.equal(pi.ui.selects.length, 2, "the two npm test calls share one question");
-  assert.equal(pi.ui.maxShowing, 1, "one prompt on screen at a time");
+  const pi = await startPi(box, { answer: pick("Deny, and stop what Pi is doing") });
+  for (const result of await Promise.all([pi.bash("npm test"), pi.bash("npm test"), pi.bash("make build")])) assert.equal(result?.block, true);
+  assert.equal(pi.ui.selects.length, 1);
+  pi.fire("input", { source: "rpc", text: "go on" });
+  pi.ui.answer = pick("Allow once");
+  assert.equal(await pi.bash("npm test"), undefined);
+  assert.equal(pi.ui.selects.length, 2);
 });
 
 test("J11: a rule saved by another process applies on the next call without an error", async (t) => {
@@ -468,7 +482,7 @@ test("J13: the main page: change the level, edit directories and rules, effectiv
   assert.deepEqual(main.options.map((option) => option.split(":")[0]), [
     // What is used most first, what is seldom touched last.
     "Permission mode", "Sandbox", "Approve for me", "Folders Pi can work in", "Rules for commands", "Tools from extensions", "Passwords and keys",
-    "Recent decisions", "Allowed for this session only", "Close",
+    "Recent decisions", "Allowed for this session only", "Permission diagnostics", "Close",
   ]);
   const everything = [];
   // Level: open, pick the row, pick the value.
@@ -1985,7 +1999,7 @@ test("6b: the page while it answers: its settings, and off", async () => {
 test("wording: Pi is not the extension; the main page's help fits 80 columns", async () => {
   const { text } = await import("../../extensions/permissions/copy.ts");
   const { readFile } = await import("node:fs/promises");
-  const words = (await Promise.all(["permissions/copy", "permissions/rules-copy", "permissions/sandbox-copy", "permissions/delegate-copy", "shared/copy"].map((name) => readFile(new URL(`../../extensions/${name}.ts`, import.meta.url), "utf8"))))
+  const words = (await Promise.all(["permissions/copy", "permissions/rules-copy", "permissions/sandbox-copy", "permissions/delegate-copy", "permissions/diagnostics-copy", "shared/copy"].map((name) => readFile(new URL(`../../extensions/${name}.ts`, import.meta.url), "utf8"))))
     .join("\n").replace(/\/\*[^]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   assert.deepEqual(words.match(/\bPi (allowed|blocked|decided|saved|sends|keeps|replaces|removed|could not (save|read|write|copy|import))\b.{0,30}/g) ?? [], []);
   for (const [key, help] of Object.entries(text.page.rows).filter(([key]) => key.endsWith("Help"))) assert.ok(help.length <= 76, `${key}: ${help.length} characters`);
@@ -2044,7 +2058,7 @@ test("an error inside a question, or before the gate, gives a block that says pe
     environment: (cwd) => ({ cwd, home: "/homes/u", realpath: (path) => path, temporary: [] }),
     responders: [async () => ({ choice: "once", by: "user" })],
     // Called inside the question, after it went asynchronous.
-    outside: () => { throw new Error("boom at /Users/kim/secret.json"); },
+    habit: () => { throw new Error("boom at /Users/kim/secret.json"); },
   });
   const result = await gate.check({ toolName: "bash", input: { command: "npm run release" }, toolCallId: "c1" }, { cwd: "/work", hasUI: true }, { project: "/work" });
   assert.deepEqual(result, { block: true, reason: text.entry.cannotJudge });
@@ -2253,8 +2267,7 @@ test("the model's ask, waiting its turn, sees another Pi window's rule: refused 
   assert.match(told, /denies this/);
 });
 
-// The model's ask could share the answer of another call's question that would store
-// the same rule. Not reachable in Pi today (tool calls are checked one after another); kept so.
+// Both questions would store the same rule: the answer to the one says nothing of the other.
 test("the model's ask never takes the answer of another call's question", async () => {
   const box = await machine();
   await trusting(box);
@@ -3134,7 +3147,7 @@ test("a folder typed from ~ is in the home folder the page was given, not the co
 // permission settings file. And "Pi" is the assistant or the app, never what the extension does.
 test("wording: the extension's file is the permission settings file; Pi is not said to remember or to decide what is asked", async () => {
   const { readFile } = await import("node:fs/promises");
-  const words = (await Promise.all(["permissions/copy", "permissions/rules-copy", "permissions/sandbox-copy", "permissions/delegate-copy", "shared/copy"].map((name) => readFile(new URL(`../../extensions/${name}.ts`, import.meta.url), "utf8"))))
+  const words = (await Promise.all(["permissions/copy", "permissions/rules-copy", "permissions/sandbox-copy", "permissions/delegate-copy", "permissions/diagnostics-copy", "shared/copy"].map((name) => readFile(new URL(`../../extensions/${name}.ts`, import.meta.url), "utf8"))))
     .join("\n").replace(/\/\*[^]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   const bare = words.match(/.{0,40}(?<!permission |sandbox's )settings file.{0,20}/gi) ?? [];
   assert.deepEqual(bare, [], "every settings file named says whose it is");

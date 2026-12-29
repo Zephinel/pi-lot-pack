@@ -13,7 +13,9 @@ import type { RulesStore } from "../../src/permissions/rules/store.ts";
 import { notSavedOf } from "../../src/permissions/storage/document.ts";
 import type { Layout } from "../../src/permissions/storage/layout.ts";
 import { HELP, LEVELS, problemText, statusText, text } from "./copy.ts";
+import { fromHome } from "../shared/paths.ts";
 import { hold } from "../shared/screen.ts";
+import type { DiagnosticsControl } from "./pages/diagnostics.ts";
 
 export interface CommandContext {
   cwd: string;
@@ -35,13 +37,15 @@ export interface CommandDependencies {
   /** Where the saved settings are, for the copy an import keeps. */
   layout: Layout;
   /** Opens the settings page, or one part of it. Absent where no page can be shown. */
-  open?: (context: CommandContext, start?: "tools" | "log" | "delegate") => Promise<void>;
+  open?: (context: CommandContext, start?: "tools" | "log" | "delegate" | "diagnostics") => Promise<void>;
   /** Approve for me, said in lines: its state, the comparison and this session's cost. */
   describeDelegate?: () => Promise<string>;
   /** Commands that name only the folders, allowed for this session by an answer where no sandbox runs. */
   sessionFolders?: { allowed(): { folders: boolean; sandbox: boolean }; forget(): Promise<void> };
   /** Whether commands run in the sandbox in You Shall Pass; `enabled`: the sandbox is on. */
   passSandbox?: { on(): boolean; enabled(): boolean; running(): boolean; used(): boolean; set(on: boolean, session: boolean): Promise<"saved" | "not-saved" | "changed"> };
+  /** Permission diagnostics: off until the user turns them on. */
+  diagnostics?: DiagnosticsControl;
 }
 
 /** A directory as the user or a file writes it, as the one it is: `~` opened, links followed as far as the path exists. */
@@ -184,6 +188,31 @@ export async function runCommand(input: string, context: CommandContext, depende
     if (values.length) return say(text.delegate.needsScreen, "warning");
     if (context.hasUI && dependencies.open) return dependencies.open(context, "delegate");
     return say((await dependencies.describeDelegate?.()) ?? text.delegate.state(rules.current().delegate));
+  }
+  if (command === "diagnostics" && dependencies.diagnostics) {
+    const { diagnostics } = dependencies;
+    const words = text.diagnostics;
+    const { on, bytes, folder } = diagnostics.state();
+    const word = values[0];
+    if (word === undefined && context.hasUI && dependencies.open) return dependencies.open(context, "diagnostics");
+    if (word === undefined || word === "status") return say((await import("./pages/diagnostics.ts")).stateOf(diagnostics, home));
+    if (word === "off") {
+      const saved = await diagnostics.turnOff();
+      return say(saved ? words.turnedOff(bytes) : words.offHereOnly, saved ? "info" : "warning");
+    }
+    if (word === "on") {
+      if (on) return say((await import("./pages/diagnostics.ts")).stateOf(diagnostics, home));
+      if (!diagnostics.canTurnOn()) return say(words.needsTerminal, "warning");
+      if (!await confirm(context, words.consentTitle, words.consentBody(fromHome(folder, home)))) return say(words.cancelled);
+      const saved = await diagnostics.turnOn();
+      return say(saved ? words.turnedOn : words.notTurnedOn, saved ? "info" : "warning");
+    }
+    if (word !== "clear") return say(text.command.chooseOne(Object.keys(words.words)), "warning");
+    if (bytes === 0) return say(words.nothing);
+    if (!context.hasUI || !context.ui.confirm) return say(words.notAsked, "warning");
+    if (!await confirm(context, words.removeTitle(bytes), words.removeBody(on))) return;
+    const done = await diagnostics.clear();
+    return say(done ? words.removed : words.notRemoved, done ? "info" : "warning");
   }
   if ((command === "tools" || command === "log") && context.hasUI && dependencies.open) return dependencies.open(context, command);
   if (command === "tools") {

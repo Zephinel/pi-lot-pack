@@ -3,9 +3,12 @@
  * line that waits for Approve for me's judgement.
  */
 import type { AuditEntry, CommandRun } from "../../src/permissions/audit-log.ts";
-import type { Decision, Facts, Reason } from "../../src/permissions/evaluate/types.ts";
+import { spokenUse } from "../../src/permissions/evaluate/need.ts";
+import type { Decision, Facts } from "../../src/permissions/evaluate/types.ts";
 import { rulesVersion } from "../../src/permissions/rules/store.ts";
+import { wholeCallSummary } from "../../src/permissions/verdict-start.ts";
 import type { GateDependencies, GateEvent, Place } from "./gate.ts";
+import { tellWitness } from "./witness.ts";
 
 /**
  * What a question is about, as this extension tells it on Pi's event bus (`permissions:question`): the program or the
@@ -24,22 +27,15 @@ export function asked(facts: Pick<Facts, "tool" | "commands">): Asked {
 const short = (text: string, max = 400) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /** The call, whole: the log hides its secrets before it cuts it. */
-export function wholeSummary(event: GateEvent, facts: Facts): string {
-  const input = event.input as { command?: unknown } | null | undefined;
-  if (facts.tool === "bash" && typeof input?.command === "string") return input.command.trim();
-  const target = facts.paths[0]?.raw;
-  return target ? `${facts.tool} ${target}` : facts.tool;
-}
+const wholeSummary = (event: GateEvent, facts: Facts) => wholeCallSummary({ tool: event.toolName, input: event.input }, facts);
 export const summaryOf = (event: GateEvent, facts: Facts) => short(wholeSummary(event, facts), facts.tool === "bash" ? 400 : facts.tool.length + 201);
 
 /** How many lines a command has, when more than one: the log keeps its summary cut short. */
 export const linesOf = (event: GateEvent) => { const command = (event.input as { command?: unknown } | null | undefined)?.command; const count = typeof command === "string" ? command.trim().split("\n").length : 1; return count > 1 ? { lines: count } : {}; };
 
-export const byOf = (reason: Reason): AuditEntry["by"] => (reason === "pass-mode" ? "pass" : reason.startsWith("user-") ? "rule" : "default");
-
 export type GateLog = ReturnType<typeof createGateLog>;
 
-export function createGateLog(dependencies: Pick<GateDependencies, "rules" | "log" | "debug" | "onRecorded" | "onAnswered">) {
+export function createGateLog(dependencies: Pick<GateDependencies, "rules" | "log" | "debug" | "onRecorded" | "onAnswered" | "witness">) {
   const { rules, log } = dependencies;
   /** Log entries waiting for the delegate's judgement, and how to write each at once without it. */
   const waiting = new Map<Promise<void>, () => void>();
@@ -53,14 +49,19 @@ export function createGateLog(dependencies: Pick<GateDependencies, "rules" | "lo
   /** When and where a decision was made; taken when it is made, also if it is written later. */
   const now = (place: Place) => { const snapshot = rules.current(); return { time: new Date().toISOString(), session: place.session, project: place.project, rules: rulesVersion(snapshot) }; };
 
+  /** A decision as it is made: told at once, and its line in the log. */
   function record(at: ReturnType<typeof now>, event: GateEvent, decision: Decision, outcome: "allow" | "deny", by: AuditEntry["by"], answer?: string, delegate?: unknown, waited?: number): void {
+    tellWitness(dependencies.witness, (witness) => witness.decided(event, { decision, outcome, by, answer, judgement: delegate, waited, at: at.time }));
+    write(at, event, decision, outcome, by, answer, delegate, waited);
+  }
+  function write(at: ReturnType<typeof now>, event: GateEvent, decision: Decision, outcome: "allow" | "deny", by: AuditEntry["by"], answer?: string, delegate?: unknown, waited?: number): void {
     const kept = log.record({
       ...at, call: event.toolCallId, tool: decision.facts.tool, outcome, waited,
       decision: decision.kind, reason: decision.reason, by, answer, summary: wholeSummary(event, decision.facts), ...linesOf(event),
-      paths: decision.facts.paths.map((path) => `${path.access}:${path.resolved}`),
+      paths: decision.facts.paths.map((path) => `${spokenUse(path.access)}:${path.resolved}`),
       ...(decision.suggestion ? { suggestion: decision.suggestion, offered: [decision.suggestion, ...(decision.more ?? [])] } : {}),
       // Counted on the rule list: asked only where the user answered the question shown, which said so. A question not drawn
-      // yet, one answered for another call, or a call let through again after an approval has no time waited.
+      // yet, or a call let through again after an approval, has no time waited.
       ...(by === "user" && waited !== undefined && decision.overruled?.length ? { overruled: [...decision.overruled] } : {}),
       ...(outcome === "allow" && decision.kind === "allow" && decision.allowedBy?.length ? { allowedBy: [...decision.allowedBy] } : {}),
       ...(delegate === undefined ? {} : { delegate }), ...(dependencies.debug?.() ? { input: event.input } : {}),
@@ -68,33 +69,31 @@ export function createGateLog(dependencies: Pick<GateDependencies, "rules" | "lo
     try { dependencies.onRecorded({ decision, outcome, by, answer, project: at.project, ...(kept ? { kept } : {}) }); } catch { /* a listener's failure is not ours */ }
   }
 
-  /** An answer's line, written at once, or once Approve for me's judgement (`judging`) is in, which the line keeps. */
-  function answered(at: ReturnType<typeof now>, event: GateEvent, decision: Decision, outcome: "allow" | "deny", by: AuditEntry["by"], answer: string | undefined, waited: number | undefined, judging: Promise<unknown> | undefined): void {
+  /**
+   * An answer's line, written at once, or once Approve for me's judgement (`judging`) is in, which the line keeps. `known`:
+   * the judgement where it was there before the answer; permission diagnostics are told now, before the call goes on.
+   */
+  function answered(at: ReturnType<typeof now>, event: GateEvent, decision: Decision, outcome: "allow" | "deny", by: AuditEntry["by"], answer: string | undefined, waited: number | undefined, judging: Promise<unknown> | undefined, known: unknown): void {
+    tellWitness(dependencies.witness, (witness) => witness.decided(event, { decision, outcome, by, answer, judgement: known, waited, at: at.time }));
     let written = false;
-    const write = (judgement?: unknown) => {
+    const line = (judgement?: unknown) => {
       if (written) return;
       written = true;
-      record(at, event, decision, outcome, by, answer, judgement, waited);
+      write(at, event, decision, outcome, by, answer, judgement, waited);
       try { dependencies.onAnswered?.(); } catch { /* a listener's failure is not ours */ }
     };
-    if (!judging) write();
+    if (!judging) line();
     else {
       // The call goes on now; its line in the log follows once the model has answered or given up (four seconds at most).
-      const pending: Promise<void> = judging.then(write, () => write()).finally(() => waiting.delete(pending));
-      waiting.set(pending, () => write());
+      const pending: Promise<void> = judging.then(line, () => line()).finally(() => waiting.delete(pending));
+      waiting.set(pending, () => line());
     }
   }
-  /** An error of ours: the decision it stands for, written to the log under the call it was about. */
-  function failure(event: GateEvent, place: Place, error: unknown): Decision {
-    const tool = event.toolName;
-    const decision: Decision = {
-      kind: "ask", reason: tool === "bash" ? "no-command-rule" : "no-tool-rule", detail: `internal error: ${error instanceof Error ? error.message : String(error)}`,
-      facts: { tool, paths: [], commands: [], network: false }, delegable: false,
-    };
-    log.record({ time: new Date().toISOString(), session: place.session, project: place.project, call: event.toolCallId, tool, outcome: "deny", decision: "error", reason: decision.reason, by: "error", summary: wholeSummary(event, decision.facts) });
-    return decision;
+  /** An error of ours, under the call it was about: `decision`, which stands for it (`failureDecision`). */
+  function failure(event: GateEvent, place: Place, decision: Decision): void {
+    tellWitness(dependencies.witness, (witness) => witness.failed(event, undefined, decision));
+    log.record({ time: new Date().toISOString(), session: place.session, project: place.project, call: event.toolCallId, tool: event.toolName, outcome: "deny", decision: "error", reason: decision.reason, by: "error", summary: wholeSummary(event, decision.facts) });
   }
-
 
   return {
     now, record, answered, failure,

@@ -308,6 +308,33 @@ test("in You Shall Pass a read-only set still holds commands in its sandbox, als
   await pi.permissions.sandbox.stop();
 });
 
+test("the model is told that nothing runs outside the sandbox in a read-only set, in words that stay true when the set changes", async () => {
+  const shown = [];
+  const { pi, backend } = await withStandIn({}, undefined, { responders: [async (request) => { shown.push(request); return { choice: "once", by: "user" }; }] });
+  const section = async () => { const options = { sections: {}, skills: [] }; await pi.fire("before_agent_start", { messageType: "user", systemPromptOptions: options }); return options.sections.sandbox; };
+  // Written once a turn, and the set can change within it: the same words in every set.
+  const told = await section();
+  assert.match(told, /While the sandbox runs and the user's tool set allows only read-only commands, outsideSandbox has no effect/);
+  const parameter = pi.registered[0].parameters.properties.outsideSandbox.description;
+  assert.match(parameter, /no effect while the sandbox runs and the user's tool set allows only read-only commands/);
+  // A question about such a command says the same, and that is where it runs.
+  const file = "/elsewhere/a.txt";
+  assert.equal(await pi.call("bash", { command: `cat ${file}`, outsideSandbox: true }, "c-kept"), undefined);
+  assert.equal(shown.length, 1);
+  assert.match(shown[0].warning, /commands run in the sandbox and cannot change your files/);
+  await pi.registered[0].execute("c-kept", { command: `cat ${file}`, outsideSandbox: true }, undefined, undefined, pi.context);
+  assert.equal(backend.wrapped.length, 1);
+  // In You Shall Pass no question is asked about a site either.
+  await pi.permissions.rules.apply({ kind: "level", level: "pass" });
+  backend.askCallbackDenyReason = true;
+  assert.doesNotMatch((await backend.ask({ host: "example.org" })).reason, /outsideSandbox/);
+  await toolset(pi, "normal");
+  await pi.permissions.rules.apply({ kind: "level", level: "balanced" });
+  const last = (words) => words.split("\n").slice(-2);
+  assert.deepEqual(last(await section()), last(told));
+  await pi.permissions.sandbox.stop();
+});
+
 test("a read-only set with the network off refuses every site without a question, and says why to the model where the sandbox can", async () => {
   for (const denyReason of [true, false]) {
     const { pi, backend } = await withStandIn({}, undefined, {}, { denyReason, sets: { "read-only": { tools: ["read"], bash: "read-only", network: false } } });
@@ -369,18 +396,16 @@ test("what only writes or reaches the network needs no question there, because n
 
 test("with the default temporary folder, a project in /tmp is not writable in read-only", async () => {
   const project = realpathSync(temporarySync("plp-toolset-", { short: true }));
-  try {
-    const { pi, backend } = await withStandIn({}, project);
-    await pi.bash("printf changed > notes.txt");
-    await pi.registered[0].execute("c1", { command: "printf changed > notes.txt" }, undefined, undefined, pi.context);
-    const { allowWrite } = backend.wrapped.at(-1).filesystem;
-    assert.equal(allowWrite.filter((entry) => project === entry.path || project.startsWith(`${entry.path}/`)).length, 0, JSON.stringify(allowWrite));
-    // Its own folder, and on macOS the cache of Apple's tools in the user's temporary folder (xcrunCache), nothing else.
-    const cache = (entry) => /\/xcrun_db(?:-\*)?$/.test(typeof entry === "string" ? entry : entry.path);
-    assert.equal(allowWrite.filter((entry) => !cache(entry)).length, 1, JSON.stringify(allowWrite));
-    assert.ok(allowWrite.filter(cache).length <= 2, JSON.stringify(allowWrite));
-    await pi.permissions.sandbox.stop();
-  } finally { rmSync(project, { recursive: true, force: true }); }
+  const { pi, backend } = await withStandIn({}, project);
+  await pi.bash("printf changed > notes.txt");
+  await pi.registered[0].execute("c1", { command: "printf changed > notes.txt" }, undefined, undefined, pi.context);
+  const { allowWrite } = backend.wrapped.at(-1).filesystem;
+  assert.equal(allowWrite.filter((entry) => project === entry.path || project.startsWith(`${entry.path}/`)).length, 0, JSON.stringify(allowWrite));
+  // Its own folder, and on macOS the cache of Apple's tools in the user's temporary folder (xcrunCache), nothing else.
+  const cache = (entry) => /\/xcrun_db(?:-\*)?$/.test(typeof entry === "string" ? entry : entry.path);
+  assert.equal(allowWrite.filter((entry) => !cache(entry)).length, 1, JSON.stringify(allowWrite));
+  assert.ok(allowWrite.filter(cache).length <= 2, JSON.stringify(allowWrite));
+  await pi.permissions.sandbox.stop();
 });
 
 test("each request says the set in force, from the set itself, and nothing is kept in the session", async () => {
@@ -421,14 +446,12 @@ test("after /reload the note follows the branch: normal after a limit still says
 
 test("two sessions share the folder: one stopping leaves it for the other, and a command in flight", async () => {
   const project = realpathSync(temporarySync("plp-toolset-", { short: true }));
-  try {
-    const { pi } = await withStandIn({}, project);
-    await pi.registered[0].execute("c1", { command: "true" }, undefined, undefined, pi.context);
-    const folder = `/tmp/pi-read-only-${process.pid}`;
-    assert.equal(existsSync(folder) || existsSync(`/private${folder}`), true);
-    await pi.permissions.sandbox.stop();
-    assert.equal(existsSync(folder) || existsSync(`/private${folder}`), true, "a stop does not take it away");
-  } finally { rmSync(project, { recursive: true, force: true }); }
+  const { pi } = await withStandIn({}, project);
+  await pi.registered[0].execute("c1", { command: "true" }, undefined, undefined, pi.context);
+  const folder = `/tmp/pi-read-only-${process.pid}`;
+  assert.equal(existsSync(folder) || existsSync(`/private${folder}`), true);
+  await pi.permissions.sandbox.stop();
+  assert.equal(existsSync(folder) || existsSync(`/private${folder}`), true, "a stop does not take it away");
 });
 
 test("macOS, the real package, F2: a project in /tmp with the default temporary folder: the write does not land, and programs still have a place to write", { skip: realSkip }, async () => {
@@ -447,24 +470,22 @@ test("macOS, the real package, F2: a project in /tmp with the default temporary 
     assert.equal(existsSync(join(project, "notes.txt")), false, output);
     assert.match(output, /^t$/m);
     assert.match(output, /dir=.*pi-read-only-/);
-  } finally { await pi.permissions.sandbox.stop(); rmSync(project, { recursive: true, force: true }); }
+  } finally { await pi.permissions.sandbox.stop(); }
 });
 
 test("second round: the read-only folder goes before Pure Pi replaces the process, whichever came first", async () => {
   const project = realpathSync(temporarySync("plp-toolset-", { short: true }));
-  try {
-    const { pi } = await withStandIn({}, project);
-    await pi.registered[0].execute("c1", { command: "true" }, undefined, undefined, pi.context);
-    const folder = realpathSync(`/tmp`) + `/pi-read-only-${process.pid}`;
-    assert.equal(existsSync(folder), true);
-    // What Pure Pi runs before it replaces the process.
-    removeFolders();
-    assert.equal(existsSync(folder), false);
-    await pi.registered[0].execute("c2", { command: "true" }, undefined, undefined, pi.context);
-    assert.equal(existsSync(folder), true, "made again when needed");
-    await pi.permissions.sandbox.stop();
-    removeFolders();
-  } finally { rmSync(project, { recursive: true, force: true }); }
+  const { pi } = await withStandIn({}, project);
+  await pi.registered[0].execute("c1", { command: "true" }, undefined, undefined, pi.context);
+  const folder = realpathSync(`/tmp`) + `/pi-read-only-${process.pid}`;
+  assert.equal(existsSync(folder), true);
+  // What Pure Pi runs before it replaces the process.
+  removeFolders();
+  assert.equal(existsSync(folder), false);
+  await pi.registered[0].execute("c2", { command: "true" }, undefined, undefined, pi.context);
+  assert.equal(existsSync(folder), true, "made again when needed");
+  await pi.permissions.sandbox.stop();
+  removeFolders();
 });
 
 test("real model, 2026-11-05: a write outside the folders needs no question in a read-only set, because it cannot land; a read there still asks", async () => {
@@ -637,15 +658,13 @@ test("the permission extension loaded first: a set changed while a question wait
 
 test("the permission extension loaded first: a read-only set still holds commands in the sandbox, writing only to its own folder", async () => {
   const project = realpathSync(temporarySync("plp-toolset-", { short: true }));
-  try {
-    const { pi, backend } = await withStandIn({}, project, { toolsets: "last" });
-    assert.equal(await pi.bash("git push"), undefined, "no question about what cannot happen");
-    assert.equal(pi.ui.selects.length, 0);
-    await pi.registered[0].execute("c1", { command: "printf changed > notes.txt" }, undefined, undefined, pi.context);
-    const { allowWrite } = backend.wrapped.at(-1).filesystem;
-    assert.equal(allowWrite.filter((entry) => project === entry.path || project.startsWith(`${entry.path}/`)).length, 0, JSON.stringify(allowWrite));
-    await pi.permissions.sandbox.stop();
-  } finally { rmSync(project, { recursive: true, force: true }); }
+  const { pi, backend } = await withStandIn({}, project, { toolsets: "last" });
+  assert.equal(await pi.bash("git push"), undefined, "no question about what cannot happen");
+  assert.equal(pi.ui.selects.length, 0);
+  await pi.registered[0].execute("c1", { command: "printf changed > notes.txt" }, undefined, undefined, pi.context);
+  const { allowWrite } = backend.wrapped.at(-1).filesystem;
+  assert.equal(allowWrite.filter((entry) => project === entry.path || project.startsWith(`${entry.path}/`)).length, 0, JSON.stringify(allowWrite));
+  await pi.permissions.sandbox.stop();
 });
 
 /**

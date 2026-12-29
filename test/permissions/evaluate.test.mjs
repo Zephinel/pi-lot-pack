@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import { evaluate } from "../../src/permissions/evaluate/index.ts";
 import { parseShell } from "../../src/permissions/evaluate/shell.ts";
+import { sandboxAllows } from "../../src/permissions/sandbox/policy.ts";
 import { fakeEnvironment, HOME, PROJECT, rulesFor } from "./support/corpus-fixture.mjs";
 import { processorTime } from "../support/pace.mjs";
 import { readsSource } from "../support/mutation.mjs";
@@ -547,7 +548,7 @@ test("the text of an inline program is not a path", () => {
     assert.deepEqual(bash(command).facts.paths, [], command);
   }
   // What stands after the program, or behind a wrapper, is an argument as before.
-  assert.deepEqual(bash("python3 -c 'print(1)' 'my notes/a.txt'").facts.paths.map((path) => path.raw), ["my notes/a.txt"]);
+  assert.deepEqual([...new Set(bash("python3 -c 'print(1)' 'my notes/a.txt'").facts.paths.map((path) => path.raw))], ["my notes/a.txt"]);
   assert.deepEqual(bash("nohup cat 'my notes/a.txt'").facts.paths.map((path) => path.raw), ["my notes/a.txt"]);
   assert.equal(bash(`sh -c "rm -rf build"`).reason, "dangerous-command");
 });
@@ -1262,4 +1263,118 @@ test("a quoted ~ names a folder called ~ here, and what is protected under home 
     [`bash "~/notes/x.sh"`, "no-command-rule"], [`"~/notes/x.sh" run`, "no-command-rule"],
   ]) assert.equal(bash(command).reason, reason, command);
   assert.equal(bash(`cd "~/.ssh" && cat id_rsa`).reason, "secret-path");
+});
+
+test("the file a command runs is run, not changed: only its arguments may be", () => {
+  const facts = (command, extra) => bash(command, extra).facts.paths.map((path) => [path.access, path.zone]);
+  const skill = "~/.agents/skills/x/run.py";
+  for (const command of [`python3 ${skill}`, `bash -eu ${skill}`, skill, `timeout 5 node ${skill}`, `uv run python3 ${skill}`]) {
+    assert.deepEqual(facts(command), [["run", "outside"]], command);
+    assert.notEqual(bash(command).reason, "protected-config", command);
+  }
+  // The question offers to remember the script and reading its folder, never changes to it.
+  const asked = bash(`python3 ${skill} README.md`);
+  assert.equal(asked.reason, "no-command-rule");
+  assert.deepEqual([asked.suggestion, ...asked.more], [
+    { kind: "command", prefix: ["python3", skill] }, { kind: "directory", path: `${HOME}/.agents/skills/x`, access: "read-only" },
+  ]);
+  // Taken for inline code because of the script's own option: the script is still what runs.
+  assert.deepEqual(facts(`python3 ${skill} -c y`), [["run", "outside"]]);
+  // An option without a value leaves the script certain; one that may take the next word does not.
+  for (const command of [`python3 -u ${skill}`, `python3 -uB -s ${skill}`, `node --no-warnings ${skill}`]) assert.deepEqual(facts(command), [["run", "outside"]], command);
+  for (const command of [`python3 -X dev ${skill}`, `python3 -uW ${skill} a.txt`, `node -r ${skill}`, `ruby -w ${skill}`]) assert.ok(facts(command).some(([access]) => access === "unknown"), command);
+  // What is not known to be the script stays a possible change.
+  for (const command of [`python3 -X dev ${skill}`, `python3 fix.py ${skill}`, `python3 ${skill} ${skill}`, `prettier --write ${skill}`]) assert.equal(bash(command).reason, "protected-config", command);
+  assert.equal(bash("python3 .git/hooks/*").reason, "protected-config", "several files: the others are arguments");
+  assert.equal(bash(".git/hooks/* a.txt").reason, "protected-config", "the same where the glob is the program");
+});
+
+test("where the sandbox stops a change of protected configuration, a use that is not known is asked about as running the file; what is certain, and every other rule, stays", () => {
+  const judge = (command, { level = "balanced", extra = {}, env = {} } = {}) => evaluate({ tool: "bash", input: { command } }, rulesFor(level, "read-and-change", extra), { ...fakeEnvironment(), sandboxHolds: true, ...env }, { builtin: true });
+  const said = (...args) => { const decision = judge(...args); return `${decision.kind} ${decision.reason}`; };
+  const first = (...args) => { const { access, zone, config } = judge(...args).facts.paths[0]; return { access, zone, config }; };
+  for (const command of ["git add .agents/skills/x/SKILL.md", "shellcheck .git/hooks/pre-commit", "python3 -m pytest .pi/x.py", "shellcheck .git/hooks/*"]) {
+    assert.deepEqual(first(command), { access: "unknown", zone: "trusted", config: "named" }, command);
+    for (const level of ["balanced", "relaxed"]) assert.equal(said(command, { level }), "ask protected-use", command);
+    assert.equal(judge(command).delegable, false, command);
+    assert.equal(bash(command).reason, "protected-config", `${command}: as before without it`);
+  }
+  // A loaded skill needs only a yes to the command, no folder.
+  const env = { loadedSkills: [`${HOME}/.agents/skills/x`] };
+  for (const [command, access, zone, reason] of [["python3 -u ~/.agents/skills/x/run.py", "run", "readonly", "no-command-rule"], ["prettier --write ~/.agents/skills/x/SKILL.md", "unknown", "readonly", "protected-use"]]) {
+    assert.deepEqual(first(command, { env }), { access, zone, config: "named" }, command);
+    assert.equal(said(command, { env, level: "relaxed" }), `ask ${reason}`, command);
+  }
+  // That a folder may be read says nothing about running what is in it.
+  const folder = `${HOME}/.agents/skills/x`;
+  assert.equal(said(`python3 -u ${folder}/run.py`, { level: "relaxed", extra: { directories: [{ path: PROJECT, access: "read-and-change" }, { path: folder, access: "read-only" }] } }), "ask no-command-rule");
+  // Certain changes, the user's own rules and secrets.
+  for (const command of ["echo x > .git/hooks/pre-commit", "cp a.txt .git/hooks/pre-commit", "rm .pi/settings.json", "git add .pi/a.json; tee .pi/a.json"]) assert.equal(judge(command).reason, "protected-config", command);
+  assert.equal(said("git add .pi/a.json", { extra: { commands: [{ prefix: ["git", "add"], decision: "ask" }] } }), "ask user-ask-rule");
+  assert.equal(said("git add .pi/a.json", { extra: { commands: [{ prefix: ["git", "add"], decision: "deny" }] } }), "deny user-deny-rule");
+  assert.equal(said("git add .pi/a.json .env"), "deny secret-path");
+  // A place named twice keeps each use, in one command and across two.
+  for (const [command, ...uses] of [["python3 .git/hooks/x.py .git/hooks/x.py", "run", "unknown"], ["shellcheck .git/hooks/x.py; python3 .git/hooks/x.py", "unknown", "run"], ["cat .git/hooks/x.py; shellcheck .git/hooks/x.py", "read", "unknown"]]) assert.deepEqual(judge(command).facts.paths.map((path) => path.access), uses, command);
+});
+
+test("running a file that is protected configuration is asked about in every folder and level, and in a sandbox a file a program only may run too", () => {
+  const judge = (command, level, sandboxHolds, extra = {}) => evaluate({ tool: "bash", input: { command } }, rulesFor(level, "read-and-change", extra), { ...fakeEnvironment(), ...(sandboxHolds ? { sandboxHolds } : {}) }, { builtin: true });
+  const asks = (command, level, held, extra) => { const decision = judge(command, level, held, extra); return decision.kind === "ask" && !sandboxAllows(decision, level, command, held); };
+  const runs = [(file) => `python3 ${file}`, (file) => `python3 -u ${file} a.txt`, (file) => `bash ${file}`, (file) => `node ${file}`, (file) => `./${file}`, (file) => `uv run ${file}`, (file) => `npx tsx ${file}`, (file) => `bun run ${file}`, (file) => `timeout 5 python3 ${file}`,
+    (file) => `cd ${file.slice(0, file.lastIndexOf("/"))} && ./${file.slice(file.lastIndexOf("/") + 1)}`];
+  for (const level of ["relaxed", "balanced"]) for (const file of [".agents/skills/demo/run.py", ".pi/run.py", ".git/hooks/pre-commit"]) {
+    for (const run of runs) for (const held of [true, false]) {
+      assert.ok(asks(run(file), level, held), `${level} ${held} ${run(file)}`);
+      assert.ok(!asks(run("scripts/x.py"), level, held), `${level} ${held} ${run("scripts/x.py")}: a script of the project is not`);
+    }
+    for (const command of [`git add ${file}`, `shellcheck ${file}`, `python3 -m py_compile ${file}`, `python3 scripts/x.py ${file}`, `python3 -u scripts/x.py ${file}`]) assert.ok(asks(command, level, true), `${level} ${command}`);
+  }
+  // Allowed always, the script and no other: the question offers it, and the rule ends it.
+  const file = ".agents/skills/demo/run.py";
+  for (const level of ["relaxed", "balanced"]) {
+    const asked = judge(`python3 ${file} --json`, level, true);
+    assert.deepEqual([asked.reason, asked.suggestion], ["no-command-rule", { kind: "command", prefix: ["python3", file] }], level);
+    // Not the whole folder: another script there asks.
+    assert.equal(judge(".agents/skills/demo/run.sh", level, true).alternatives, undefined);
+    const commands = [{ prefix: ["python3", file], decision: "allow" }];
+    assert.equal(judge(`python3 ${file} --text`, level, true, { commands }).kind, "allow", level);
+    assert.ok(asks("python3 .agents/skills/demo/other.py", level, true, { commands }), level);
+  }
+});
+
+test("in the place of a script, a word names every place it names to a program that is not known", () => {
+  const extra = { directories: [{ path: PROJECT, access: "read-and-change" }, { path: `${PROJECT}/vault`, access: "blocked" }] };
+  const words = ["scripts/x.py", "--require=./vault/x.js", "--env-file=.env", "a=./vault/x.py", "a=b=./vault/x.py", "-W./vault/x.py", "-i.env", "-xc~/.ssh/x", "-", "-u", "./vault/x.py", ".env", "src/*.ts"];
+  for (const word of words) for (const rest of ["", " app.js", " .env"]) {
+    const places = (program) => [...new Set(bash(`${program} ${word}${rest}`, extra).facts.paths.map((path) => path.resolved))].sort();
+    const known = places("somecmd");
+    // After an option a shell's line is not followed, and is asked about.
+    for (const program of ["python3", "node", "deno", ...(word.startsWith("-") ? [] : ["bash"])]) assert.deepEqual(places(program), known, `${program} ${word}${rest}`);
+  }
+  for (const [command, reason] of [
+    ["node --require=./vault/setup.js app.js", "user-deny-rule"], ["python3 a=./vault/x.py", "user-deny-rule"], ["node --env-file=.env app.js", "secret-path"],
+  ]) for (const level of ["relaxed", "balanced"]) assert.deepEqual([bash(command, extra, level).kind, bash(command, extra, level).reason], ["deny", reason], command);
+});
+
+test("what is open only to be read, a loaded skill or a part of Pi's own folder, is not open to be run", () => {
+  const rules = { ...rulesFor("relaxed"), pi: { folder: "~/.pi/agent", reads: [`${HOME}/.pi/agent/extensions`] } };
+  const env = { ...fakeEnvironment(), loadedSkills: [`${HOME}/.agents/skills/x`] };
+  const judge = (command) => evaluate({ tool: "bash", input: { command } }, rules, env, { builtin: true });
+  for (const [file, reason, zone] of [["~/.agents/skills/x/run.py", "no-command-rule", "readonly"], ["~/.pi/agent/extensions/x/run.py", "outside-directories", "outside"]]) {
+    assert.equal(judge(`cat ${file}`).kind, "allow", file);
+    for (const command of [`python3 ${file}`, file]) {
+      const decision = judge(command);
+      assert.deepEqual([decision.kind, decision.reason, decision.facts.paths[0].zone], ["ask", reason, zone], command);
+      // Nor is a rule for every script of the folder offered.
+      const balanced = evaluate({ tool: "bash", input: { command } }, { ...rules, level: "balanced" }, env, { builtin: true });
+      assert.deepEqual([balanced.kind, balanced.alternatives], ["ask", undefined], command);
+    }
+  }
+  assert.deepEqual(bash(`bash "~/notes/x.sh"`).facts.paths.map((path) => path.resolved), [`${HOME}/notes/x.sh`], "a script with a quoted ~ is read as before");
+});
+
+test("a script in a folder open only to be read is asked about at relaxed too, as an unknown command run there is", () => {
+  const directories = [{ path: PROJECT, access: "read-and-change" }, { path: "/work/Outside", access: "read-only" }];
+  assert.equal(bash("python3 /work/Outside/x.py", { directories }, "relaxed").reason, "no-command-rule");
+  assert.equal(bash("python3 scripts/x.py", { directories }, "relaxed").kind, "allow");
 });

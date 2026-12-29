@@ -19,6 +19,8 @@ const OWN = [`${PACKAGE_FOLDER}/sync.json`, `${PACKAGE_FOLDER}/sync`] as const;
 export const ownFolder = (agentDir: string): string => join(agentDir, OWN[1]);
 /** Where Pi keeps its sessions on this computer: a folder for each working folder (Pi's default `sessionDir`). */
 export const sessionsFolder = (agentDir: string): string => join(agentDir, "sessions");
+/** What permission diagnostics collected here, with their switch and key: they stay on the computer they are of. */
+export const diagnosticsPaths = (agentDir: string): string[] => ["diagnostics", "state/diagnostics.json"].map((path) => join(agentDir, PACKAGE_FOLDER, "permissions", path));
 /** This computer's sync settings. */
 export const settingsPath = (agentDir: string): string => join(agentDir, OWN[0]);
 

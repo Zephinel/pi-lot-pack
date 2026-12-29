@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync, execFileSync } from "node:child_process";
 import test from "node:test";
@@ -40,27 +40,25 @@ for (const [configured, expected, chord] of [
 ]) {
   test(`configured ${configured} registers a supported chord without clipboard`, () => {
     const home = temporarySync("copy-key-contract-");
-    try {
-      mkdirSync(join(home, "agent/pi-lot-pack"), { recursive: true });
-      writeFileSync(join(home, "agent/pi-lot-pack/copy-shortcut.json"), JSON.stringify({ shortcut: configured }));
-      const child = spawnSync(process.execPath, ["--no-warnings", "--input-type=module", "-e",
-        `import extension from ${JSON.stringify(entry)};
-        const events=new Map(),warnings=[];let key;
-        extension({on(name,fn){events.set(name,fn)},registerShortcut(value){key=value}});
-        events.get('session_start')?.({}, {ui:{notify(message,level){warnings.push({message,level})}}});
-        process.stdout.write(JSON.stringify({key,warnings}));`],
-        { env: { ...process.env, HOME: home, PI_CODING_AGENT_DIR: join(home, "agent") }, encoding: "utf8" });
-      assert.equal(child.status, 0, child.stderr);
-      const registration=JSON.parse(child.stdout);
-      assert.equal(registration.key, expected);
-      const rejected=expected === "ctrl+alt+y" && configured !== "ctrl+alt+y";
-      assert.equal(registration.warnings.length,rejected ? 1 : 0);
-      if(rejected) assert.equal(registration.warnings[0].level,"warning");
-      for(const [version,parser] of parsers) {
-        assert.equal(parser("y",registration.key),false,version+" naked letter");
-        assert.equal(parser(chord,registration.key),true,version+" registered payload");
-      }
-    } finally { rmSync(home, { recursive: true, force: true }); }
+    mkdirSync(join(home, "agent/pi-lot-pack"), { recursive: true });
+    writeFileSync(join(home, "agent/pi-lot-pack/copy-shortcut.json"), JSON.stringify({ shortcut: configured }));
+    const child = spawnSync(process.execPath, ["--no-warnings", "--input-type=module", "-e",
+      `import extension from ${JSON.stringify(entry)};
+      const events=new Map(),warnings=[];let key;
+      extension({on(name,fn){events.set(name,fn)},registerShortcut(value){key=value}});
+      events.get('session_start')?.({}, {ui:{notify(message,level){warnings.push({message,level})}}});
+      process.stdout.write(JSON.stringify({key,warnings}));`],
+      { env: { ...process.env, HOME: home, PI_CODING_AGENT_DIR: join(home, "agent") }, encoding: "utf8" });
+    assert.equal(child.status, 0, child.stderr);
+    const registration=JSON.parse(child.stdout);
+    assert.equal(registration.key, expected);
+    const rejected=expected === "ctrl+alt+y" && configured !== "ctrl+alt+y";
+    assert.equal(registration.warnings.length,rejected ? 1 : 0);
+    if(rejected) assert.equal(registration.warnings[0].level,"warning");
+    for(const [version,parser] of parsers) {
+      assert.equal(parser("y",registration.key),false,version+" naked letter");
+      assert.equal(parser(chord,registration.key),true,version+" registered payload");
+    }
   });
 }
 
@@ -80,29 +78,27 @@ test('C02 full configuration alphabet matches both official parsers', () => {
     cases.push({configured,expected,payload,accepted});
   }
   const home=temporarySync('copy-alphabet-');
-  try {
-    const config=join(home,'agent/pi-lot-pack/copy-shortcut.json');mkdirSync(join(home,'agent/pi-lot-pack'),{recursive:true});
-    const child=spawnSync(process.execPath,['--no-warnings','--input-type=module','-e',`
-      import fs from 'node:fs';
-      // The input is read before the extension loads: Pi's package, loaded with it, leaves standard input non-blocking.
-      const inputs=JSON.parse(fs.readFileSync(0,'utf8')); const rows=[];
-      const { default: extension } = await import(${JSON.stringify(entry)});
-      for(const item of inputs) {
-        fs.writeFileSync(${JSON.stringify(config)},JSON.stringify({shortcut:item.configured}));
-        const events=new Map(),warnings=[];let key;
-        extension({on(n,f){events.set(n,f)},registerShortcut(k){key=k}});
-        events.get('session_start')?.({}, {ui:{notify(message,level){warnings.push({message,level})}}});
-        rows.push({key,warnings});
-      }process.stdout.write(JSON.stringify(rows));
-    `],{env:{...process.env,HOME:home,PI_CODING_AGENT_DIR:join(home,'agent')},input:JSON.stringify(cases),encoding:'utf8',maxBuffer:4*1024*1024});
-    assert.equal(child.status,0,child.stderr);const rows=JSON.parse(child.stdout);assert.equal(rows.length,cases.length);
-    for(let i=0;i<cases.length;i++) {
-      const c=cases[i],r=rows[i];assert.equal(r.key,c.expected,c.configured);
-      assert.equal(r.warnings.length,c.accepted?0:1,c.configured);
-      for(const [version,parse] of parsers) {assert.equal(parse(c.payload,r.key),true,version+' '+c.configured);assert.equal(parse('y',r.key),false);}
-    }
-    console.log(JSON.stringify({configurations:cases.length,parsers:parsers.map(([v])=>v),clipboardCalls:0}));
-  } finally {rmSync(home,{recursive:true,force:true});}
+  const config=join(home,'agent/pi-lot-pack/copy-shortcut.json');mkdirSync(join(home,'agent/pi-lot-pack'),{recursive:true});
+  const child=spawnSync(process.execPath,['--no-warnings','--input-type=module','-e',`
+    import fs from 'node:fs';
+    // The input is read before the extension loads: Pi's package, loaded with it, leaves standard input non-blocking.
+    const inputs=JSON.parse(fs.readFileSync(0,'utf8')); const rows=[];
+    const { default: extension } = await import(${JSON.stringify(entry)});
+    for(const item of inputs) {
+      fs.writeFileSync(${JSON.stringify(config)},JSON.stringify({shortcut:item.configured}));
+      const events=new Map(),warnings=[];let key;
+      extension({on(n,f){events.set(n,f)},registerShortcut(k){key=k}});
+      events.get('session_start')?.({}, {ui:{notify(message,level){warnings.push({message,level})}}});
+      rows.push({key,warnings});
+    }process.stdout.write(JSON.stringify(rows));
+  `],{env:{...process.env,HOME:home,PI_CODING_AGENT_DIR:join(home,'agent')},input:JSON.stringify(cases),encoding:'utf8',maxBuffer:4*1024*1024});
+  assert.equal(child.status,0,child.stderr);const rows=JSON.parse(child.stdout);assert.equal(rows.length,cases.length);
+  for(let i=0;i<cases.length;i++) {
+    const c=cases[i],r=rows[i];assert.equal(r.key,c.expected,c.configured);
+    assert.equal(r.warnings.length,c.accepted?0:1,c.configured);
+    for(const [version,parse] of parsers) {assert.equal(parse(c.payload,r.key),true,version+' '+c.configured);assert.equal(parse('y',r.key),false);}
+  }
+  console.log(JSON.stringify({configurations:cases.length,parsers:parsers.map(([v])=>v),clipboardCalls:0}));
 });
 
 test("the keys Pi keeps for itself are copied from Pi as they are: a change in Pi fails here", async () => {

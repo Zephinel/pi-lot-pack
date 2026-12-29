@@ -22,7 +22,7 @@ A tool set of your own has the tools and commands that you choose.
 
 ## Read-only commands
 
-- With the [permission extension](../permissions/README.md) and its sandbox mode on (macOS), a read-only set runs commands in a sandbox that blocks every write outside a temporary folder of its own, whatever the command is. Commands that can only fail there are not asked about.
+- With the [permission extension](../permissions/README.md) and its sandbox mode on (macOS), a read-only set runs commands in a sandbox that blocks every write outside a temporary folder of its own, whatever the command is. Commands that can only fail there are not asked about. No command runs outside this sandbox, even when Pi asks for it or you listed the command as one that runs outside. A question about such a command says so.
 - Without that sandbox, only commands known to be read-only can run, from a built-in table of programs and options. Anything else is refused. The status line says that this is not fully read-only, and commands cannot reach the internet.
 
 ## With the permission extension

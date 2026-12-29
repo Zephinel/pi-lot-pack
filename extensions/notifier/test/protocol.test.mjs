@@ -16,7 +16,6 @@ process.env.PI_CODING_AGENT_DIR = join(home, "agent");
 const folder = join(home, "agent/pi-lot-pack");
 const file = join(folder, "notifier.json");
 mkdirSync(folder, { recursive: true });
-test.after(() => rmSync(home, { recursive: true, force: true }));
 
 const { default: notifier } = await import("../index.ts");
 const { default: permissions } = await import("../../permissions/index.ts");

@@ -113,23 +113,29 @@ test("the user's yes to the model's ask keeps the side its question said, whethe
 });
 
 test("a write in a child of a read-only folder in a shared folder: the question says outside, and the folder's deny is never lifted in the sandbox", async () => {
-  const box = await machine();
-  await trusting(box);
-  const ro = join(box.shared, "ro");
-  const child = join(ro, "child");
-  await mkdir(child, { recursive: true });
-  await writeFile(join(child, "a.txt"), "old");
-  mergeSettings(box.runtimeDir, { level: "balanced", rules: { directories: [{ path: box.project, access: "read-and-change" }, { path: ro, access: "read-only" }] } });
-  await sandboxOn(box);
-  const sandbox = backend();
-  const pi = await startPi(box, { answer: (_title, options) => options.find((option) => /^Allow once/.test(option)), sandbox: { platform: "darwin", temporary: box.temporary, load: async () => sandbox, environment: () => ({ PATH: process.env.PATH }), run: async () => 0 } });
-  await pi.permissions.sandbox.whenStarted();
-  const command = `sed -i '' 's/old/new/' ${child}/a.txt`;
-  assert.equal(await pi.call("bash", { command }, "probe"), undefined);
-  assert.match(pi.ui.selects.at(-1).title ?? String(pi.ui.selects.at(-1)), /outside the sandbox/i);
-  await pi.registered[0].execute("probe", { command }, undefined, undefined, pi.context);
-  assert.equal(sandbox.wrapped.length, 0, "the question said outside");
-  await pi.permissions.sandbox.stop();
+  for (const opened of [false, true]) {
+    const box = await machine();
+    await trusting(box);
+    const ro = join(box.shared, "ro");
+    const child = join(ro, "child");
+    await mkdir(child, { recursive: true });
+    await writeFile(join(child, "a.txt"), "old");
+    mergeSettings(box.runtimeDir, { level: "balanced", rules: { directories: [{ path: box.project, access: "read-and-change" }, { path: ro, access: "read-only" }, ...(opened ? [{ path: child, access: "read-and-change" }] : [])] } });
+    await sandboxOn(box);
+    const sandbox = backend();
+    const pi = await startPi(box, { answer: (_title, options) => options.find((option) => /^Allow once/.test(option)), sandbox: { platform: "darwin", temporary: box.temporary, load: async () => sandbox, environment: () => ({ PATH: process.env.PATH }), run: async () => 0 } });
+    await pi.permissions.sandbox.whenStarted();
+    // One that shows the write, not asked about where the child is open, and one that only possibly makes it.
+    for (const [command, asked] of [[`sed -i '' 's/old/new/' ${child}/a.txt`, !opened], [`foo ${child}/a.txt`, true]]) {
+      const before = pi.ui.selects.length;
+      assert.equal(await pi.call("bash", { command }, command), undefined);
+      assert.equal(pi.ui.selects.length - before, asked ? 1 : 0);
+      if (asked) assert.match(pi.ui.selects.at(-1).title ?? String(pi.ui.selects.at(-1)), /outside the sandbox/i);
+      await pi.registered[0].execute(command, { command }, undefined, undefined, pi.context).catch(() => undefined);
+      assert.equal(sandbox.wrapped.length, 0, "the question said outside");
+    }
+    await pi.permissions.sandbox.stop();
+  }
 });
 
 test("a message from an extension ends a one-time yes, and leaves a stop in place", async () => {

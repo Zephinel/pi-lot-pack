@@ -10,7 +10,7 @@ import { evaluateCorpusCase } from "./support/corpus-fixture.mjs";
 const judge = (command, rules, level) => evaluateCorpusCase({ tool: "bash", dir: "read-and-change", input: { command }, ...(rules ? { rules } : {}) }, level);
 const did = (decision) => ({
   network: decision.facts.network,
-  paths: decision.facts.paths.map((path) => [path.access, path.resolved, path.zone, path.guessed ? "guessed" : "", path.unsure ? "unsure" : "", path.removes ? "removes" : "", path.shared ? "shared" : ""].join(" ")).sort(),
+  paths: decision.facts.paths.map((path) => [path.access, path.resolved, path.zone, path.guessed ? "guessed" : "", path.config ?? "", path.removes ? "removes" : "", path.shared ? "shared" : ""].join(" ")).sort(),
 });
 
 // Parts that change no shell state: certain ones, listed runners, and unknown programs running something (a guess).

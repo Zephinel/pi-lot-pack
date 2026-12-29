@@ -1,7 +1,7 @@
 // The settings page in the browser: the footer drawn by the terminal's view and read back into runs, the changes
 // the page asks for, the server's guards, and the whole way from /super-footer web to a saved change.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { request, Server } from "node:http";
 import { join } from "node:path";
@@ -463,7 +463,7 @@ function pi(statuses = new Map([["caveman", "caveman level: FULL"]])) {
     saved: () => JSON.parse(readFileSync(file, "utf8")),
     /** The file's text as it is, or undefined when there is none. */
     text: () => (existsSync(file) ? readFileSync(file, "utf8") : undefined),
-    end: () => { for (const handler of handlers.get("session_shutdown") ?? []) handler({}, ctx); rmSync(agentDir, { recursive: true, force: true }); },
+    end: () => { for (const handler of handlers.get("session_shutdown") ?? []) handler({}, ctx); },
   };
 }
 
@@ -513,7 +513,6 @@ test("over SSH the page is not offered: /super-footer web says why", async () =>
   superFooter({ on: () => {}, events: { on: () => () => {}, emit: () => {} }, registerCommand: (name, command) => commands.set(name, command), exec: async () => ({ code: 1 }), getSettings: () => ({}), getThinkingLevel: () => "off" }, { agentDir: () => agentDir, remote: () => true });
   await commands.get("super-footer").handler("web", { mode: "tui", ui: { notify: (text, level) => notices.push([text, level]) }, cwd: agentDir });
   assert.deepEqual(notices, [[words.web.remote, "warning"]]);
-  rmSync(agentDir, { recursive: true, force: true });
 });
 
 test("without a UI the page is not offered, as it would close with Pi at once: /super-footer web says why and opens no browser", async () => {

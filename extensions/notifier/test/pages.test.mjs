@@ -20,7 +20,6 @@ const { default: extension } = await import("../index.ts");
 const folder = join(home, "agent/pi-lot-pack");
 const file = join(folder, "notifier.json");
 mkdirSync(folder, { recursive: true });
-test.after(() => rmSync(home, { recursive: true, force: true }));
 const local = join(folder, "notifier-local.json");
 test.beforeEach(() => { rmSync(file, { force: true }); rmSync(local, { force: true }); });
 

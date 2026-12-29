@@ -4,8 +4,14 @@
 export type Level = "pass" | "relaxed" | "balanced" | "strict";
 export type DecisionKind = "allow" | "ask" | "confirm" | "deny";
 export type RuleDecision = "allow" | "ask" | "deny";
-/** `list` is seeing that a name exists (`ls`, `stat`): it is not reading the file, so secrets do not refuse it. */
-export type Access = "read" | "write" | "list";
+/**
+ * What a call does with a path. `list` is seeing that a name exists (`ls`, `stat`): it is not reading the file, so secrets
+ * do not refuse it. `run`: the command runs this file, which reads it and does what it says. `unknown`: given to a program
+ * that is not modelled or to a tool of another extension, which may read it, write it or run it. Any other use is certain,
+ * since questions state it: what is only likely is `unknown`. The paths of a dangerous command are the exception: they
+ * count as written, and the question says only that the command is dangerous.
+ */
+export type Access = "list" | "read" | "write" | "run" | "unknown";
 
 /** Closed set. User-facing copy and the delegate's questions are keyed by these codes. */
 export type Reason =
@@ -25,6 +31,8 @@ export type Reason =
   | "network-command"
   | "complex-shell"
   | "no-command-rule"
+  /** A command in a sandbox gets a protected file and does not show what it does with it. */
+  | "protected-use"
   | "no-tool-rule"
   /** An input of a tool may name a protected file, or something in a directory the user refused: by a guess, so it is asked about and not refused. */
   | "secret-guess"
@@ -64,7 +72,7 @@ export interface ToolRule {
   decision: RuleDecision;
   /** Top-level input fields that hold paths. Overrides inference. */
   pathFields?: readonly string[];
-  /** Those of `pathFields` the tool only reads or lists. Any other path counts as written. */
+  /** Those of `pathFields` the tool only reads or lists. What it does with any other path is not known. */
   readFields?: readonly string[];
 }
 
@@ -82,6 +90,8 @@ export interface Rules {
   /** Glob patterns; `~` means the home directory. */
   secrets: readonly string[];
   secretExceptions: readonly string[];
+  /** Those of `secrets` that keep this extension's own collected data closed: built in, as the default ones are, and no exception opens them. */
+  ownSecrets?: readonly string[];
   configPaths: readonly string[];
   /** Single files, by path, that the user allowed to be written although they are protected configuration. */
   configExceptions?: readonly string[];
@@ -115,6 +125,12 @@ export interface Environment {
   temporary?: readonly string[];
   /** What reading the skills Pi loaded needs, resolved (`skillReads`): read without a question where no rule of the user's speaks of it. */
   loadedSkills?: readonly string[];
+  /** Inside a runner that a `cd` moved: the folder the whole call starts in, from which a rule's words name files. */
+  start?: string;
+  /**
+   * The command runs in a sandbox that stops every write to protected configuration it is guessed to make (`Facts.held`).
+   */
+  sandboxHolds?: true;
   /**
    * Pi's grep searching a folder, as the Pi that runs does it. Without it, such a search is never allowed by
    * itself.
@@ -144,7 +160,14 @@ export interface ToolInfo {
   fileShape?: boolean;
 }
 
-export type Zone = "secret" | "refused" | "config" | "trusted" | "readonly" | "outside";
+/** Where a path is. That it is protected configuration is apart from it (`PathFact.config`), whatever is done with it. */
+export type Zone = "secret" | "refused" | "trusted" | "readonly" | "outside";
+
+/**
+ * A reason, and what the call does with the files it is about, as far as that is known and no further: `unknown` is said
+ * as a chance. Words say what is here; they do not read the paths again.
+ */
+export interface Said { readonly reason: Reason; readonly uses: readonly Access[] }
 
 export interface PathFact {
   raw: string;
@@ -162,17 +185,14 @@ export interface PathFact {
    */
   removes?: true;
   /**
-   * A write only to be careful: the program is not modelled, so it may as well read this path (a rule
-   * that lets the program run says nothing about what it reads).
+   * Protected configuration, whatever the call does with it. `named`: a pattern names it, as written or as resolved.
+   * `container`: only a folder on the way to it (`.git`), so an answer is not remembered.
    */
-  unsure?: true;
+  config?: "named" | "container";
+  /** With `config`: the user agreed to changes of it for this session. */
+  agreed?: true;
   /** For a removal: the only folders that hold the path are built-in shared ones, so the removal is asked about. */
   shared?: true;
-  /**
-   * Protected configuration only as a folder on the way to it (`.git`), as written and as resolved: no pattern names
-   * it, so an answer is not remembered.
-   */
-  container?: true;
   /**
    * A part of Pi's own folder, open to be read only, that a program which may do more runs in, or that a line which cannot
    * be read names. Not covered, unless the system itself stops writes there.
@@ -189,7 +209,11 @@ export interface Facts {
   tool: string;
   paths: PathFact[];
   commands: CommandFact[];
+  /** The files of the scripts a rule for their folder would settle and the question is about: in each folder the command may run in, links followed. */
+  scriptsAsked: string[];
   network: boolean;
+  /** Judged for a sandbox that stops every guessed write to protected configuration (`Environment.sandboxHolds`). */
+  held?: true;
   /** Set when the shell text could not be fully understood. */
   complex?: string;
   /** Names outside the assignment whitelist, when they alone make the line asked about. */
@@ -229,6 +253,8 @@ interface DecisionCore {
   delegable: boolean;
   /** For `ask`: the reasons of the other parts of the line a question is also about, when one answer settles them all. */
   also?: Reason[];
+  /** For a question: everything the whole call gives to say, its own reason first. For the words alone; nothing is decided by it. */
+  says?: readonly Said[];
   /**
    * Not `allow`: the user's allow rules (`CommandRule.id`) that matched the command this decision is about and did not let
    * it through. Only where which command it is about is certain, and no ask or deny rule of the user's matched it.
