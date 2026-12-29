@@ -75,7 +75,7 @@ A diagram is a picture that `scripts/readme-diagrams.mjs` draws, not a Mermaid b
 
 All packages have the version of `package.json` and are published together: `pi-lot-pack`, and each extension alone. The maintainer publishes them with the [Release workflow](.github/workflows/release.yml), which npm trusts (OIDC): no npm token is kept anywhere.
 
-1. Set the version in `package.json` and `package-lock.json`, give it its section in `CHANGELOG.md` (`## x.y.z`: Pi shows it after an update), and wait until CI has passed on `main`.
+1. Set the version in `package.json` and `package-lock.json`, give it its section in `CHANGELOG.md` (`## x.y.z`: Pi shows it after an update), and wait until CI has passed on `main`. When GitHub has no Mac free for a job, the maintainer's Mac runs that job and marks the commit. A mark of success also counts, and a mark of failure stops the release.
 2. Run the workflow with that version: `gh workflow run release.yml -f version=x.y.z`. It stages the packages at npm without making them public yet.
 3. On npmjs.com, under Staged Packages, look at them and approve them with two-factor authentication.
 

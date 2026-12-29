@@ -24,6 +24,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      statuses: read
       id-token: write
     steps:
       # As in check.yml.
@@ -38,12 +39,18 @@ jobs:
         with:
           node-version: "24.19.0"
           package-manager-cache: false
+      # When GitHub has no Mac free for a job of CI or Dialogs, the maintainer's Mac runs that job and marks the commit.
+      # It does so only when no job failed on GitHub, and only someone who can write to this repository can mark a commit.
+      # A mark of failure stops the release, also when CI passed: the job that failed can be one of Dialogs.
       - name: CI passed on this commit
         env:
           GH_TOKEN: ${{ github.token }}
+          MAC: CI on the maintainer's Mac
         run: |
+          mac=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status" --jq '[.statuses[] | select(.context == env.MAC) | .state][0] // ""')
+          if [ "$mac" = failure ]; then echo "::error::A job failed on the maintainer's Mac on $GITHUB_SHA"; exit 1; fi
           passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
-          if [ "$passed" -eq 0 ]; then echo "::error::CI has not passed on $GITHUB_SHA"; exit 1; fi
+          if [ "$passed" -eq 0 ] && [ "$mac" != success ]; then echo "::error::CI has not passed on $GITHUB_SHA"; exit 1; fi
       - name: Build
         env:
           VERSION: ${{ inputs.version }}

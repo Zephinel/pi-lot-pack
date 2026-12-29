@@ -1,0 +1,28 @@
+# When GitHub has no Mac free for a job, it cancels the job after about 15 minutes. So each time CI or Dialogs ends for a
+# push to `main`, this tells the maintainer's own Mac. That Mac looks at the newest commit of `main`, runs only the jobs
+# that GitHub had no Mac for, and marks the commit with the result. When GitHub ran every job, it does nothing.
+#
+# The Mac is not a runner of this repository, so no pull request can run code on it. The token here can only start the
+# workflows of the place where the Mac is registered. This workflow checks out no code, and a pull request does not start it.
+name: Fallback
+
+on:
+  workflow_run:
+    workflows: [CI, Dialogs]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  tell:
+    name: Tell the maintainer's Mac
+    # A pull request from a branch that is also called main is not a push.
+    if: github.repository == 'Zephinel/pi-lot-pack' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.FALLBACK_TOKEN }}
+          REPOSITORY: ${{ secrets.FALLBACK_REPOSITORY }}
+        run: gh api -X POST "repos/$REPOSITORY/actions/workflows/mac-fallback.yml/dispatches" -f ref=main --silent

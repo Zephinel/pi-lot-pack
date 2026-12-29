@@ -24,6 +24,8 @@ export const PUBLISHED = ["extensions", "src", "test", "scripts", "package-lock.
 export const KEPT_BACK = [
   "scripts/docs-checks.mjs",
   "scripts/export-public.mjs",
+  // Sets up the maintainer's Mac for the checks that GitHub had no Mac for.
+  "scripts/mac-runner-setup.sh",
   "test/docs-checks.test.mjs",
   // The diagrams of the README that is not published.
   "scripts/private-diagrams.mjs",

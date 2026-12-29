@@ -57,6 +57,29 @@ test("the scan finds what it is for", () => {
     assert.equal(lines(right), 0, right);
 });
 
+// Two accounts of one computer run the tests: the first made /tmp/plp-tests, and every test of the other that needed a
+// short path failed, as it could not write there.
+test("each account of the computer has folders of its own, also in /tmp", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const paths = (uid) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", `
+    import { rmdirSync } from "node:fs";
+    import { dirname } from "node:path";
+    process.getuid = () => ${uid};
+    const { temporarySync } = await import("./test/support/temporary.mjs");
+    const made = [temporarySync("x-"), temporarySync("x-", { short: true })];
+    console.log(JSON.stringify(made));
+    // After the folders of the process are gone: the made-up account leaves nothing.
+    process.once("exit", () => { for (const root of new Set(made.map((path) => dirname(dirname(path))))) rmdirSync(root); });
+  `], { encoding: "utf8" }));
+  // No account has these numbers.
+  const [one, other] = [paths(4_000_000_001), paths(4_000_000_002)];
+  for (const [index, path] of one.entries()) {
+    assert.match(path, /\/plp-tests-4000000001\//);
+    assert.match(other[index], /\/plp-tests-4000000002\//);
+  }
+  assert.ok(one[1].startsWith("/tmp/plp-tests-4000000001/"), one[1]);
+});
+
 // A worker's folder outlived a process that ended normally when the main thread had made no
 // folder under that root itself. A process that starts workers through test/support/worker-limit.mjs owns their folders.
 test("a worker's folders go when the process that started it ends, also under a root its main thread never used", async () => {
@@ -75,7 +98,7 @@ test("a worker's folders go when the process that started it ends, also under a 
   `;
   for (const mainUses of [false, true]) {
     const path = execFileSync(process.execPath, ["--input-type=module", "-e", parent(mainUses)], { encoding: "utf8" }).trim();
-    assert.ok(path.startsWith("/tmp/plp-tests/"), path);
+    assert.ok(path.startsWith(`/tmp/plp-tests-${process.getuid()}/`), path);
     assert.equal(existsSync(path), false, `${mainUses ? "main used another root" : "only the worker used it"}: ${path} left`);
   }
 });

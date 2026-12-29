@@ -8,8 +8,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isMainThread } from "node:worker_threads";
 
-/** Where the tests' folders are: in the system's temporary folder, or in /tmp where a path must be short (a socket's). */
-const ROOTS = { usual: join(tmpdir(), "plp-tests"), short: "/tmp/plp-tests" };
+/**
+ * Where the tests' folders are: in the system's temporary folder, or in /tmp where a path must be short (a socket's).
+ * Every account of the computer shares /tmp, and one cannot write into the folder of another: each has its own.
+ */
+const FOLDER = `plp-tests-${process.getuid?.() ?? "u"}`;
+const ROOTS = { usual: join(tmpdir(), FOLDER), short: `/tmp/${FOLDER}` };
 
 const running = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
 const remove = (path) => { try { rmSync(path, { recursive: true, force: true }); } catch { /* the system clears it */ } };
