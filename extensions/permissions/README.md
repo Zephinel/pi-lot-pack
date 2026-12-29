@@ -31,6 +31,8 @@ Permissions looks at each call in this order, except in the mode You Shall Pass.
 
 In every mode but You Shall Pass:
 
+- **When several of your command or tool rules match**, deny wins over ask, and ask wins over allow. It does not matter whether a rule applies to this session, this project or all projects. For folders, `blocked` wins, then `read and change`, then `read only`.
+- **An allow rule for a command or a tool has limits.** It does not open a file with passwords or keys, skip the confirmation of a dangerous command, or let Pi change protected configuration without a question.
 - **Files with passwords or keys**, such as `.env` and `~/.ssh`, stay blocked unless you allow one.
 - **A dangerous command**, such as a recursive removal or a force push, needs a confirmation that allows it once only (denied at `strict`).
 - **Protected configuration**, such as `.git/hooks` or Pi's own settings, is asked about before it is written (denied at `strict`). To run such a file, for example a script of a skill, Pi needs your answer or a rule that names the file.
@@ -38,7 +40,7 @@ In every mode but You Shall Pass:
 
 Always:
 
-- **Your rules come first.** Allow rules are read only from your own files under Pi's agent folder. A file inside a project never grants anything.
+- **Allow rules are read only from your own files** under Pi's agent folder. A file inside a project never grants anything.
 - **When one of your allow rules matches a command and Pi still asks about it**, the question says so in one line below the reason. The page marks an allow rule that [has not let a command run](../../docs/permissions/settings-page.md#rules-for-commands).
 - **Approve for me** (off by default): a model you choose answers routine questions for you, after you agree once to what is sent, with secrets hidden. It never answers about secrets or dangerous commands, and cannot change a deny.
 - **The sandbox** (macOS, off by default): Pi's `bash` runs in an operating-system sandbox that limits writes and reachable sites, so ordinary commands need no question ([what it allows](../../docs/permissions/settings-page.md#sandbox)). While it is off, a question about a sandbox-eligible command offers to turn it on for the session (on other systems, it offers to allow such commands for the session). You Shall Pass does not use it unless you turn on "Use it in You Shall Pass".

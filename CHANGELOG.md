@@ -12,7 +12,7 @@ Close Pi, then do what applies to you:
 - **If you use tool sets and installed `pi-lot-pack-permissions` alone,** install `pi-lot-pack-toolsets` too. If you listed single extensions of `pi-lot-pack` in Pi's settings, add `extensions/toolsets/index.ts` to the list. Tool sets are now an extension of their own. Without it, no tool set limits Pi, even in a session that had one.
 - **If you changed or made tool sets,** move `permissions/state/toolsets.json` to `toolsets.json`. If one of them is named `pure-pi`, rename it in the file, and use the new name in each command or script that starts Pi with `--toolset pure-pi`. Pi does not find the old name and starts without the limits of your set. `/toolset pure-pi` now restarts Pi without extensions.
 - **If you changed settings of pi-notifier,** rename `pi-notifier.json` to `notifier.json`. Until then, the default settings apply.
-- **If your Pi settings name the notifier by a path,** change `extensions/pi-notifier/` to `extensions/notifier/`.
+- **If your Pi settings name Notifier by a path,** change `extensions/pi-notifier/` to `extensions/notifier/`.
 
 Start Pi again, then do what applies to you:
 
@@ -56,6 +56,7 @@ Start Pi again, then do what applies to you:
 - A tool that you allowed before it changed now reads `not set · asks again because the tool changed` in the list, to match the count on the `/permissions` page.
 - The sandbox can be used in You Shall Pass: `Use it in You Shall Pass` on the sandbox page, or `/permissions pass-sandbox`.
 - A question about a sandbox-eligible command offers to turn the sandbox on for the session (or allow commands naming only allowed folders where no sandbox runs). A complex command no longer offers an exact rule that almost never matches again.
+- The macOS sandbox lets Apple's command line tools, such as `/usr/bin/git`, keep their cache in your temporary folder. Nothing else in that folder becomes writable. Before, they printed "couldn't create cache file … Operation not permitted" on every call.
 - In the sandbox, Git over SSH fails at once instead of asking about a site it cannot reach anyway.
 - A `/permissions` command with an unknown option changes nothing and says so.
 - Several `/permissions` commands pasted at once change nothing, and Pi asks for one command at a time. Before, several lines of `/permissions trust` were saved as one folder. If you have such a folder, remove it under `Folders Pi can work in`. A rules file that holds one is not imported.
@@ -72,7 +73,7 @@ Start Pi again, then do what applies to you:
 - Approve for me sends more of what it decides about: up to 16,000 characters of a command (before 2,000), and up to 8,000 of your latest message (before 1,000) and of each input of a tool from an extension (before 200).
 - Approve for me no longer answers for a command that is too long to send in full. Nothing is sent, and you are asked. Before, the model got only the first part.
 - Running a script no longer asks to allow changes to it, for example when Pi runs a script that comes with a skill. A rule that allows `python3` now also lets it run a script in a folder where Pi can only read. With the sandbox on, a command that only possibly changes a protected file, such as `git add .agents/skills/x/SKILL.md`, still asks, but it stays in the sandbox, which blocks such a change. Before, it ran outside the sandbox. **Always allow in this project** ends the question for that file.
-- A question no longer says more than Pi knows. When Pi cannot tell what a program or a tool does with a file, the question says that the file is possibly changed. Before, it said that the file is changed, also where the program only reads it. `ls` outside your folders is said to read file names, and commands such as `curl` and `npm install` are said to be able to use the network.
+- A question no longer says more than Pi knows. When Pi cannot tell what a program or a tool does with a file, the question says that the file is possibly changed. Before, it said that the file is changed, also where the program only reads it. `ls` outside the folders that you let Pi use is said to read file names, and commands such as `curl` and `npm install` are said to be able to use the network.
 - A command that runs scripts from two folders offers one answer for both, **Always allow scripts from these folders in this project**, and saves both. Before, the answer was listed twice and saved the first folder only.
 - When you choose to let a model read a tool's code, the question about that comes next. Before, other questions that were waiting came first. The question also closes when Pi stops.
 - `touch -r FILE` counts FILE as read, not as changed, so a hook or a file in a folder where Pi can only read no longer asks. `touch --reference=FILE` is now checked the same way. Before, that file was not checked.
@@ -84,7 +85,7 @@ Start Pi again, then do what applies to you:
 - If a rule decides a call while Pi is waiting to ask you, Pi is told to make the call again, or why the call is blocked. Allowing two identical calls once each lets Pi retry both. A question that Pi stops or cannot show keeps your earlier answer. If you deny a call or close its question, your earlier answers that allowed it and were not used no longer count.
 - In a read-only tool set with the sandbox on, a question about a command that Pi wants to run outside the sandbox now says that the command runs in the sandbox and cannot change your files. Before, the question said that it runs outside, but it did not.
 - When you allow a blocked command that must run outside the sandbox, Pi can make the call again with its reason worded differently. Before, you were asked a second time.
-- When a model reads a tool's code, a file that is not there in the folders you confirmed is reported as missing instead of refused, and a name written with another spelling, such as a straight apostrophe for a curly one, is found as with Pi's own `read`.
+- When a model reads a tool's code, a file that is missing from the folders you confirmed is reported as missing instead of refused. A name in another spelling, such as a straight apostrophe for a curly one, is found as with Pi's own `read`.
 - Pi reads its own files without asking, in every permission mode: its documents, settings, extensions and skills, and earlier sessions in the current folder. It can also list the file names in the rest of its folder, as `ls ~/.pi/agent` does. Changing the files still asks, and so does a command that can change them, such as `npm run build` in an extension's folder. Files there that can hold a key (`models.json`, `mcp.json`), other projects' sessions and the permission log ask as before. In the macOS sandbox, a complex command that names only these files runs without a question too.
 - The logins of Pi's MCP servers (`mcp-auth.json`) are blocked like `auth.json`. Before, a command could read them.
 - When `PI_CODING_AGENT_DIR` sets another folder for Pi, its logins and settings there are protected like those in `~/.pi/agent`. Before, they were treated as ordinary files.
@@ -121,14 +122,8 @@ Start Pi again, then do what applies to you:
 - When the sandbox setup asks which variables commands can see, `Continue` goes on to the next step. If you leave the list before that, what you selected is kept and the question is asked again.
 - The pages of `/permissions` and `/toolset` open and go back faster, and Pi no longer pauses after you answer a permission question when the log is large.
 - Folders and files are chosen by browsing instead of typing a path, and `New folder…` creates one.
-- The sandbox runtime is 0.0.84 and `unbash` 6.0.6.
+- The sandbox runtime is 0.0.84 and `unbash` 6.0.6. `node-forge` 1.5.0, which the sandbox runtime uses for its certificates, is a security release.
 - Built and tested with Pi 1.12.0.
-
-## 0.1.1
-
-- The macOS sandbox lets Apple's command line tools, such as `/usr/bin/git`, keep their cache in your temporary folder. They printed "couldn't create cache file … Operation not permitted" on every call before, and nothing else in that folder can be written.
-- The sandbox runtime is 0.0.83 and `unbash` 6.0.5. `node-forge` 1.4.4, which the sandbox runtime uses, fixes a security issue.
-- Tested with Pi 1.7.0.
 
 ## 0.1.0
 

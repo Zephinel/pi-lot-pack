@@ -206,7 +206,7 @@ that Sync does not ask for `/reload` for it. Nothing watches the file.
 
 - Pi shows one footer: the extension that sets it last wins. When another extension takes the footer's place during a
   session, with its own footer or Pi's, Super Footer tells you once, and `/super-footer check` says so. It cannot say
-  which extension: Pi does not tell.
+  which extension because Pi does not tell.
 - During `/reload` Pi shows its own footer for a moment.
 - When Pi starts, it shows its own footer until each extension loaded before Super Footer has started. In
   `pi-lot-pack`, Super Footer is the first extension. If an extension in a package before it starts slowly, put the

@@ -9,7 +9,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 
-import { PUBLIC_DOCS } from "../../scripts/public-files.mjs";
+import { publishedFiles } from "../../scripts/public-files.mjs";
 
 import { ANSWERED, WHY, labelFor, text, title, why } from "../../extensions/permissions/copy.ts";
 import { FOUND, LOOK_ENDED, NO_ANSWER, delegateText } from "../../extensions/permissions/delegate-copy.ts";
@@ -28,6 +28,23 @@ import { TEMPLATES } from "../../extensions/sync/templates.ts";
 import { words as toolsetWords } from "../../extensions/toolsets/copy.ts";
 import { ours } from "../../src/permissions/system-error.ts";
 import { readsSource } from "../support/mutation.mjs";
+
+/**
+ * Pi is the assistant or the app. What the extension does itself (saving, reading its own files, comparing) has no actor
+ * that the reader knows. Pi saves its own sessions, and keeps some keys for itself.
+ */
+const PI_AS_EXTENSION = {
+  name: "Pi acting as the extension",
+  pattern: new RegExp([
+    String.raw`\bPi (?:(?:then|also|now|still) )?(?:${[
+      "allowed|blocked|decided|saved|replaces|removed|closed|compares|checks|tracks|tries again",
+      "saves(?! (?:its|this project's) sessions)|keeps(?! for itself)",
+      "could not (?:save|read|write|copy|import|close)|does not (?:save|compare|track)",
+      "cannot (?:save|write|delete|compare|read (?:whether|this\\b))|can neither (?:save|read|write|remove|delete)|can read this again",
+    ].join("|")})\b`,
+    String.raw`\bHow should Pi notify\b`,
+  ].join("|")),
+};
 
 const BANNED = [
   { name: "may (use can or possibly)", pattern: /\bmay\b/i },
@@ -50,7 +67,8 @@ const BANNED = [
   { name: "wordy passive 'Nothing was changed' (use 'Nothing changed')", pattern: /\bNothing was changed\b/ },
   { name: "non-native 'can lack' or 'could not come here'", pattern: /\b(?:can lack|could not come here)\b/i },
   { name: "banned synonym (always ask / refuse / approval / stop allowing / never allow / ask first / never run)", pattern: /\b(always ask|refuse[ds]?|needs your approval|stop allowing|never allow|ask first|never run)\b/i },
-  { name: "Pi acting as the extension", pattern: /\bPi (allowed|blocked|decided|saved|sends|keeps|replaces|removed|closed|could not (save|read|write|copy|import|close))\b|\bHow should Pi notify\b/ },
+  PI_AS_EXTENSION,
+  { name: "Pi sending what the extension sends", pattern: /\bPi sends\b/ },
   { name: "internal extension leak", pattern: /\b(an extension use it|pi-notifier is)\b/i },
   { name: "inconsistent folder name (your folders / the user's folders)", pattern: /\b(your folders|the user's folders)\b/i },
   { name: "bare 'your settings' (use 'permission settings')", pattern: /\byour settings\b/i },
@@ -819,12 +837,13 @@ test("colors are spelled the American way across code and tests", { skip: readsS
 });
 
 const DOC_BANNED = [
+  PI_AS_EXTENSION,
   { name: "ambiguous modal 'may' (use 'can' or 'possibly')", pattern: /(?<!\b\d{1,2}\s)\bmay\b(?!\s+(?:\d{1,2}\b|20\d\d\b))/i },
   { name: "future/conditional tense (would/will)", pattern: /\b(would|will)\b/i },
   { name: "non-native preposition 'on /<command>' (use 'in /<command>')", pattern: /\bon\s+(?:`?\/(?:permissions|toolset|notifier|super-footer|sync|copy-shortcut))\b/ },
   { name: "non-native trailing ', also ...' (use ', including' or 'even')", pattern: /,\s+also\s+(?:a|an|one|those|the|in|on|of|for|when|while|across|not|its)\b/i },
   { name: "phrasal verb (go through / going through / take back / go back to)", pattern: /\b(?:go(?:ing)? through|takes?\s+(?:[^.!?]{0,30}\s+)?back|go(?:es)? back to)\b/i },
-  { name: "British spelling (use American English)", pattern: /\b(?:licences?|recognis(?:e[ds]?|ing)|modelled|modelling|behaviour|cancelling|labelled|colour|grey)\b/i },
+  { name: "British spelling (use American English)", pattern: /\b(?:licences?|recognis(?:e[ds]?|ing)|modelled|modelling|behaviours?|neighbours?|neighbouring|cancelling|labelled|colour|grey)\b/i },
   { name: "comma before because", pattern: /, because\b/i },
   { name: "semicolon chain", pattern: /;/ },
   { name: "double punctuation", pattern: /\.\.(?![./])|\.\)\.|!\.|\?\./ },
@@ -891,25 +910,22 @@ test("wording fence: published docs follow plain wording, American spelling, and
     ["First clause; second clause.", /semicolon chain/],
     ["Done (see note.).", /double punctuation/],
     ["Press `` ` `` and settings may drift.", /ambiguous modal/],
+    ["Each has a near neighbour.", /British spelling/],
+    ...["Pi saves details of decisions.", "Pi then saves them.", "Pi compares times.", "While Pi cannot read whether they are on, nothing is saved.", "It continues when Pi can read this again.", "Pi can neither save this nor remove it.", "Pi tries again after 30 seconds."].map((said) => [said, /Pi acting as the extension/]),
   ]) {
     const [cleaned] = stripMarkdownCode(sample);
     assert.ok(DOC_BANNED.some((rule) => rule.pattern.test(cleaned) && expected.test(rule.name)), `seeded fault missed: ${sample}`);
   }
-  for (const allowed of ["Released on 15 May 2026.", "Updated in May 2026.", "Use A &amp; B."]) {
+  for (const allowed of ["Released on 15 May 2026.", "Updated in May 2026.", "Use A &amp; B.", "Pi cannot read files there.", "Pi can read this folder.", "A key that Pi keeps for itself.", "Pi saves its sessions there.", "Pi asks you."]) {
     const [cleaned] = stripMarkdownCode(allowed);
     assert.equal(DOC_BANNED.some((rule) => rule.pattern.test(cleaned)), false, `false positive on: ${allowed}`);
   }
 
-  const extensionReadmes = readdirSync("extensions")
-    .map((name) => join("extensions", name, "README.md"))
-    .filter((file) => existsSync(file));
-  const skillRefs = readdirSync("extensions", { recursive: true })
-    .map((name) => join("extensions", String(name)))
-    .filter((file) => /\/skills\/[^/]+\/references\/[^/]+\.md$/.test(file));
-  const topDocs = ["THIRD_PARTY_NOTICES.md", "public/README.md", "public/CONTRIBUTING.md", "public/SECURITY.md", "public/CHANGELOG.md", "README.md", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md"]
-    .filter((file) => existsSync(file));
-  const docs = [...new Set([...PUBLIC_DOCS.filter((file) => existsSync(file)), ...extensionReadmes, ...skillRefs, ...topDocs])].sort();
-  assert.ok(docs.length >= 17, `expected published docs, found ${docs.length}`);
+  // Every document that is published, so that a new one is read here without being listed. The ones at the root of the
+  // published copy are in `public/` where that copy is made from; beside them, the README there is read too.
+  const inFolder = (folder) => readdirSync(folder).filter((name) => name.endsWith(".md")).map((name) => join(folder, name));
+  const docs = [...new Set([...publishedFiles(".").filter((file) => file.endsWith(".md")), ...(existsSync("public") ? [...inFolder("public"), "README.md"] : inFolder("."))])].sort();
+  for (const file of ["README.md", "THIRD_PARTY_NOTICES.md", "docs/permissions/limits.md", "extensions/sync/README.md", "extensions/notifier/skills/notifier/SKILL.md", "test/permissions/corpus/README.md"]) assert.ok(docs.includes(file), `${file} is read`);
 
   const violations = [];
   for (const file of docs) {

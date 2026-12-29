@@ -130,7 +130,7 @@ test("a switch that cannot be read for a while: Pi says so, collects nothing, de
   await until(async () => { await pi.call("bash", { command: "git log" }, "c2"); await written(pi); return !stateOf(box).current(true); });
   assert.equal(textOf(box), before);
   await pi.command("diagnostics status");
-  assert.match(pi.ui.notices.at(-1).message, /cannot read whether permission diagnostics are on/);
+  assert.match(pi.ui.notices.at(-1).message, /the setting for permission diagnostics cannot be read/);
   assert.doesNotMatch(pi.ui.notices.at(-1).message, /^Permission diagnostics are (?:on|off)\./m);
   const [main] = await pi.page("");
   assert.match(main.options.find((option) => option.startsWith("Permission diagnostics")), /paused/);

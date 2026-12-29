@@ -3,12 +3,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { SOUNDS } from "../extensions/notifier/sounds.ts";
-import { absoluteLinks, buildPackages, isPrerelease, problemsOf, SINGLES } from "../scripts/packages.mjs";
+import { absoluteLinks, buildPackages, isPrerelease, problemsOf, relativeLinks, SINGLES } from "../scripts/packages.mjs";
 import { readsSource } from "./support/mutation.mjs";
 import { temporarySync } from "./support/temporary.mjs";
 
@@ -122,6 +122,33 @@ test("an import is read from import statements, not from a string that holds the
 test("a README's relative links and pictures point into the repository on GitHub", () => {
   const text = absoluteLinks("![Looks](images/looks.webp) [settings](../../docs/super-footer/settings-page.md#undo) [top](#install) [site](https://pi.dev) <img src=\"images/a.png\">", "extensions/super-footer/README.md");
   assert.equal(text, `![Looks](${RAW}extensions/super-footer/images/looks.webp) [settings](https://github.com/Zephinel/pi-lot-pack/blob/main/docs/super-footer/settings-page.md#undo) [top](#install) [site](https://pi.dev) <img src="${RAW}extensions/super-footer/images/a.png">`);
+});
+
+test("a badge, a picture that is a link, has both its addresses made absolute", () => {
+  const blob = "https://github.com/Zephinel/pi-lot-pack/blob/main/";
+  assert.equal(absoluteLinks("[![License](https://img.shields.io/a.svg)](LICENSE) [![Look](images/a.png)](docs/configuration.md#b) [a [b] c](d.md)", "README.md"),
+    `[![License](https://img.shields.io/a.svg)](${blob}LICENSE) [![Look](${RAW}images/a.png)](${blob}docs/configuration.md#b) [a [b] c](${blob}d.md)`);
+  assert.equal(absoluteLinks('<a href="LICENSE"><img src="images/a.png"></a>', "README.md"), `<a href="${blob}LICENSE"><img src="${RAW}images/a.png"></a>`);
+});
+
+test("no document of a package has a link that leads nowhere from where it is read", { skip: readsSource }, () => {
+  const built = buildPackages(root, temporarySync("packages-"));
+  for (const { name, folder, files } of built) {
+    // npm shows the README on a page of its own, and people read the changelog alone: nothing relative is left in either.
+    for (const file of ["README.md", "CHANGELOG.md"]) assert.deepEqual(relativeLinks(readFileSync(join(folder, file), "utf8")), [], `${name}: ${file}`);
+    // Any other document can link to what comes with it.
+    for (const file of files.filter((one) => one.endsWith(".md"))) for (const link of relativeLinks(readFileSync(join(folder, file), "utf8"))) {
+      const target = join(folder, dirname(file), link.replace(/#.*/, ""));
+      assert.ok(target.startsWith(folder) && existsSync(target), `${name}: ${file} links to ${link}`);
+    }
+  }
+  // Every way to write a relative link is seen, and none in code or to another site.
+  assert.deepEqual(relativeLinks('[a](b.md) ![c](d.png "e") [![f](https://x.y/z.svg)](LICENSE)\n[g]: h.md\n<img src="i.png"> `[j](k.md)`\n```\n[l](m.md)\n```\n[n](#o) [p](mailto:q@r.s) [t](//u.v)'), ["b.md", "d.png", "LICENSE", "h.md", "i.png"]);
+  // The release script finds such a link too.
+  const [first] = built;
+  writeFileSync(join(first.folder, "README.md"), "[licence](LICENSE)");
+  writeFileSync(join(first.folder, "CHANGELOG.md"), "[limits](docs/permissions/limits.md) [licence](LICENSE)");
+  assert.deepEqual(problemsOf(first).map((problem) => problem.replace(/^[^:]*: /, "")).sort(), ["CHANGELOG.md links to docs/permissions/limits.md, which is not in the package", "README.md links to LICENSE, which the npm page cannot follow"]);
 });
 
 test("Super Footer is the first extension of pi-lot-pack, so its footer replaces Pi's before the others' session start runs", () => {

@@ -26,7 +26,7 @@ The defaults are in [`notifier-config.ts`](../../extensions/notifier/notifier-co
 
 ## Settings for one event (`events.<event>`)
 
-A custom event (`<extension>.<name>`) is written here by the notifier the first time its extension, or the adapter of its extension, declares it: its `name`, its `when` and its `tone`. Choosing on the `/notifier` page writes the rest.
+A custom event (`<extension>.<name>`) is written here by Notifier the first time its extension, or the adapter of its extension, declares it: its `name`, its `when` and its `tone`. Choosing on the `/notifier` page writes the rest.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
@@ -58,7 +58,7 @@ A custom event (`<extension>.<name>`) is written here by the notifier the first 
 
 ## Sounds and the command hook
 
-- **Sounds**: 28 sounds come with the notifier in [`extensions/notifier/sounds/<name>.wav`](../../extensions/notifier/sounds), grouped by event. Set `events.<event>.tone` or use `Sound to play` on an event's page to choose one. The names, by the event they were made for:
+- **Sounds**: 28 sounds come with Notifier in [`extensions/notifier/sounds/<name>.wav`](../../extensions/notifier/sounds), grouped by event. Set `events.<event>.tone` or use `Sound to play` on an event's page to choose one. The names, by the event they were made for:
 
   | Made for | Sounds |
   |---|---|

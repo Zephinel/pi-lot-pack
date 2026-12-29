@@ -49,6 +49,7 @@ const PICTURES = {
   ...Object.fromEntries([
     ["mode", "Permission mode"], ["sandbox", "Sandbox"], ["approve-for-me", "Approve for me"], ["folders", "Folders Pi can work in"], ["commands", "Rules for commands"],
     ["tools", "Tools from extensions"], ["passwords", "Passwords and keys"], ["decisions", "Recent decisions"], ["session", "Allowed for this session only"],
+    ["diagnostics", "Permission diagnostics"],
   ].map(([name, row]) => [`permissions-${name}`, { file: `extensions/permissions/images/${name}.png`, title: `/permissions: ${row}`, draw: () => drawPermissionsPage(row) }])),
   "super-footer-presets": { file: "extensions/super-footer/images/presets.webp", title: "Super Footer: the four presets, while Pi works", draw: drawPresets },
   // Its first frame is also the picture of the super-footer package in Pi's package gallery, which shows a still.

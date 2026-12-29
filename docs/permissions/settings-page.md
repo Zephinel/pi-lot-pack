@@ -128,10 +128,12 @@ What you allowed for this session only: commands, tools, folders and files, a pe
 
 ## Permission diagnostics
 
-Off by default. When they are on, Pi saves details of permission decisions on this computer, so that you can find out why a call was asked about, allowed or denied: the call, the rules then, your latest messages, what Approve for me received and answered, your answer, and how the call ended. Nothing is uploaded, and no decision changes.
+![The page of permission diagnostics: off, what they are for, and the switch that turns them on](../../extensions/permissions/images/diagnostics.png)
+
+Off by default. When they are on, details of permission decisions are saved on this computer. They help you find out why a call was asked about, allowed or denied. The details are the call, the rules at that time, your latest messages, what Approve for me received and answered, your answer, and how the call ended. Nothing is uploaded, and no decision changes.
 
 - **Permission diagnostics** turns them on or off. Turning them on shows what is saved and asks you to confirm, each time. This works only in Pi's terminal. They stay on in every Pi window and new session until you turn them off.
-- **Delete the saved diagnostics…** deletes them after a question, and says so when some could not be deleted. Your rules and the recent decisions stay. While Pi cannot read whether diagnostics are on, collecting is paused and nothing is deleted. To delete the files in that case, turn diagnostics off first. Turning them off deletes no saved files.
+- **Delete the saved diagnostics…** deletes them after a question, and says so when some could not be deleted. Your rules and the recent decisions stay. While the setting for diagnostics cannot be read, collecting is paused and nothing is deleted. To delete the files in that case, turn diagnostics off first. Turning them off deletes no saved files.
 
 Messages that you wrote before you turned diagnostics on, or before you deleted what was saved, are not saved.
 

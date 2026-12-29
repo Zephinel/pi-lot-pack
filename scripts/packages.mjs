@@ -11,8 +11,9 @@
 // for it.
 //
 // What a package holds follows the `files` list of `package.json`: its folders, without the tests and pictures there.
-// The README is the package's own (the public one, or the extension's), its relative links made absolute, as the npm
-// page cannot follow a link inside the repository.
+// The README is the package's own (the public one, or the extension's). Its relative links and those of the changelog are
+// made absolute, as the npm page cannot follow a link inside the repository. In every other document of a package, so are
+// the links to what the package does not hold.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -75,7 +76,7 @@ export const SINGLES = [
   },
   {
     name: "pi-lot-pack-sync",
-    description: "Keeps Pi's settings and files the same on your computers, through a folder or a Git repository.",
+    description: "Keeps Pi's settings and files the same on your computers, through a Git repository, a folder or a network folder, and continues Pi's sessions on another computer.",
     folders: ["extensions/sync", "extensions/shared"],
     extensions: ["./extensions/sync/index.ts"],
     readme: "extensions/sync/README.md",
@@ -106,18 +107,36 @@ function walk(root, folder) {
   return found;
 }
 
-/** Relative links and pictures of a README at `at` (a path from the root) as links into the repository on GitHub. */
-export function absoluteLinks(text, at) {
-  const base = posix.dirname(at);
+/** A Markdown link or picture: its text can hold brackets of its own, as a badge does, a picture that is a link. */
+const LINK = /(!?)\[((?:[^[\]]|\[[^[\]]*\])*)\]\(([^)\s]+)\)/g;
+/** The address of a link or a picture in HTML. */
+const HTML_LINK = /(<(?:img|a)\b[^>]*\b(src|href)=")([^"]+)(")/g;
+const isRelative = (link) => !/^(?:[a-z][a-z+.-]*:|#|\/\/)/i.test(link);
+/** The path from the root that a relative link of the document at `at` leads to, and its anchor. */
+function targetOf(link, at) {
+  const [path, anchor = ""] = link.split(/(?=#)/);
+  return { path: posix.normalize(posix.join(posix.dirname(at), path)), anchor };
+}
+
+/**
+ * Relative links and pictures of a document at `at` (a path from the root) as links into the repository on GitHub.
+ * `stays`: whether a path from the root is where the document will be read, so that a link to it is left as it is.
+ */
+export function absoluteLinks(text, at, stays = () => false) {
   const target = (link, picture) => {
-    if (/^(?:[a-z][a-z+.-]*:|#|\/\/)/i.test(link)) return link;
-    const [path, anchor = ""] = link.split(/(?=#)/);
-    const full = posix.normalize(posix.join(base, path));
-    return `${picture ? RAW : BLOB}${full}${anchor}`;
+    if (!isRelative(link)) return link;
+    const { path, anchor } = targetOf(link, at);
+    return stays(path) ? link : `${picture ? RAW : BLOB}${path}${anchor}`;
   };
-  return text
-    .replace(/(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, (_, bang, label, link) => `${bang}[${label}](${target(link, Boolean(bang))})`)
-    .replace(/(<img\b[^>]*\bsrc=")([^"]+)(")/g, (_, before, link, after) => `${before}${target(link, true)}${after}`);
+  const links = (part) => part.replace(LINK, (_, bang, label, link) => `${bang}[${links(label)}](${target(link, Boolean(bang))})`);
+  return links(text).replace(HTML_LINK, (_, before, kind, link, after) => `${before}${target(link, kind === "src")}${after}`);
+}
+
+/** The relative links of a document, also of a kind that `absoluteLinks` does not rewrite: with a title, in angle brackets, or defined apart from their text. Not those in code. */
+export function relativeLinks(text) {
+  const prose = text.replace(/^\s*(`{3,})[\s\S]*?^\s*\1/gm, "").replace(/(`+)(?!`).+?\1(?!`)/g, "");
+  return [/\]\(\s*<?([^)\s>]+)/g, /^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)/gm, /<[a-z][^>]*\b(?:src|href|srcset)\s*=\s*["']?([^"'\s>]+)/gi]
+    .flatMap((pattern) => [...prose.matchAll(pattern)].map((match) => match[1])).filter(isRelative);
 }
 
 /** Whether a version is a prerelease: `0.2.0-alpha.0`, not `0.2.0` or `0.2.0+a-b`. */
@@ -162,13 +181,19 @@ export function buildPackages(root, out, { confirmed = false } = {}) {
     // say an extension sends what none does.
     const carries = (file) => { const source = /^extensions\/notifier\/adapters\/([^/]+)\.json$/.exec(file)?.[1]; return !source || one.extensions.includes(`./extensions/${source}/index.ts`); };
     const files = [...new Set(one.folders.flatMap((entry) => walk(root, entry)))].filter(kept).filter(carries);
+    const holds = (path) => files.some((file) => file === path || file.startsWith(`${path.replace(/\/$/, "")}/`));
     for (const file of files) {
       mkdirSync(dirname(join(folder, file)), { recursive: true });
-      cpSync(join(root, file), join(folder, file));
+      if (file.endsWith(".md")) writeFileSync(join(folder, file), absoluteLinks(readFileSync(join(root, file), "utf8"), file, holds));
+      else cpSync(join(root, file), join(folder, file));
     }
     // In the development repository the licence and changelog are in `public/`, the notices at the root, as in the public one.
     const legal = ["LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md"].filter((file) => existsSync(join(top, file)) || existsSync(join(root, file)));
-    for (const file of legal) cpSync(existsSync(join(top, file)) ? join(top, file) : join(root, file), join(folder, file));
+    for (const file of legal) {
+      const from = existsSync(join(top, file)) ? join(top, file) : join(root, file);
+      if (file.endsWith(".md")) writeFileSync(join(folder, file), absoluteLinks(readFileSync(from, "utf8"), file));
+      else cpSync(from, join(folder, file));
+    }
     const at = one === all ? "README.md" : one.readme;
     writeFileSync(join(folder, "README.md"), absoluteLinks(readFileSync(join(one === all ? top : root, one.readme), "utf8"), at));
     const imports = importsOf(folder, files);
@@ -208,7 +233,7 @@ export function importsOf(folder, files) {
   return names;
 }
 
-/** What is wrong with a built package: a relative import that leaves it or finds nothing, an undeclared package, an entry that is not there. */
+/** What is wrong with a built package: a relative import that leaves it or finds nothing, an undeclared package, an entry that is not there, a link of a document that leads nowhere from it. */
 export function problemsOf({ folder, files }) {
   const problems = [];
   const manifest = JSON.parse(readFileSync(join(folder, "package.json"), "utf8"));
@@ -228,6 +253,13 @@ export function problemsOf({ folder, files }) {
     }
   }
   for (const entry of [...manifest.pi.extensions, ...(manifest.pi.skills ?? [])]) if (!existsSync(join(folder, entry))) problems.push(`${manifest.name}: ${entry} is not in the package`);
+  for (const file of files.filter((one) => one.endsWith(".md"))) {
+    for (const link of relativeLinks(readFileSync(join(folder, file), "utf8"))) {
+      const { path } = targetOf(link, file);
+      if (file === "README.md") problems.push(`${manifest.name}: ${file} links to ${link}, which the npm page cannot follow`);
+      else if (path.startsWith("..") || !existsSync(join(folder, path))) problems.push(`${manifest.name}: ${file} links to ${link}, which is not in the package`);
+    }
+  }
   for (const file of files) if (/(?:^|\/)(?:test|images)\//.test(file)) problems.push(`${manifest.name}: ${file} is a test or a picture`);
   return problems;
 }

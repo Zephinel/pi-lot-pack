@@ -8,8 +8,8 @@ type Bytes = number | undefined;
 /** Why nothing is saved now. */
 const PAUSED = {
   full: "Collecting is paused because the diagnostics use 1 GB. To continue, delete them.",
-  unwritable: "Collecting is paused because the diagnostics could not be written. Pi tries again after 30 seconds.",
-  unknown: "Collecting is paused because Pi cannot read whether permission diagnostics are on. It continues when Pi can read this again. To stop it, turn permission diagnostics off.",
+  unwritable: "Collecting is paused because the diagnostics could not be written. Collecting tries again after 30 seconds.",
+  unknown: "Collecting is paused because the setting for permission diagnostics cannot be read. It continues when the setting is readable again. To stop it, turn permission diagnostics off.",
 } as const;
 
 export const diagnosticsText = {
@@ -29,7 +29,7 @@ export const diagnosticsText = {
   /** The one question before anything is collected. */
   consentTitle: "Turn on permission diagnostics?",
   consentBody: (folder: string) => [
-    "Pi then saves details of permission decisions, so that you can find out why a call was asked about, allowed or denied. This continues in every Pi window and new session until you turn it off.",
+    "When they are on, details of permission decisions are saved. They help you find out why a call was asked about, allowed or denied. This continues in every Pi window and new session until you turn it off.",
     "",
     "What is saved:",
     "- commands and what tools are called with, including in subagents",
