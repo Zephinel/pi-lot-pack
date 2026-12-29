@@ -52,7 +52,7 @@ Choosing which tools Pi can use is the [toolsets](../toolsets/README.md) extensi
 
 ## The status in the footer
 
-Pi's footer shows one line: the permission mode, then items needing attention such as `sandbox on`. With [Super Footer](../super-footer/README.md), each part is its own module that you can place and style: `status.permissions` (mode), `status.permissions-delegate`, `status.permissions-problems`, `status.permissions-reading` and `status.permissions-sandbox`. `status.permissions-deciding` appears while Approve for me takes long without a dialog. Empty parts stay hidden.
+Pi's footer shows one line: the permission mode, then items needing attention such as `sandbox on`. With [Super Footer](../super-footer/README.md), each part is its own module that you can place and style: `status.permissions` (mode), `status.permissions-delegate`, `status.permissions-problems`, `status.permissions-reading` and `status.permissions-sandbox`. `status.permissions-deciding` appears while Approve for me takes long without a dialog. Empty parts stay hidden. The browser page of Super Footer lists `-delegate`, `-problems`, `-reading` and `-sandbox` with an example before they show, so you can place them in advance.
 
 ## The settings page
 

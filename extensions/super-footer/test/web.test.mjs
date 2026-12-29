@@ -423,7 +423,7 @@ test("the server answers only its token and its own host name, takes changes onl
 });
 
 /** Super Footer in a Pi with a footer drawn and a caveman status, as the terminal page tests have it. */
-function pi(statuses = new Map([["caveman", "caveman level: FULL"]])) {
+function pi(statuses = new Map([["caveman", "caveman level: FULL"]]), events = { on: () => () => {}, emit: () => {} }, others = () => {}) {
   try { initTheme(); } catch { /* already */ }
   const agentDir = temporarySync("super-footer-web-");
   const handlers = new Map();
@@ -446,12 +446,14 @@ function pi(statuses = new Map([["caveman", "caveman level: FULL"]])) {
   };
   superFooter({
     on: (name, handler) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
-    events: { on: () => () => {}, emit: () => {} },
+    events,
     registerCommand: (name, command) => commands.set(name, command),
     exec: async (command, args) => { if (["open", "xdg-open", "cmd"].includes(command)) { opened.push(args.at(-1)); return { stdout: "", code: 0, killed: false, truncated: false }; } return { stdout: "", code: 1, killed: false, truncated: false }; },
     getSettings: () => ({ packages: [] }),
     getThinkingLevel: () => "off",
   }, { agentDir: () => agentDir, nerdFound: () => false, remote: () => false });
+  // Extensions loaded after this one: Pi loads every one before the first session starts.
+  others();
   for (const handler of handlers.get("session_start") ?? []) handler({ reason: "startup" }, ctx);
   record.footer.render(100);
   const file = join(agentDir, "pi-lot-pack", "super-footer.json");
@@ -490,6 +492,30 @@ test("/super-footer web opens the page in the browser; a color picked there is s
   assert.deepEqual(JSON.parse(refused.data), { ok: false, why: words.web.refused.othersStay });
   host.end();
   await assert.rejects(call(url));
+});
+
+test("an extension loaded before or after the footer says in advance which status it has: the page has it, the terminal does not", async () => {
+  for (const first of [true, false]) {
+    const listeners = new Map();
+    const events = { on: (channel, handler) => { listeners.set(channel, [...(listeners.get(channel) ?? []), handler]); return () => {}; }, emit: (channel, data) => { for (const handler of listeners.get(channel) ?? []) handler(data); } };
+    const todo = () => events.on("super-footer:hello", () => events.emit("super-footer:status", { v: 1, key: "todo", sample: "todo 3/7" }));
+    if (first) todo();
+    const statuses = new Map();
+    const host = pi(statuses, events, first ? undefined : todo);
+    try {
+      await host.run("web");
+      const url = host.opened[0];
+      const state = async () => JSON.parse((await call(`${url}events`, { firstEvent: true })).data.split("\n\n")[0].split("data: ")[1]);
+      assert.ok((await state()).sampled.includes("status.todo"));
+      const { body } = await post(url, "act", { page: "w".repeat(20), action: { type: "move", id: "status.todo", row: 0, side: "left", index: 0, aimed: rowKey((await state()).rows[0]) } });
+      assert.equal(body.ok, true, JSON.stringify(body));
+      assert.equal(host.saved().presets.balanced.rows[0].left[0], "status.todo");
+      assert.doesNotMatch(host.record.footer.render(100).join("\n"), /todo/, "nothing in the terminal while it has no text");
+      statuses.set("todo", "todo 5/7");
+      assert.match(host.record.footer.render(100).join("\n"), /todo 5\/7/, "its text comes at the place it was given");
+      assert.ok(!(await state()).sampled.includes("status.todo"));
+    } finally { host.end(); }
+  }
 });
 
 test("a color for the fill picked on the page is drawn in the terminal at once", async () => {
@@ -606,6 +632,74 @@ test("a module the session has nothing for is sample, read from the session as i
   const drawn = new Set(frameNow(input).rows.flat().map((run) => run.id));
   for (const id of ["git.status", "git.lines", "pr", "runtime"]) assert.ok(drawn.has(id), `${id} drawn from the sample`);
   assert.equal(state.modules.find((one) => one.id === "git.status").values.find((value) => value.name === "staged").now, "1", "a value for a format shows the sample");
+});
+
+/** A session in which nothing sets a status, and an extension that said it sometimes has one. */
+const quiet = (settings = DEFAULTS, over = {}) => ({ ...inputs(settings, { ...SAMPLE, statuses: [] }), statusSamples: [{ key: "todo", text: "todo 3/7" }], ...over });
+const placing = (...left) => ({ ...DEFAULTS, rows: [{ left: ["cwd", ...left], right: ["*"] }] });
+const textOf = (runs, id) => runs.filter((run) => run.id === id).map((run) => run.text).join("").trim();
+
+test("a status that an extension said in advance can be placed and styled before it shows", () => {
+  const state = stateOf(quiet());
+  const module = state.modules.find((one) => one.id === "status.todo");
+  assert.equal(module?.group, "extensions");
+  assert.equal(textOf(state.chips["status.todo"], "status.todo"), "todo 3/7");
+  assert.ok(state.sampled.includes("status.todo"));
+  const { texts } = variantsNow(quiet(), "status.todo");
+  assert.equal(textOf(texts.default, "status.todo"), "todo 3/7", "each choice is drawn on the sample");
+  // Its choices show it alone, not what other extensions say meanwhile; so do a built-in module's.
+  const busy = quiet(DEFAULTS, { snapshot: { ...SAMPLE, statuses: [{ key: "other", text: "other on" }] } });
+  for (const id of ["status.todo", "cwd"]) assert.deepEqual([...new Set(variantsNow(busy, id).texts.default.map((run) => run.id))], [id]);
+  for (const [id, runs] of Object.entries(stateOf(busy).chips)) assert.ok(runs.every((run) => run.id === undefined || run.id === id), `the chip of ${id} is that module alone`);
+  // In no row it is drawn nowhere: `*` holds what is there now, so samples never crowd it.
+  assert.equal(textOf(frameNow(quiet()).rows.flat(), "status.todo"), "");
+  const placed = quiet(placing("status.todo"));
+  assert.equal(textOf(frameNow(placed).rows.flat(), "status.todo"), "todo 3/7");
+  assert.equal(textOf(frameNow(quiet({ ...placing("status.todo"), sampleData: false })).rows.flat(), "status.todo"), "", "without sample data, as the terminal");
+  assert.equal(textOf(frameNow(quiet({ ...placing("status.todo"), hide: ["status.todo"] })).rows.flat(), "status.todo"), "", "hidden");
+  assert.deepEqual(compose({ ...SAMPLE, statuses: [] }, placing("status.todo"), words).flatMap((row) => [...row.left, ...row.right]).map((item) => item.id), ["cwd"], "the terminal draws nothing for it");
+});
+
+test("a status with a text now is that text, not its sample; the library keeps its order as texts come and go", () => {
+  const statuses = [{ key: "alpha", text: "alpha on" }, { key: "todo", text: "todo 5/7" }];
+  const live = { ...quiet(placing("status.todo")), snapshot: { ...SAMPLE, statuses } };
+  assert.equal(textOf(frameNow(live).rows.flat(), "status.todo"), "todo 5/7");
+  assert.ok(!stateOf(live).sampled.includes("status.todo"));
+  assert.ok(!frameNow(live).sampled.includes("status.todo") && frameNow(quiet()).sampled.includes("status.todo"), "each frame says it for itself");
+  const same = { ...live, snapshot: { ...SAMPLE, statuses: [{ key: "todo", text: "todo 3/7" }] } };
+  assert.ok(!stateOf(same).sampled.includes("status.todo"), "a text that reads as the sample is a text");
+  const order = (input) => stateOf(input).modules.map((one) => one.id).filter((id) => id.startsWith("status."));
+  const both = { statusSamples: [{ key: "todo", text: "todo 3/7" }, { key: "alpha", text: "alpha on" }] };
+  assert.deepEqual(order(quiet(DEFAULTS, both)), ["status.alpha", "status.todo"]);
+  for (const one of statuses) assert.deepEqual(order({ ...quiet(DEFAULTS, both), snapshot: { ...SAMPLE, statuses: [one] } }), ["status.alpha", "status.todo"]);
+});
+
+test("the page says why a module is not in the footer: no room only where the footer had no room for it", () => {
+  const why = (input, id) => { const page = pageWith({ ...stateOf(input), frame: frameNow(input) }); return page.run(`notDrawnWhy(${JSON.stringify(id)})`); };
+  const long = { snapshot: { ...SAMPLE, statuses: [{ key: "first", text: "first ".repeat(20) }, { key: "todo", text: "todo 3/7 ".repeat(20) }] }, width: 80 };
+  assert.equal(why(quiet(placing("status.todo")), "status.todo"), undefined, "its sample is drawn");
+  assert.equal(why(quiet({ ...placing("status.todo"), sampleData: false }), "status.todo"), "sampleOff");
+  assert.equal(why(quiet(placing("status.gone")), "status.gone"), "empty", "no extension said anything of it");
+  assert.equal(why(quiet({ ...placing("status.gone"), sampleData: false }), "status.gone"), "empty");
+  assert.equal(why(quiet(placing("other.item")), "other.item"), "empty", "an item whose extension sends nothing now");
+  assert.equal(why(quiet(placing("status.first", "status.todo"), long), "status.todo"), "noRoom");
+  assert.equal(why(quiet(placing(), long), "status.todo"), "noRoom", "at `*`");
+  assert.equal(why(quiet({ ...placing("status.todo"), hide: ["status.todo"] }), "status.todo"), "hidden");
+  assert.equal(why(quiet(), "status.todo"), "atOthers", "in no row: not \"not placed\", as its text comes at `*`");
+  assert.equal(why(quiet(), "host"), "notPlaced");
+  const without = { ...DEFAULTS, rows: [{ left: ["cwd", "status.first"], right: [] }] };
+  assert.equal(why(quiet(without, long), "*"), "notPlaced", "a text with no `*` to go to stands at the end of the last row");
+  assert.equal(why(quiet(without, long), "status.todo"), "noRoom");
+  assert.equal(why(quiet(), "*"), "others");
+  assert.equal(why(quiet(placing(), long), "*"), undefined, "one of the two at `*` is drawn");
+  assert.equal(why(quiet(placing("status.first"), long), "*"), "noRoom", "there is something for `*`, and no room for it");
+  assert.equal(why(quiet(DEFAULTS, { snapshot: { ...SAMPLE, statuses: [{ key: "todo", text: "todo 5/7" }] } }), "*"), undefined);
+  // An item placed by name with no room for it is counted (`+1`): the count is nothing at `*`.
+  const item = { segments: [{ id: "build.state", text: "build running", short: undefined, tone: "text", priority: 0 }], width: 20 };
+  const counted = quiet({ ...DEFAULTS, rows: [{ left: ["cwd", "build.state"], right: ["*"] }] }, item);
+  assert.ok(frameNow(counted).rows.flat().some((run) => run.text.includes("+1")), "the item is counted");
+  assert.equal(why(counted, "build.state"), "noRoom");
+  assert.equal(why(counted, "*"), "others");
 });
 
 test("the page: a status with no room at `*` is not drawn; dropped on the library from `*` it is hidden", () => {
@@ -2736,14 +2830,40 @@ test("a row is drawn again when which of its modules are sample changes, its tex
   const frame = frameNow(inputs(DEFAULTS));
   const state = stateOf(inputs(DEFAULTS));
   const id = frame.rows.flat().find((run) => run.id).id;
-  const page = pageDom({ ...state, sampled: [id], frame });
+  const page = pageDom({ ...state, frame });
   page.run("document.querySelectorAll = (selector) => (selector === '.row' ? [...$('above').children, ...$('below').children] : [])");
-  page.dispatch("frame", frame);
+  page.dispatch("frame", { ...frame, sampled: [id] });
   const marked = () => page.all(page.element("below")).concat(page.all(page.element("above"))).filter((node) => node.dataset && node.dataset.id === id).map((node) => node.className);
   assert.ok(marked().some((name) => name.includes("sample")), marked().join());
-  page.dispatch("state", { ...state, sampled: [] });
-  page.dispatch("frame", frame);
+  // The frame itself says it: no new state is needed, which comes less often.
+  page.dispatch("frame", { ...frame, sampled: [] });
   assert.ok(marked().length && !marked().some((name) => name.includes("sample")), marked().join());
+});
+
+test("the tip of a status with nothing to show says so, and never that there is no room for it", () => {
+  const noteOn = (input, id) => {
+    const page = pageDom({ ...stateOf(input), frame: frameNow(input) });
+    const chip = { dataset: { id }, getBoundingClientRect: () => ({ left: 0, top: 300, width: 100, height: 30, right: 100, bottom: 330 }), closest: (selector) => (selector === ".segmented" ? null : chip) };
+    page.set("getComputedStyle", () => ({ boxShadow: "none" }));
+    page.set("target", chip);
+    page.run("document.elementFromPoint = () => target; tipKey = keyOf(target); showTip()");
+    return page.all(page.element("tip")).filter((node) => node.className === "tip-note").map((node) => node.textContent);
+  };
+  assert.deepEqual(noteOn(quiet(), "status.todo"), [words.web.sampleNote], "in no row");
+  assert.deepEqual(noteOn(quiet(placing("status.todo")), "status.todo"), [words.web.sampleNote]);
+  assert.deepEqual(noteOn(quiet({ ...placing("status.todo"), sampleData: false }), "status.todo"), [words.web.sampleOffNote]);
+  assert.deepEqual(noteOn(quiet(placing("status.gone")), "status.gone"), [words.web.emptyNote]);
+  const long = { snapshot: { ...SAMPLE, statuses: [{ key: "first", text: "first ".repeat(20) }, { key: "todo", text: "todo 3/7 ".repeat(20) }] }, width: 80 };
+  assert.deepEqual(noteOn(quiet(placing("status.first", "status.todo"), long), "status.todo"), [words.web.noRoomNote]);
+});
+
+test("a look's own sample goes with it: the footer as saved is faded as its own frame says", () => {
+  const input = quiet(placing("status.todo"));
+  const frame = frameNow(input);
+  const page = pageDom({ ...stateOf(input), frame });
+  page.dispatch("frame", frame);
+  page.run("S.frame = { ...S.frame, sampled: [] }; S.sampled = []; showSaved()");
+  assert.equal(page.run("S.sampled.includes('status.todo')"), true);
 });
 
 test("a tip for a button in a group stands over that button, clear of the group's outline; it goes when anything scrolls", () => {

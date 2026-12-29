@@ -44,6 +44,9 @@ type Messages = ContextWithSystemEvent["messages"];
 /** The tools of a session, as Pi hands them to a tool that may hide some. */
 interface Loadout { readonly declared: readonly { name: string }[] }
 export const STATUS_KEY = "toolset";
+/** Super Footer's public messages, by name: it says hello, and is told of a status that shows only now and then. */
+const FOOTER_HELLO = "super-footer:hello";
+const FOOTER_STATUS = "super-footer:status";
 export const ENTRY_TYPE = "toolset";
 export const FLAG = TOOLSET_FLAG;
 export const CYCLE_KEY = TOOLSET_CYCLE_KEY;
@@ -88,6 +91,9 @@ export function createToolsets(pi: ExtensionAPI, options: ToolsetOptions = {}) {
     const on = limits(current);
     try { context.ui.setStatus(STATUS_KEY, on ? words.status(current.name, current.bash === "read-only" && !sandboxed(), hasSandbox()) : undefined); } catch { /* no status line in this mode */ }
   };
+
+  // `normal` shows no status. A footer that asks is told of it, so that the user can place it before a set shows one.
+  pi.events.on(FOOTER_HELLO, () => pi.events.emit(FOOTER_STATUS, { v: 1, key: STATUS_KEY, sample: words.status("read-only", false, false) }));
 
   /**
    * The set of this name as the file has it now, or none. `known`: a set the session has; where the file cannot say what the

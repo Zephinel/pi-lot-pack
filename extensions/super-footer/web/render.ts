@@ -9,6 +9,7 @@ import { colorToRgb, indexedColor, parseColor, visibleWidth } from "@earendil-wo
 import { compose } from "../compose.ts";
 import { contrast, READABLE } from "../contrast.ts";
 import type { Words } from "../copy.ts";
+import { statusId } from "../modules/index.ts";
 import type { Snapshot } from "../modules/types.ts";
 import type { JointOwners } from "../layout.ts";
 import { isRule, SCHEMES } from "../palettes.ts";
@@ -215,9 +216,11 @@ export function chipsOf(drawing: Drawing, ids: readonly string[]): Record<string
 
 /** One module in each of `styles`, for the color and effect choices: each drawn as it would be. */
 export function variantsOf(drawing: Drawing, id: string, styles: readonly Settings["styles"][string][]): (readonly Run[])[] {
+  // Alone: the other statuses, which no row here names, would come at the end of its row.
+  const alone = { ...drawing, snapshot: { ...drawing.snapshot, statuses: drawing.snapshot.statuses.filter((one) => statusId(one.key) === id) } };
   return styles.map((style) => {
     const settings = { ...drawing.settings, rows: [{ left: [id], right: [] }], hide: [], styles: { ...drawing.settings.styles, [id]: style } };
-    return trimmed(draw(drawing, settings, 200).lines[0] ?? []);
+    return trimmed(draw(alone, settings, 200).lines[0] ?? []);
   });
 }
 

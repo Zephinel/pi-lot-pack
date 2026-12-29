@@ -9,8 +9,8 @@ import { moduleForms } from "../compose.ts";
 import type { Words } from "../copy.ts";
 import { EFFECT_CHOICES, EFFECT_NAMES } from "../effects.ts";
 import { FORMAT_MOST } from "../format.ts";
-import { isStatusId, MODULES, OTHERS } from "../modules/index.ts";
-import { MODULE_GROUPS, type Snapshot, THINKING_LEVELS } from "../modules/types.ts";
+import { isStatusId, MODULES, OTHERS, statusId } from "../modules/index.ts";
+import { MODULE_GROUPS, type Snapshot, type Status, THINKING_LEVELS } from "../modules/types.ts";
 import { SAMPLE } from "../preview.ts";
 import { COLOR_TONES, COLORS, MOODS, PALETTE_MOODS, PALETTE_NAMES, PI_COLORS, sourceOf } from "../palettes.ts";
 import { PRESET_NAMES } from "../presets.ts";
@@ -32,6 +32,8 @@ export interface Inputs {
   /** The modules that do not run here because Pi does not trust the project: their sample says so. */
   readonly untrusted?: readonly string[];
   readonly segments: readonly Segment[];
+  /** The statuses other extensions said they have now and then, each with an example of its text (`createStatusSamples`). */
+  readonly statusSamples?: readonly Status[];
   /** The columns the footer is drawn in: the terminal's, so the page shows what the terminal shows. */
   readonly width: number;
   readonly at: number;
@@ -89,7 +91,19 @@ const groupOf = (id: string): (typeof GROUPS)[number] => MODULES.get(id)?.group 
  * What is drawn at `at`. With `sample`: the session, what it has nothing for drawn from the sample, and the demo's step
  * of that moment while Pi is idle. Without: the session as it is, as the terminal draws it, idle too.
  */
-const drawingOf = (inputs: Inputs, at = inputs.at, sample = true): Drawing => ({ theme: inputs.theme, settings: inputs.settings, words: inputs.words, snapshot: sample ? withDemo(withSample(inputs.snapshot), at) : inputs.snapshot, sample: sample ? SAMPLE : undefined, segments: inputs.segments, width: inputs.width, at });
+const drawingOf = (inputs: Inputs, at = inputs.at, sample = true): Drawing => ({ theme: inputs.theme, settings: inputs.settings, words: inputs.words, snapshot: sample ? withDemo(withSample(inputs.snapshot), at) : inputs.snapshot, sample: sample ? { ...SAMPLE, statuses: inputs.statusSamples ?? [] } : undefined, segments: inputs.segments, width: inputs.width, at });
+
+/**
+ * The modules with nothing to show in this session now, read from the session itself, that are drawn from the sample:
+ * built-in ones, and statuses said in advance.
+ */
+const sampledOf = ({ snapshot, words, settings, statusSamples = [] }: Inputs): string[] => {
+  const said = new Set(snapshot.statuses.map((one) => one.key));
+  return [
+    ...[...MODULES.values()].filter((module) => !moduleForms(module, snapshot, words, settings.styles[module.id] ?? {})).map((module) => module.id),
+    ...statusSamples.filter((one) => !said.has(one.key)).map((one) => statusId(one.key)),
+  ];
+};
 
 /** Every module the page can place: the built-in ones, the user's own, other extensions' items and status texts, and `*`. */
 function moduleIds(inputs: Inputs): string[] {
@@ -99,7 +113,8 @@ function moduleIds(inputs: Inputs): string[] {
     ...MODULES.keys(),
     ...Object.keys(inputs.settings.custom).map((name) => `${CUSTOM}${name}`),
     ...inputs.segments.map((segment) => segment.id),
-    ...inputs.snapshot.statuses.map((one) => `status.${one.key}`),
+    // By key, whether a status has a text now or not: the library keeps its order as texts come and go.
+    ...[...inputs.snapshot.statuses, ...(inputs.statusSamples ?? [])].map((one) => one.key).sort((a, b) => a.localeCompare(b)).map(statusId),
     ...inputs.settings.hide.filter(isStatusId),
     OTHERS,
   ])];
@@ -155,8 +170,7 @@ export function stateOf(inputs: Inputs) {
   const still = drawingOf(inputs, 0);
   const ids = moduleIds(inputs);
   const filled = withSample(inputs.snapshot);
-  // Built-in modules with nothing to show in this session now, read from the session itself: drawn from the sample.
-  const sampled = [...MODULES.values()].filter((module) => !moduleForms(module, inputs.snapshot, inputs.words, settings.styles[module.id] ?? {})).map((module) => module.id);
+  const sampled = sampledOf(inputs);
   return {
     sampled,
     untrusted: (inputs.untrusted ?? []).filter((id) => sampled.includes(id)),
@@ -208,8 +222,11 @@ export function stateOf(inputs: Inputs) {
   };
 }
 
-/** The footer alone, for each frame of a moving effect: from the sample only while `sampleData` is on. */
-export const frameNow = (inputs: Inputs): Frame => frameOf(drawingOf(inputs, inputs.at, inputs.settings.sampleData));
+/**
+ * The footer alone, for each frame of a moving effect: from the sample only while `sampleData` is on. Each frame says
+ * which modules are sample at its own moment: the state comes less often, and a text just set would stay faded.
+ */
+export const frameNow = (inputs: Inputs): Frame & { readonly sampled: readonly string[] } => ({ ...frameOf(drawingOf(inputs, inputs.at, inputs.settings.sampleData)), sampled: sampledOf(inputs) });
 
 /** Drawn in place of a module that shows nothing now (a command that said nothing, a format with no value), for its colors: always there, and gray by itself. */
 const STAND_IN = "time";

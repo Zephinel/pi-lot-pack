@@ -81,7 +81,7 @@ A tool set has its own page:
 | `/toolset pure-pi` | Restarts as plain Pi in a new session: no extensions, skills or project files, and **no permission checks**. Run `/quit`, then `pi -c`, to return. Terminal view only. `ctrl+alt+t` never reaches it |
 | `pi --toolset <name>` | Start with a set. It applies to every session this Pi opens, including one that had another set, until you switch there |
 
-A set that limits tools or commands appears on the status line, and resumes with the session. After a set that uses `grep`, `find` or `ls`, those tools stay on in that session, even in `normal`. A new shortcut applies after `/reload`.
+A set that limits tools or commands appears on the status line, and resumes with the session. `normal` shows nothing there. The browser page of [Super Footer](../super-footer/README.md) lists the status (`status.toolset`) even then, so you can place it in advance. After a set that uses `grep`, `find` or `ls`, those tools stay on in that session, even in `normal`. A new shortcut applies after `/reload`.
 
 ## Files
 

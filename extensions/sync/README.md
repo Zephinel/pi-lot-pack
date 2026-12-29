@@ -129,6 +129,8 @@ pi.events.on("sync:changed", (data) => {
 
 `sync:changed` sends `{ v: 1, paths }` with each written or removed file listed once. A new `sync:handles` from the same `source` (lowercase letters, digits and `-`, starting with a letter or digit, up to 32 characters) replaces the previous one. Limits: up to 32 paths per extension and up to 32 extensions. Because the bus does not identify senders, this is a convenience, not a security boundary. See [`protocol.ts`](protocol.ts) for types.
 
+Sync's status texts (`status.sync` and `status.sync-sessions` in [Super Footer](../super-footer/README.md)) show only when something needs you. Sync names them in advance on the same bus, without importing Super Footer, so you can place them before they show.
+
 ## Limits
 
 Tested on macOS, with folders and local Git repositories only. The limits of [sync locations](../../docs/sync/reference.md#sync-locations), [Pi sessions](../../docs/sync/reference.md#pi-sessions) and [everything else](../../docs/sync/reference.md#limits).

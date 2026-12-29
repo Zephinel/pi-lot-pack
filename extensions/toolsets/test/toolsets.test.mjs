@@ -31,6 +31,7 @@ function started({ runtimeDir = temporarySync("toolsets-alone-"), flags = {}, mo
   const shortcuts = new Map();
   const declared = new Map();
   const events = [];
+  const heard = new Map();
   const state = { tools: TOOLS, active: new Set(TOOLS.map((one) => one.name).filter((name) => name !== "tool_search")), entries: [...entries], saved: [], loadouts: [] };
   const ui = {
     selects: [], notices: [], status: new Map(), inputs: [], typed: [], answer: () => undefined,
@@ -52,7 +53,7 @@ function started({ runtimeDir = temporarySync("toolsets-alone-"), flags = {}, mo
     getActiveTools: () => [...state.active],
     setActiveTools: (names) => { state.active = new Set(names); },
     getThinkingLevel: () => "off",
-    events: { emit: (channel, payload) => events.push({ channel, payload }) },
+    events: { emit: (channel, payload) => events.push({ channel, payload }), on: (channel, listener) => { heard.set(channel, [...(heard.get(channel) ?? []), listener]); return () => undefined; } },
     appendEntry: (type, data) => { state.saved.push(data); state.entries.push({ type: "custom", customType: type, data }); },
   };
   const context = { cwd: "/w/p", hasUI, mode, ui, sessionManager: { getBranch: () => state.entries, getSessionId: () => "s" }, shutdown() {} };
@@ -64,7 +65,7 @@ function started({ runtimeDir = temporarySync("toolsets-alone-"), flags = {}, mo
   };
   void fire("session_start", { reason: "startup" });
   return {
-    pi, ui, state, context, events, commands, shortcuts, declared, extension, runtimeDir, fire,
+    pi, ui, state, context, events, heard, commands, shortcuts, declared, extension, runtimeDir, fire,
     file: toolsetsFile(runtimeDir),
     active: () => [...state.active].sort(),
     toolset: (args, on = context) => commands.get("toolset").handler(args, on),
@@ -98,6 +99,17 @@ test("normal takes nothing away, tells the model nothing and shows nothing", asy
   assert.equal(await pi.fire("context_with_system", { messages: [] }), undefined);
   assert.equal(pi.ui.status.has("toolset"), false);
   assert.equal(await pi.call("write", { path: "a" }), undefined);
+});
+
+test("a footer's hello changes nothing here: normal still shows nothing, and a set with a limit shows the same", async () => {
+  const pi = started();
+  const hello = () => { for (const listener of pi.heard.get("super-footer:hello") ?? []) listener({ v: 1 }); };
+  hello();
+  assert.equal(pi.ui.status.has("toolset"), false);
+  await pi.toolset("read-only");
+  const said = pi.ui.status.get("toolset");
+  hello();
+  assert.equal(pi.ui.status.get("toolset"), said);
 });
 
 test("read-only, chat-only and a set of the user's: each request declares only their tools, and Pi's own list loses none", async () => {
@@ -336,7 +348,7 @@ test("pure-pi without the terminal view says why and stays; in it, the folders t
   removeAtEnd(folder);
   const runtimeDir = temporarySync("toolsets-pure-pi-");
   const handlers = new Map();
-  const host = { registerFlag() {}, getFlag() {}, on: (event, handler) => handlers.set(event, handler), registerCommand: (name, options) => handlers.set(`/${name}`, options), registerShortcut() {}, registerTool() {}, getAllTools: () => [], getActiveTools: () => [], setActiveTools() {}, getThinkingLevel: () => "high", events: { emit() {} }, appendEntry() {} };
+  const host = { registerFlag() {}, getFlag() {}, on: (event, handler) => handlers.set(event, handler), registerCommand: (name, options) => handlers.set(`/${name}`, options), registerShortcut() {}, registerTool() {}, getAllTools: () => [], getActiveTools: () => [], setActiveTools() {}, getThinkingLevel: () => "high", events: { emit() {}, on() {} }, appendEntry() {} };
   createToolsets(host, { runtimeDir, home: "/h", sessions: "/s", replace: (args) => order.push(existsSync(folder) ? "left" : "cleared", args.join(" ")) });
   const once = process.once;
   let atExit;
@@ -429,7 +441,7 @@ test("loading reads only the tool sets file, for the keys Pi takes only then, an
   for (const name of names) fs.default[name] = function (...args) { calls.push([name, String(args[0])]); return original.get(name).apply(this, args); };
   syncBuiltinESMExports();
   try {
-    createToolsets({ registerFlag() {}, on() {}, registerCommand() {}, registerShortcut() {}, registerTool() {}, getAllTools: () => [], events: { emit() {} } }, { runtimeDir, home: "/h" });
+    createToolsets({ registerFlag() {}, on() {}, registerCommand() {}, registerShortcut() {}, registerTool() {}, getAllTools: () => [], events: { emit() {}, on() {} } }, { runtimeDir, home: "/h" });
   } finally {
     for (const [name, call] of original) fs.default[name] = call;
     syncBuiltinESMExports();
@@ -461,7 +473,7 @@ test("a command checked before the programs it is judged by are loaded waits for
   // A module of its own: nothing in it has loaded them yet, and no session started to begin loading them.
   const { createToolsets: fresh } = await import("../index.ts?before-loading");
   const handlers = new Map();
-  const host = { registerFlag() {}, getFlag() {}, on: (event, handler) => handlers.set(event, handler), registerCommand() {}, registerShortcut() {}, registerTool() {}, getAllTools: () => TOOLS, getActiveTools: () => TOOLS.map((one) => one.name), setActiveTools() {}, getThinkingLevel: () => "off", events: { emit() {} }, appendEntry() {} };
+  const host = { registerFlag() {}, getFlag() {}, on: (event, handler) => handlers.set(event, handler), registerCommand() {}, registerShortcut() {}, registerTool() {}, getAllTools: () => TOOLS, getActiveTools: () => TOOLS.map((one) => one.name), setActiveTools() {}, getThinkingLevel: () => "off", events: { emit() {}, on() {} }, appendEntry() {} };
   const extension = fresh(host, { runtimeDir: temporarySync("toolsets-loading-"), home: "/h", sessions: "/s", replace: () => undefined });
   extension.switchTo("read-only", { ui: { notify() {} } });
   const reading = extension.check({ toolName: "bash", input: { command: "cat a" } }, { cwd: "/w/p" });
@@ -534,7 +546,7 @@ test("a file that cannot be read is said when the session starts with a screen, 
 test("Pure Pi keeps its sessions beside the package's folder unless told otherwise", async () => {
   const runtimeDir = temporarySync("toolsets-sessions-");
   const handlers = new Map();
-  const host = { registerFlag() {}, getFlag() {}, on() {}, registerCommand: (name, options) => handlers.set(name, options), registerShortcut() {}, registerTool() {}, getAllTools: () => [], getActiveTools: () => [], setActiveTools() {}, getThinkingLevel: () => "off", events: { emit() {} }, appendEntry() {} };
+  const host = { registerFlag() {}, getFlag() {}, on() {}, registerCommand: (name, options) => handlers.set(name, options), registerShortcut() {}, registerTool() {}, getAllTools: () => [], getActiveTools: () => [], setActiveTools() {}, getThinkingLevel: () => "off", events: { emit() {}, on() {} }, appendEntry() {} };
   const given = [];
   createToolsets(host, { runtimeDir, home: "/h", replace: (args) => given.push(args) });
   const once = process.once;

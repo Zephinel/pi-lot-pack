@@ -23,6 +23,7 @@ Rest the pointer on a module for what it shows. Tab reaches each module, and Ent
 - The module library holds every module, by group: System, Git, Session, Model, Context and cost, Other extensions, and custom modules.
 - A module that is in the footer already (in a row, or drawn where other extensions' items go) is faded here and keeps its shape. Drag it from here to move it. One dragged from the library and let go on it again changes nothing.
 - The count is of the modules in the footer, of all of them.
+- Other extensions has the status texts there are now, and those an extension names in advance because they show only now and then, each with an example. You can place and style them before they show.
 - The search finds a module by name, by what it shows or by group.
 
 ## One module's choices
@@ -87,7 +88,7 @@ Under **Effects** are a switch for each effect, the blank line between rows and 
 
 While Pi is idle, the page plays a demo turn step by step (running a tool, waiting for the model, thinking, writing, compacting) so every effect is visible. The context fills across the turn and resets after compaction.
 
-Modules in the preview that show sample data (when the session has nothing for them or they do not run in this project) appear faded so you can place them. Their tooltip says why. **Show sample data**, beside the preview, turns sample data off (`sampleData`, outside presets). With it off, the preview matches your terminal without the demo turn, and animations run only while Pi works or compacts. A placed module hidden this way stays faded in the library, where its tooltip explains why.
+Modules in the preview that show sample data (when the session has nothing for them or they do not run in this project) appear faded so you can place them. Their tooltip says why. A status text of another extension with nothing to show is drawn this way only in a row that names it, not where other extensions' items go. **Show sample data**, beside the preview, turns sample data off (`sampleData`, outside presets). With it off, the preview matches your terminal without the demo turn, and animations run only while Pi works or compacts. A placed module hidden this way stays faded in the library, where its tooltip explains why.
 
 ## Undo
 

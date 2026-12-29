@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createSegments, MAX_SEGMENTS, readMessage, TOP_PRIORITY } from "../protocol.ts";
+import * as protocol from "../protocol.ts";
+const { createSegments, createStatusSamples, MAX_ID, MAX_SAMPLE, MAX_SEGMENTS, MAX_STATUSES, readMessage, readStatus, TOP_PRIORITY } = protocol;
 
 test("a message is read strictly: version, id, text, tone and priority", () => {
   assert.deepEqual(readMessage({ v: 1, id: "todo.progress", text: "todo 3/7", short: "3/7", tone: "muted", priority: 40 }), {
@@ -68,4 +69,24 @@ test("after dispose nothing is applied and no timer is left", () => {
   assert.equal(bus.timers.length, 0);
   bus.segments.receive({ v: 1, id: "c.d", text: "x" });
   assert.deepEqual(bus.segments.list().map((segment) => segment.id), ["a.b"]);
+});
+
+test("a status said in advance is read strictly: version, key and sample", () => {
+  assert.deepEqual(readStatus({ v: 1, key: "todo", sample: "todo 3/7", more: true }), { key: "todo", text: "todo 3/7" });
+  assert.deepEqual(readStatus({ v: 1, key: "my todo/é", sample: "\x1b[31mtodo\n3/7" }), { key: "my todo/é", text: "todo 3/7" }, "any key setStatus takes; the sample is one plain line");
+  assert.ok(readStatus({ v: 1, key: "k".repeat(MAX_ID), sample: "x".repeat(MAX_SAMPLE) }));
+  for (const bad of [null, "x", [], { v: 2, key: "todo", sample: "x" }, { v: 1, sample: "x" }, { v: 1, key: "", sample: "x" }, { v: 1, key: " todo", sample: "x" }, { v: 1, key: "to\x1fdo", sample: "x" },
+    { v: 1, key: "k".repeat(MAX_ID + 1), sample: "x" }, { v: 1, key: "todo" }, { v: 1, key: "todo", sample: 5 }, { v: 1, key: "todo", sample: "\x1b[31m \n" }, { v: 1, key: "todo", sample: "x".repeat(MAX_SAMPLE + 1) }]) {
+    assert.equal(readStatus(bad), undefined, JSON.stringify(bad));
+  }
+});
+
+test("statuses said in advance: the last sample of a key counts, at most 32 keys, and nothing on the bus throws", () => {
+  const samples = createStatusSamples();
+  for (let n = 0; n < MAX_STATUSES + 5; n += 1) samples.receive({ v: 1, key: `k${n}`, sample: "x" });
+  assert.equal(samples.list().length, MAX_STATUSES);
+  samples.receive({ v: 1, key: "k0", sample: "again" });
+  samples.receive({ v: 1, key: "k1" });
+  assert.deepEqual(samples.list().slice(0, 2), [{ key: "k0", text: "again" }, { key: "k1", text: "x" }], "a full list still takes a new sample; a bad message changes nothing");
+  assert.doesNotThrow(() => samples.receive({ get v() { throw new Error("no"); } }));
 });

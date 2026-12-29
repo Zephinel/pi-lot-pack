@@ -56,8 +56,7 @@ events.addEventListener("frame", (event) => {
     if (!looking || frame.seq < looking.since || frame.seq > looking.seq) return;
     looking.shown = true;
   }
-  S.frame = frame;
-  drawFrame();
+  showFrame(frame);
 });
 events.addEventListener("closed", () => { events.close(); showLost(W ? W.closed : ""); });
 events.addEventListener("error", () => { clearTimeout(lostTimer); lostTimer = setTimeout(() => { if (events.readyState !== EventSource.OPEN && W) showLost(events.readyState === EventSource.CLOSED ? W.closed : W.lost); }, 4000); });
@@ -221,7 +220,9 @@ function releaseLook(held, saved) {
   lookHeld = undefined;
   setLook(undefined, saved);
 }
-function showSaved() { if (savedFrame && S) { S.frame = savedFrame; drawFrame(); } }
+/** Draws a frame, faded where that frame itself is drawn from the sample. */
+function showFrame(frame) { S.frame = frame; S.sampled = frame.sampled || S.sampled; drawFrame(); }
+function showSaved() { if (savedFrame && S) showFrame(savedFrame); }
 
 let savedTimer;
 function flashSaved() { const node = $("saved"); node.textContent = W.saved; node.classList.add("on"); clearTimeout(savedTimer); savedTimer = setTimeout(() => node.classList.remove("on"), 1200); }
@@ -608,22 +609,31 @@ function drawChips() {
 const placedIds = () => new Set(S.rows.flatMap((row) => [...row.left, ...row.right]));
 /** The footer as saved: the library is about the saved settings, a look changes only the footer. */
 const savedRows = () => (savedFrame || S.frame).rows;
+/** What the footer as saved had to show, but no room for. */
+const noRoomFor = () => new Set((savedFrame || S.frame).hidden);
 const drawnIds = () => new Set(savedRows().flat().map((run) => run.id).filter(Boolean));
 /** A status text, or another extension's item: what `*` draws while no row names it. */
 const gathered = (id) => id !== S.others && !id.startsWith("custom.") && !S.modules.some((one) => one.id === id && one.values);
+/** Whether a module in the footer is there through `*`: no row names it. The count of hidden items is no module. */
+const atOthers = (id) => !placedIds().has(id) && S.modules.some((one) => one.id === id);
 /**
- * Why a module is not drawn now, or nothing when it is. A status text no row places is drawn at `*` (or at the end of
- * the last row with no `*`), another extension's item at `*`: with no room there, it is in a row with no room.
+ * Why a module is not drawn now, or nothing when it is. That there is no room for it is what the footer itself says
+ * (`hidden`), never a guess from its not being drawn. A status text no row places is drawn at `*` when it comes (or at
+ * the end of the last row with no `*`): `atOthers`, not `notPlaced`.
  */
 function notDrawnWhy(id) {
-  const drawn = drawnIds();
-  if (drawn.has(id)) return undefined;
-  if (id === S.others) return savedRows().flat().some((run) => run.id && !placedIds().has(run.id) && (run.id.startsWith("status.") || run.id.includes("."))) ? undefined : "others";
+  if (drawnIds().has(id)) return undefined;
+  const placed = placedIds();
+  const noRoom = noRoomFor();
+  if (id === S.others) {
+    if (!placed.has(id)) return "notPlaced";
+    if ([...drawnIds()].some(atOthers)) return undefined;
+    return [...noRoom].some(atOthers) ? "noRoom" : "others";
+  }
   if (S.hide.includes(id)) return "hidden";
-  if (!S.sampleData && S.sampled.includes(id) && placedIds().has(id)) return "sampleOff";
-  if (placedIds().has(id)) return "noRoom";
-  if (id.startsWith("status.") || (gathered(id) && placedIds().has(S.others))) return "noRoom";
-  return "notPlaced";
+  if (noRoom.has(id)) return "noRoom";
+  if (placed.has(id)) return !S.sampleData && S.sampled.includes(id) ? "sampleOff" : "empty";
+  return id.startsWith("status.") ? "atOthers" : "notPlaced";
 }
 
 /** The color sets shown: all, or those of one mood. The page's own choice, not saved. */
@@ -1632,7 +1642,7 @@ function showTip() {
     tip.append(el("div", "tip-name", id === S.others ? `${S.others} ${W.others}` : id));
     if (module && module.help) tip.append(el("div", "tip-help", module.help));
     const why = notDrawnWhy(id);
-    const note = why === "hidden" ? W.hiddenNote : why === "noRoom" ? W.noRoomNote : why === "sampleOff" ? W.sampleOffNote : why === "others" ? W.othersNote : S.untrusted.includes(id) ? W.untrustedNote : S.sampled.includes(id) ? W.sampleNote : undefined;
+    const note = why === "hidden" ? W.hiddenNote : why === "noRoom" ? W.noRoomNote : why === "empty" ? W.emptyNote : why === "sampleOff" ? W.sampleOffNote : why === "others" ? W.othersNote : S.untrusted.includes(id) ? W.untrustedNote : S.sampled.includes(id) ? W.sampleNote : undefined;
     if (note) tip.append(el("div", "tip-note", note));
   } else tip.append(el("div", "tip-help", node.dataset.tip));
   tip.hidden = false;

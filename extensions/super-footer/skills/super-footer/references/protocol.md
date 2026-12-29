@@ -4,8 +4,9 @@ An extension sends its items to Super Footer through Pi's event bus, `pi.events`
 Super Footer. Without Super Footer installed, the extension keeps working as before.
 
 Most extensions need none of this: the status text they set with `setStatus` is already the module `status.<key>`,
-placed and styled in the settings. This is for an extension that sends items itself, such as a small one of the
-user's own that listens to another extension's events.
+placed and styled in the settings. If a text shows only now and then, the extension can
+[say so in advance](#a-status-that-shows-only-now-and-then). The rest is for an extension that sends items itself, such
+as a small one of the user's own that listens to another extension's events.
 
 ## Messages
 
@@ -13,6 +14,7 @@ user's own that listens to another extension's events.
 |---|---|---|
 | `super-footer:hello` | Super Footer, at every session start and `/reload` | `{ v: 1 }` |
 | `super-footer:segment` | the extension, for each item | see below |
+| `super-footer:status` | the extension, for each `setStatus` text that shows only now and then | [see here](#a-status-that-shows-only-now-and-then) |
 
 An item:
 
@@ -35,7 +37,35 @@ What Super Footer does with an item:
 - Items go where the settings put `*` (the second row's right side by default), after the status texts of other
   extensions. The user can place an item elsewhere by naming its id in a row (`references/settings.md`).
 
+## A status that shows only now and then
+
+The settings page in the browser lists the status texts there are now. An extension that clears its text most of the time
+can name it in advance, so that the user can place and style it before it shows:
+
+```ts
+pi.events.on("super-footer:hello", () => {
+  pi.events.emit("super-footer:status", { v: 1, key: "todo", sample: "todo 3/7" });
+});
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `v` | yes | Always `1`. Another value is ignored. |
+| `key` | yes | The key the extension gives `setStatus`. At most 64 characters. |
+| `sample` | yes | An example of the text. At most 200 characters. |
+
+Both are meant to be one line of plain text. A message that the footer cannot use is ignored. The exact checks are
+`readStatus` in [`protocol.ts`](../../../protocol.ts). While there is no text, the page draws the sample, faded, in the
+module library, and in the row the user placed it in while Show sample data is on.
+
+- The extension keeps calling `setStatus` as before, and nothing else changes for it. The footer in the terminal never
+  draws the sample.
+- Register the listener in the extension's factory, and answer every hello, whether the text shows now or not.
+- A later message with the same key replaces the sample. At most 32 keys are kept, until the session ends or `/reload`.
+
 ## The rules for the extension's code
+
+These rules are for items sent with `super-footer:segment`.
 
 1. Listen for the hello in the extension's factory, at load. A listener added later misses the hello.
 2. Keep the items' state inside the factory, not at the top of the module. Pi loads the extension anew for each session

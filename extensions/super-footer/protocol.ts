@@ -6,16 +6,20 @@
  * pi.events.on("super-footer:hello", () => send());   // at load: after a hello, stop calling setStatus for it
  * pi.events.emit("super-footer:segment", { v: 1, id: "todo.progress", text: "todo 3/7", short: "3/7", tone: "muted" });
  * pi.events.emit("super-footer:segment", { v: 1, id: "todo.progress" });   // omit text to remove the item
+ *
+ * // An extension that keeps to setStatus, whose text shows only now and then, says so in advance:
+ * pi.events.on("super-footer:hello", () => pi.events.emit("super-footer:status", { v: 1, key: "todo", sample: "todo 3/7" }));
  * ```
  *
  * This is a guardrail, not a security boundary. The bus does not identify the sender, and an id prefix proves nothing.
  */
 import { isSegmentId } from "./modules/index.ts";
-import type { Effect, Tone } from "./modules/types.ts";
+import type { Effect, Status, Tone } from "./modules/types.ts";
 import { clean } from "./text.ts";
 
 export const SEGMENT = "super-footer:segment";
 export const HELLO = "super-footer:hello";
+export const STATUS = "super-footer:status";
 export const VERSION = 1;
 
 export interface SegmentMessage {
@@ -140,6 +144,50 @@ export function createSegments(options: SegmentOptions) {
 }
 
 export type Segments = ReturnType<typeof createSegments>;
+
+/**
+ * A status text that an extension sets with `setStatus` only now and then, said in advance in answer to the hello: the
+ * settings page in the browser lists it and draws its sample while it has no text. The footer never draws the sample.
+ */
+export interface StatusMessage {
+  readonly v: 1;
+  /** The key given to `setStatus`, at most 64 characters. */
+  readonly key: string;
+  /** An example of its text, one line. */
+  readonly sample: string;
+}
+
+export const MAX_STATUSES = 32;
+export const MAX_SAMPLE = 200;
+
+/** Reads a status said in advance, strictly: its key as `setStatus` has it, and its sample as the status's text. */
+export function readStatus(data: unknown): Status | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { v, key, sample } = data as Record<string, unknown>;
+  if (v !== VERSION || typeof key !== "string" || !key || key.length > MAX_ID || clean(key) !== key) return undefined;
+  if (typeof sample !== "string" || sample.length > MAX_SAMPLE) return undefined;
+  const text = clean(sample);
+  return text ? { key, text } : undefined;
+}
+
+/** The statuses said in advance, for one load of the extension: the last sample of a key counts. */
+export function createStatusSamples() {
+  const samples = new Map<string, Status>();
+  return {
+    /** Handles a message from the bus. Never throws because an unhandled bus error reaches the screen. */
+    receive(data: unknown): void {
+      try {
+        const status = readStatus(data);
+        if (status && (samples.has(status.key) || samples.size < MAX_STATUSES)) samples.set(status.key, status);
+      } catch {
+        // Nothing from another extension stops the footer.
+      }
+    },
+    list(): readonly Status[] {
+      return [...samples.values()];
+    },
+  };
+}
 
 /**
  * The sync extension's protocol, version 1, which the footer listens to without depending on it: after a sync changed

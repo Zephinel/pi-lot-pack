@@ -37,6 +37,9 @@ import { arrivedIn, opened } from "./place.ts";
 const SOURCE = "sync";
 /** The status line of Pi's sessions. */
 const SESSIONS = "sync-sessions";
+/** Super Footer's public messages, by name: it says hello, and is told of a status that shows only now and then. */
+const FOOTER_HELLO = "super-footer:hello";
+const FOOTER_STATUS = "super-footer:status";
 /** How long a push that found another sync running waits to try again. */
 const RETRY_MS = 5_000;
 /** How long Pi quitting waits for the last push. */
@@ -179,6 +182,11 @@ export default function sync(pi: ExtensionAPI): void {
   const handled = createHandled();
   pi.events.on(HANDLES, (data) => handled.receive(data));
   pi.events.emit(HELLO, { v: VERSION });
+  // Both statuses show only now and then. A footer that asks is told of them, so that the user can place them before.
+  pi.events.on(FOOTER_HELLO, () => {
+    pi.events.emit(FOOTER_STATUS, { v: 1, key: SOURCE, sample: words.status.reload });
+    pi.events.emit(FOOTER_STATUS, { v: 1, key: SESSIONS, sample: words.status.pushWaiting });
+  });
   const run: Run = async (options) => {
     const outcomes = await syncAll(getAgentDir(), options);
     const paths = Array.isArray(outcomes) ? changedPaths(outcomes) : [];

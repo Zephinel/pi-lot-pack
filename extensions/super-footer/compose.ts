@@ -59,11 +59,15 @@ export function moduleForms(module: FooterModule, from: Snapshot, words: Words, 
 }
 
 /** The rows the settings ask for, with what each module and each other extension has to show now. */
-/** `fallback`: what a built-in module shows when the session gives it nothing (the browser page): every module drawn. */
+/**
+ * `fallback`: what a built-in module, or a status a row names, shows when the session gives it nothing (the browser
+ * page): every module drawn. `*` holds only what the session has now.
+ */
 export function compose(snapshot: Snapshot, settings: Settings, words: Words, segments: readonly Segment[] = [], fallback?: Snapshot): RowItems[] {
   const hidden = new Set(settings.hide);
   const named = new Set(settings.rows.flatMap((row) => [...row.left, ...row.right]));
   const placedStatus = new Map(snapshot.statuses.map((one) => [statusId(one.key), one]));
+  const sampleStatus = new Map(fallback?.statuses.map((one) => [statusId(one.key), one]));
   // At `*`: the setStatus texts no row places and the Modules page does not hide, then the items no row names.
   const statuses = snapshot.statuses.filter((one) => !named.has(statusId(one.key)) && !hidden.has(statusId(one.key))).map((one) => statusItem(one, settings));
   const others = [...statuses, ...segments.filter((segment) => !named.has(segment.id) && !hidden.has(segment.id)).map((segment) => segmentItem(segment, settings))];
@@ -75,7 +79,7 @@ export function compose(snapshot: Snapshot, settings: Settings, words: Words, se
       const segment = byId.get(id);
       if (segment) return [segmentItem(segment, settings)];
       // A status text placed by itself; nothing while its extension says nothing.
-      const said = placedStatus.get(id);
+      const said = placedStatus.get(id) ?? sampleStatus.get(id);
       if (said) return [statusItem(said, settings)];
       if (id.startsWith(CUSTOM)) {
         const shown = snapshot.custom.get(id.slice(CUSTOM.length));

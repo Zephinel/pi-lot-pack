@@ -227,6 +227,7 @@ export const words = {
     /** In a module's tip: why it is where it is. */
     hiddenNote: "Hidden. Drag it into a row to show it.",
     noRoomNote: "In a row, but there is no room for it at this width.",
+    emptyNote: "In a row, but it has nothing to show in this session right now.",
     sampleOffNote: "In a row, but it has nothing to show in this session right now. Turn on Show sample data to see it in the footer.",
     sampleNote: "Nothing to show in this session right now, so sample data is shown.",
     untrustedNote: "Sample data. This module runs only in projects that you trusted with /trust (then restart Pi).",

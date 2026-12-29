@@ -19,7 +19,7 @@ import { createGitStatus, FILTER_ARGS, filterOverrides, GIT_ARGS, GIT_MAX_BUFFER
 import { type Watch, watchGit } from "./git-watch.ts";
 import { homeRelative } from "./modules/cwd.ts";
 import { isPresetName, PRESET_NAMES, use } from "./presets.ts";
-import { createSegments, HELLO, SEGMENT, SYNC_CHANGED, SYNC_HANDLES, SYNC_HELLO, SYNC_SOURCE, SYNC_VERSION, syncChanged, VERSION } from "./protocol.ts";
+import { createSegments, createStatusSamples, HELLO, SEGMENT, STATUS, SYNC_CHANGED, SYNC_HANDLES, SYNC_HELLO, SYNC_SOURCE, SYNC_VERSION, syncChanged, VERSION } from "./protocol.ts";
 import type { Phase, Snapshot, Status } from "./modules/types.ts";
 import { readConfigFingerprint, readRepo, repositoryFiles } from "./repo.ts";
 import { isConnected } from "./skins.ts";
@@ -242,6 +242,9 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
   });
   // Subscribed at load, before any session starts: an extension that answers a hello is heard.
   pi.events.on(SEGMENT, (data) => segments.receive(data));
+  /** For the page in the browser alone: the footer draws only what a status says now. */
+  const statusSamples = createStatusSamples();
+  pi.events.on(STATUS, (data) => statusSamples.receive(data));
   // A sync that changed the settings file: read it again in the session shown, as a message does. Nothing is watched;
   // what is not this file is not read.
   const handles = () => pi.events.emit(SYNC_HANDLES, { v: SYNC_VERSION, source: SYNC_SOURCE, paths: [SETTINGS_FILE] });
@@ -755,7 +758,7 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
           const last = page === undefined ? undefined : lasts.get(page);
           if (!lookTheme || !snapshotNow) throw new Error("no footer");
           return {
-            theme: lookTheme, settings: withGlyphs(settings, nerdFound()), words, snapshot: snapshotNow(), untrusted: untrustedHere(), segments: segments.list(), width: drawnNow()?.width ?? 120, at: now(), problem: store.state.problem,
+            theme: lookTheme, settings: withGlyphs(settings, nerdFound()), words, snapshot: snapshotNow(), untrusted: untrustedHere(), segments: segments.list(), statusSamples: statusSamples.list(), width: drawnNow()?.width ?? 120, at: now(), problem: store.state.problem,
             canUndo: last !== undefined && last.after === store.text && last.at === store.at,
           };
         };

@@ -196,7 +196,7 @@ The file is read again when you send a message, when Pi finishes a turn, and at 
 
 ## For other extensions
 
-An extension needs nothing for Super Footer: the status text it sets with Pi's `setStatus` becomes the module `status.<key>`, which you place and style like any module. An extension that wants more (a tone, a short form, or a priority) sends items through Pi's event bus with nothing to import. See [`skills/super-footer/references/protocol.md`](skills/super-footer/references/protocol.md) for the protocol, limits and an example, and [`protocol.ts`](protocol.ts) for the types.
+An extension needs nothing for Super Footer: the status text it sets with Pi's `setStatus` becomes the module `status.<key>`, which you place and style like any module. If that text shows only now and then, the extension can name it in advance with an example (`super-footer:status`), and the browser page lists it before it shows. An extension that wants more (a tone, a short form, or a priority) sends items through Pi's event bus with nothing to import. See [`skills/super-footer/references/protocol.md`](skills/super-footer/references/protocol.md) for the protocol, limits and an example, and [`protocol.ts`](protocol.ts) for the types.
 
 Super Footer also listens to Sync's protocol, without importing Sync: when a sync changed `super-footer.json`
 (`sync:changed`), it reads the file again and redraws the footer, and it tells Sync that it does so (`sync:handles`), so
