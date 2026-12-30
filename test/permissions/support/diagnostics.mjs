@@ -1,12 +1,15 @@
-// What the tests of permission diagnostics share: a machine that has them on, the records as they are on disk, and
-// judging a call again from its record alone.
+// What the tests of permission diagnostics share: a machine that has them on, and the records as they are on disk.
+// Judging a call again from its record alone is in replay.mjs.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import fsPromises, { realpath } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 
 import { createDiagnostics } from "../../../extensions/permissions/diagnostics.ts";
+import { exportSaved } from "../../../src/permissions/diagnostics/export.ts";
 import { layoutOf } from "../../../src/permissions/storage/layout.ts";
 import { createDiagnosticsState } from "../../../src/permissions/storage/diagnostics.ts";
-import { judgeCall } from "../../../src/permissions/verdict.ts";
+import { temporary } from "../../support/temporary.mjs";
 import { HOME, PROJECT } from "./corpus-fixture.mjs";
 import { machine, startPi, trusting } from "./fake-pi.mjs";
 
@@ -43,48 +46,23 @@ export async function writes(pi, text, { source = "interactive", at } = {}) {
   await pi.fire("message_start", { message });
 }
 
-export const requestsOf = (records) => records.filter((record) => record.kind === "request");
-export const contextOf = (records, id) => records.find((record) => record.kind === "context" && record.id === id);
-/** All that is kept of one call, in order. */
-export const storyOf = (records, id) => records.filter((record) => record.id === id || record.about === id);
-
-const known = (value) => (value && typeof value === "object" && "unknown" in value ? undefined : value);
-
-/** The input of a judgement, from its record and what it names, with nothing of this computer. */
-export function inputOf(records, request) {
-  const { answers, tool_call: call } = request;
-  const rules = contextOf(records, request.rules);
-  const tool = contextOf(records, request.tool);
-  const table = (list) => new Map(list.map(([key, ...value]) => [key, value]));
-  const [real, glob, directory, link, closed, looks, counts] = [answers.realpath, answers.glob, answers.isDirectory, answers.isSymbolicLink, answers.belowClosed, answers.look, answers.count].map(table);
-  const asked = (map, name) => (key) => { if (!map.has(key)) throw new Error(`the record has no answer to ${name}(${key})`); return map.get(key)[0] ?? undefined; };
-  const has = new Set(answers.has);
-  const env = {
-    cwd: answers.cwd, home: answers.home, ...Object.fromEntries(["cdpathSet", "temporary", "loadedSkills", "start"].filter((name) => name in answers).map((name) => [name, answers[name]])),
-    realpath: (path) => { if (!real.has(path)) throw new Error(`the record has no answer to realpath(${path})`); return real.get(path)[0] ?? path; },
-    ...(has.has("glob") ? { glob: asked(glob, "glob") } : {}), ...(has.has("isDirectory") ? { isDirectory: asked(directory, "isDirectory") } : {}), ...(has.has("isSymbolicLink") ? { isSymbolicLink: asked(link, "isSymbolicLink") } : {}),
-    ...(has.has("search") ? { search: {
-      files: (root, pattern) => answers.files.find(([at, of]) => at === root && of === (pattern ?? null))?.[2] ?? undefined,
-      leavingOut: (root, paths) => answers.leavingOut.find(([at, of]) => at === root && JSON.stringify(of) === JSON.stringify(paths))[2],
-    } } : {}),
-  };
-  const box = new Proxy({ ...answers.box, belowClosed: asked(closed, "belowClosed") }, { get: (target, name) => { if (!(name in target)) throw new Error(`the record has no ${String(name)} of the sandbox`); return target[name]; } });
-  const identity = tool?.identity && { ...tool.identity, name: tool.name, parameters: known(tool.parameters) };
-  const input = call.command ? { command: call.command.text, ...call.arguments } : known(call.arguments);
-  return {
-    call: { tool: call.tool, input }, env, box, occasion: request.occasion, ...(identity ? { identity } : {}),
-    snapshot: { rules: rules.rules, entries: rules.entries, tools: rules.tools, version: rules.version, paused: rules.paused ?? undefined },
-    look: (name) => looks.get(name)?.[0] ?? false, count: (name) => counts.get(name)?.[0] ?? 0,
-  };
+/** An export of a machine's diagnostics into a folder of the test's own. */
+export async function exported(box, options = {}) {
+  const into = options.into ?? await realpath(await temporary("plp-export-"));
+  const found = stateOf(box).look(true);
+  const made = await exportSaved({ root: folderOf(box), into, key: found.own?.key, by: { extension: "0.0.0-test", commit: null }, readme: "readme", ...options });
+  return { into, ...made, ...(made.because ? { complete: !made.because.length } : {}) };
 }
-/** What a judgement says, as its record says it. */
-export const saysOf = ({ decision, rule }) => ({
-  kind: decision.kind, reason: decision.reason, also: decision.also ?? [], delegable: decision.delegable,
-  rule: rule.kind === "ask" || rule.kind === "confirm" ? { kind: rule.kind, resolved_by: rule.resolution.kind } : { ...rule },
-});
-/** The call judged again from its record alone. */
-export const again = (records, request) => saysOf(judgeCall(inputOf(records, request)));
-export const before = ({ judged }) => ({ kind: judged.kind, reason: judged.reason, also: judged.also, delegable: judged.delegable, rule: judged.rule });
+export const treeOf = (folder) => readdirSync(folder, { recursive: true }).map(String).sort();
+/** A function of node:fs/promises in the place of its own, while `work` runs. */
+export async function instead(name, make, work) {
+  const own = fsPromises[name];
+  fsPromises[name] = make(own);
+  syncBuiltinESMExports();
+  try { return await work(); } finally { fsPromises[name] = own; syncBuiltinESMExports(); }
+}
+
+export * from "./replay.mjs";
 
 /** Diagnostics that write into this test. */
 export function inMemory({ random = () => 0, names = { home: HOME, user: "u", host: "computer" }, ...options } = {}) {

@@ -15,7 +15,7 @@ import type { CommandRun } from "../../src/permissions/audit-log.ts";
 import { inputKey, onlyGoesOn, type Judgement } from "../../src/permissions/delegate/judge.ts";
 import { PI_FILE_TOOLS } from "../../src/permissions/delegate/state.ts";
 import { runsCode, writtenInput } from "../../src/permissions/diagnostics/content.ts";
-import { createHider, type Hider, type Loss, type Names, type RecordHider } from "../../src/permissions/diagnostics/hide.ts";
+import { createHider, pathsOfCall, pathsOfRules, type Hider, type Loss, type Names, type RecordHider } from "../../src/permissions/diagnostics/hide.ts";
 import { listen, type Tape } from "../../src/permissions/diagnostics/replay.ts";
 import type { Collection, DiagnosticsState } from "../../src/permissions/storage/diagnostics.ts";
 import { createWriter, RECORDS, type Line, type Stopped, type WriterOptions } from "../../src/permissions/diagnostics/writer.ts";
@@ -72,6 +72,8 @@ export interface DiagnosticsOptions {
 /** One call under way. Its record may be left out, and then all that follows from it is. */
 interface Handle {
   id: string; at: Collection; kept: boolean; about?: string; modelAsks: boolean; tape?: Tape; judged?: string; cwd: string;
+  /** The secrets found in the records of this call: what is one in the call is one in all that is said of it. */
+  found: Map<string, string>;
   sent?: boolean; shown?: Record<string, unknown>; saves?: readonly unknown[]; snapshot?: Snapshot; verdict?: Verdict; request?: string;
 }
 
@@ -148,12 +150,11 @@ export function createDiagnostics(options: DiagnosticsOptions) {
   /**
    * Queues a record made later from what is taken now. `make` can be asked more than once, and only the last time counts:
    * again without the arguments, when the record was too long, and again with every hidden value known, when there are any,
-   * as one found late can be in what was made before. So what it changes elsewhere, it changes `once`.
+   * as one found late can be in what was made before. So what it changes elsewhere, it changes `once`. `found`: the values
+   * that are hidden wherever they are, kept from one time to the next, and for a call from one of its records to the next.
    */
-  function put(into: Held, size: number, make: (hide: RecordHider, emit: Emit, bare: boolean) => Line | undefined): void {
+  function put(into: Held, size: number, make: (hide: RecordHider, emit: Emit, bare: boolean) => Line | undefined, found = new Map<string, string>()): void {
     let named: string[] = [];
-    // Kept from one time to the next: a value found in the arguments is hidden in the messages also when the arguments are left out.
-    const found = new Map<string, string>();
     writer.put(into.at, size, (emit, bare) => {
       const attempt = () => {
         for (const id of named) into.written.delete(id);
@@ -254,27 +255,31 @@ export function createDiagnostics(options: DiagnosticsOptions) {
     return context(into, emit, "tool", {
       name, tool_kind: kind, description: tool?.description === undefined ? unknown("not-said") : hide.value("tool.description", tool.description),
       parameters: hide.value("tool.parameters", tool?.parameters) ?? unknown("not-said"), ...(tool?.annotations ? { annotations: hide.value("tool.annotations", tool.annotations) } : {}), ...(tool?.namespace?.name ? { namespace: tool.namespace.name } : {}),
-      from: source ? hide.value("tool.from", { ...source }) : unknown("not-said"), version: version ?? unknown("not-said"),
+      from: source ? hide.field("tool.from", { ...source }, "tool", "from") : unknown("not-said"), version: version ?? unknown("not-said"),
       ...(identity ? { identity: { source: hide.plain(identity.source), schema: identity.schema, params: identity.params, builtin: identity.builtin, ...(identity.fileShape ? { fileShape: true } : {}), ...(identity.destructive ? { destructive: true } : {}) } } : {}),
     });
   }
 
   /** The rules in force, whole, once for every version. */
-  function rulesOf(into: Held, emit: Emit, snapshot: Snapshot): { id: string; hidden: boolean } {
-    const known = into.rules.get(snapshot);
-    if (known) return { id: context(into, emit, "rules", known.content), hidden: known.hidden };
+  function rulesOf(into: Held, emit: Emit, snapshot: Snapshot, shared?: RecordHider): { id: string; hidden: boolean } {
+    const known = into.rules.get(snapshot) ?? rulesMade(into, snapshot);
+    // Many calls name them. What this call hides in them is hidden in rules of its own, which say so; the others name them as they are.
+    const own = shared ? shared.finish(known.content) : known.content;
+    if (own === known.content || JSON.stringify(own) === JSON.stringify(known.content)) return { id: context(into, emit, "rules", known.content), hidden: known.hidden };
+    return { id: context(into, emit, "rules", { ...own, losses: [...((own.losses ?? []) as Loss[]), { at: "rules", what: "hidden" }] }), hidden: true };
+  }
+  function rulesMade(into: Held, snapshot: Snapshot): { content: Record<string, unknown>; hidden: boolean } {
     const hide = into.hider.record();
     const { answering, bar, quiet } = snapshot.delegate;
-    const { directories, secrets, secretExceptions, configPaths, pi } = snapshot.rules;
     const places = snapshot.entries.flatMap(({ rule }) => ("path" in rule ? [rule.path] : "pattern" in rule ? [rule.pattern] : []));
-    hide.knowPaths([...directories.map(({ path }) => path), ...secrets, ...secretExceptions, ...configPaths, ...Object.values(pi ?? {}).flat().filter((path) => typeof path === "string"), ...places]);
-    const content = hide.finish(hide.value("rules", {
+    hide.knowPaths([...pathsOfRules(snapshot.rules), ...places]);
+    const content = hide.finish(hide.field("rules", {
       rules: snapshot.rules, entries: snapshot.entries, tools: snapshot.tools, assignable: snapshot.assignable, saved_level: snapshot.savedLevel, session_level: snapshot.sessionLevel ?? null, paused: snapshot.paused ?? null,
       delegate: { answering: answering ? { provider: answering.provider, model: answering.model } : null, bar, quiet: quiet === true },
-    }) as Record<string, unknown>);
+    }, "rules") as Record<string, unknown>);
     const made = { content: { version: rulesVersion(snapshot), ...content, ...(hide.losses.length ? { losses: hide.losses } : {}) }, hidden: hide.losses.length > 0 };
     into.rules.set(snapshot, made);
-    return { id: context(into, emit, "rules", made.content), hidden: made.hidden };
+    return made;
   }
 
   /** The same call, whatever reason the model gives for running it outside the sandbox. */
@@ -290,14 +295,14 @@ export function createDiagnostics(options: DiagnosticsOptions) {
     const no: string[] = [];
     const maybe: string[] = [];
     const before = hide.losses.length;
-    hide.knowPaths([cwd, ...(facts?.paths.flatMap((path) => [path.raw, path.resolved]) ?? [])]);
+    hide.knowPaths(facts?.paths.filter((path) => !path.guessed).flatMap((path) => [path.raw, path.resolved]) ?? [], cwd);
     const command = event.toolName === "bash" ? commandOf(event.input) : undefined;
     const given: Record<string, unknown> = {};
     if (bare) {
       hide.lost({ at: "tool_call", what: "omitted", before: sizeOf(event.input), why: bare });
       given.arguments = { omitted: bare };
     } else if (command !== undefined) {
-      given.command = { ...hide.text("tool_call.command", command), lines: command.split("\n").length };
+      given.command = { ...hide.command("tool_call.command", command), lines: command.split("\n").length };
       const { command: _command, ...others } = event.input as Record<string, unknown>;
       if (Object.keys(others).length) given.arguments = hide.value("tool_call.arguments", others);
     } else if (event.toolName === "write" || event.toolName === "edit") {
@@ -337,7 +342,7 @@ export function createDiagnostics(options: DiagnosticsOptions) {
       rule: rule.kind === "ask" || rule.kind === "confirm" ? { kind: rule.kind, resolved_by: rule.resolution.kind } : rule, tool_changed: schemaChanged,
       allowed_by: decision.allowedBy ?? [], overruled: decision.overruled ?? [], refused_by: decision.reason === "user-deny-rule" || decision.reason === "user-ask-rule" ? unknown("rule-not-named") : null,
       // A rule offered can hold the whole command.
-      offers: bare ? { omitted: bare } : hide.value("judged.offers", [decision.suggestion, ...(decision.more ?? []), ...(decision.alternatives ?? [])].filter(Boolean)),
+      offers: bare ? { omitted: bare } : hide.field("judged.offers", [decision.suggestion, ...(decision.more ?? []), ...(decision.alternatives ?? [])].filter(Boolean), "request", "judged", "offers"),
       seen: { commands: facts.commands.length, complex: facts.complex ?? null, script: facts.script === undefined ? null : hide.plain(facts.script), scripts: facts.scriptsAsked.map(hide.plain), variables: facts.settings ?? facts.unlisted ?? [], mentions_protected: facts.mentionsProtected ?? false },
     };
   };
@@ -365,7 +370,7 @@ export function createDiagnostics(options: DiagnosticsOptions) {
       const call = callOf(hide, event, cwd, facts, bare);
       const files = [...new Set([...(facts?.paths.map((path) => path.resolved) ?? []), ...(facts?.scriptsAsked ?? []), ...(facts?.script ? [facts.script] : [])])];
       const written = files.flatMap((path) => { const by = into.files.get(path); return by && by !== id ? [{ path: hide.plain(path), by, means: "same-path" }] : []; });
-      const rules = snapshot && rulesOf(into, emit, snapshot);
+      const rules = snapshot && rulesOf(into, emit, snapshot, hide);
       const mark = hide.losses.length;
       const tool = toolOf(into, hide, emit, event.toolName, definition, input?.identity);
       const toolLost = hide.losses.slice(mark).filter((loss) => loss.at.startsWith("tool.parameters"));
@@ -385,12 +390,12 @@ export function createDiagnostics(options: DiagnosticsOptions) {
         judged: verdict ? judgedOf(hide, verdict, bare) : null, ...(stopped ? { stopped } : {}), occasion: input?.occasion ?? null, answers: answers ?? unknown(no[0] ?? "not-kept"),
         decision_replayable: { ...whether([...new Set(no)], maybe), verified: false }, authorization_context_complete: messages.complete, operation_evidence_complete: call.complete,
       };
-    });
+    }, handle.found);
   }
 
   /** `modelAsks`: the model asks the user about a call that was refused; `about`: that one, where this collection has it. */
   function open(event: GateEvent, into: Held, cwd: string, modelAsks = false, about?: string): Handle {
-    const handle: Handle = { id: `r_${randomBytes(8).toString("hex")}`, at: into.at, kept: true, cwd, modelAsks, ...(about ? { about } : {}) };
+    const handle: Handle = { id: `r_${randomBytes(8).toString("hex")}`, at: into.at, kept: true, cwd, modelAsks, found: new Map(), ...(about ? { about } : {}) };
     handles.set(event, handle);
     return handle;
   }
@@ -443,7 +448,7 @@ export function createDiagnostics(options: DiagnosticsOptions) {
         delete handle.tape;
       } else if (handle.kept && (said !== handle.judged || input.snapshot !== handle.snapshot)) {
         const { id } = handle;
-        put(into, 500, (hide, emit) => ({ kind: "rejudged", id, rules: rulesOf(into, emit, input.snapshot).id, occasion: input.occasion, judged: judgedOf(hide, verdict) }));
+        put(into, 500, (hide, emit) => ({ kind: "rejudged", id, rules: rulesOf(into, emit, input.snapshot, hide).id, occasion: input.occasion, judged: judgedOf(hide, verdict) }), handle.found);
       }
       handle.judged = said;
       handle.snapshot = input.snapshot;
@@ -476,7 +481,7 @@ export function createDiagnostics(options: DiagnosticsOptions) {
       } else taken = step;
       if (step.state === "sent") handle.sent = true;
       const { sent = false, request: asked } = handle;
-      put(into, taken.state === "built" ? taken.exact.length : 500, (hide) => ({ kind: "delegate", id, ...stepOf(into, hide, id, event, facts, taken, asked, sent) }));
+      put(into, taken.state === "built" ? taken.exact.length : 500, (hide) => ({ kind: "delegate", id, ...stepOf(into, hide, id, event, facts, taken, asked, sent) }), handle.found);
     },
     shown({ event, q, request: asked }) {
       const known = kept(event);
@@ -500,7 +505,7 @@ export function createDiagnostics(options: DiagnosticsOptions) {
     },
   };
 
-  function decision(into: Held, { id, shown, saves, modelAsks, cwd }: Handle, event: GateEvent, { decision: made, outcome, by, answer, judgement, waited, at }: Decided): void {
+  function decision(into: Held, { id, shown, saves, modelAsks, cwd, found }: Handle, event: GateEvent, { decision: made, outcome, by, answer, judgement, waited, at }: Decided): void {
     // A yes that lets this call run, if one does; and what others are told of this call later.
     const usedYes = once(() => {
       const same = sameOf(into, event, cwd);
@@ -519,16 +524,16 @@ export function createDiagnostics(options: DiagnosticsOptions) {
       return {
         kind: "decision", id, ...(given ? { about: given } : {}), decided_at: at, outcome, by: by ?? null, answer: answer ?? null, reason: made.reason,
         // An answer the user gave to a question that was on the screen; what they allowed is not thereby safe.
-        shown: waited !== undefined, ...(waited === undefined ? {} : { question: shown ?? unknown("not-told"), waited }), saved: hide.value("saved", saves ?? []),
+        shown: waited !== undefined, ...(waited === undefined ? {} : { question: shown ?? unknown("not-told"), waited }), saved: hide.field("saved", saves ?? [], "decision", "saved"),
         delegate: judgement === undefined ? null : judgementOf(hide, judgement as Judgement),
         // The model can only ask about what Approve for me refused.
         overruled_delegate: by === "user" && outcome === "allow" && (modelAsks || ((judgement as { would?: string } | undefined)?.would === "ask" && !!(judgement as { flagged?: string[] }).flagged?.length)),
       };
-    });
+    }, found);
   }
 
   /** What Approve for me answered. The words of an error can hold anything, so only that there were some. */
-  const judgementOf = (hide: RecordHider, { error, ...judgement }: Judgement) => hide.value("judgement", { ...judgement, ...(error === undefined ? {} : { error: { omitted: "error-text", length: error.length } }) });
+  const judgementOf = (hide: RecordHider, { error, ...judgement }: Judgement) => hide.judgement({ ...judgement, ...(error === undefined ? {} : { error: { omitted: "error-text", length: error.length } }) });
   /** What Approve for me was given of a call, and what of it is not as the call has it. */
   function differs(sent: Record<string, unknown>, event: GateEvent, facts: Facts | undefined): Loss[] {
     const found: Loss[] = [];
@@ -567,7 +572,8 @@ export function createDiagnostics(options: DiagnosticsOptions) {
         const before = step.before && asked !== undefined;
         const kept = before ? { ...made, user_request: { omitted: "before-collection", length: asked.length } } : made;
         const own = reachesOwn(event, facts);
-        const input = own ? { omitted: "own-data" } : hide.finish(hide.value("input", kept));
+        hide.knowPaths(...pathsOfCall(made.tool_call));
+        const input = own ? { omitted: "own-data" } : hide.finish(hide.field("input", kept, "delegate", "input"));
         remember(into.inputs, id, whether(own ? ["own-data"] : [...(before ? ["message-before-collection"] : []), ...(JSON.stringify(input) === JSON.stringify(kept) ? [] : ["hidden-again"])], []));
         return { state: "built", model: step.model, bar: step.bar, input, digest: into.hider.nameOf("sent", exact), differs: differs(made, event, facts) };
       }
@@ -587,8 +593,8 @@ export function createDiagnostics(options: DiagnosticsOptions) {
   function outcome(handle: Handle, call: string, how: Record<string, unknown>): void {
     const into = now();
     if (!into || !handle.kept || handle.at.batch !== into.at.batch) return;
-    const { id } = handle;
-    put(into, 500, (hide) => ({ kind: "outcome", id, call, ...(hide.value("outcome", how) as Record<string, unknown>) }));
+    const { id, found } = handle;
+    put(into, 500, (hide) => ({ kind: "outcome", id, call, ...(hide.value("outcome", how) as Record<string, unknown>) }), found);
   }
   function tally(): void {
     const into = now();
@@ -665,7 +671,7 @@ export function createDiagnostics(options: DiagnosticsOptions) {
       if (!into || !before || before === snapshot) return;
       put(into, 2000, (hide, emit) => {
         const [old, fresh] = [new Set(before.entries.map(entryKey)), new Set(snapshot.entries.map(entryKey))];
-        const list = (entries: readonly RuleEntry[], other: ReadonlySet<string>) => hide.value("rules", entries.filter((entry) => !other.has(entryKey(entry))).map(({ scope, rule, id, until }) => ({ scope, rule, ...(id ? { id } : {}), ...(until === undefined ? {} : { until }) })));
+        const list = (entries: readonly RuleEntry[], other: ReadonlySet<string>) => hide.field("rules", entries.filter((entry) => !other.has(entryKey(entry))).map(({ scope, rule, id, until }) => ({ scope, rule, ...(id ? { id } : {}), ...(until === undefined ? {} : { until }) })), "grant", "added");
         const [from, to] = [rulesOf(into, emit, before), rulesOf(into, emit, snapshot)];
         if (from.id === to.id) return undefined;
         return { kind: "grant", added: list(snapshot.entries, old), removed: list(before.entries, fresh), level: { before: before.rules.level, after: snapshot.rules.level }, rules_before: from.id, rules: to.id, by: unknown("seen-as-a-change") };

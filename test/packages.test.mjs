@@ -2,13 +2,14 @@
 // declares every package it imports, and each extension is published alone as well as in `pi-lot-pack`.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { cpSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, posix, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { SOUNDS } from "../extensions/notifier/sounds.ts";
 import { absoluteLinks, buildPackages, isPrerelease, problemsOf, relativeLinks, SINGLES } from "../scripts/packages.mjs";
+import { publishedFiles } from "../scripts/public-files.mjs";
 import { readsSource } from "./support/mutation.mjs";
 import { temporarySync } from "./support/temporary.mjs";
 
@@ -155,4 +156,133 @@ test("Super Footer is the first extension of pi-lot-pack, so its footer replaces
   // Pi draws its own footer, then runs each extension's session start in load order and waits for each one; a footer
   // can only be set there. Any extension loaded before Super Footer keeps Pi's footer on the screen while it works.
   assert.equal(manifest.pi.extensions[0], "./extensions/super-footer/index.ts");
+});
+
+test("published README, changelog and contributing stay aligned with the manifest and CI", { skip: readsSource }, () => {
+  const top = existsSync(join(root, "public", "LICENSE")) ? join(root, "public") : root;
+  const readme = readFileSync(join(top, "README.md"), "utf8");
+  const changelog = readFileSync(join(top, "CHANGELOG.md"), "utf8");
+  const contributing = readFileSync(join(top, "CONTRIBUTING.md"), "utf8");
+  const nodeVersion = readFileSync(join(root, ".node-version"), "utf8").trim();
+
+  assert.match(readme, new RegExp(`\\bVersion ${manifest.version.replace(/[.+?^${}()|[\]\\]/g, "\\$&")}\\b`), "public README states package.json version");
+  assert.ok(readme.includes(`\`${manifest.engines.node}\``), "public README states package.json engines.node");
+  assert.ok(readme.includes(`Node ${manifest.engines.node}`), "public README Node badge states package.json engines.node");
+  assert.ok(readme.includes(`node-${encodeURIComponent(manifest.engines.node)}-`), "public README Node badge URL matches package.json engines.node");
+  assert.match(changelog, new RegExp(`^## ${manifest.version.replace(/[.+?^${}()|[\]\\]/g, "\\$&")}$`, "m"), "CHANGELOG.md has a section for package.json version");
+
+  const workflows = join(top, ".github", "workflows");
+  const ciPath = join(workflows, "ci.yml");
+  if (existsSync(ciPath)) {
+    const ci = readFileSync(ciPath, "utf8");
+    const matrix = ci.match(/node:\s*\[([^\]]+)\]/)?.[1];
+    assert.ok(matrix, "ci.yml defines a Node matrix");
+    const versions = [...matrix.matchAll(/"([^"]+)"/g)].map(([, v]) => v);
+    assert.ok(versions.includes(nodeVersion), `ci.yml matrix includes .node-version (${nodeVersion})`);
+    for (const v of versions) assert.ok(contributing.includes(v), `CONTRIBUTING.md names CI Node version ${v}`);
+  }
+  for (const name of ["dialogs.yml", "pi-latest.yml"]) {
+    const wfPath = join(workflows, name);
+    if (existsSync(wfPath)) assert.ok(readFileSync(wfPath, "utf8").includes(`node: "${nodeVersion}"`), `${name} uses .node-version (${nodeVersion})`);
+  }
+});
+
+/** GitHub-compatible heading anchor slug (strips inline code/formatting and punctuation, deduplicates repeated headings). */
+function headingAnchors(markdown) {
+  const anchors = new Set();
+  const seen = new Map();
+  let inFence = false;
+  for (const line of markdown.split("\n")) {
+    if (/^\s*(`{3,}|~{3,})/.test(line)) { inFence = !inFence; continue; }
+    if (inFence) continue;
+    const match = /^#{1,6}\s+(.+?)\s*#*$/.exec(line);
+    if (!match) continue;
+    const base = match[1]
+      .replace(/`([^`]*)`/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/[*~]/g, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+      .replace(/ /g, "-");
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    anchors.add(count === 0 ? base : `${base}-${count}`);
+  }
+  return anchors;
+}
+
+/** Validates relative links, heading anchors, and portable blockquotes across a virtual map of public files. */
+function checkPublicMarkdown(filesByPath) {
+  const anchorCache = new Map();
+  const anchorsOf = (path) => {
+    if (!anchorCache.has(path)) anchorCache.set(path, headingAnchors(readFileSync(filesByPath.get(path), "utf8")));
+    return anchorCache.get(path);
+  };
+  const problems = [];
+  for (const [pubPath, diskPath] of [...filesByPath.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    if (!pubPath.endsWith(".md")) continue;
+    const lines = readFileSync(diskPath, "utf8").split("\n");
+    let inFence = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\s*(`{3,}|~{3,})/.test(line)) { inFence = !inFence; continue; }
+      if (inFence) continue;
+      if (/^\s*>\s*\[!/.test(line)) problems.push(`${pubPath}:${i + 1}: GitHub-only alert syntax does not render on npm`);
+      const stripped = line.replace(/(`+)(?!`)(?:(?!\1).)+?\1(?!`)/g, "");
+      for (const [, , , target] of stripped.matchAll(/(!?)\[((?:[^[\]]|\[[^[\]]*\])*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+        if (/^(?:[a-z][a-z+.-]*:|\/\/)/i.test(target)) continue;
+        const hash = target.indexOf("#");
+        const rawPath = hash === -1 ? target : target.slice(0, hash);
+        const anchor = hash === -1 ? "" : target.slice(hash + 1);
+        const resolved = (rawPath ? posix.normalize(posix.join(posix.dirname(pubPath), rawPath)) : pubPath).replace(/\/$/, "");
+        const hasTarget = filesByPath.has(resolved) || [...filesByPath.keys()].some((file) => file.startsWith(`${resolved}/`));
+        if (!hasTarget) {
+          problems.push(`${pubPath}:${i + 1}: target ${target} (${resolved}) is not in the public repository`);
+          continue;
+        }
+        if (anchor && resolved.endsWith(".md") && filesByPath.has(resolved) && !anchorsOf(resolved).has(anchor)) {
+          problems.push(`${pubPath}:${i + 1}: anchor #${anchor} not found in ${resolved}`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+test("public repository Markdown files have valid relative links, heading anchors, and portable callouts", { skip: readsSource }, () => {
+  // Seeded-fault self-test: broken target, broken anchor, and GitHub-only alert must each fail, while code blocks are ignored.
+  const fixture = temporarySync("public-md-");
+  const goodDoc = join(fixture, "README.md");
+  const badDoc = join(fixture, "BAD.md");
+  writeFileSync(goodDoc, "# Title\n\n## Section_one\n\nSee [here](#section_one) and [dir](assets).\n```\n> [!NOTE]\n[missing](nope.md)\n```\n");
+  writeFileSync(badDoc, "# Bad\n\n> [!WARNING] unportable\n\n[gone](missing.md) [wrong](#no-heading)\n");
+  assert.deepEqual(checkPublicMarkdown(new Map([["README.md", goodDoc], ["assets/a.txt", goodDoc]])), []);
+  const seeded = checkPublicMarkdown(new Map([["README.md", goodDoc], ["assets/a.txt", goodDoc], ["BAD.md", badDoc]]));
+  assert.equal(seeded.length, 3, seeded.join("\n"));
+  assert.ok(seeded.some((msg) => msg.includes("GitHub-only alert")));
+  assert.ok(seeded.some((msg) => msg.includes("missing.md")));
+  assert.ok(seeded.some((msg) => msg.includes("#no-heading")));
+
+  // Build the public file map: published files plus root files from `public/` (or root directly in an exported checkout).
+  const filesByPath = new Map(publishedFiles(root).map((file) => [file, join(root, file)]));
+  filesByPath.set("package.json", join(root, "package.json"));
+  const top = existsSync(join(root, "public", "LICENSE")) ? join(root, "public") : root;
+  const walkTop = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === ".DS_Store" || entry.name === ".git" || entry.name === "node_modules") continue;
+      const full = join(dir, entry.name);
+      const rel = relative(top, full).split("\\").join("/");
+      if (entry.isDirectory()) {
+        if (top === root && !["images", ".github"].includes(rel.split("/")[0])) continue;
+        walkTop(full);
+      } else {
+        filesByPath.set(rel, full);
+      }
+    }
+  };
+  walkTop(top);
+
+  assert.ok(filesByPath.has("README.md") && filesByPath.has("CHANGELOG.md") && filesByPath.has("docs/configuration.md"));
+  assert.deepEqual(checkPublicMarkdown(filesByPath), []);
 });

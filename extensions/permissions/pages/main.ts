@@ -25,7 +25,7 @@ import { dialogs, type Acted, type Batch, type Dialogs, type Option, type Shown 
 import { confirmPass } from "./setup.ts";
 import { openDelegate, type DelegateContext } from "./delegate.ts";
 import type { Spent } from "../delegate.ts";
-import { openDiagnostics, type DiagnosticsControl } from "./diagnostics.ts";
+import { openDiagnostics, openExport, type DiagnosticsControl } from "./diagnostics.ts";
 import { openSandbox, sandboxedInPass, type SandboxControl } from "./sandbox.ts";
 
 export interface PageContext extends LookContext {
@@ -102,14 +102,14 @@ const idOf = (entry: RuleEntry) => `rule:${entry.scope}:${ruleKey(entry.rule)}`;
  * `start`: a page to open at once instead of the main one; `round`, the window about what waits once looks have ended
  *, on its own.
  */
-export async function openPermissions(context: PageContext, dependencies: PageDependencies, start?: "tools" | "log" | "delegate" | "diagnostics" | "round", over = false): Promise<void> {
+export async function openPermissions(context: PageContext, dependencies: PageDependencies, start?: "tools" | "log" | "delegate" | "diagnostics" | "export" | "round", over = false): Promise<void> {
   // One flow in the extension's one view: each page takes the place of the last, and Pi's editor never shows between
   // them. `over`: opened while another view is on the screen, it is drawn over that one.
   const shown = hold(context, { over });
   try { await openPages(shown.context, dependencies, start); } finally { shown.end(); }
 }
 
-async function openPages(context: PageContext, dependencies: PageDependencies, start?: "tools" | "log" | "delegate" | "diagnostics" | "round"): Promise<void> {
+async function openPages(context: PageContext, dependencies: PageDependencies, start?: "tools" | "log" | "delegate" | "diagnostics" | "export" | "round"): Promise<void> {
   const { rules, log } = dependencies;
   const ui = pagesOf(context, rules, dependencies.sandbox);
   const entries = (type: RuleInput["type"]) => rules.current().entries.filter((entry) => entry.rule.type === type);
@@ -673,6 +673,7 @@ async function openPages(context: PageContext, dependencies: PageDependencies, s
     directories, protected: protectedPaths, commands, tools, session: sessionGrants, log: recent,
     delegate: () => openDelegate(context as unknown as DelegateContext, ui, { rules, spent: dependencies.delegateSpent ?? (() => ({ asked: 0, reused: 0, failed: 0, cost: 0 })), notSaved: page.settingNotSaved }),
     diagnostics: () => (dependencies.diagnostics ? openDiagnostics(context, ui, dependencies.diagnostics, dependencies.home) : Promise.resolve()),
+    export: () => (dependencies.diagnostics ? openExport(context, ui, dependencies.diagnostics, dependencies.home) : Promise.resolve()),
     sandbox: () => (dependencies.sandbox ? openSandbox(context, ui, dependencies.sandbox) : Promise.resolve()),
     // The modes in their order, each with what it does, the cursor on the one in use. A change that
     // cannot be saved is said here, since the page's own lines were drawn before.

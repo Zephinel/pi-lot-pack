@@ -22,12 +22,12 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
    - **A network folder**: a connected share, or an SMB server found on this network.
 2. Open the location, and in its `Configurations` tab choose `Add from a template` or `Add a file or folder`. There are templates for Pi's settings, for agents and extensions, and for the settings of Pi-lot Pack's extensions: [what each holds](../../docs/sync/reference.md#items).
 
-   No template has the settings and rules of Permissions. Permissions saves and checks them itself and does not use a copy that a sync writes. Also, every computer that syncs can write to a sync location, and a rule from there could let Pi do more on this computer. To move your rules to another computer, use `/permissions export` and `/permissions import`. Before Permissions adds a rule that lets Pi do more, it asks you.
+   No template has the settings and rules of Permissions. Permissions saves and checks them itself and does not use a copy that a sync writes. Every computer that syncs can also write to a sync location, and a rule from there can let Pi do more on this computer. To move your rules to another computer, use `/permissions export` and `/permissions import`. Before Permissions adds a rule that lets Pi do more, it asks you.
 
 3. On another computer, add the same location. Its items are turned on there, except items that run as code and items outside the Pi folder, which stay off until you turn them on.
 4. Check what the first sync changes with `Preview changes`, then choose `Sync now`. When the sync changes local files, run `/reload` if the result says it is needed. Super Footer reloads its settings automatically.
 
-`Sync when Pi starts` (on by default) syncs in the background when Pi starts with a screen. To bring a change to another computer at once, run `/sync now` on the computer with the change, then on the other one.
+`Sync when Pi starts` (on by default) syncs in the background when Pi starts with a UI. To bring a change to another computer at once, run `/sync now` on the computer with the change, then on the other one.
 
 Each kind of location, signing in, and what adding an item does: [every step](../../docs/sync/reference.md#sync-locations).
 
@@ -38,7 +38,7 @@ For a file that is on both sides, a sync looks at which side changed it since th
 ![What a sync does with a file. The same on both sides: nothing to copy. Changed only here: it is copied to the location. Changed only on the location: it is copied here, and the old file goes to the trash. Changed on both sides: you choose which copy to keep, but Pi's settings.json is combined, and Sync asks only about a field that both sides changed differently.](images/how-a-sync-decides.webp)
 
 - A file changed on one side is copied to the other. A file changed on both sides is a question: keep the copy here, or use the one on the location. On the first sync, a file that differs counts as changed on both sides. Pi's `settings.json` is combined by field instead, and its packages one by one. Sync asks only about a field that both sides changed differently.
-- A file removed on one side is removed on the other. When more than half of the synced files are gone from one side, the sync asks before it removes any.
+- A file removed on one side is removed on the other. When more than half of the synced files are gone from one side, Sync asks before removing any.
 - What the sync removes or replaces on this computer goes first to the trash, `pi-lot-pack/sync/trash/`, for 30 days.
 - What cannot be read is never taken as removed, and `Preview changes` writes nothing.
 
@@ -48,7 +48,7 @@ The order of packages, links, and the rest: [how a sync decides](../../docs/sync
 
 Work in a project on one computer, then run `/sync continue` in Pi in the same project on another, and continue where you stopped. Sessions sync through a Git repository or a network folder.
 
-![On computer A, Pi sends the session to the location after each turn. On computer B, /sync continue lists the sessions, and you choose one and continue. Pi on computer B then sends the session after each turn. Back on computer A, ctrl+alt+c opens the session once a sync finds the new messages.](images/two-computers.webp)
+![On computer A, Sync sends the session to the location after each turn. On computer B, /sync continue lists the sessions, and you choose one and continue. Sync on computer B then sends the session after each turn. Back on computer A, ctrl+alt+c opens the session once a sync finds the new messages.](images/two-computers.webp)
 
 ![The Sessions tab of a location: this project first, with one of its two sessions chosen](images/sessions.png)
 
@@ -109,7 +109,7 @@ Under Pi's agent folder (`~/.pi/agent` unless Pi is configured otherwise):
 | `pi-lot-pack/sync.json` | This computer's sync settings: `Sync when Pi starts`, the locations, the items turned on here, and which of Pi's sessions sync with each location. It never syncs because how a location is reached differs from computer to computer |
 | `pi-lot-pack/sync/` | The state of the last sync with each location, the trash and the Git cache. It never syncs |
 | `pi-lot-pack/sync/targets/<location>/secrets/` | The token or key for that location, if you gave one. It never syncs ([sign-in](../../docs/sync/reference.md#sign-in)) |
-| `pi-lot-pack/sync/sessions.json`, `pi-lot-pack/sync/arrived/` | What the last sync of sessions saw, and the session of each project that another computer went on with. They never sync |
+| `pi-lot-pack/sync/sessions.json`, `pi-lot-pack/sync/arrived/` | What the last sync of sessions saw, and the session of each project that another computer continued. They never sync |
 | `_sync/items.json` on the location | The list of items, shared by every computer that syncs with it |
 | `_sync/sessions/` on the location | Pi's sessions, from every computer that syncs sessions with it |
 

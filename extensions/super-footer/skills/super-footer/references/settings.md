@@ -2,7 +2,7 @@
 
 The settings are in the file the first line of `/super-footer check` names, usually
 `~/.pi/agent/pi-lot-pack/super-footer.json`. The file is optional, and so is every key in it.
-Super Footer reads it again when the user sends a message, when a turn ends, and at once when Sync changed it. A file it cannot use is reported once,
+Super Footer reads it again when the user sends a message, when a turn ends, and at once when Sync changes it. A file it cannot use is reported once,
 and the last good settings stay in use.
 
 ## Keys
@@ -43,7 +43,7 @@ In `presets.<name>`:
 | `padding` | 0, 1 or 2 spaces on each side of an item's text. |
 | `join` | Separator between adjacent modules. Separate: `space` (default: two columns between text, one beside a block), `line` (`│`), `dashed` (`┊`), `dot` (`·`), `bullet` (`•`), `slash` (`/`), `angle` (`›`, `‹` on the right), `bar`. Connected: `flat` (any font), `round`, `slant`, `arrow`, `flame`, `pixel`, `wave`, `honeycomb` (need a Nerd Font, else separate). Applies only between modules (use `ends` for outer edges). |
 | `ends` | `{ "outer": ..., "inner": ... }` (each optional) for ends facing the screen edge (`outer`) and middle (`inner`): `flat`, `round` (default), `arrow` (points away from the block), `slant-up` (longer at the top), `slant-down` (longer at the bottom), `fade` (`░▒▓` / `▓▒░`). Connected strips have ends only at their outer edges, and separate blocks have both. Shapes need a Nerd Font (flat without one), while `fade` draws in any font. Blockless modules have no ends, except a thin outline when both ends are `round` with a connected join. Powerline is `"join": "arrow", "ends": { "outer": "flat", "inner": "arrow" }, "fill": "solid"`. |
-| `styles` | `{ "<module>": { ... } }` (each optional): `effect` (`none`, `rainbow`, `flow`, `shimmer`, `breath`), `color` and `text` (`red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `pink`, `gray`, `<color>-deep`, `<color>-light`, Pi theme colors `accent`/`success`/`warning`/`error`/`muted`/`dim`/`text`, or `#rrggbb`), `bold` (`true` for bold text, already bold on colored solid blocks), `format` (built-in modules only: `{value}`, `[ ]` when non-empty/non-zero, `\` escapes `{ } [ ] \`), `warn` and `error` (`context`/`context.bar`, default 70/90), `levels` (`thinking`: `{ "<level>": "<effect>" }` for `off` to `max`), `effects` (`thinking`: `rainbow`/`flow`, `activity`: `shimmer`/`breath`, `context`/`context.bar`/`context.left`: `breath`, each `true`/`false`, where omitted keys follow top-level `effects` and `true` runs regardless of top-level switches), and `block` (`text`, `soft`, `solid`). `color` sets the block background (with readable text unless `text` is set, which draws verbatim even if contrast is low) and overrides state colors. |
+| `styles` | `{ "<module>": { ... } }` (each optional). `block` sets `text`, `soft`, or `solid`. `effect` sets `none`, `rainbow`, `flow`, `shimmer`, or `breath`. `color` and `text` accept `red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `pink`, `gray`, `<color>-deep`, `<color>-light`, Pi theme colors (`accent`, `success`, `warning`, `error`, `muted`, `dim`, `text`), or `#rrggbb`. `color` sets the block background (with readable text unless `text` is set, which draws verbatim even if contrast is low) and overrides state colors. `bold` sets `true` for bold text (colored solid blocks are already bold). `format` (built-in modules only) uses `{value}`, `[ ]` when non-empty/non-zero, and `\` to escape `{ } [ ] \`. `warn` and `error` (`context`, `context.bar`) default to 70 and 90. `levels` (`thinking`) maps `off` through `max` to an effect. `effects` toggles per-module defaults (`thinking`: `rainbow`/`flow`, `activity`: `shimmer`/`breath`, `context`/`context.bar`/`context.left`: `breath`) as `true` or `false`. Omitted keys follow top-level `effects`, and `true` runs regardless of top-level switches. |
 
 Any other key is reported as unknown and has no effect. A wrong value in any preset's changes, in use or not, makes
 the file unusable, and the reason names the preset.
@@ -112,7 +112,7 @@ Balanced's default rows in `super-footer.json`:
 | `git.worktree` | A linked worktree's name | 55 |
 | `pr` | The branch's pull request and its checks, from `gh` (trusted projects only) | 58 |
 | `runtime` | The project's Node, Python, Go or Rust version (trusted projects only) | 26 |
-| `custom.<name>` | A text or command of the user's own, from `custom` | 30 |
+| `custom.<name>` | Static text or a command of the user's own, from `custom` | 30 |
 | `*` | The status texts of other extensions that no row names, then the items they send that no row names | — |
 | `status.<key>` | The status text another extension sets with `setStatus` under that key (such as `status.caveman`), hidden when unset | — |
 | `<extension>.<name>` | One item another extension sends, such as `todo.progress` | its own, at most 55 |
@@ -136,7 +136,7 @@ A project's own files can make `git`, `gh` and a runtime's version manager run o
 
 ## How a narrow row gives way
 
-First every module takes its short form. Then, from the lowest priority up, each module takes its shortest form and hides before the next one gives up space. Status texts of other extensions are only truncated, keeping at least 24 columns together. When several share a row, the highest `priority` (default 0) gets space first.
+First every module takes its short form. After that, from the lowest priority up, each module takes its shortest form and hides before the next one gives up space. Status texts of other extensions are only truncated, keeping at least 24 columns together. When several share a row, the highest `priority` (default 0) gets space first.
 
 ## Examples
 

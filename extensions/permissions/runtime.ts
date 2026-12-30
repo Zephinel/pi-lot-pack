@@ -2,8 +2,10 @@
  * The permission extension's entry: wires Pi's events to the gate and registers `/permissions`.
  * The factory reads no file; rules load when a session starts.
  */
+import { realpathSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
-import { resolve as absolute } from "node:path";
+import { join, resolve as absolute } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -46,6 +48,7 @@ import type { DiagnosticsControl } from "./pages/diagnostics.ts";
 import type { PageContext } from "./pages/main.ts";
 import { createSandbox, isOwnBash, type SandboxOptions } from "./sandbox.ts";
 import type { Running } from "./sites.ts";
+import { openFolder } from "../shared/browser.ts";
 import { capability, lend, LOADOUT_TOOL, type ToolCallEvent } from "../shared/capabilities.ts";
 import { packageFolder } from "../shared/folder.ts";
 import { registerCommand } from "../shared/command.ts";
@@ -88,7 +91,7 @@ export interface PermissionsOptions {
   /** Stand-ins for the sandbox trial's package, platform and process, for tests. */
   sandbox?: Pick<SandboxOptions, "load" | "platform" | "temporary" | "run" | "domains" | "environment">;
   /** Stand-ins for permission diagnostics' chance and writing, for tests. */
-  diagnostics?: Pick<DiagnosticsOptions, "random" | "writer">;
+  diagnostics?: Pick<DiagnosticsOptions, "random" | "writer"> & { openFolder?: typeof openFolder };
 }
 
 export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions = {}) {
@@ -242,6 +245,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   const startDiagnostics = async () => {
     try { if (collecting.current()) (await loadDiagnostics()).started(rules.current()); } catch { /* nothing is collected */ }
   };
+  const isFolder = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
   const diagnosticsControl: DiagnosticsControl = {
     state: () => {
       const status = diagnosticsInstance?.status();
@@ -272,6 +276,19 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
       await startDiagnostics();
       return done;
     },
+    // Each first writes what this window still holds, and reads up to there.
+    statistics: async (signal) => { await diagnosticsInstance?.flush(); return (await import("../../src/permissions/diagnostics/statistics.ts")).statisticsOf(layout.diagnostics, signal); },
+    exportsTo: () => { const downloads = join(home, "Downloads"); return realpathSync(isFolder(downloads) ? downloads : home); },
+    export: async (into, signal) => {
+      await diagnosticsInstance?.flush();
+      const found = collecting.look(true);
+      const version = await readFile(new URL("../../package.json", import.meta.url), "utf8").then((text) => (JSON.parse(text) as { version?: string }).version, () => undefined);
+      return (await import("../../src/permissions/diagnostics/export.ts")).exportSaved({
+        root: layout.diagnostics, into, ...("own" in found ? { key: found.own.key } : {}), signal,
+        by: { extension: version ?? "unknown", commit: (await commit().catch(() => undefined)) ?? null }, readme: await readFile(new URL("./diagnostics-export.md", import.meta.url), "utf8"),
+      });
+    },
+    open: async (folder) => (isFolder(folder) ? (options.diagnostics?.openFolder ?? openFolder)(folder) : "missing"),
   };
 
   // Approve for me: it answers (6b), only once the user agreed to what it sends, which is its switch.
@@ -747,7 +764,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
       // Opened before the first message: the guide first, as it would have come then.
       if (!args.trim() && context.hasUI) await session.guide?.(context);
       const dependencies = pageDependencies(session);
-      const open = async (target: unknown, start?: "tools" | "log" | "delegate" | "diagnostics") => {
+      const open = async (target: unknown, start?: "tools" | "log" | "delegate" | "diagnostics" | "export") => {
         onPage = context;
         try { await (await pages()).openPermissions(target as PageContext, dependencies, start); }
         catch { context.ui.notify(statusText(rules.current(), log.summary(), { folders: sandbox.state().folders, sandbox: sandbox.state().forSession })); }

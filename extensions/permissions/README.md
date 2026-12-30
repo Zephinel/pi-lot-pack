@@ -1,6 +1,6 @@
 # Permissions
 
-**Pi asks before a tool call that no rule covers, remembers your answer for the scope you choose, blocks files with passwords and keys, and can run macOS commands in a sandbox so that fewer questions come.**
+**Pi asks before any tool call that no rule covers, remembers your answer for the scope you choose, blocks secret files, and can sandbox macOS commands.**
 
 [Install](#install) · [How it decides](#how-it-decides) · [Tool sets](#tool-sets) · [The status in the footer](#the-status-in-the-footer) · [The settings page](#the-settings-page) · [Commands](#commands) · [Files](#files) · [Limits](#limits) · [Development checks](#development-checks) · [Every setting](../../docs/permissions/settings-page.md)
 
@@ -48,11 +48,11 @@ Always:
 
 ## Tool sets
 
-Choosing which tools Pi can use is the [toolsets](../toolsets/README.md) extension, installed with `pi-lot-pack` or on its own. Your permission rules still decide about every call that a tool set lets through. What changes with both installed: [with the permission extension](../toolsets/README.md#with-the-permission-extension).
+Choosing which tools Pi can use is the [Toolsets](../toolsets/README.md) extension, installed with `pi-lot-pack` or on its own. Your permission rules still decide about every call that a tool set lets through. What changes with both installed: [with the permission extension](../toolsets/README.md#with-the-permission-extension).
 
 ## The status in the footer
 
-Pi's footer shows one line: the permission mode, then items needing attention such as `sandbox on`. With [Super Footer](../super-footer/README.md), each part is its own module that you can place and style: `status.permissions` (mode), `status.permissions-delegate`, `status.permissions-problems`, `status.permissions-reading` and `status.permissions-sandbox`. `status.permissions-deciding` appears while Approve for me takes long without a dialog. Empty parts stay hidden. The browser page of Super Footer lists `-delegate`, `-problems`, `-reading` and `-sandbox` with an example before they show, so you can place them in advance.
+Pi's footer shows one line: the permission mode, then items needing attention such as `sandbox on`. With [Super Footer](../super-footer/README.md), each part is its own module that you can place and style: `status.permissions` (mode), `status.permissions-delegate`, `status.permissions-problems`, `status.permissions-reading` and `status.permissions-sandbox`. `status.permissions-deciding` appears while Approve for me takes over 2 seconds without a dialog. Empty parts stay hidden. The browser page of Super Footer lists `-delegate`, `-problems`, `-reading` and `-sandbox` with an example before they show, so you can place them in advance.
 
 ## The settings page
 
@@ -88,7 +88,7 @@ Every page, setting and choice: [the settings page in full](../../docs/permissio
 | `/permissions tools` | Rules for tools that extensions add, and reading a tool's code with a model |
 | `/permissions log` | Recent decisions, and a way to stop being asked about one |
 | `/permissions delegate [off]` | Approve for me (`off` turns it off). `pi --approve-for-me` also lets it answer in print, JSON and RPC mode for that run |
-| `/permissions diagnostics [on\|off\|status\|clear]` | Permission diagnostics: turn them on (after you confirm) or off, see how much is saved, or delete it |
+| `/permissions diagnostics [on\|off\|status\|export\|clear]` | Permission diagnostics: turn them on (after you confirm) or off, see how much is saved, copy it to a folder, or delete it |
 | `/permissions export [file]` | Save your rules to a file (default: `pi-permissions.json` in the current folder) |
 | `/permissions import <file> [--yes]` | Load rules from an exported file. Looser rules are listed and confirmed first unless `--yes` is given |
 | `/permissions help` | One page of help |

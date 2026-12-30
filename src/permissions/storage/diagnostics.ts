@@ -46,7 +46,7 @@ interface Own { source: string; key: string; folder: string }
 export type Switch = { is: "on"; own: Own; collection: Collection } | { is: "off"; own: Own } | { is: "missing" } | { is: "invalid" } | { is: "unreadable" };
 
 const id = (kind: string) => `${kind}_${randomBytes(8).toString("hex")}`;
-const BATCH = /^b_[0-9a-f]{16}$/;
+export const BATCH = /^b_[0-9a-f]{16}$/;
 /** A folder renamed so that nobody writes into it any more, on its way out. */
 const GONE = /^\.gone_[0-9a-f]{16}$/;
 

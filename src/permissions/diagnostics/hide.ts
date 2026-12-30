@@ -14,7 +14,11 @@ import { createHmac } from "node:crypto";
 import { basename, dirname } from "node:path";
 
 import { hiddenRanges, secretName, secretOption, settingRanges } from "../../redact/index.ts";
-import { reference, SCHEME, secretValue } from "../../redact/classify.ts";
+import { reference, SCHEME, secretKind } from "../../redact/classify.ts";
+import { knownWords, randomParts } from "./command-words.ts";
+import { randomInAddresses, looksEncoded, randomIn } from "./encoded.ts";
+import { holds, isPlace, type Holds } from "./fields.ts";
+import { isScore } from "./scores.ts";
 
 /** What of a text is kept: its beginning, and its end, where a long command may do what matters. */
 export const TEXT = { most: 128 * 1024, end: 32 * 1024, whole: 256 * 1024 } as const;
@@ -53,11 +57,41 @@ const EMAIL = /(?<![\w.+-])([\w.+-]{1,64})(?=@(?:[\w-]{1,63}\.){1,5}[A-Za-z]{2,2
 const NOT_PEOPLE = new Set(["git", "root", "hg", "svn", "admin", "ubuntu", "noreply"]);
 /** An input that says it is a path. */
 const PATH_NAME = /^(?:paths?|files?|cwd|dir|directory|folder|root|pattern)$|(?:Path|File|Dir|Directory)$|_(?:path|file|dir)$/;
-const OURS = /^(?:SECRET|BLOB|person|user|host)_[0-9a-f]{12}$/;
+export const OURS = /^(?:SECRET|BLOB|person|user|host)_[0-9a-f]{12}$/;
 /** A value that only stands for another: `{token}`, `${TOKEN}`, `%s`. */
 const stands = (value: string) => reference(value) || /^(?:\{[^{}]*\}|%[sd]|<[^<>]*>)$/.test(value.replace(SCHEME, ""));
+/** Whether a value given to a name is hidden whole. Of a web address only parts are, and a reference is none. */
+const isSecret = (name: string, value: string) => { const kind = secretKind(name, value); return kind ? kind !== "url" : !reference(value) && looksEncoded(value); };
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** The name of an item of a list: one after an option that takes a secret is given to it (`["--token", "…"]`). */
+export const nameIn = (list: readonly unknown[], index: number): string => {
+  const before = list[index - 1];
+  const option = typeof before === "string" ? /^--?([A-Za-z][\w-]*)$/.exec(before)?.[1] : undefined;
+  return option && secretOption(option) ? "password" : "";
+};
+/** The paths and patterns that rules hold, as they are now or as a record has them. */
+export function pathsOfRules(rules: { directories?: unknown; secrets?: unknown; ownSecrets?: unknown; secretExceptions?: unknown; configPaths?: unknown; configExceptions?: unknown; pi?: unknown } | undefined): string[] {
+  const { directories, secrets, ownSecrets, secretExceptions, configPaths, configExceptions, pi } = rules ?? {};
+  const all = [Array.isArray(directories) ? directories.map((one: { path?: unknown } | null) => one?.path) : [], secrets, ownSecrets, secretExceptions, configPaths, configExceptions, ...Object.values(pi ?? {})];
+  return all.flat().filter((path): path is string => typeof path === "string");
+}
+
+/** The folder of a call and the paths that it is known to use, in a request or in what was made for the model. A word only guessed to be a path can be anything, a key too. */
+export function pathsOfCall(call: unknown): [paths: string[], folder: string | undefined] {
+  const { working_directory: folder, paths } = (call ?? {}) as { working_directory?: unknown; paths?: unknown };
+  const certain = (Array.isArray(paths) ? paths : []).filter((one: { guessed?: unknown } | null) => one && one.guessed !== true);
+  return [certain.flatMap((one: { path?: unknown; written?: unknown }) => [one.path, one.written]).filter((path): path is string => typeof path === "string"), typeof folder === "string" ? folder : undefined];
+}
+
+/** Where a value is among the fields of a record of our own (`fields.ts`): the kind of the record, and the names that lead to it. */
+export interface Own { of: string; place: readonly string[] }
+/** A path written with a folder that is a plain word, or from where the call is. A name alone, and a key that starts with a slash, are none. */
+const IN_A_FOLDER = /^(?:\/[A-Z]?[a-z]+\/|[^/]+\/)/;
+/** The engine takes no longer word in an expression that has others (it ends between 32,000 and 40,000). */
+const LONGEST = 16_000;
+const PLAIN_WORD = /^(?:[A-Z]?[a-z]+(?:[._-][A-Z]?[a-z]+)*)?$/;
+const isCommand = (held: Holds | undefined) => held === "command" || held === "end";
 type Range = { start: number; end: number; name: string; kind: "SECRET" | "BLOB" | "person" };
 
 export function createHider(key: string, names: Names) {
@@ -85,7 +119,7 @@ export function createHider(key: string, names: Names) {
   };
 
   /** What is hidden in a text, first found first. */
-  function rangesOf(text: string, message: boolean, before: ReadonlyMap<string, string>): Range[] {
+  function rangesOf(text: string, message: boolean, before: ReadonlyMap<string, string>, parts: readonly { start: number; end: number }[]): Range[] {
     const found: Range[] = [];
     for (const [value, name] of before) for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + value.length)) found.push({ start: at, end: at + value.length, name, kind: "SECRET" });
     const add = (start: number, value: string, kind: Range["kind"] = "SECRET") => {
@@ -107,6 +141,7 @@ export function createHider(key: string, names: Names) {
     for (const match of text.matchAll(SAID)) add(match.index + match[0].length - match[1]!.length, match[1]!.replace(/\.$/, ""));
     for (const match of text.matchAll(HEADER)) add(match.index + match[0].length - match[1]!.length, match[1]!);
     for (const match of text.matchAll(EMAIL)) if (!NOT_PEOPLE.has(match[1]!.toLowerCase())) add(match.index, match[1]!, "person");
+    for (const { start, end } of [...parts, ...randomInAddresses(text)]) add(start, text.slice(start, end));
     // The first found holds; one that overlaps it is left out, but what sticks out of it is hidden too.
     const held: Range[] = [];
     for (const range of found.sort((a, b) => a.start - b.start || b.end - a.end)) {
@@ -125,11 +160,30 @@ export function createHider(key: string, names: Names) {
     const losses: Loss[] = [];
     /** Texts known to be paths on this computer. A folder's random name in one, as in the system's temporary folder, is no secret. */
     const paths = new Set<string>();
+    /** The folder a call is in: a word of its command is not this path because it has the folder's name. */
+    let folder: string | undefined;
     let nodes = 0;
     const lost = (loss: Loss) => { losses.push(loss); };
 
-    function hidden(at: string, text: string, message = false): string {
-      const ranges = rangesOf(text, message, found);
+    /** Whether a part of a command is a path that is known, written whole or from the folder it is in. */
+    const isPath = (part: string) => IN_A_FOLDER.test(part)
+      && (paths.has(part) || [...paths].some((path) => path !== folder && path.endsWith(`/${part.replace(/^\.\//, "")}`)));
+    /** A key with slashes in it can have been taken for a path, and the folders above that were looked up: each is a part of the key. A plain word (`src`) is none. */
+    function foldersOf(value: string): void {
+      const names = value.split("/");
+      // Nothing longer is a path.
+      if (names.length < 2 || value.startsWith("/") || value.length > 4096) return;
+      names.forEach((name, index) => {
+        const above = names.slice(0, index + 1).join("/");
+        if (above === value || (above.length >= 4 && !PLAIN_WORD.test(name))) found.set(`/${above}`, `/${nameOf("SECRET", above)}`);
+      });
+    }
+    /** Only what is secret in a text: the names of the user and the computer stay as they are. `held`: of a command, or the end of one, also each word that looks like a key. */
+    function secrets(at: string, text: string, message = false, held?: Holds): string {
+      const parts = isCommand(held) ? randomParts(text, isPath, held === "command") : [];
+      // Also where only that much of the word is, as in the name of the folder that a file is in.
+      for (const { start, end } of parts) for (const run of randomIn(text.slice(start, end))) found.set(run, nameOf("SECRET", run));
+      const ranges = rangesOf(text, message, found, parts);
       if (ranges.length) lost({ at, what: "hidden", count: ranges.length });
       let result = "";
       let from = 0;
@@ -137,54 +191,80 @@ export function createHider(key: string, names: Names) {
         const value = text.slice(range.start, range.end);
         // Long and mixed enough not to be an ordinary word.
         if (range.kind === "SECRET" && value.length >= 8 && /[^A-Za-z]/.test(value)) found.set(value, range.name);
+        if (range.kind === "SECRET" && isCommand(held)) foldersOf(value);
         result += text.slice(from, range.start) + range.name;
         from = range.end;
       }
-      return plain(result + text.slice(from));
+      return result + text.slice(from);
     }
+    const hidden = (at: string, text: string, message = false, held?: Holds): string => plain(secrets(at, text, message, held));
     /** A text of any length. Hidden whole and only then cut, between words: what is cut first reads as something else. */
-    function text(at: string, value: string, message = false): Kept {
+    function text(at: string, value: string, message = false, held?: Holds): Kept {
       const { length } = value;
       if (length > TEXT.whole) { lost({ at, what: "omitted", before: length, why: "too-long" }); return { omitted: "too-long", length }; }
-      const safe = hidden(at, value, message);
+      const safe = hidden(at, value, message, held);
       if (safe.length <= TEXT.most) return { text: safe, length };
       const head = safe.slice(0, TEXT.most - TEXT.end).replace(/\S*$/, "");
       const end = safe.slice(-TEXT.end).replace(/^\S*/, "");
       lost({ at, what: "cut", before: length, after: head.length + end.length });
       return { text: head, end, length };
     }
-    /** Any value a tool can be given. */
-    function value(at: string, given: unknown, name = "", depth = 0, arePaths = false): unknown {
+    /**
+     * The name in the place of a value that is hidden whole: a text or a number under a secret's name, or a text that reads
+     * as a key whatever its name is (`anyName`). A path is none.
+     */
+    function whole(at: string, given: unknown, name: string, arePaths = false, anyName = true): string | undefined {
+      const secret = typeof given === "number" ? secretName(name)
+        : typeof given === "string" && !arePaths && !PATH_NAME.test(name) && !paths.has(given) && (anyName || secretName(name)) && isSecret(name, given) && !OURS.test(given);
+      if (!secret) return undefined;
+      lost({ at, what: "hidden", count: 1 });
+      const said = String(given);
+      const made = nameOf("SECRET", said);
+      if (said.length >= 8 && /[^A-Za-z]/.test(said)) found.set(said, made);
+      return made;
+    }
+    /** Any value a tool can be given. `own`: where it is, when it is a field of ours. */
+    function value(at: string, given: unknown, name = "", depth = 0, arePaths = false, own?: Own): unknown {
       if (++nodes > NODES) { if (nodes === NODES + 1) lost({ at, what: "items", why: "too-many" }); return undefined; }
-      const isPath = arePaths || PATH_NAME.test(name);
-      if ((typeof given === "string" && !isPath && !paths.has(given) && secretValue(name, given) && !OURS.test(given)) || (typeof given === "number" && secretName(name))) {
-        lost({ at, what: "hidden", count: 1 });
-        if (String(given).length >= 8 && /[^A-Za-z]/.test(String(given))) found.set(String(given), nameOf("SECRET", String(given)));
-        return nameOf("SECRET", String(given));
-      }
-      if (typeof given === "string") { const kept = text(at, given); return "text" in kept && kept.end === undefined ? kept.text : kept; }
+      if (own?.of === "judgement" && isScore(own.place, given)) return given;
+      const held = own && holds(own.of, own.place);
+      const hiddenWhole = isCommand(held) && typeof given === "string" ? undefined : whole(at, given, name, arePaths || isPlace(held, given));
+      if (hiddenWhole !== undefined) return hiddenWhole;
+      if (typeof given === "string") { const kept = text(at, given, false, held); return "text" in kept && kept.end === undefined ? kept.text : kept; }
       if (typeof given !== "object" || given === null) return typeof given === "bigint" ? String(given) : given;
       if (depth >= DEPTH) { lost({ at, what: "omitted", why: "too-deep" }); return { omitted: "too-deep" }; }
-      if (Array.isArray(given)) return given.map((item, index) => {
-        const option = typeof given[index - 1] === "string" ? /^--?([A-Za-z][\w-]*)$/.exec(given[index - 1] as string)?.[1] : undefined;
-        return value(`${at}[${index}]`, item, option && secretOption(option) ? "password" : "", depth + 1, arePaths);
-      });
-      return Object.fromEntries(Object.entries(given).map(([key, item]) => [hidden(at, key), value(`${at}.${key}`, item, key, depth + 1, arePaths)]));
+      const below = (key: string | number) => own && { of: own.of, place: [...own.place, String(key)] };
+      if (Array.isArray(given)) {
+        const known = held === "words" ? knownWords(given) : [];
+        return given.map((item, index) => value(`${at}[${index}]`, item, nameIn(given, index), depth + 1, arePaths || known[index] === true, below(index)));
+      }
+      return Object.fromEntries(Object.entries(given).map(([key, item]) => [hidden(at, key), value(`${at}.${key}`, item, key, depth + 1, arePaths, below(key))]));
     }
     /** The last look over a whole record: a value found in one place is hidden in every other. */
     function finish<T>(made: T): T {
       if (!found.size) return made;
-      const every = new RegExp([...found.keys()].sort((a, b) => b.length - a.length).map(literal).join("|"), "g");
-      const walk = (one: unknown): unknown => (typeof one === "string" ? one.replace(every, (match) => found.get(match) ?? match)
+      const values = [...found.keys()].sort((a, b) => b.length - a.length);
+      // One that is too long for an expression is looked for by itself, before those that can be a part of it.
+      const long = values.filter((one) => one.length > LONGEST);
+      const every = new RegExp(values.slice(long.length).map(literal).join("|") || "(?!)", "g");
+      const replaced = (text: string) => long.reduce((all, one) => all.replaceAll(one, () => found.get(one)!), text).replace(every, (match) => found.get(match) ?? match);
+      const walk = (one: unknown): unknown => (typeof one === "string" ? replaced(one)
         : Array.isArray(one) ? one.map(walk)
           : one && typeof one === "object" ? Object.fromEntries(Object.entries(one).map(([key, item]) => [key, walk(item)])) : one);
       return walk(made) as T;
     }
     return {
-      text, value, plain, lost, losses, finish,
+      text, value, whole, plain, secrets, lost, losses, finish,
+      /** A command, wherever it is not a value of a field. */
+      command: (at: string, given: string) => text(at, given, false, "command"),
       /** A value whose texts are all paths, or patterns for them. */
       paths: (at: string, given: unknown) => value(at, given, "", 0, true),
-      knowPaths: (known: readonly string[]) => { for (const path of known) paths.add(path); },
+      /** What Approve for me answered, as this extension read it. */
+      judgement: (given: object) => value("judgement", given, "", 0, false, { of: "judgement", place: [] }),
+      /** What this extension puts into a field of its own. */
+      field: (at: string, given: unknown, of: string, ...place: string[]) => value(at, given, "", 0, false, { of, place }),
+      /** `within`: the folder that the call is in. */
+      knowPaths: (known: readonly string[], within?: string) => { for (const path of known) paths.add(path); if (within !== undefined) paths.add(folder = within); },
     };
   }
 

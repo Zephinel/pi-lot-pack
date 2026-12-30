@@ -16,7 +16,7 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 
 ## What Pi can use
 
-![What each tool set leaves Pi. normal: all tools and all commands. read-only: the four tools read, grep, find and ls, and read-only commands. chat-only: no tools and no commands. A command in read-only has two ways. With the sandbox on, which needs Permissions on macOS, it runs in the sandbox and can write only to its own temporary folder. Without the sandbox, a command known to only read runs, and any other is blocked. A tool set only takes tools away, and any permission rules still apply.](images/what-pi-can-use.webp)
+![What each tool set leaves Pi. normal: all tools and all commands. read-only: the four tools read, grep, find and ls, and read-only commands. chat-only: no tools and no commands. A command in read-only has two ways. With the sandbox on, which needs Permissions on macOS, it runs in the sandbox and can write only to its own temporary folder. Without the sandbox, a command known to be read-only runs, and any other is blocked. A tool set only takes tools away, and any permission rules still apply.](images/what-pi-can-use.webp)
 
 A tool set of your own has the tools and commands that you choose.
 

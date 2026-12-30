@@ -13,7 +13,7 @@ What the [Notifier README](../../extensions/notifier/README.md) sums up, in full
 
 ## Events of other extensions
 
-Extensions emit their own events on Pi's event bus (`pi.events`). An **adapter** is a JSON file per extension that maps bus events to notifications, specifies matching fields and message templates (showing only named fields), and identifies open dialogs so they do not also fire as `question`. Once loaded, an adapter behaves identically to an extension calling `notifier:declare`, `notifier:notify` and `notifier:dialog` directly.
+Extensions emit their own events on Pi's event bus (`pi.events`). An **adapter** is a JSON file per extension that maps bus events to notifications with matching fields and message templates (showing only named fields). It also identifies open dialogs so they do not fire as `question`. Once loaded, an adapter behaves identically to an extension calling `notifier:declare`, `notifier:notify` and `notifier:dialog` directly.
 
 Connect your extensions on the `/notifier` page, then the page of one that is not connected:
 
@@ -23,7 +23,7 @@ Connect your extensions on the `/notifier` page, then the page of one that is no
 
 - Pi-lot Pack ships adapters for its own extensions (`adapters/`): permission questions (`permissions:question`) and each extension's page dialogs (`<extension>:dialog`). Installing Notifier alone includes no adapters.
 - Your adapters live in `~/.pi/agent/pi-lot-pack/notifier-adapters/<extension>.json` (or under `--agent-dir` / `PI_CODING_AGENT_DIR`, shown under `Connect your extensions` → `Your folder`). They load at start and `/reload`. A user adapter with the same name overrides a shipped one.
-- **To connect an extension**, open `Connect your extensions` in `/notifier`. It lists loaded extensions without an adapter. Use `Another extension` to specify one by name or path (typed or dragged into the terminal). Then choose:
+- **To connect an extension**, open `Connect your extensions` in `/notifier`. It lists loaded extensions without an adapter. Use `Another extension` to specify one by name or path (typed or dragged into the terminal), and choose an action:
   - `Put the command for Pi in the editor`: puts `/skill:notifier` with the extension name, code folder and adapter path into the editor when the page closes. If you already typed text in the editor, your text stays and the command is copied instead.
   - `Copy a prompt for another agent`: copies a prompt with the same details and the skill path for Claude Code or Codex. If copying fails, it goes into the editor.
   - `Mark this extension as not needed`: moves it under `Not needed`. Choose it there to move it back to `Not connected`.
@@ -40,7 +40,7 @@ Connect your extensions on the `/notifier` page, then the page of one that is no
 
 ![The first page of /notifier](../../extensions/notifier/images/settings.png)
 
-`/notifier` opens the settings page in the terminal (loaded on demand). `Space` or `Enter` saves immediately and preserves other fields. Unavailable channels show `not available` and why (`off` when desktop notifications are disabled in settings). Above the switch, the page reports current issues and fixes: unreadable settings files, invalid field values (using defaults), missing programs for enabled channels, the last failed notification/sound/command (until one succeeds), and SSH audio/notification routing.
+`/notifier` opens the settings page in the terminal (loaded on demand). `Space` or `Enter` saves immediately and preserves other fields. Unavailable channels show `not available` and why (`off` when desktop notifications are disabled in settings). Above the switch, the page reports current issues and fixes. These include unreadable settings files, invalid values (using defaults), missing channel programs, the last failed delivery (until one succeeds), and SSH routing.
 
 - `All notifications` switches everything on or off.
 - `Connect your extensions` connects other extensions (see [Events of other extensions](#events-of-other-extensions)).
@@ -64,9 +64,9 @@ Connect your extensions on the `/notifier` page, then the page of one that is no
 ## Troubleshooting
 
 - **The notification comes from macOS Script Editor**: with `"auto"` or `"osascript"`, macOS uses AppleScript. Set `"notificationSystem": "ghostty"` in Ghostty, or `"rex"` in Rex.
-- **A permission question, but no notification**: check that `/notifier status` says enabled and that `Permission question` does not say `no extension sends it` (which happens without the permission adapter or if a custom `permissions` adapter overrides it). Then search the debug log for `not sent: the window is in front`, `skipped by minDuration` or `notification ignored`.
+- **A permission question, but no notification**: check that `/notifier status` says enabled and `Permission question` does not say `no extension sends it` (which happens without the permission adapter or if a custom `permissions` adapter overrides it). After that, search the debug log for `not sent: the window is in front`, `skipped by minDuration` or `notification ignored`.
 - **An extension's event is not notified**: open `Connect your extensions` to check adapter status, whether the extension is loaded, last-heard time, dropped entries, and ignored messages. In the debug log, look for `adapter … not used` (invalid file), `adapter …: dropped` (invalid entry), `notification ignored` (undeclared event), and `declaration: dropped` (invalid declaration).
-- **A question is notified twice, or a dialog of an extension rings as a question**: no adapter marks its dialogs (`dialogs`), or the extension does not emit `notifier:dialog` around them (`/skill:notifier`).
+- **A question is notified twice, or an extension dialog rings as a question**: no adapter marks its dialogs (`dialogs`), or the extension does not emit `notifier:dialog` around them (`/skill:notifier`).
 
 ## Limits
 

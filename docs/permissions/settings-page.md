@@ -27,9 +27,9 @@ How strictly Pi treats commands and tools that no rule allows. The page lists Yo
 
 ![The Sandbox page: its seven settings, and Run setup again](../../extensions/permissions/images/sandbox.png)
 
-macOS only. Pi's `bash` runs in an operating-system sandbox. Most commands then run without asking because the sandbox limits the folders that commands can change and the sites that they can reach. Pi tells the model these folders and sites.
+macOS only. Pi's `bash` runs in an operating-system sandbox. Most commands then run without asking because the sandbox limits the folders that commands can change and the sites that they can reach. The model is told these folders and sites.
 
-The first time you turn it on, a short setup asks only what applies to your project. It asks whether commands can download from the sites for your project's languages, and which secret environment variables commands can see. Then it lists what the sandbox allows and asks you to turn it on. **Run setup again** on the page starts it again.
+The first time you turn it on, a short setup asks only what applies to your project. It asks whether commands can download from the sites for your project's languages, and which secret environment variables commands can see. After that, it lists what the sandbox allows and asks you to turn it on. **Run setup again** on the page starts it again.
 
 | Setting | What it does |
 |---|---|
@@ -128,13 +128,16 @@ What you allowed for this session only: commands, tools, folders and files, a pe
 
 ## Permission diagnostics
 
-![The page of permission diagnostics: off, what they are for, and the switch that turns them on](../../extensions/permissions/images/diagnostics.png)
+![The page of permission diagnostics: off, what they are for, the switch that turns them on, Statistics and Open the folder](../../extensions/permissions/images/diagnostics.png)
 
 Off by default. When they are on, details of permission decisions are saved on this computer. They help you find out why a call was asked about, allowed or denied. The details are the call, the rules at that time, your latest messages, what Approve for me received and answered, your answer, and how the call ended. Nothing is uploaded, and no decision changes.
 
 - **Permission diagnostics** turns them on or off. Turning them on shows what is saved and asks you to confirm, each time. This works only in Pi's terminal. They stay on in every Pi window and new session until you turn them off.
+- **Statistics** counts what is saved, on four tabs. Files: how much is saved, since when, and how many records were not saved and why. Decisions: who allowed or blocked the calls, what Approve for me did, and how the calls ended. Completeness: whether something is missing from the saved details, and why. Tools: which kinds of tools were used. The page shows no command, message or path from the records. The files are read when you open it.
+- **Open the folder** shows the files in Finder, or in the file manager of your computer.
+- **Export the saved diagnostics…** copies everything that is saved to a new folder in `~/Downloads`, or in your home folder if there is none, after a question. `/permissions diagnostics export` asks the same question. It works only in Pi's terminal, even when diagnostics are off. The folder has the records, a `manifest.json` with the size and checksum of each file, and a `README.md` that [explains them](../../extensions/permissions/diagnostics-export.md). With it, you can look at the diagnostics of several computers together. Passwords and keys are looked for once more. Records that this changes are marked as no longer complete. So are records that refer to rules, tools or messages that are not in the files. The page says whether the export is complete and, if it is not, why. The saved files stay as they are, and nothing is uploaded.
 - **Delete the saved diagnostics…** deletes them after a question, and says so when some could not be deleted. Your rules and the recent decisions stay. While the setting for diagnostics cannot be read, collecting is paused and nothing is deleted. To delete the files in that case, turn diagnostics off first. Turning them off deletes no saved files.
 
 Messages that you wrote before you turned diagnostics on, or before you deleted what was saved, are not saved.
 
-Passwords, keys and email names are replaced where they are recognized. Some can remain, so treat the files as private. At 1 GB, collecting pauses, and nothing is deleted. What is not hidden, and what Pi can open in You Shall Pass, is in [known limits](limits.md#permission-diagnostics).
+Passwords, keys and email user names are replaced where they are recognized. Some can remain, so treat the files as private. At 1 GB, collecting pauses, and nothing is deleted. What is not hidden, and what Pi can open in You Shall Pass, is in [known limits](limits.md#permission-diagnostics).

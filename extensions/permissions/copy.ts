@@ -347,7 +347,7 @@ export const HELP = [
   "/permissions tools: rules for tools that extensions add",
   "/permissions log: what was allowed or blocked recently, and why",
   "/permissions delegate [off]: let a model that you choose answer for you, or turn that off",
-  "/permissions diagnostics [on|off|status|clear]: save details of permission decisions on this computer, or delete them",
+  "/permissions diagnostics [on|off|status|export|clear]: save details of permission decisions on this computer, export them, or delete them",
   "/permissions export [file]: save your rules to a file",
   "/permissions import <file> [--yes]: load the rules from such a file",
   "",

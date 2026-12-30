@@ -18,7 +18,7 @@ Each name links to the extension's guide, which has every command and setting.
 | [Toolsets](extensions/toolsets/README.md) | You choose which tools and commands Pi can use: normal, read only, chat only, or a set of your own | `/toolset`, `ctrl+alt+t` |
 | [Super Footer](extensions/super-footer/README.md) | Pi's footer becomes rows of modules that you arrange, with color sets and animations, in Pi or in the browser | `/super-footer` |
 | [Notifier](extensions/notifier/README.md) | A desktop notification, a sound or a terminal bell tells you when Pi finishes, stops with an error or asks you something | `/notifier` |
-| [Copy Shortcut](extensions/copy-shortcut/README.md) | One shortcut copies Pi's last answer, including over SSH | `ctrl+alt+y` |
+| [Copy Shortcut](extensions/copy-shortcut/README.md) | One shortcut copies Pi's last answer, including over SSH | `ctrl+alt+y`, `/copy-shortcut` |
 | [Sync](extensions/sync/README.md) | Pi's settings and files stay the same on your computers, through a Git repository or a folder. A session can continue on another computer | `/sync` |
 
 ## Install
@@ -27,7 +27,7 @@ Each name links to the extension's guide, which has every command and setting.
 pi install npm:pi-lot-pack
 ```
 
-Then run `/reload` in Pi. `pi update` brings a newer version, and Pi shows what changed.
+Run `/reload` in Pi afterward. `pi update` brings a newer version, and Pi shows what changed.
 
 | To install | Run |
 |---|---|
@@ -51,7 +51,7 @@ Toolsets and Permissions look at every file that Pi wants to open, every command
 | Step | What it is |
 |---|---|
 | **Tool set** | The tools and commands that Pi has now. A tool set only takes tools away. It allows nothing |
-| **Rules** | What you allowed or denied before: commands, tools and folders. Built-in rules block files with passwords and keys. An allow rule comes only from your own settings, never from a project. For a call that no rule covers, the [permission mode](extensions/permissions/README.md#how-it-decides) decides: `balanced`, the default, goes on to the next step, `relaxed` also allows simple commands in the folders that you let Pi use, and `strict` denies the call |
+| **Rules** | What you allowed or denied before: commands, tools and folders. Built-in rules block files with passwords and keys. An allow rule comes only from your own settings, never from a project. For a call that no rule covers, the [permission mode](extensions/permissions/README.md#how-it-decides) decides. `balanced` (the default) continues to the next step, `relaxed` allows simple commands in the folders that you let Pi use, and `strict` denies the call |
 | **Sandbox** | macOS only, off until you turn it on. It limits which folders a command can change and which sites it can reach, so that fewer commands need a question |
 | **Approve for me** | Off until you turn it on. A model that you choose answers routine questions. It never answers about dangerous commands, protected configuration, files that can hold passwords, or what your rules say to ask about. After a no, Pi can still ask you |
 | **You** | You allow the call once, for this session or always, or you deny it |

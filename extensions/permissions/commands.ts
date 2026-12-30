@@ -37,7 +37,7 @@ export interface CommandDependencies {
   /** Where the saved settings are, for the copy an import keeps. */
   layout: Layout;
   /** Opens the settings page, or one part of it. Absent where no page can be shown. */
-  open?: (context: CommandContext, start?: "tools" | "log" | "delegate" | "diagnostics") => Promise<void>;
+  open?: (context: CommandContext, start?: "tools" | "log" | "delegate" | "diagnostics" | "export") => Promise<void>;
   /** Approve for me, said in lines: its state, the comparison and this session's cost. */
   describeDelegate?: () => Promise<string>;
   /** Commands that name only the folders, allowed for this session by an answer where no sandbox runs. */
@@ -207,6 +207,8 @@ export async function runCommand(input: string, context: CommandContext, depende
       const saved = await diagnostics.turnOn();
       return say(saved ? words.turnedOn : words.notTurnedOn, saved ? "info" : "warning");
     }
+    // Its questions and its wait are pages, which only the terminal shows; elsewhere it says so.
+    if (word === "export") return diagnostics.canTurnOn() && dependencies.open ? dependencies.open(context, "export") : say(words.export.needsTerminal, "warning");
     if (word !== "clear") return say(text.command.chooseOne(Object.keys(words.words)), "warning");
     if (bytes === 0) return say(words.nothing);
     if (!context.hasUI || !context.ui.confirm) return say(words.notAsked, "warning");

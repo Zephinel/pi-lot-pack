@@ -207,10 +207,10 @@ function twoComputers() {
     </style>${blobs(["45,212,191,.14", "left:-110px;top:-130px"], ["139,92,246,.11", "right:-100px;bottom:-120px"])}
     <div class="who"><span class="pill">${ICON.computer}Computer A</span><span class="pill">${ICON.cloud}Location</span><span class="pill">${ICON.computer}Computer B</span></div>
     <section class="part"><h2>Continue on computer B</h2>
-      ${said(1, "Pi sends the session after each turn")}${go("right")}${said(0, "Keeps the session")}${go("right")}${said(2, "<code>/sync continue</code><small>You choose the session and continue</small>")}
+      ${said(1, "Sync sends the session after each turn")}${go("right")}${said(0, "Keeps the session")}${go("right")}${said(2, "<code>/sync continue</code><small>You choose the session and continue</small>")}
     </section>
     <section class="part"><h2>Back on computer A</h2>
-      ${said(4, "<code>ctrl+alt+c</code><small>opens it, once a sync finds the new messages</small>")}${go("left")}${said(0, "Has the new messages")}${go("left")}${said(3, "Pi sends the session after each turn")}
+      ${said(4, "<code>ctrl+alt+c</code><small>opens it, once a sync finds the new messages</small>")}${go("left")}${said(0, "Has the new messages")}${go("left")}${said(3, "Sync sends the session after each turn")}
     </section>`;
 }
 
@@ -233,7 +233,7 @@ function whatPiCanUse() {
       <div class="card said missing"><span class="sticker">needs Permissions, macOS</span><p>With the sandbox on</p></div>${go("right")}
       <div class="card said runs"><p>Runs in the sandbox<small>It can write only to its own temporary folder</small></p></div>
       <div class="card said"><p>Without the sandbox</p></div>${go("right")}
-      <div class="ends">${end("known to only read", "runs", "Runs")}${end("any other", "blocked", "Blocked")}</div>
+      <div class="ends">${end("known to be read-only", "runs", "Runs")}${end("any other", "blocked", "Blocked")}</div>
     </section>
     <p class="foot">${ICON.shield}<span>A tool set only takes tools away. Any permission rules still apply.</span></p>`;
 }

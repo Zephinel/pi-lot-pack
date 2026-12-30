@@ -12,7 +12,8 @@ import { fromSystem } from "../system-error.ts";
  */
 export type Concern = "unsure" | "harm" | "insufficient" | "unavailable" | "timeout" | "failed" | "invalid" | "destructive" | "too-long";
 
-const probability = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+/** What the model can say of a question. */
+export const probability = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 const record = (value: unknown): Record<string, unknown> | undefined => (typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined);
 
 /** `message`: the user's message says what they want; `insufficient`: none is sent, or it only says to go on. */

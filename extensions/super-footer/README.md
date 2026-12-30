@@ -1,6 +1,6 @@
 # Super Footer
 
-**Replaces Pi's footer with configurable rows of built-in and custom modules, flexible joins (pills, arrows and more), 17 palettes, animations, an extension status protocol, and a live browser settings page.**
+**Replaces Pi's footer with configurable rows of built-in and custom modules, flexible joins (pills, arrows and more), 17 color sets, animations, an extension status protocol, and a live browser settings page.**
 
 [Install](#install) · [What it shows](#what-it-shows) · [Modules of your own](#modules-of-your-own) · [Looks and effects](#looks-and-effects) · [The settings page](#the-settings-page) · [Commands](#commands) · [Files](#files) · [For other extensions](#for-other-extensions) · [Limits](#limits) · [Development checks](#development-checks) · [Looks in full](../../docs/super-footer/looks.md) · [The browser page in full](../../docs/super-footer/settings-page.md)
 
@@ -59,15 +59,14 @@ Not in the default rows (add them to a row to use them):
 | `git.worktree` | The name of a linked worktree |
 | `pr` | The pull request of the branch and its checks, from `gh`, read each minute (trusted projects only) |
 | `runtime` | The project's Node, Python, Go or Rust version (trusted projects only) |
-| `custom.<name>` | A text or a command of your own (below) |
+| `custom.<name>` | Static text or a command of your own (below) |
 
 The clock behind `time`, `session.time` and `cost.rate` wakes once a minute, and `elapsed` once a second while Pi works,
 only when a row shows them. A provider's prompt cache lifetime is not given to extensions, so there is no cache timer.
 
 **When a row is too narrow:**
 
-- Every module first takes its short form. Then, from the lowest priority up, a module takes its shortest form and goes
-  away before the next one gives up more.
+- Every module first takes its short form. After that, from the lowest priority up, each module takes its shortest form and hides before the next one gives up more.
 - The status texts of other extensions do not give way to width and are only truncated. The browser page can hide each one, and `priority` controls which gets room first when they share a row. Because the permission extension's status reports when calls are blocked or unasked, hiding it hides those alerts too.
 - Items sent through the protocol that do not fit are counted as `+n`.
 

@@ -35,7 +35,7 @@ Pi's agent folder is `~/.pi/agent`, or `PI_CODING_AGENT_DIR` when set. Every ext
 
 ## Files kept in another folder
 
-To keep these files the same on your computers, use the [sync extension](../extensions/sync/README.md) and its Pi-lot Pack template. `toolsets.json`, `super-footer.json`, `notifier.json` and `copy-shortcut.json` can also be symbolic links, for example into a synced folder. Saving follows the link, updates its target, and keeps the link. The folder `notifier-adapters/` can be a link too because Notifier only reads it.
+To keep these files the same on your computers, use [Sync](../extensions/sync/README.md) and its Pi-lot Pack template. `toolsets.json`, `super-footer.json`, `notifier.json` and `copy-shortcut.json` can also be symbolic links, for example into a synced folder. Saving follows the link, updates its target, and keeps the link. The folder `notifier-adapters/` can be a link too because Notifier only reads it.
 
 ## What a project cannot do
 

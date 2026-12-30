@@ -21,8 +21,8 @@ Rest the pointer on a module for what it shows. Tab reaches each module, and Ent
 ![The module library: the count, the search, and the modules by group, those in the footer faded](../../extensions/super-footer/images/page-library.png)
 
 - The module library holds every module, by group: System, Git, Session, Model, Context and cost, Other extensions, and custom modules.
-- A module that is in the footer already (in a row, or drawn where other extensions' items go) is faded here and keeps its shape. Drag it from here to move it. One dragged from the library and let go on it again changes nothing.
-- The count is of the modules in the footer, of all of them.
+- A module that is in the footer already (in a row, or drawn where other extensions' items go) is faded here and keeps its shape. Drag it from here to move it. Dragging a module from the library and dropping it back on the library changes nothing.
+- The count shows how many of the available modules are in the footer.
 - Other extensions has the status texts there are now, and those an extension names in advance because they show only now and then, each with an example. You can place and style them before they show.
 - The search finds a module by name, by what it shows or by group.
 
@@ -45,7 +45,7 @@ Click a module for its choices in the side panel, in place of Style and Effects.
 
 | Choice | What it does |
 |---|---|
-| **Text contrast** | How well its text reads on its background |
+| **Text contrast** | How well its text reads on its background. When a chosen text color is hard to read, offers **Adjust to a readable color** to return to the readable default |
 | **Bold** | Draws its text in bold |
 | **Effect** | One effect for this module, or Same as footer |
 | **Format** | For a built-in module, what it shows, with its values to click in. Enter saves it |
@@ -54,7 +54,7 @@ Click a module for its choices in the side panel, in place of Style and Effects.
 | **Footer effects for this module** | Each footer effect that the module's states trigger: Same as footer, or on or off for this module |
 | **Restore this module** | Puts its own choices back to the defaults |
 
-A format or a threshold that cannot be used is not saved, and the page says why.
+A format or a threshold that cannot be used is not saved, and the page says why. When a settings change makes a module's chosen text color hard to read on its background, the page asks whether to choose **Adjust to a readable color** or **Keep my text color**.
 
 ## Style and effects
 
@@ -98,7 +98,7 @@ Modules in the preview that show sample data (when the session has nothing for t
 
 ![The Page theme card: Auto, five light themes and five dark ones](../../extensions/super-footer/images/page-theme.png)
 
-**Page theme**, at the top, colors only the settings page itself. It defaults to Peach, with five light themes (Candy, Mint, Peach, Sky, Rose), five dark themes (Night, Grape, Forest, Ocean, Ember), and Auto matching Pi's theme. Clicking a theme applies it and saves it as `pageTheme` (outside presets) while keeping the card open. Restore defaults and switching presets keep your page theme. The footer, preview and samples always keep Pi's colors.
+**Page theme**, at the top, colors only the settings page itself. It defaults to Peach, with five light themes (Candy, Mint, Peach, Sky, Rose), five dark themes (Night, Grape, Forest, Ocean, Ember), and Auto matching Pi's theme. Clicking a theme applies it and saves it as `pageTheme` (outside presets) while keeping the card open. Restore defaults and switching presets keep your page theme. The footer, preview and samples always keep the footer's own colors.
 
 ## The window
 

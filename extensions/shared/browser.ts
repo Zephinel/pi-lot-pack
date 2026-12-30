@@ -11,3 +11,5 @@ export function openInBrowser(url: string, platform: NodeJS.Platform = process.p
     execFile(program, args, { timeout: 10_000, windowsHide: true }, (error) => done(!error));
   });
 }
+/** Opens a folder of this computer in its file manager (Finder on macOS): the same programs take a path. */
+export const openFolder = (folder: string, platform?: NodeJS.Platform): Promise<boolean> => openInBrowser(folder, platform);

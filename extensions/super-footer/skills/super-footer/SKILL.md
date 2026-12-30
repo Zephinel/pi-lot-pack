@@ -30,7 +30,7 @@ When the user does not say what they want, ask. The user can do most of it witho
 4. **Agree on the change.** When the user's words already say it exactly, go on. Otherwise propose it and wait.
 5. **Write it** into `presets.<use>`, unless the user names another preset. Change only what the user asked for, and
    keep every other part of the file. `rows`, `hide`, `priority` and `styles` replace the whole value: start from what
-   the file has, and for `rows` without one, from all the rows of that preset in the reference. Pi's permission extension
+   the file has, and for `rows` without one, from all the rows of that preset in the reference. Permissions
    asks the user before the file is written. That is expected: do not try another way to write it.
 6. **Read the file again and check.** One wrong value makes the whole file unusable:
    - It is valid JSON, and every key and value is in the reference.
@@ -42,7 +42,7 @@ When the user does not say what they want, ask. The user can do most of it witho
 
 ## When an extension shows no status text
 
-Say that Super Footer shows only `setStatus` texts and the items sent through its protocol. Then propose a small
+Say that Super Footer shows only `setStatus` texts and the items sent through its protocol, and propose a small
 extension of the user's own that listens to the extension's events and sends Super Footer items, as
 `references/protocol.md` says. Write it only once the user agrees to it, as a step of its own. It takes effect after
 `/reload`. Super Footer then says which new items it shows.

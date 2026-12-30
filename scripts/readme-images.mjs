@@ -467,8 +467,14 @@ async function servePage(folder) {
   const { changeFor, readAction } = await import("../extensions/super-footer/web/actions.ts");
   const { SAMPLE } = await import("../extensions/super-footer/preview.ts");
   const { words } = await import("../extensions/super-footer/copy.ts");
+  const { VERSION } = await import("@earendil-works/pi-coding-agent");
+  const nodeVersion = readFileSync(join(root, ".node-version"), "utf8").trim();
+  const statusSamples = [
+    { key: "toolset", text: "tool set: read-only" },
+    { key: "permissions-sandbox", text: "sandbox on" },
+  ];
   const store = createSettingsStore(join(folder, "super-footer.json"), words);
-  const inputs = (settings = store.current) => ({ theme, settings: { ...settings, glyphs: "nerd" }, words, snapshot: { ...SAMPLE, statuses: [] }, segments: [], width: 120, at: pageNow(), problem: undefined });
+  const inputs = (settings = store.current) => ({ theme, settings: { ...settings, glyphs: "nerd" }, words, snapshot: { ...SAMPLE, version: VERSION, runtime: { name: "node", version: nodeVersion }, statuses: [] }, statusSamples, segments: [], width: 120, at: pageNow(), problem: undefined });
   /** A change the page shows before it is made: the settings it would give, as a save would read them. */
   const tried = (body) => {
     const action = readAction(body);

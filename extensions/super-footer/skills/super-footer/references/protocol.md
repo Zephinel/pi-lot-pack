@@ -4,7 +4,7 @@ An extension sends its items to Super Footer through Pi's event bus, `pi.events`
 Super Footer. Without Super Footer installed, the extension keeps working as before.
 
 Most extensions need none of this: the status text they set with `setStatus` is already the module `status.<key>`,
-placed and styled in the settings. If a text shows only now and then, the extension can
+placed and styled in the settings. If that text shows only now and then, the extension can
 [say so in advance](#a-status-that-shows-only-now-and-then). The rest is for an extension that sends items itself, such
 as a small one of the user's own that listens to another extension's events.
 

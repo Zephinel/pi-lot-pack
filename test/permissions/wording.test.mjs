@@ -10,6 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { publishedFiles } from "../../scripts/public-files.mjs";
+import { DIAGRAMS } from "../../scripts/readme-diagrams.mjs";
 
 import { ANSWERED, WHY, labelFor, text, title, why } from "../../extensions/permissions/copy.ts";
 import { FOUND, LOOK_ENDED, NO_ANSWER, delegateText } from "../../extensions/permissions/delegate-copy.ts";
@@ -55,10 +56,11 @@ const BANNED = [
   { name: "coined phrase: needs your OK", pattern: /\bneeds your ok\b/i },
   { name: "garden-path participle: read before apply", pattern: /\bread before apply\b/i },
   { name: "non-native: settings from before / to any place / can be written / needs more than", pattern: /\b(settings from before|to any place|can be written|needs more than \d)\b/i },
-  { name: "non-native: can show here / from high up / cost an hour / tokens a second / countable 'a text'", pattern: /\b(can show here|from high up|cost an hour|tokens a second|a text(?=[,.]|\s+or\b))\b/i },
+  { name: "non-native: can show here / from high up / cost an hour / tokens a second / countable 'a text'", pattern: /\b(can show here|from high up|cost an hour|tokens a second)\b|\ba text\b(?!\s+(?:box|field|file|color|editor|input|line|message|node|value|span|block|string|label|hint|notice|prompt|row|run|entry|view|search)s?\b)/i },
   { name: "phrasal verb (written over / go back / come back / go to Tools / sends data out / let in / keep out / go through / came in / set up / put back)", pattern: /\b(written over|go back|come back|go to Tools|sends data out|let in|keep out|go through|came in|set up|put (?:it|them) back)\b/i },
   { name: "uses 'agent message' instead of Pi", pattern: /\bagent messages?\b/i },
   { name: "lone sentence-initial Then", pattern: /(?:^|[.!?]\s+)Then\b/ },
+  { name: "non-native 'email names' (use 'email user names')", pattern: /\bemail names?\b/i },
   { name: "non-native: from nothing / each time keeps / lines of settings / shortened form", pattern: /\b(from nothing|each time keeps|lines of settings|shortened form)\b/i },
   { name: "tongue-twister: known to only read", pattern: /\bknown to only read\b/i },
   { name: "stale reference to deleted Layout page or old Style panel effects", pattern: /\b(?:Layout page|Style panel (?:effect|setting))\b/i },
@@ -838,11 +840,19 @@ test("colors are spelled the American way across code and tests", { skip: readsS
 
 const DOC_BANNED = [
   PI_AS_EXTENSION,
+  { name: "Pi sending what the extension sends", pattern: /\bPi sends\b/ },
   { name: "ambiguous modal 'may' (use 'can' or 'possibly')", pattern: /(?<!\b\d{1,2}\s)\bmay\b(?!\s+(?:\d{1,2}\b|20\d\d\b))/i },
   { name: "future/conditional tense (would/will)", pattern: /\b(would|will)\b/i },
   { name: "non-native preposition 'on /<command>' (use 'in /<command>')", pattern: /\bon\s+(?:`?\/(?:permissions|toolset|notifier|super-footer|sync|copy-shortcut))\b/ },
-  { name: "non-native trailing ', also ...' (use ', including' or 'even')", pattern: /,\s+also\s+(?:a|an|one|those|the|in|on|of|for|when|while|across|not|its)\b/i },
-  { name: "phrasal verb (go through / going through / take back / go back to)", pattern: /\b(?:go(?:ing)? through|takes?\s+(?:[^.!?]{0,30}\s+)?back|go(?:es)? back to)\b/i },
+  { name: "non-native trailing ', also ...' (use ', including' or 'even')", pattern: /,\s+also\s+(?:a|an|one|those|the|in|on|of|for|when|where|what|while|across|not|its)\b/i },
+  { name: "phrasal verb or idiom (go through / take back / go back / went back / go on / pick up where)", pattern: /\b(?:go(?:ing)? through|takes?\s+(?:[^.!?]{0,30}\s+)?back|go(?:es|ing)? back|went back|go(?:es)? on (?:to|with)|went on (?:to|with)|pick(?:s|ing)? up where)\b/i },
+  { name: "tongue-twister: known to only read", pattern: /\bknown to only read\b/i },
+  { name: "internal 'sync' acting as questioner", pattern: /\bsync asks\b/ },
+  { name: "countable 'a text'", pattern: /\ba text\b(?!\s+(?:box|field|file|color|editor|input|line|message|node|value|span|block|string|label|hint|notice|prompt|row|run|entry|view|search)s?\b)/i },
+  { name: "lone sentence-initial adverb (Then / Also, / Next,)", pattern: /(?:^|[.!?]\s+)(?:Then\b|(?:Also|Next),)/ },
+  { name: "jargon 'headless' (use 'sessions without a UI' or 'print and JSON mode')", pattern: /\bheadless\b/i },
+  { name: "non-native 'email names' (use 'email user names')", pattern: /\bemail names?\b/i },
+  { name: "awkward 'let go on'", pattern: /\blet go on\b/i },
   { name: "British spelling (use American English)", pattern: /\b(?:licences?|recognis(?:e[ds]?|ing)|modelled|modelling|behaviours?|neighbours?|neighbouring|cancelling|labelled|colour|grey)\b/i },
   { name: "comma before because", pattern: /, because\b/i },
   { name: "semicolon chain", pattern: /;/ },
@@ -897,14 +907,29 @@ function extractJsDocProse(source) {
   return out;
 }
 
-test("wording fence: published docs follow plain wording, American spelling, and UI label truth", { skip: readsSource }, () => {
+test("wording fence: published docs follow plain wording, American spelling, and UI label truth", { skip: readsSource }, async () => {
   // Seeded-fault self-test: every doc rule must fail on its defect class, and valid dates/entities/double-backticks must not fool it.
   for (const [sample, expected] of [
     ["Settings may be edited.", /ambiguous modal/],
     ["The command would fail.", /future\/conditional/],
     ["Change settings on /permissions.", /on \/<command>/],
     ["Syncs all items, also a hidden one.", /trailing ', also/],
+    ["Says changed, also where it only reads.", /trailing ', also/],
     ["Undo takes back the last change.", /phrasal verb/],
+    ["Pages open and go back faster.", /phrasal verb/],
+    ["The flow goes on to the next step.", /phrasal verb/],
+    ["Continue to pick up where you left off.", /phrasal verb/],
+    ["Pi sends the session after each turn.", /Pi sending/],
+    ["Only commands known to only read run.", /tongue-twister/],
+    ["When files disappear, the sync asks first.", /sync' acting/],
+    ["A text or a command of your own.", /countable 'a text'/],
+    ["Calls with a text cut: 2.", /countable 'a text'/],
+    ["Run install. Then run reload.", /lone sentence-initial adverb/],
+    ["Saved locally. Also, another computer can write there.", /lone sentence-initial adverb/],
+    ["Choose a file. Next, pick a name.", /lone sentence-initial adverb/],
+    ["Does not run in headless mode.", /headless/],
+    ["Passwords and email names are replaced.", /email names/],
+    ["One dragged from the library and let go on it again changes nothing.", /let go on/],
     ["Each palette keeps its licence.", /British spelling/],
     ["It stopped, because of an error.", /comma before because/],
     ["First clause; second clause.", /semicolon chain/],
@@ -936,6 +961,25 @@ test("wording fence: published docs follow plain wording, American spelling, and
       }
     });
   }
+  // Rendered labels of every README diagram follow the same wording standard as the docs beside them.
+  const diagramLines = (html) => html
+    .replace(/<style>[\s\S]*?<\/style>/g, "")
+    .replace(/<svg[\s\S]*?<\/svg>/g, " ")
+    .replace(/<code\b[^>]*>[\s\S]*?<\/code>/g, "code")
+    .replace(/<\/?(?:b|strong|em|i)\b[^>]*>/gi, "")
+    .replace(/<[^>]+>/g, "\n")
+    .split("\n")
+    .map((line) => stripInlineCode(line.trim()))
+    .filter(Boolean);
+  assert.deepEqual(diagramLines("<p><b>Always allow</b> &amp; save</p>"), ["Always allow entity save"]);
+  const extraDiagrams = existsSync("scripts/private-diagrams.mjs") ? (await import("../../scripts/private-diagrams.mjs")).DIAGRAMS : {};
+  for (const [name, { draw }] of Object.entries({ ...DIAGRAMS, ...extraDiagrams })) {
+    for (const piece of diagramLines(draw())) {
+      for (const rule of DOC_BANNED) {
+        if (rule.pattern.test(piece)) violations.push(`diagram:${name} [${rule.name}]: ${piece.slice(0, 100)}`);
+      }
+    }
+  }
   assert.deepEqual(violations, []);
 
   // Truth-to-UI check: bold table labels in settings pages and extension guides must match actual copy literals (not comments).
@@ -946,6 +990,8 @@ test("wording fence: published docs follow plain wording, American spelling, and
     ["docs/permissions/settings-page.md", literalsOf("extensions/permissions/copy.ts", "extensions/permissions/sandbox-copy.ts", "extensions/permissions/delegate-copy.ts", "extensions/permissions/rules-copy.ts", "extensions/permissions/diagnostics-copy.ts")],
     ["docs/super-footer/settings-page.md", literalsOf("extensions/super-footer/copy.ts")],
     ["extensions/permissions/README.md", literalsOf("extensions/permissions/copy.ts", "extensions/permissions/sandbox-copy.ts", "extensions/permissions/delegate-copy.ts", "extensions/permissions/rules-copy.ts", "extensions/permissions/diagnostics-copy.ts")],
+    ["extensions/toolsets/README.md", literalsOf("extensions/toolsets/copy.ts", "src/toolsets/model.ts")],
+    ["extensions/super-footer/README.md", literalsOf("extensions/super-footer/copy.ts")],
     ["extensions/notifier/README.md", literalsOf("extensions/notifier/copy.ts")],
     ["extensions/sync/README.md", literalsOf("extensions/sync/copy.ts")],
   ];
@@ -954,12 +1000,16 @@ test("wording fence: published docs follow plain wording, American spelling, and
     if (!existsSync(doc)) continue;
     let checked = 0;
     readFileSync(doc, "utf8").split("\n").forEach((line, index) => {
-      const match = /^\|\s*\*\*([^*]+)\*\*\s*\|/.exec(line);
-      if (!match) return;
-      checked++;
-      const label = match[1].trim().toLowerCase();
-      if (!literals.some((literal) => literal === label || literal.startsWith(`${label} `) || literal.startsWith(`${label}…`))) {
-        labelDrift.push(`${doc}:${index + 1}: documented label "${match[1].trim()}" not found in copy literals`);
+      if (!line.startsWith("|")) return;
+      const cell = line.split("|")[1]?.trim() ?? "";
+      // Match single-label cells (`**Label**`) and comma-separated multi-label cells (`**A**, **B**`).
+      if (!/^\*\*[^*]+\*\*(?:,\s*\*\*[^*]+\*\*)*$/.test(cell)) return;
+      for (const [, raw] of cell.matchAll(/\*\*([^*]+)\*\*/g)) {
+        checked++;
+        const label = raw.trim().toLowerCase();
+        if (!literals.some((literal) => literal === label || literal.startsWith(`${label} `) || literal.startsWith(`${label}:`) || literal.startsWith(`${label}…`))) {
+          labelDrift.push(`${doc}:${index + 1}: documented label "${raw.trim()}" not found in copy literals`);
+        }
       }
     });
     assert.ok(checked > 0, `${doc} must match at least one UI label row`);
