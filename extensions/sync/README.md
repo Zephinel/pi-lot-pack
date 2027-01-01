@@ -52,7 +52,7 @@ Work in a project on one computer, then run `/sync continue` in Pi in the same p
 
 ![The Sessions tab of a location: this project first, with one of its two sessions chosen](images/sessions.png)
 
-1. On each computer, open the location in `/sync` and switch to `Sessions`. It lists local and remote sessions by project, with your current project first. Nothing syncs until you select it: check a project, open it to select individual sessions, or enable `Sync all Pi sessions` (including future projects). Anyone who can read the location can read your sessions.
+1. On each computer, open the location in `/sync` and switch to `Sessions`. It lists local and remote sessions by project, with your current project first. Nothing syncs until you select it: check a project, open it to select individual sessions, or enable `Sync all Pi sessions` (including future projects). The row `Selected: …` below the list opens the selected sessions of all projects in one list, where you can remove some from the selection and save. Anyone who can read the location can read your sessions.
 2. While Pi runs, a chosen session is sent after each turn, and once more when Pi quits.
 3. On another computer, `/sync continue` fetches the project's sessions newest first, including remote sessions not yet synced here. Choose one to open it in Pi and sync it from then on. When a sync finds newer messages from another computer, a line under the input box says so, and `ctrl+alt+c` opens that session directly.
 4. `/sync session`, or `ctrl+alt+s`, adds the session you are in to the chosen ones and sends it at once. When no location syncs sessions yet, it asks once which location to use.

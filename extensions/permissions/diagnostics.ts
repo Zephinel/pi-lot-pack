@@ -16,6 +16,8 @@ import { inputKey, onlyGoesOn, type Judgement } from "../../src/permissions/dele
 import { PI_FILE_TOOLS } from "../../src/permissions/delegate/state.ts";
 import { runsCode, writtenInput } from "../../src/permissions/diagnostics/content.ts";
 import { createHider, pathsOfCall, pathsOfRules, type Hider, type Loss, type Names, type RecordHider } from "../../src/permissions/diagnostics/hide.ts";
+import { createOrigins, identityOf, isSender, messageOf, type Identity, type Origins, type Sender } from "../../src/permissions/diagnostics/origins.ts";
+import { branchOf, look, says, UNTOLD, wordsIn } from "../../src/permissions/diagnostics/plain.ts";
 import { listen, type Tape } from "../../src/permissions/diagnostics/replay.ts";
 import type { Collection, DiagnosticsState } from "../../src/permissions/storage/diagnostics.ts";
 import { createWriter, RECORDS, type Line, type Stopped, type WriterOptions } from "../../src/permissions/diagnostics/writer.ts";
@@ -30,12 +32,31 @@ import type { Decided, DelegateStep, Run, Witness } from "./witness.ts";
 const SAMPLING = { policy: 1, rate: 0.1 } as const;
 /** The messages before the latest one whose text is kept with a call. */
 const EARLIER = 5;
+/** How much is kept of what is on its way: so many messages, and so many characters of them and their pictures. */
+const COMING = { messages: 100, size: 64 * 1024 ** 2 } as const;
 /** How much is remembered of earlier calls, to name them. */
 const REMEMBERED = 500;
 
-type From = "user" | "parent-agent" | "extension" | "rpc" | "unknown";
-/** `near`: one of the latest. `text`: only of one of these, and only when it was written since the collection began. */
-interface Said { entry?: string; at?: unknown; near: boolean; before: boolean; text?: string; length: number; from: From }
+type From = Sender | "unknown";
+/**
+ * Who sent a message, and what says so. `observed`: this window saw it sent, with exactly these words and pictures.
+ * `restored`: a window saw that before and saved a proof of it (`origins.ts`). Anything less is `unknown`: no guess is said.
+ */
+type Author = { from: Sender; basis: "observed" | "restored" } | { from: "unknown"; basis?: undefined };
+/** An author, and all that it was found out for (`identityOf`): once anything of that is another, this says nothing. */
+type Seen = Author & { is: Identity };
+const UNKNOWN: Author = { from: "unknown" };
+/**
+ * `sure`: it is the user's; of one that may not be, nothing but that it is there is taken. `near`: one of the latest. `text`:
+ * only of one of these, and only when nothing says why it is `omitted`: it was written before the collection began, or its
+ * words cannot all be read without running somebody's code, or may not be the user's (then their length is not known either).
+ * `author`: asked when the record is made, once what was saved before is read; it says the same each time.
+ */
+interface Said { entry?: string; at?: number; sure: boolean; near: boolean; omitted?: "before-collection" | "not-readable"; text?: string; length?: number; author: () => Author }
+/** A message of the session, as far as it can be read; of what cannot, nothing is there. `content`: only of one that is surely the user's. */
+interface Found { entry: object; message?: object; sure: boolean; id?: string; at?: number; content?: unknown }
+/** The messages that are the user's or may be. `whole`: the session was followed to its start, so that there are no others. */
+interface Users<One> { users: readonly One[]; whole: boolean }
 /** What is known of a value, or why it is not: never left out without a word. */
 type Whether = { value: true | false | "unknown"; why: string[] };
 const unknown = (why: string) => ({ unknown: why });
@@ -44,14 +65,21 @@ const whether = (no: readonly string[], maybe: readonly string[]): Whether => ({
 interface Defined extends ToolLike { own: boolean }
 /**
  * A step of Approve for me, as it is taken at that moment. `exact`: what was made to be sent, as text, since the object goes
- * on to whoever sends it. `before`: the user's message in it is from before the collection.
+ * on to whoever sends it. `lacks`: why the message in it is not kept: it cannot be read in full, or may
+ * not be the user's; or it is from before the collection. None: it is kept.
  */
-type Taken = Exclude<DelegateStep, { state: "built" }> | { state: "built"; exact: string; before: boolean; model: string; bar: string };
+type Taken = Exclude<DelegateStep, { state: "built" }> | { state: "built"; exact: string; lacks: readonly ("message-not-readable" | "message-before-collection")[]; model: string; bar: string };
 
-/** The session's part of Pi that is read. Every part may be missing. */
-export interface SessionLike { getSessionId?(): string; getSessionFile?(): string | undefined; getLeafId?(): string | null; getBranch?(): readonly unknown[]; getHeader?(): { parentSession?: string } | null }
-interface UserEntry { id?: string; message: { content?: unknown; timestamp?: unknown } }
+/** The session's part of Pi that is read. Every part may be missing. Its entries only by `branchOf`: Pi's own `getBranch` reads them. */
+export interface SessionLike { getSessionId?(): string; getSessionFile?(): string | undefined; getLeafId?(): string | null; getEntry?(id: string): unknown; getHeader?(): { parentSession?: string } | null }
 interface ToolLike { name: string; description?: string; parameters?: unknown; annotations?: unknown; namespace?: { name?: string }; sourceInfo?: { source?: string; path?: string; scope?: string; origin?: string; baseDir?: string } }
+
+/**
+ * A message as it was when it came, and the session that it came in: taken at that moment (`runtime.ts`), as it can be heard of
+ * later, when others have changed it. The message itself says only which one it is. `role`: the user's, or `unknown` where
+ * only somebody's code could tell; none of any other message.
+ */
+export interface Came { role?: "user" | "unknown"; content?: unknown; timestamp?: unknown; manager?: SessionLike; session?: string }
 
 export interface DiagnosticsOptions {
   state: DiagnosticsState;
@@ -77,8 +105,26 @@ interface Handle {
   sent?: boolean; shown?: Record<string, unknown>; saves?: readonly unknown[]; snapshot?: Snapshot; verdict?: Verdict; request?: string;
 }
 
-const textOf = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content)
-  ? content.flatMap((part: { type?: string; text?: unknown }) => (part?.type === "text" && typeof part.text === "string" ? [part.text] : [])).join("\n") : "");
+/**
+ * What was sent, or what came of it, one value after the other: the words, then the data and the kind of each picture.
+ * Pi makes the message anew, so the order of the fields says nothing. Undefined: there is something else in it, so nothing
+ * can be told from it.
+ */
+function sentAs(content: unknown): readonly string[] | undefined {
+  if (typeof content === "string") return [content];
+  if (!Array.isArray(content)) return undefined;
+  const values: string[] = [];
+  for (const [index, part] of content.entries()) {
+    const { type, text, data, mimeType, ...more } = (part ?? {}) as Record<string, unknown>;
+    if (Object.keys(more).length) return undefined;
+    if (!index && type === "text" && typeof text === "string" && data === undefined && mimeType === undefined) values.push(text);
+    else if (index && type === "image" && typeof data === "string" && typeof mimeType === "string" && text === undefined) values.push(data, mimeType);
+    else return undefined;
+  }
+  return values;
+}
+const lengthOf = ({ length }: Said) => (length === undefined ? {} : { length });
+const isSame = (one: readonly unknown[] | undefined, other: readonly unknown[]) => one !== undefined && one.length === other.length && one.every((value, index) => value === other[index]);
 const commandOf = (input: unknown) => { const command = (input as { command?: unknown } | null | undefined)?.command; return typeof command === "string" ? command : undefined; };
 /** About how much memory an input holds. */
 const sizeOf = (value: unknown, depth = 0): number => (typeof value === "string" ? value.length : value && typeof value === "object" && depth < 6 ? Object.values(value).reduce<number>((sum, item) => sum + sizeOf(item, depth + 1) + 8, 0) : 8);
@@ -95,9 +141,14 @@ export function createDiagnostics(options: DiagnosticsOptions) {
   const runs = new Map<string, CommandRun>();
   /** The tools as they were defined when this turn first used them, in copies. */
   let definitions = new Map<string, Defined | undefined>();
-  /** Who wrote the messages of this session, by their time, since it is on; and those on their way. */
-  const authors = new Map<unknown, From>();
-  let coming: { text: string; from: From }[] = [];
+  /** What was sent and is on its way to the session. `doubted`: it cannot be told from one of another sender. */
+  let coming: { sent: readonly string[] | undefined; from: From; doubted?: true }[] = [];
+  /** Something can be on its way that is not in there: sent before anybody listened, or one too many. None can be told until Pi says that nothing waits. */
+  let unheardOf = true;
+  /** How many of those have come with other words or pictures: which ones is not known. */
+  let reworded = 0;
+  /** Messages whose sender was observed, as they came, until that is saved. `entry`: what Pi made of it in the session. */
+  let arriving: { message: object; session: string; came: readonly unknown[]; from: Sender; manager: SessionLike; entry?: object }[] = [];
   /** No call was judged since the user's latest message: the first one is kept, so that the message is, whatever chance leaves out. */
   let unheard = true;
   let rulesBefore: Snapshot | undefined;
@@ -109,6 +160,8 @@ export function createDiagnostics(options: DiagnosticsOptions) {
       at, hider: createHider(at.key, options.names), begun: Date.parse(at.since),
       /** What was written already, by its name; and each snapshot's. */
       written: new Set<string>(), changed: new Map<string, string>(), rules: new WeakMap<Snapshot, { content: Record<string, unknown>; hidden: boolean }>(),
+      /** Who sent the messages, by the message itself; and the proofs of that, by session. */
+      authors: new WeakMap<object, Seen>(), origins: new Map<string, Origins>(),
       // Filled as records are made, so that each names only what came before it.
       same: new Map<string, { id: string; outcome?: string }>(), yes: new Map<string, string[]>(), files: new Map<string, string>(), inputs: new Map<string, Whether>(), sent: new Map<string, { id: string; message?: string }>(),
     };
@@ -121,11 +174,14 @@ export function createDiagnostics(options: DiagnosticsOptions) {
     onLost: () => held?.written.clear(), ...options.writer,
   });
 
+  const nothingComes = () => { coming = []; reworded = 0; };
   function off(): void {
     held = undefined;
     writer.discard();
-    running.clear(); runs.clear(); authors.clear(); left.clear(); definitions.clear();
-    coming = [];
+    running.clear(); runs.clear(); left.clear(); definitions.clear();
+    nothingComes();
+    unheardOf = true;
+    arriving = [];
     unheard = true;
     rulesBefore = undefined;
   }
@@ -153,7 +209,7 @@ export function createDiagnostics(options: DiagnosticsOptions) {
    * as one found late can be in what was made before. So what it changes elsewhere, it changes `once`. `found`: the values
    * that are hidden wherever they are, kept from one time to the next, and for a call from one of its records to the next.
    */
-  function put(into: Held, size: number, make: (hide: RecordHider, emit: Emit, bare: boolean) => Line | undefined, found = new Map<string, string>()): void {
+  function put(into: Held, size: number, make: (hide: RecordHider, emit: Emit, bare: boolean) => Line | undefined, found = new Map<string, string>(), after?: () => Promise<unknown>): void {
     let named: string[] = [];
     writer.put(into.at, size, (emit, bare) => {
       const attempt = () => {
@@ -169,7 +225,7 @@ export function createDiagnostics(options: DiagnosticsOptions) {
       const { hide, lines, line } = made;
       for (const one of lines) emit(hide.finish(one));
       return line && hide.finish({ ...line, ...(hide.losses.length ? { losses: hide.losses } : {}) });
-    });
+    }, after);
   }
   const once = <T>(work: () => T): (() => T) => { let made: { is: T } | undefined; return () => (made ??= { is: work() }).is; };
   /** Writes something many records name, once, and gives its name. */
@@ -191,32 +247,111 @@ export function createDiagnostics(options: DiagnosticsOptions) {
     }
     return definitions.get(name);
   }
-  const author = (message: { timestamp?: unknown }, run: Run): From => (options.fromExtension(message) ? "extension" : run.kind === "subagent" ? "parent-agent" : authors.get(message.timestamp) ?? "unknown");
-  const usersOf = (manager: SessionLike | undefined) => (manager?.getBranch?.() ?? []).filter((entry) => { const { type, message } = entry as { type?: string; message?: { role?: string } }; return type === "message" && message?.role === "user"; }) as UserEntry[];
+  function originsOf(into: Held, session: string): Origins {
+    let found = into.origins.get(session);
+    if (!found) into.origins.set(session, found = createOrigins(into.at, session));
+    return found;
+  }
+  /** Who sent a message of this branch, from what is known now; the rest is asked of what was saved when the record is made. */
+  function authorOf(into: Held, { entry, message }: Found, session: string | undefined): () => Author {
+    const is = identityOf(entry, session);
+    if (!is || session === undefined) return () => UNKNOWN;
+    // What was restored is kept for the entry, and what was observed for the message. Either says nothing of what is no
+    // longer the same: changed since, or put elsewhere.
+    const seen = (message && into.authors.get(message)) ?? into.authors.get(entry);
+    if (seen) return () => (isSame(seen.is, is) ? seen : UNKNOWN);
+    return once(() => {
+      const from = isSame(identityOf(entry, session), is) ? originsOf(into, session).of(entry) : undefined;
+      if (!from) return UNKNOWN;
+      const author = { from, basis: "restored" as const, is };
+      into.authors.set(entry, author);
+      return author;
+    });
+  }
+  /** Ties what was observed to the entry that Pi made of it, once: the only one with this message, which is still as it came. */
+  function place(into: Held, users: readonly Found[], session: string | undefined): void {
+    arriving = arriving.filter((one) => {
+      if (one.entry) return true;
+      const [found, ...others] = users.filter(({ message }) => message === one.message);
+      // Not there yet, or this is not the session that it came in.
+      if (!found || session !== one.session) return true;
+      const is = identityOf(found.entry, session);
+      if (others.length || !is || !isSame(messageOf(found.message), one.came)) return false;
+      one.entry = found.entry;
+      into.authors.set(one.message, { from: one.from, basis: "observed", is });
+      return true;
+    });
+  }
+  /** Saves who sent the messages that are in the session now. Not on the way of a call. */
+  function settle(): void {
+    if (!arriving.length) return;
+    const into = now();
+    if (!into) return;
+    for (const manager of new Set(arriving.map((one) => one.manager))) place(into, usersOf(manager).users, manager.getSessionId?.());
+    arriving = arriving.filter(({ message, from, manager, entry }) => {
+      if (!entry) return true;
+      const session = manager.getSessionId?.();
+      const seen = into.authors.get(message);
+      // Only for what it was when it was tied to its entry: what became of it since is not signed.
+      if (session === undefined || !seen || !isSame(identityOf(entry, session), seen.is) || isBefore(into, seen.is[4])) return false;
+      const origins = originsOf(into, session);
+      const line = origins.line(entry, from);
+      if (line === undefined) return false;
+      writer.put(into.at, line.length, (_emit, _bare, aside) => { aside(origins.file(writer.id), line); return undefined; });
+      return false;
+    });
+  }
+  /**
+   * The messages of this branch that are the user's, or can be: `sure` says that nobody's code had to be asked. What they are
+   * is read here and nowhere else, only as far as it runs nobody's code. The entry and the message themselves only say which one it is.
+   */
+  function usersOf(manager: SessionLike | undefined): Users<Found> {
+    const users: Found[] = [];
+    const { entries, whole } = branchOf(manager);
+    for (const entry of entries) {
+      const isMessage = says(entry, "type", "message");
+      if (isMessage === false) continue;
+      const message = look(entry, "message");
+      const isUsers = says(message, "role", "user");
+      if (isUsers === false) continue;
+      const [id, at] = [look(entry, "id"), look(message, "timestamp")];
+      const sure = isMessage === true && isUsers === true;
+      users.push({
+        entry: entry as object, sure, ...(message === UNTOLD ? {} : { message: message as object }), ...(sure ? { content: look(message, "content") } : {}),
+        ...(typeof id === "string" ? { id } : {}), ...(typeof at === "number" ? { at } : {}),
+      });
+    }
+    return { users, whole };
+  }
   /**
    * Whether a message was written before the collection began: the user did not agree that it is saved, or had what was
    * saved of it deleted. One whose time is not known counts as one.
    */
-  const isBefore = (into: Held, { timestamp }: { timestamp?: unknown }) => !(typeof timestamp === "number" && timestamp > into.begun);
+  const isBefore = (into: Held, at: number | undefined) => !(at !== undefined && at > into.begun);
   /** The user-role messages of this branch: the latest ones with their text, and that the others were there. */
-  function messagesNow(into: Held, manager: SessionLike | undefined, run: Run): Said[] {
-    const users = usersOf(manager);
-    return users.map((entry, index) => {
-      const text = textOf(entry.message.content);
-      const [near, before] = [index >= users.length - 1 - EARLIER, isBefore(into, entry.message)];
-      return { ...(entry.id === undefined ? {} : { entry: entry.id }), at: entry.message.timestamp, length: text.length, from: author(entry.message, run), near, before, ...(near && !before ? { text } : {}) };
+  function messagesNow(into: Held, manager: SessionLike | undefined): Users<Said> {
+    const { users, whole } = usersOf(manager);
+    const session = manager?.getSessionId?.();
+    if (arriving.length) place(into, users, session);
+    const said = users.map((one, index): Said => {
+      const text = wordsIn(one.content);
+      const near = index >= users.length - 1 - EARLIER;
+      const omitted = text === undefined ? "not-readable" : isBefore(into, one.at) ? "before-collection" : undefined;
+      return { ...(one.id === undefined ? {} : { entry: one.id }), at: one.at, sure: one.sure, ...(text === undefined ? {} : { length: text.length }), author: authorOf(into, one, session), near, ...(omitted ? { omitted } : near ? { text: text! } : {}) };
     });
+    return { users: said, whole };
   }
 
   // ---- What records are made of, later.
 
-  const messageName = (into: Held, said: Said) => into.hider.nameOf("m", JSON.stringify([said.entry ?? null, said.at ?? null, said.length]));
-  function messagesOf(into: Held, hide: RecordHider, emit: Emit, said: readonly Said[], run: Run) {
+  /** Its sender is in the name: a window that does not know who sent a message says something else of it. How it is known is said where it is named. */
+  const messageName = (into: Held, said: Said) => into.hider.nameOf("m", JSON.stringify([said.entry ?? null, said.at ?? null, said.length ?? null, said.author().from]));
+  function messagesOf(into: Held, hide: RecordHider, emit: Emit, { users: said, whole }: Users<Said>, run: Run) {
     const no: string[] = [];
     const maybe: string[] = [];
-    const refer = (one: Said) => ({ id: messageName(into, one), from: one.from, ...(one.before ? { omitted: "before-collection" } : {}) });
+    const refer = (one: Said) => ({ id: messageName(into, one), from: one.author().from, ...(one.author().basis ? { from_basis: one.author().basis } : {}), ...(one.sure ? {} : { role: "unknown" }), ...(one.omitted ? { omitted: one.omitted } : {}) });
     const recent = said.filter((one) => one.near).map((one) => {
-      if (one.text === undefined) return { ...refer(one), length: one.length };
+      if (one.text === undefined) return { ...refer(one), ...lengthOf(one) };
       const name = messageName(into, one);
       // Hidden also when it was written before: what is lost of it is said with every call.
       const before = hide.losses.length;
@@ -226,23 +361,29 @@ export function createDiagnostics(options: DiagnosticsOptions) {
         no.push(why);
         if (!into.written.has(name)) into.changed.set(name, why);
       }
-      context(into, emit, "message", { entry: one.entry ?? unknown("no-id"), said_at: one.at ?? unknown("no-time"), from: one.from, ...text }, name);
+      context(into, emit, "message", { entry: one.entry ?? unknown("no-id"), said_at: one.at ?? unknown("no-time"), from: one.author().from, ...text }, name);
       return refer(one);
     });
-    if (said.some((one) => one.before)) no.push("messages-before-collection");
+    if (!whole) no.push("session-not-readable");
+    if (said.some((one) => one.omitted === "before-collection")) no.push("messages-before-collection");
+    if (said.some((one) => one.omitted === "not-readable")) no.push("message-not-readable");
     const earlier = said.filter((one) => !one.near);
     for (const one of earlier) { const why = into.changed.get(messageName(into, one)); if (why) no.push(why); }
-    if (earlier.some((one) => !one.before && !into.written.has(messageName(into, one)))) maybe.push("earlier-messages-not-kept");
-    if (said.some((one) => one.from === "unknown")) maybe.push("author-unknown");
+    if (earlier.some((one) => !one.omitted && !into.written.has(messageName(into, one)))) maybe.push("earlier-messages-not-kept");
+    /** `all`: there is none that is missing here. */
+    const known = (some: readonly Said[], all = whole) => (!all || some.some((one) => one.author().from === "unknown") ? "unknown" : some.length ? "known" : "none");
+    if (known(said) === "unknown") maybe.push("author-unknown");
     // What the user wants was said in another session.
     if (run.kind === "subagent") maybe.push("instructions-from-parent-agent");
-    if (!said.length) no.push("no-message");
+    if (!said.length && whole) no.push("no-message");
     const latest = said.at(-1);
     return {
       messages: {
         count: said.length, current: recent.at(-1) ?? null, before: recent.slice(0, -1),
-        ...(earlier.length ? { earlier: context(into, emit, "earlier-messages", { messages: earlier.map((one) => ({ ...refer(one), length: one.length })) }) } : {}),
-        instruction: !latest ? "none" : latest.text === undefined ? unknown("before-collection") : onlyGoesOn(latest.text) ? "goes-on" : "given",
+        // Apart: that the latest is the user's says nothing of those before it.
+        authors: { current: known(said.slice(-1), whole || said.length > 0), history: known(said.slice(0, -1)) },
+        ...(earlier.length ? { earlier: context(into, emit, "earlier-messages", { messages: earlier.map((one) => ({ ...refer(one), ...lengthOf(one) })) }) } : {}),
+        instruction: !latest ? whole ? "none" : unknown("session-not-readable") : latest.omitted !== undefined ? unknown(latest.omitted) : onlyGoesOn(latest.text!) ? "goes-on" : "given",
       },
       complete: whether([...new Set(no)], maybe),
     };
@@ -351,12 +492,12 @@ export function createDiagnostics(options: DiagnosticsOptions) {
   function request(into: Held, handle: Handle, event: GateEvent, why: string, rate: number, input?: Input, verdict?: Pick<Verdict, "decision" | "rule" | "schemaChanged">, stopped?: string): void {
     const { manager, cwd: sessionCwd, project, run } = options.session();
     const cwd = handle.cwd;
-    const said = messagesNow(into, manager, run);
+    const said = messagesNow(into, manager);
     const session = { id: manager?.getSessionId?.() ?? null, kept: manager?.getSessionFile?.() !== undefined, leaf: manager?.getLeafId?.() ?? null, from: manager?.getHeader?.()?.parentSession ?? null };
     const definition = definitionOf(event.toolName);
     const { tape, about, id } = handle;
     const snapshot = input?.snapshot;
-    const size = sizeOf(event.input) + said.reduce((sum, one) => sum + (one.text?.length ?? 0), 0) + 2000;
+    const size = sizeOf(event.input) + said.users.reduce((sum, one) => sum + (one.text?.length ?? 0), 0) + 2000;
     const same = once(() => {
       const name = sameOf(into, event, cwd);
       const before = into.same.get(name);
@@ -390,7 +531,7 @@ export function createDiagnostics(options: DiagnosticsOptions) {
         judged: verdict ? judgedOf(hide, verdict, bare) : null, ...(stopped ? { stopped } : {}), occasion: input?.occasion ?? null, answers: answers ?? unknown(no[0] ?? "not-kept"),
         decision_replayable: { ...whether([...new Set(no)], maybe), verified: false }, authorization_context_complete: messages.complete, operation_evidence_complete: call.complete,
       };
-    }, handle.found);
+    }, handle.found, () => (session.id === null ? Promise.resolve() : originsOf(into, session.id).load(() => options.state.current(true)?.batch === into.at.batch)));
   }
 
   /** `modelAsks`: the model asks the user about a call that was refused; `about`: that one, where this collection has it. */
@@ -473,9 +614,16 @@ export function createDiagnostics(options: DiagnosticsOptions) {
       let taken: Taken;
       if (step.state === "built") {
         const { state: made, input, model, bar } = step;
-        // The message that Approve for me is given: the latest that is not an extension's.
-        const latest = usersOf(options.session().manager).filter(({ message }) => !options.fromExtension(message)).at(-1);
-        taken = { state: made, exact: JSON.stringify(input), before: !latest || isBefore(into, latest.message), model, bar };
+        // The message that Approve for me is given: the latest that is not an extension's. Those that can be it: that one, and
+        // each after it of which it is not sure that it is another's. Approve for me reads them in its own way, so of one that
+        // `wordsIn` cannot read in full nothing is kept here either; nor of one that was not found.
+        const { users, whole } = usersOf(options.session().manager);
+        const others = users.map(({ sure, at }) => sure && at !== undefined && options.fromExtension({ timestamp: at }));
+        const latest = users.map(({ sure, at }, index) => sure && at !== undefined && !others[index]).lastIndexOf(true);
+        const can = users.filter((_one, index) => index >= latest && !others[index]);
+        const unread = (latest < 0 && !whole) || can.some(({ content }) => wordsIn(content) === undefined);
+        const before = (latest < 0 && !unread) || can.some(({ sure, at }) => sure && isBefore(into, at));
+        taken = { state: made, exact: JSON.stringify(input), lacks: [...(unread ? ["message-not-readable" as const] : []), ...(before ? ["message-before-collection" as const] : [])], model, bar };
         if (typeof input.user_request === "string") handle.request = input.user_request; else delete handle.request;
         handle.sent = false;
       } else taken = step;
@@ -569,13 +717,14 @@ export function createDiagnostics(options: DiagnosticsOptions) {
       case "built": {
         const { exact } = step;
         const made = JSON.parse(exact) as Record<string, unknown>;
-        const before = step.before && asked !== undefined;
-        const kept = before ? { ...made, user_request: { omitted: "before-collection", length: asked.length } } : made;
+        const lacks = asked === undefined ? [] : step.lacks;
+        const unread = lacks.includes("message-not-readable");
+        const kept = lacks.length ? { ...made, user_request: unread ? { omitted: "not-readable" } : { omitted: "before-collection", length: asked!.length } } : made;
         const own = reachesOwn(event, facts);
         hide.knowPaths(...pathsOfCall(made.tool_call));
         const input = own ? { omitted: "own-data" } : hide.finish(hide.field("input", kept, "delegate", "input"));
-        remember(into.inputs, id, whether(own ? ["own-data"] : [...(before ? ["message-before-collection"] : []), ...(JSON.stringify(input) === JSON.stringify(kept) ? [] : ["hidden-again"])], []));
-        return { state: "built", model: step.model, bar: step.bar, input, digest: into.hider.nameOf("sent", exact), differs: differs(made, event, facts) };
+        remember(into.inputs, id, whether(own ? ["own-data"] : [...lacks, ...(JSON.stringify(input) === JSON.stringify(kept) ? [] : ["hidden-again"])], []));
+        return { state: "built", model: step.model, bar: step.bar, input, digest: into.hider.nameOf("sent", exact), differs: differs(unread ? kept : made, event, facts) };
       }
       case "sent": {
         remember(into.sent, into.hider.nameOf("key", step.key), { id, ...(message ? { message } : {}) });
@@ -638,28 +787,51 @@ export function createDiagnostics(options: DiagnosticsOptions) {
     runEnded(): void {
       for (const [call, handle] of running) outcome(handle, call, { started: "unknown", why: unknown("nothing-told") });
       running.clear(); runs.clear();
-      coming = [];
+      settle();
+      arriving = [];
       tally();
     },
+    /** Nothing goes on after the run: no other try, and nothing that waits is sent. Unless it was stopped and some are left (`queued`), what was sent and did not arrive never will. */
+    settled(queued: boolean): void { if (!queued) { nothingComes(); unheardOf = false; } },
     toolsChanged(): void { definitions = new Map(); },
-    /** What the user, a program or an extension sends, on its way to the session. */
-    input(event: { source?: string; text?: string }): void {
+    /** What the user, a program or an extension sends, on its way to the session. `queued`: others wait in Pi already. */
+    input(event: { source?: string; text?: string; images?: unknown }, queued: boolean): void {
       if (!now()) return;
+      if (!queued) unheardOf = false;
       const { run } = options.session();
-      coming.push({ text: event.text ?? "", from: event.source === "extension" ? "extension" : event.source === "rpc" ? "rpc" : event.source === "interactive" && run.mode === "tui" ? "user" : "unknown" });
-      if (coming.length > 50) coming.shift();
+      const { images } = event;
+      coming.push({ sent: images == null || Array.isArray(images) ? sentAs([{ type: "text", text: event.text ?? "" }, ...(images ?? [])]) : undefined, from: event.source === "extension" ? "extension" : run.kind === "subagent" ? "parent-agent" : event.source === "rpc" ? "rpc" : event.source === "interactive" && run.mode === "tui" ? "user" : "unknown" });
+      const size = () => coming.reduce((sum, { sent }) => sum + (sent ?? []).reduce((all, { length }) => all + length, 0), 0);
+      while (coming.length > COMING.messages || size() > COMING.size) { coming.shift(); unheardOf = true; }
     },
-    reached(message: { role?: string; content?: unknown; timestamp?: unknown } | undefined): void {
-      if (message?.role !== "user" || !now()) return;
+    /** `came`: what is read of it. The message itself can be another by now. */
+    reached(message: object | undefined, came: Came): void {
+      // The one before is in the session by now.
+      settle();
+      if (!message || !came.role) return;
+      const into = now();
+      if (!into) return;
+      // What the user allowed earlier for a call asked about is not used after they write again, or may have.
+      put(into, 0, () => void into.yes.clear());
+      // It may be one of those on their way, or none: all stay, with what is doubted of them, until Pi says that nothing
+      // waits. One that came already only makes others doubted, so nobody is taken for its sender by that.
+      if (came.role === "unknown") return;
       unheard = true;
-      // What the user allowed earlier for a call asked about is not used after they write again.
-      const into = held;
-      if (into) put(into, 0, () => void into.yes.clear());
-      const text = textOf(message.content);
-      const at = coming.findIndex((one) => one.text === text);
-      // A template or a skill is written out on the way: with one message coming, that is the one.
-      const [mine] = at >= 0 ? coming.splice(at, 1) : coming.length === 1 ? coming.splice(0) : [];
-      if (mine && message.timestamp !== undefined) remember(authors, message.timestamp, mine.from);
+      if (!coming.length) return;
+      const arrived = sentAs(came.content);
+      // Who sent it is seen when all that is on its way is of one sender. The same words prove nothing beside one of
+      // another sender: a template is written out, and another extension can change what is sent, into any words.
+      // What this is cannot be told then, nor what the others will be, until each has arrived.
+      const doubted = unheardOf || coming.some((one) => one.doubted || one.from !== coming[0]!.from);
+      if (doubted) for (const one of coming) one.doubted = true;
+      // What nobody sent was written out, or changed. Which one that was is not known: until as many have come as were
+      // sent, all others stay.
+      const mine = arrived && coming.find(({ sent }) => isSame(sent, arrived));
+      if (mine) coming.splice(coming.indexOf(mine), 1); else reworded += 1;
+      if (reworded >= coming.length) nothingComes();
+      const { manager, session } = came;
+      const is = messageOf(came);
+      if (mine && !doubted && is && manager && session !== undefined && isSender(mine.from)) arriving.push({ message, session, came: is, from: mine.from, manager });
     },
     /** The rules changed, here or in another window: which came and went, as this window sees it. */
     rules(snapshot: Snapshot): void {
@@ -682,7 +854,7 @@ export function createDiagnostics(options: DiagnosticsOptions) {
     /** Turned off or cleared here: what waits is let go, and what is being written has ended when this resolves. */
     async stopped(): Promise<void> { off(); writer.resume(); await writer.flush(); },
     /** The session ends: writes what waits. */
-    async close(): Promise<void> { tally(); await writer.flush(); },
+    async close(): Promise<void> { settle(); tally(); await writer.flush(); },
     flush: writer.flush,
     status: writer.status,
   };

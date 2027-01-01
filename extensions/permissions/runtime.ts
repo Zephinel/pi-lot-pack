@@ -17,6 +17,7 @@ import { createAssignableCounts } from "../../src/permissions/assignable-counts.
 import { createAuditLog } from "../../src/permissions/audit-log.ts";
 import { createCatalog, schemaHash } from "../../src/permissions/catalog.ts";
 import { commitOf } from "../../src/permissions/commit.ts";
+import { isPlain, isWhole, says } from "../../src/permissions/diagnostics/plain.ts";
 import { zoneOf } from "../../src/permissions/evaluate/paths.ts";
 import type { Environment } from "../../src/permissions/evaluate/types.ts";
 import { piPackage, skillReads } from "../../src/permissions/rules/directories.ts";
@@ -35,7 +36,7 @@ import { createMessages } from "./messages.ts";
 import type { ClassifierRegistry, Decided, Spent } from "./delegate.ts";
 import { createGate, preloadEvaluate, type AskRequest, type GateContext, type Place, type Responder } from "./gate.ts";
 import type { Asking } from "./question.ts";
-import type { Diagnostics, DiagnosticsOptions } from "./diagnostics.ts";
+import type { Came, Diagnostics, DiagnosticsOptions } from "./diagnostics.ts";
 import type { Guide } from "./guide.ts";
 import { createHabits } from "./habits.ts";
 import { hideValues } from "./hidden.ts";
@@ -241,6 +242,27 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   }));
   /** Tells them something. An error there is only theirs. */
   const diagnose = (work: (diagnostics: Diagnostics) => void) => { if (diagnosticsInstance) try { work(diagnosticsInstance); } catch { /* only what is collected is missing something */ } };
+  /** What was sent and what arrived, in that order also where they load meanwhile: a message is not told before what was sent for it. */
+  let hearing: Promise<void> | undefined;
+  const hear = (work: (diagnostics: Diagnostics) => void) => {
+    if (!hearing) { diagnose(work); return; }
+    const mine: Promise<void> = hearing = hearing.then(() => { diagnose(work); if (hearing === mine) hearing = undefined; });
+  };
+  /** Parts of a message as they are now: others have them too, and can change them before permission diagnostics hear of them. What is in them is not copied. Of parts that are not plain, nothing can be told: neither words nor a list. */
+  const partsNow = (parts: unknown) => (typeof parts === "string" ? parts : isPlain(parts) ? parts.map((one) => ({ ...one })) : {});
+  /** A message as it is now, and its session: the user's, one that may be the user's or not, or another one, of which nothing is said. Of the user's own too, nothing more is known where it cannot be told. */
+  const cameAs = (message: unknown): Came => {
+    const isUsers = says(message, "role", "user");
+    if (isUsers === undefined) return { role: "unknown" };
+    if (!isUsers) return {};
+    try {
+      const manager = current?.sessionManager;
+      if (isWhole(message, ["role", "content", "timestamp"])) return { role: "user", content: partsNow(message.content), timestamp: message.timestamp, ...(manager ? { manager, session: manager.getSessionId() } : {}) };
+    } catch { /* below */ }
+    return { role: "user" };
+  };
+  /** Whether messages wait in Pi. Where it cannot say, some can. */
+  const waiting = (context: ExtensionContext) => { try { return context.hasPendingMessages(); } catch { return true; } };
   /** Loads them where they are on; nothing that waits for it can fail by it. */
   const startDiagnostics = async () => {
     try { if (collecting.current()) (await loadDiagnostics()).started(rules.current()); } catch { /* nothing is collected */ }
@@ -657,6 +679,7 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   });
   // What is still queued when the run ends was not delivered (an aborted run hands it back to the editor).
   pi.on("agent_end", () => { messages.runEnded(); sandbox.runEnded(); gate.runEnded(); notes.clear(); diagnose((diagnostics) => diagnostics.runEnded()); });
+  pi.on("agent_settled", (_event, context) => { const queued = waiting(context); hear((diagnostics) => diagnostics.settled(queued)); });
   // The model is told where sandboxed commands can write and which sites they can read, once the sandbox has started.
   pi.on("before_agent_start", (event) => {
     loadedSkills = skillReads(event.systemPromptOptions?.skills ?? [], home, (options.environment?.(home) ?? environmentFor(home, home)).realpath);
@@ -672,8 +695,28 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
   });
   // The user writes again: a turn they stopped is over, and the sandbox takes questions over again. A message typed
   // while the model works is queued; it is the next message when it reaches the model.
-  pi.on("input", (event) => { messages.input(event as Parameters<typeof messages.input>[0]); diagnose((diagnostics) => diagnostics.input(event)); showStatus(); });
-  pi.on("message_start", (event) => { messages.reached((event as { message?: Parameters<typeof messages.reached>[0] }).message); diagnose((diagnostics) => diagnostics.reached(event.message as Parameters<Diagnostics["reached"]>[0])); showStatus(); });
+  pi.on("input", (event, context) => {
+    messages.input(event as Parameters<typeof messages.input>[0]);
+    // What Pi is started with (`pi "…"`) comes while permission diagnostics are still loading.
+    // Before the rules are loaded, only their code: the session's start tells them the rules.
+    if (!hearing && !diagnosticsInstance && collecting.current()) hearing = (loaded ? startDiagnostics() : loadDiagnostics()).then(() => undefined, () => undefined);
+    if (hearing || diagnosticsInstance) {
+      const { source, text, images } = event;
+      const sent = { source, text, images: images && partsNow(images) };
+      const queued = waiting(context);
+      hear((diagnostics) => diagnostics.input(sent, queued));
+    }
+    showStatus();
+  });
+  pi.on("message_start", (event) => {
+    const { message } = event as { message?: Parameters<typeof messages.reached>[0] };
+    messages.reached(message);
+    if (hearing || diagnosticsInstance) {
+      const came = cameAs(message);
+      hear((diagnostics) => diagnostics.reached(message, came));
+    }
+    showStatus();
+  });
   // The guide, if it is due: Pi awaits this before each request to the model, after the user's message is shown.
   pi.on("context", async (_event, context) => {
     if (context?.hasUI) await ready((session) => session.guide?.(context));

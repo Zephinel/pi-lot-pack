@@ -455,7 +455,7 @@ test("every file this extension keeps is changed by storage only", async () => {
       for (const used of source.match(/\b(?:locked|lockedSync|replaceSync|lockfile)\b/g) ?? []) locks.push(`${where} ${used}`);
     }
   }
-  assert.deepEqual(writes.sort(), ["extensions/permissions/transfer.ts writeFile(", "src/permissions/audit-log.ts appendFile(", ...["rename(", "writeFile(", "writeFile("].map((call) => `src/permissions/diagnostics/export.ts ${call}`), "src/permissions/diagnostics/writer.ts appendFile("]);
+  assert.deepEqual(writes.sort(), ["extensions/permissions/transfer.ts writeFile(", "src/permissions/audit-log.ts appendFile(", ...["rename(", "writeFile(", "writeFile("].map((call) => `src/permissions/diagnostics/export.ts ${call}`), "src/permissions/diagnostics/origins.ts appendFile(", "src/permissions/diagnostics/writer.ts appendFile("]);
   assert.deepEqual(locks, [], "the files' lock is storage's own");
 });
 

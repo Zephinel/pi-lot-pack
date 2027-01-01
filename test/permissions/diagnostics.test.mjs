@@ -328,7 +328,7 @@ test("no judgement knows of diagnostics, and diagnostics reach no network, no mo
   const judging = [...await sources("src/permissions/evaluate"), ...await sources("src/permissions/rules"), "src/permissions/verdict.ts", "src/permissions/verdict-start.ts", "extensions/permissions/question.ts"];
   for (const file of judging) assert.deepEqual(imports(file).filter((name) => /diagnostics|witness/.test(name)), [], file);
   for (const file of [...await sources("src/permissions/diagnostics"), "src/permissions/storage/diagnostics.ts", "extensions/permissions/diagnostics.ts", "extensions/permissions/witness.ts"]) {
-    assert.deepEqual(imports(file).filter((name) => /^node:(?!crypto$|path$|fs$|fs\/promises$)|^@|delegate\.ts$/.test(name)), [], file);
+    assert.deepEqual(imports(file).filter((name) => /^node:(?!crypto$|path$|fs$|fs\/promises$|util\/types$)|^@|delegate\.ts$/.test(name)), [], file);
     assert.doesNotMatch(readFileSync(file, "utf8"), /\bfetch\(|\bclassify\(/, file);
   }
   // What records a call opens no file that a call names: only the writer and the switch touch the disk, in their own folder.
@@ -731,7 +731,7 @@ test("cleared in another window while it was full: the next call is written, wit
 
 test("a yes to the model's question is named only by the call it lets run: not after a no, nor after another message", async () => {
   const registry = classifier(() => ({ no_loss: 0.9 }));
-  for (const between of ["message", "no"]) {
+  for (const between of ["message", "a message whose role a function gives", "no"]) {
     const { box, pi, records } = await collecting({ modelRegistry: registry });
     mergeSettings(box.runtimeDir, { delegate: ON });
     pi.permissions.rules.checkStale(true);
@@ -743,6 +743,7 @@ test("a yes to the model's question is named only by the call it lets run: not a
     };
     await ask("c1", "Allow");
     if (between === "message") await writes(pi, "Go on.");
+    else if (between !== "no") await pi.fire("message_start", { message: { get role() { return "user"; }, content: "Go on.", timestamp: 1 } });
     else await ask("c2", "Deny");
     await ask("c3", "Allow");
     assert.equal(await pi.call("bash", { command: "make clean" }, "c4"), undefined, between);

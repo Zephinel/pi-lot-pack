@@ -11,6 +11,7 @@ import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Collection, DiagnosticsState } from "../storage/diagnostics.ts";
+import { appendOrigins } from "./origins.ts";
 
 /** The version of every record's form. */
 export const RECORDS = 1;
@@ -30,14 +31,17 @@ const BATCH_CHARACTERS = 1024 ** 2;
 /** What every record starts with; a record cannot have a field of its own by these names. */
 type Own = "v" | "event" | "n" | "time" | "source" | "batch" | "writer";
 export type Line = { kind: string } & { [name in Own]?: never } & Record<string, unknown>;
-/** Makes a record when its turn comes. `emit` writes what it refers to first; `bare`: it was too long, so without its longest parts. */
-export type Make = (emit: (line: Line) => void, bare: boolean) => Line | undefined;
+/**
+ * Makes a record when its turn comes. `emit` writes what it refers to first; `bare`: it was too long, so without its longest
+ * parts; `aside` adds to a file beside the records that is none of them (`origins.ts`).
+ */
+export type Make = (emit: (line: Line) => void, bare: boolean, aside: (file: string, text: string) => void) => Line | undefined;
 /** Why nothing is written now. */
 export type Stopped = "full" | "unwritable";
 /** Why records were lost. */
 type Lost = Stopped | "queue" | "record";
 
-interface Waiting { at: Collection; n: number; time: string; size: number; make: Make }
+interface Waiting { at: Collection; n: number; time: string; size: number; make: Make; after: (() => Promise<unknown>) | undefined }
 
 export interface WriterOptions {
   state: DiagnosticsState;
@@ -97,8 +101,9 @@ export function createWriter(options: WriterOptions) {
     characters = queue.reduce((sum, one) => sum + one.size, 0);
   }
   /** The text of what waits of this collection, up to one append; what it refers to comes before it. */
-  async function take(at: Collection): Promise<{ text: string; count: number; gap: typeof lost }> {
+  async function take(at: Collection): Promise<{ text: string; asides: Map<string, string>; count: number; gap: typeof lost }> {
     let text = "";
+    const asides = new Map<string, string>();
     let count = 0;
     // What is lost from here on is said in the next one.
     const gap = lost;
@@ -108,9 +113,10 @@ export function createWriter(options: WriterOptions) {
     while (queue[0]?.at.batch === at.batch && text.length < BATCH_CHARACTERS) {
       const one = queue.shift()!;
       characters -= one.size;
+      await one.after?.();
       const made = (bare: boolean) => {
         let before = "";
-        const line = one.make((context) => { before += lineOf(at, ++n, one.time, context); }, bare);
+        const line = one.make((context) => { before += lineOf(at, ++n, one.time, context); }, bare, (name, more) => { asides.set(name, (asides.get(name) ?? "") + more); });
         return line ? before + lineOf(at, one.n, one.time, line) : before;
       };
       try {
@@ -123,7 +129,7 @@ export function createWriter(options: WriterOptions) {
       // The window goes on between two records.
       await new Promise((done) => setImmediate(done));
     }
-    return { text, count, gap };
+    return { text, asides, count, gap };
   }
 
   /**
@@ -138,7 +144,7 @@ export function createWriter(options: WriterOptions) {
   }
 
   async function work(): Promise<void> {
-    while (queue.length) {
+    writing: while (queue.length) {
       const found = state.look(true);
       if (found.is !== "on") { if (found.is === "unreadable") drop("unwritable", queue.length, queue[0]!.time); empty(); return; }
       const at = found.collection;
@@ -147,12 +153,19 @@ export function createWriter(options: WriterOptions) {
       if (waits()) { drop(stopped!.why, queue.length, queue[0]!.time); empty(); return; }
       const why = noRoom();
       if (why) { stop(why); continue; }
-      const { text, count, gap } = await take(at);
+      const { text, asides, count, gap } = await take(at);
       /** What was lost before is not said yet: the next one that is written says it. */
       const again = () => { for (const [why, before] of Object.entries(gap?.counts ?? {})) drop(why as Lost, before, gap!.since); };
-      if (!text) continue;
+      if (!text && !asides.size) continue;
       // Turned off or cleared while it was made.
       if (over(at, count)) { again(); continue; }
+      // Without them, a later window does not know who sent a message, and says so. No record is lost by that.
+      for (const [name, more] of asides) {
+        await appendOrigins(at.folder, name, more).catch(() => undefined);
+        // Or while the one before was written: nothing waits between this look and the next write.
+        if (over(at, count)) { again(); continue writing; }
+      }
+      if (!text) continue;
       const day = new Date(now()).toISOString().slice(0, 10);
       if (file?.day !== day || file.batch !== at.batch) file = { day, batch: at.batch, part: file?.batch === at.batch ? file.part + 1 : 0, begun: false };
       const mine = file;
@@ -182,12 +195,12 @@ export function createWriter(options: WriterOptions) {
   }
 
   return {
-    /** Queues a record; false when it is lost. `size`: about how many characters it keeps in memory. */
-    put(at: Collection, size: number, make: Make): boolean {
+    /** Queues a record; false when it is lost. `size`: about how many characters it keeps in memory. `after`: what it waits for once its turn comes; must not reject. */
+    put(at: Collection, size: number, make: Make, after?: () => Promise<unknown>): boolean {
       const time = new Date(now()).toISOString();
       if (waits()) { drop(stopped!.why, 1, time); return false; }
       if (queue.length >= limits.queued || characters + size > limits.queuedCharacters) { drop("queue", 1, time); return false; }
-      queue.push({ at, n: ++n, time, size, make });
+      queue.push({ at, n: ++n, time, size, make, after });
       characters += size;
       timer ??= setTimeout(() => { void flush(); }, WAIT_MS).unref();
       return true;

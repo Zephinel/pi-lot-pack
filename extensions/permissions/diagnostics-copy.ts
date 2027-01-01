@@ -33,6 +33,8 @@ const WHY: Record<string, string> = Object.fromEntries(([
   ["its line was not as it was saved", ["rewritten-in-export"]],
   ["it was too long to save in full", ["cut", "items", "too-long", "too-many", "too-deep", "answers-too-long", "message-cut"]],
   ["a message was written before collecting began", ["messages-before-collection", "message-before-collection"]],
+  ["a message was not readable", ["message-not-readable"]],
+  ["part of the session was not readable", ["session-not-readable"]],
   ["an earlier message was not saved", ["earlier-messages-not-kept"]],
   ["it is not known who wrote a message", ["author-unknown", "instructions-from-parent-agent"]],
   ["there was no message from you", ["no-message"]],

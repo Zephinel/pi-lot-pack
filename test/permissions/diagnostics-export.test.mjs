@@ -24,6 +24,7 @@ import { ends, until } from "../support/time.mjs";
 import { corpusCase, HOME, PROJECT } from "./support/corpus-fixture.mjs";
 import { collecting, exported, filesOf, folderOf, instead, ran, read, requestsOf, stateOf, treeOf, writes, written } from "./support/diagnostics.mjs";
 import { examine, merge, readExport } from "./support/exports.mjs";
+import { sessionOf } from "./support/session.mjs";
 import { mergeSettings } from "./support/settings.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -438,14 +439,14 @@ async function computer({ typed }) {
   const state = createDiagnosticsState(layout);
   state.enable();
   const message = { role: "user", content: "Look around.", timestamp: Date.parse("2100-01-01") };
-  const branch = [{ type: "message", id: "m1", message }];
+  const manager = { getSessionId: () => "s1", ...sessionOf([{ type: "message", id: "m1", parentId: null, timestamp: "2100-01-01T00:00:00.000Z", message }]) };
   const diagnostics = createDiagnostics({
     state, names: { home: HOME, user: "u", host: "computer" }, random: () => 0,
-    session: () => ({ manager: { getSessionId: () => "s1", getBranch: () => branch }, cwd: PROJECT, project: PROJECT, run: { kind: "main", because: "screen", screen: true, mode: "tui" } }),
+    session: () => ({ manager, cwd: PROJECT, project: PROJECT, run: { kind: "main", because: "screen", screen: true, mode: "tui" } }),
     tools: () => [{ name: "bash", description: "Runs a command", parameters: { type: "object" }, sourceInfo: { source: "builtin", path: "builtin:bash" } }], ownBash: () => false, fromExtension: () => false, about: () => ({ pi: "test" }),
   });
   if (typed) diagnostics.input({ source: "interactive", text: message.content });
-  diagnostics.reached(message);
+  diagnostics.reached(message, { ...message, manager, session: "s1" });
   let made = 0;
   return {
     layout,

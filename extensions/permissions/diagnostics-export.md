@@ -47,6 +47,19 @@ Every record has `v` (the version of its form), `kind`, `event`, `n`, `time`, `s
 
 `decision_replayable`, `authorization_context_complete`, `operation_evidence_complete` and `delegate_input_complete` are `true`, `false` or `"unknown"`, with the reasons in `why`. `losses` lists what is missing from a record.
 
+`messages` in a `request` says who sent each message in `from`: `user`, `parent-agent`, `extension`, `rpc` or `unknown`. `from_basis` says how that is known:
+
+- `observed`: the Pi window that made the record saw the message being sent, with the same words and pictures.
+- `restored`: a Pi window saw it earlier, and this was checked again after Pi started again.
+
+An `unknown` sender has no `from_basis`. A message that was changed on its way, for example by a skill, has an unknown sender.
+
+`omitted` says why the text of a message is not there. `before-collection` means that it was written before collecting began. `not-readable` means that another extension changed the message so that it was not readable. `role: "unknown"` means that it was not even clear whether the message was yours. `count` includes these messages. `user_request` in a `delegate` record uses `omitted` in the same way. Approve for me still got the text.
+
+`session-not-readable` in `why` means that the messages before a certain point in the session were not found. `count` does not include them.
+
+`authors` says separately whether the senders of the `current` message and of its `history` are `known`. `unknown` means that at least one is not proven or not found, and `none` that there is no such message. Records of earlier versions have neither field. Who sent a message does not say that the user agreed to a call.
+
 ## What the export changed
 
 Secrets were looked for once more during the export. A record that this changed has `export`:

@@ -13,7 +13,7 @@ import { words } from "./copy.ts";
 import { onStop } from "./stop.ts";
 import { frame, LEAST, roomOf as screenRoom } from "./frame.ts";
 import type { CustomUi as Custom, Keys, Theme } from "./terminal.ts";
-import { said as saidBefore } from "./screen.ts";
+import { said as saidBefore, unsaid } from "./screen.ts";
 
 /**
  * An action for the ticked items, as they are now: its words, which may count them, and why it cannot be used for them,
@@ -154,15 +154,19 @@ export interface ListOptions {
   busy?: true;
   /** What the page is reading meanwhile, drawn under the title with Pi's turning mark until the list closes. */
   waiting?: string;
+  /** The row that `waiting` is for, such as the action chosen: it is drawn in place of that row's words, and nothing moves. */
+  waitingOn?: Place;
   /** Stops what asked, such as the turn the first-run guide asks in: the list closes as Esc closes it. */
   signal?: AbortSignal;
 }
+/** A row, by what the item is, or by its place among the actions or the actions for the ticked items. */
+export type Place = { key: string } | { action: number } | { batch: number };
 /**
  * What was picked, by its place (a row is not known by its words, which two may share): an
  * item of `items`, an action of `actions`, or an action for the ticked items, with which ones by their place in `items`.
  * `turn`: with Space, on a row that Enter opens. `tab`: the tab to show next, and the row (`at`) the cursor was on.
  */
-export type Picked = { item: number; key: string; turn?: true } | { remove: string } | { action: number; turn?: true; text?: string } | { tab: string; at?: { key: string } | { action: number } | { batch: number } } | { again: true; at?: { key: string } | { action: number } | { batch: number } } | { batch: number; chosen: number[]; keys: string[] } | { quit: true } | { stop: true } | undefined;
+export type Picked = { item: number; key: string; turn?: true } | { remove: string } | { action: number; turn?: true; text?: string } | { tab: string; at?: Place } | { again: true; at?: Place } | { batch: number; chosen: number[]; keys: string[] } | { quit: true } | { stop: true } | undefined;
 
 /**
  * The row to go to from `selected` (-1: on none) for the block after the one it is in, or before it (`step` -1), round
@@ -175,13 +179,6 @@ export function nextBlock(starts: readonly number[], selected: number, step: 1 |
 
 /** How many items show at once at most. The actions always show. */
 const VISIBLE = 10;
-/**
- * The height of a page with tabs, where the screen has it: the same for every tab, whatever each holds, so nothing moves
- * from one to the next. Ten rows with two lines of help, eight lines of actions and the keys fit in it.
- */
-const TABBED = 36;
-/** With less room than this it has no blank lines around its parts: by the room alone, or one tab would have them and another not. */
-const TABBED_AIRY = 30;
 /** Pi's wheel, as a view is told of it. */
 interface Wheel { type: string; wheelDelta?: number }
 type Screen = { requestRender(): void; terminal?: { rows?: number } };
@@ -261,12 +258,15 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
     let ended = false;
     const end = () => { if (ended) return; ended = true; stop?.(); listening(); leaving(); };
     const done = (result: Picked) => { end(); finished(result); };
+    /** The list ends by itself, not by a key: what it said is left for the next one. */
+    const leave = () => { unsaid(ui, heard); heard = []; };
     const stopAgain = options.again?.(() => {
+      leave();
       const row = selected >= 0 ? rows()[selected] : undefined;
       done({ again: true, ...(row ? { at: "item" in row ? { key: itemKeys[row.item]! } : row } : {}) });
     });
     if (stopAgain) leaving = stopAgain;
-    listening = onStop(options.signal, () => done(undefined));
+    listening = onStop(options.signal, () => { if (options.busy) leave(); done(undefined); });
     const color = (name: string, value: string) => (typeof theme?.fg === "function" ? theme.fg(name, value) : value);
     const bold = (value: string) => (typeof theme?.bold === "function" ? theme.bold(value) : value);
     const ticked = options.ticked ?? new Set<string>();
@@ -394,6 +394,16 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
     const fieldOf = (placeholder: string) => new Input({ prompt: "", placeholder, placeholderStyle: (line) => color("dim", line) });
     let field = fieldOf("");
     const loader = options.waiting === undefined ? undefined : new Loader(tui as never, (line) => color("accent", line), (line) => color("muted", line), options.waiting);
+    /** The row that what is waited for is said on, where it is among those drawn: an item only while the cursor is on it. */
+    const waitingRow = () => {
+      const on = options.waitingOn;
+      if (!loader || !on) return undefined;
+      const all = rows();
+      const at = "key" in on ? all.findIndex((row, place) => place === selected && "item" in row && itemKeys[row.item] === on.key) : all.findIndex((row) => ("action" in on ? "action" in row && row.action === on.action : "batch" in row && row.batch === on.batch));
+      return at === -1 ? undefined : at;
+    };
+    /** The line that says what is waited for, as drawn last: on its row, or under the text. */
+    let waitLine: string | undefined;
     if (loader) { const was = leaving; leaving = () => { loader.stop(); was(); }; }
     const borderOf = (width: number) => new DynamicBorder().render(width);
     /** The widest name of the settings drawn in two columns. */
@@ -442,10 +452,12 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
       const opens = "item" in row ? options.opens?.[row.item] : "action" in row ? options.actionOpens?.[row.action] : undefined;
       return opens ?? (!isSwitch(row) && labelOf(row).endsWith("…"));
     };
-    const line = (label: string, chosen: boolean, box?: Toggle, item?: number, dim?: boolean, opens = false) => {
+    /** `waits`: what is waited for is said in place of the row's words, until it is done. */
+    const line = (label: string, chosen: boolean, box?: Toggle, item?: number, dim?: boolean, opens = false, waits = false) => {
       // The chosen row is drawn in one color, all of it: a color inside it would end the row's own.
       const pair = item === undefined ? undefined : options.columns?.[item];
       const render = (width: number) => {
+        if (waits && loader) return [waitLine = ` ${truncateToWidth(`${chosen ? color("accent", "→ ") : "  "}${(loader.render(1000)[1] ?? "").trim()}`, Math.max(1, width - 2))}`];
         // A label of several lines, such as a here-document, is shown on one; the label itself is kept.
         const plain = pair ? setting(pair, width) : label.replace(/\s*[\r\n]+\s*/g, " ⏎ ").replace(opens ? /…$/ : /$^/, "");
         const flat = item !== undefined && !chosen && options.style ? options.style(plain, color) : plain;
@@ -485,13 +497,14 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
           lists[0]!.addChild(new Text(color("dim", group), 1, 0));
         }
         const toggle = options.toggles?.[index];
-        lists[0]!.addChild(line(items[index]!, top + place === selected, toggle !== undefined ? toggle : batching && !options.switches?.[index] ? isTicked(index) : undefined, index, undefined, leadsOn({ item: index })));
+        lists[0]!.addChild(line(items[index]!, top + place === selected, toggle !== undefined ? toggle : batching && !options.switches?.[index] ? isTicked(index) : undefined, index, undefined, leadsOn({ item: index }), top + place === waitingRow()));
       });
       if (filter && !shown.length) lists[0]!.addChild(new Text(color("dim", `  ${keys.noMatch}`), 1, 0));
       // Where the cursor is in a long list: drawn by itself at the right, above the actions, not as a row.
       // Where the cursor is in a long list; on the actions it is in none, so nothing is said.
       cursorAt = shown.length > visible && selected < shown.length ? keys.position(Math.max(selected, 0) + 1, shown.length) : undefined;
       const after = all.slice(shown.length);
+      const waited = waitingRow();
       // Tab goes from block to block; said only where there is another to go to.
       const starts = blockStarts(all);
       const to = starts.length > 1 || (starts.length === 1 && selected < 0) ? nextBlock(starts, selected, 1) : undefined;
@@ -538,7 +551,7 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
           lists[1]!.addChild({ render: (width: number) => [` ${color("accent", "→ ")}${field.render(Math.max(1, width - 4))[0] ?? ""}`], invalidate: () => undefined });
           return;
         }
-        lists[1]!.addChild(line(`${labelOf(row)}${hidden ? keys.hidden(hidden, filter !== "", state !== undefined) : ""}`, shown.length + place === selected, undefined, undefined, "batch" in row && why(row.batch) !== undefined, leadsOn(row)));
+        lists[1]!.addChild(line(`${labelOf(row)}${hidden ? keys.hidden(hidden, filter !== "", state !== undefined) : ""}`, shown.length + place === selected, undefined, undefined, "batch" in row && why(row.batch) !== undefined, leadsOn(row), shown.length + place === waited));
       });
     };
     // Where the cursor starts: on the row opened last, by what it is where the page says, else by its place.
@@ -570,25 +583,17 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
     const leadsBack = options.inside === true || options.question === true;
     /** The keys' lines as the frame drew them last. */
     let footKeys: readonly string[] = [];
-    /** The first line of the actions as the frame drew them last, if there are any. */
-    let firstAction: string | undefined;
-    /** The most lines the keys have taken on a page with tabs: two at least, kept once taken, so the actions stay where they are. */
-    let keysMost = 2;
-    /** A page with tabs made as tall as its room, with blank lines above its actions, or above its keys without any. */
-    const filled = (lines: string[], room: number): string[] => {
-      if (!tabs().length || lines.length >= room) return lines;
-      const above = firstAction === undefined ? -1 : lines.lastIndexOf(firstAction);
-      const at = above !== -1 ? above : Math.max(0, lines.lastIndexOf(footKeys[0] ?? ""));
-      return [...lines.slice(0, at), ...Array<string>(room - lines.length).fill(""), ...lines.slice(at)];
-    };
     const view = {
       focused: false,
       dispose: end,
       render: (width: number) => {
-        const room = tabs().length ? Math.min(TABBED, screenRoom(tui)) : screenRoom(tui);
+        const room = screenRoom(tui);
         const border = borderOf(width);
         // Loader's first line is a blank one of its own.
-        const middle = [...(body ? bodyText.render(width) : []), ...(loader ? loader.render(width).slice(1) : [])];
+        const middle = body ? bodyText.render(width) : [];
+        // Not a part of the text: it does not scroll away with it.
+        const waits = loader && waitingRow() === undefined ? loader.render(width).slice(1) : [];
+        waitLine = waits[0];
         textLines = middle.length;
         const position = (first: number, last: number, total: number) => ` ${color("muted", keys.lines(first, last, total))}`;
         // Rows in groups take the blank lines of the page, so that they fit a 24-line screen with their headings.
@@ -609,7 +614,6 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
           if (over.length && !dense) over.push("");
           const listed = lists[0]!.render(width);
           const below = lists[1]!.render(width);
-          firstAction = below[0];
           const where = cursorAt === undefined ? undefined : color("muted", cursorAt);
           // The line between the items and the actions holds it; with no actions it has a line of its own.
           const gap = where !== undefined ? [truncateToWidth(`${" ".repeat(Math.max(0, width - 1 - visibleWidth(where)))}${where}`, width)] : listed.length && below.length ? [""] : [];
@@ -617,9 +621,8 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
           const said = [...told, ...(told.length ? [""] : [])];
           toldMost = Math.max(toldMost, said.length);
           footKeys = hint.render(width);
-          keysMost = tabbed.length ? Math.max(keysMost, footKeys.length) : 0;
           // The help is under the items; on a page with actions only, under the actions.
-          return [...(!dense && (listed.length || over.length || below.length) ? [""] : []), ...over, ...listed, ...(listed.length ? [...about.render(width), ...gap, ...below] : [...below, ...about.render(width)]), ...(dense ? [] : [""]), ...said, ...Array(toldMost - said.length).fill(""), ...footKeys, ...Array(Math.max(0, keysMost - footKeys.length)).fill(""), ...(dense ? [] : [""]), ...border];
+          return [...(!dense && waits.length && !middle.length ? [""] : []), ...waits, ...(!dense && (listed.length || over.length || below.length) ? [""] : []), ...over, ...listed, ...(listed.length ? [...about.render(width), ...gap, ...below] : [...below, ...about.render(width)]), ...(dense ? [] : [""]), ...said, ...Array(toldMost - said.length).fill(""), ...footKeys, ...(dense ? [] : [""]), ...border];
         };
         let foot: string[] = [];
         // A list in groups is a page of settings, shown whole where the screen has room; a long list scrolls.
@@ -636,7 +639,7 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
         // without groups too; Pi's footer of three lines leaves a 24-line screen nineteen).
         const over = top.length + textNeeds + bottom(Infinity).length > room;
         if (over) groupsShown.gaps = false;
-        if (tabbed.length ? room < TABBED_AIRY : over) { dense = true; top = topOf(); }
+        if (over) { dense = true; top = topOf(); }
         if (options.helpFirst) while (top.length + textNeeds + bottom(Infinity).length > room && visible > 3 && shown.length > 3) visible -= 1;
         for (const most of options.helpFirst ? [Infinity, 2, 1, 0] : [Infinity, 2, 0]) { foot = bottom(most); if (top.length + textNeeds + foot.length <= room) break; }
         if (top.length + textNeeds + foot.length > room) { groupsShown.on = false; foot = bottom(0); }
@@ -650,16 +653,17 @@ export function showList(ui: unknown, title: string, initial: readonly string[],
         if (fitted.lines.length > room && options.actionApart?.some(Boolean)) { blocksApart = false; foot = bottom(aboutLines); fitted = frame(top, middle, foot, room, offset, position); }
         offset = fitted.offset;
         inView = fitted.shown;
-        if (fitted.lines.length <= room) return filled(fitted.lines, room);
-        // Rows alone do not fit: the part around the chosen one, the keys last.
+        if (fitted.lines.length <= room) return fitted.lines;
+        // Rows alone do not fit: the part around the chosen one, the keys last. While it waits, around the line that says so.
         // The keys may hold an arrow of their own.
         const drawnKeys = new Set(footKeys);
-        const at = Math.max(0, fitted.lines.map((text) => !drawnKeys.has(text) && text.includes("→ ")).lastIndexOf(true));
+        const waiting = options.busy && waitLine !== undefined ? fitted.lines.indexOf(waitLine) : -1;
+        const at = waiting !== -1 ? waiting : Math.max(0, fitted.lines.map((text) => !drawnKeys.has(text) && text.includes("→ ")).lastIndexOf(true));
         const from = Math.max(0, Math.min(at - 1, fitted.lines.length - room));
         const keyLines = hint.render(width);
         // The keys once, last: what is cut is above them. The keys drawn in the frame may read otherwise by now.
         const rest = fitted.lines.filter((line) => !drawnKeys.has(line) && !/^(\x1b\[[0-9;]*m)*─/.test(line));
-        return filled([...rest.slice(Math.min(from, Math.max(0, rest.length - (room - keyLines.length))), Math.min(from, Math.max(0, rest.length - (room - keyLines.length))) + room - keyLines.length), ...keyLines], room);
+        return [...rest.slice(Math.min(from, Math.max(0, rest.length - (room - keyLines.length))), Math.min(from, Math.max(0, rest.length - (room - keyLines.length))) + room - keyLines.length), ...keyLines];
       },
       invalidate: () => { titleText.invalidate(); bodyText.invalidate(); lists[0]!.invalidate(); lists[1]!.invalidate(); hint.invalidate(); input.invalidate(); },
       /** The wheel moves the text when it scrolls, else the cursor. */

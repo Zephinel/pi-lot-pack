@@ -165,6 +165,8 @@ interface Showing extends Options {
   search?: { text: string; state?: string };
   /** The list waits for something: nothing on it can be chosen, and Esc stops what it waits for. */
   busy?: true;
+  /** The option that it waits for, by its id: the wait is said on its row. */
+  waitingOn?: string;
 }
 
 /** A setting's row in two columns: its name, given by the page, and what follows it; a row that does not start so stays as it is. */
@@ -302,6 +304,7 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
         return one !== -1 ? { batch: one } : undefined;
       };
       const selected = place(last ?? shown.cursor);
+      const waitingOn = place(options.waitingOn);
       const labels = () => distinct([...listedOf(current.shown).map((item) => item.label), ...[...(current.shown.actions ?? []), ...ending].map(boxed)]);
       const live = options.live && {
         items: () => labels().slice(0, listedOf(current.shown).length),
@@ -325,7 +328,7 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
         ...(live ? { live } : shown.status?.length ? { live: { items: () => all.slice(0, listed.length), actions: () => all.slice(listed.length), status: () => shown.status ?? [], on: () => () => undefined } } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
         ...(shown.reading ? { again: againWhen(shown.reading) } : {}),
-        ...(options.busy ? { busy: true } : {}),
+        ...(options.busy ? { busy: true } : {}), ...(waitingOn ? { waitingOn } : {}),
         ...(listed.some((item) => item.play) ? { playable: listed.map((item) => item.play !== undefined), onPlay: (key: string) => listedOf(current.shown).find((item) => item.id === key)?.play?.() } : {}),
       });
       if (!picked) return undefined;
@@ -390,8 +393,8 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
 
   const ask = {
     /**
-     * Waits for `work` on the list open now, from which what does it was chosen: the page stays, says `waiting` under
-     * its text with a turning mark and takes no choice meanwhile; its tabs can still be gone through, and Esc stops the
+     * Waits for `work` on the list open now, from which what does it was chosen: the page stays, says `waiting` on the
+     * row chosen, with a turning mark, and takes no choice meanwhile; its tabs can still be gone through, and Esc stops the
      * work. Resolves to what it came to, or `undefined` when it was stopped. With no list open in the terminal's own view
      * (Pi's own dialogs draw nothing again by themselves), `otherwise` waits.
      */
@@ -487,6 +490,8 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
     let tab: string | undefined = options.tab;
     /** The tab that the user just went to. */
     let wanted: string | undefined;
+    /** The row whose choice is being acted on: what waits is said there. */
+    let acting: string | undefined;
     const readTab = () => read(render, true, options.tabs, tab);
     const placeOf = (at: string | undefined): Place => { const place = places.get(at) ?? { ticked: new Set(), search: { text: "" } }; places.set(at, place); return place; };
     const waiter: Waiter = async (waiting, work) => {
@@ -495,19 +500,21 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
       const stopped = options.signal ? AbortSignal.any([stop.signal, options.signal]) : stop.signal;
       const ended = new AbortController();
       const result = work(stopped).finally(() => ended.abort());
+      const from = tab;
       // Shown again for each tab gone to; closed by the end of the work, by Esc, or by what stops the page.
       while (!ended.signal.aborted) {
         const current = { shown: { ...(await readTab())!, waiting } };
         tab = current.shown.tab;
         const place = placeOf(tab);
         const signal = options.signal ? AbortSignal.any([options.signal, ended.signal]) : ended.signal;
-        const answer = await show(on, current, place.ticked, place.last, { ...options, list: true, search: place.search, busy: true, signal });
+        const answer = await show(on, current, place.ticked, tab === from ? acting ?? place.last : place.last, { ...options, list: true, search: place.search, busy: true, signal, ...(acting !== undefined ? { waitingOn: acting } : {}) });
         // Esc stops the work. No answer: the work ended, or the showing was closed from outside, which leaves the work
         // to end. Another tab, or the page read again, shows it again, waiting still.
         if (answer === undefined) break;
         if ("stop" in answer) { stop.abort(); break; }
-        if ("tab" in answer) { place.last = answer.last; tab = answer.tab; }
-        else if ("again" in answer) place.last = answer.last;
+        // On the tab it was chosen from, the row to go to afterwards is the choice's to say.
+        if (tab !== from) place.last = answer.last;
+        if ("tab" in answer) tab = answer.tab;
       }
       const value = await result;
       // A work that was stopped says nothing.
@@ -547,6 +554,7 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
         place.last = next;
         if (!there) continue;
         if (there.label !== remove.label) { place.last = remove.id; notify(words.page.changed); continue; }
+        acting = remove.id;
         if (await remove.remove?.(seen as never) === "changed") { place.last = remove.id; notify(words.page.changed); }
         if (goesBack()) return "quit";
         continue;
@@ -567,6 +575,7 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
         }
         for (const row of gone) ticked.delete(row.id);
         if (!rows.length) continue;
+        acting = answer.batch.id;
         const done = await answer.batch.act(rows);
         if (goesBack()) return "quit";
         if (done === "changed") { notify(words.page.changed); continue; }
@@ -583,6 +592,7 @@ export function dialogs<Seen>(context: DialogContext, kept: Kept<Seen>) {
         continue;
       }
       const { text } = answer;
+      acting = option.id;
       const acted = await (turn ? turn(option.toggle !== true) : text !== undefined && option.typed ? option.typed.done(text) : option.act?.());
       if (goesBack()) return "quit";
       if (acted === "changed") notify(words.page.changed);

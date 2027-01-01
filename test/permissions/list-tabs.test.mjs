@@ -9,6 +9,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { dialogs } from "../../extensions/shared/dialog.ts";
 import { roomOf } from "../../extensions/shared/frame.ts";
 import { showList } from "../../extensions/shared/list-view.ts";
+import { hold } from "../../extensions/shared/screen.ts";
 import { piScreen } from "./support/pi-screen.mjs";
 
 try { initTheme(); } catch { /* already */ }
@@ -18,9 +19,9 @@ const flat = (lines) => lines.join(" ").replace(/\s+/g, " ");
 const [DOWN, RIGHT, ENTER, ESC, TAB, BACKTAB, UP] = ["\x1b[B", "\x1b[C", "\r", "\x1b", "\t", "\x1b[Z", "\x1b[A"];
 const TABS = [{ id: "branch", label: "Branch" }, { id: "files", label: "Configurations" }, { id: "sessions", label: "Sessions" }];
 
-const open = (items, actions, options = {}, rows = 40) => {
+const open = (items, actions, options = {}, rows = 40, title = "Page") => {
   let view;
-  const picked = showList({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows } }, plain, {}, resolve); }) }, "Page", items, actions, options);
+  const picked = showList({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows } }, plain, {}, resolve); }) }, title, items, actions, options);
   const lines = (width = 80) => view.render(width).map(strip);
   return { picked, lines, press: (...keys) => { for (const key of keys) view.handleInput(key); }, at: () => lines().find((line) => line.startsWith(" → "))?.slice(3).trim() };
 };
@@ -86,56 +87,22 @@ test("tabs: on a narrow screen only the one shown is said, then without its plac
   for (let width = 20; width <= 80; width++) for (const line of list.lines(width)) assert.ok(visibleWidth(line) <= width, `${width}: ${line}`);
 });
 
-test("tabs: the page has one height for every tab, and from 24 lines of 80 columns on its last actions and keys stay where they are, wherever the cursor is", () => {
-  const fixed = ["Sync now", "Preview", "Sign in", "Remove"];
-  const many = Array.from({ length: 30 }, (_, index) => `row ${index}`);
-  const pages = [
-    [["main"], fixed, { actionApart: [true] }],
-    [[], fixed, { actionApart: [true] }],
-    [many, ["Add a template", "Add a file", ...fixed], { search: true, actionApart: [, , true], descriptions: many.map(() => "word ".repeat(30)) }],
-    [many, ["All", ...fixed], { actionApart: [, true], groups: many.map((_, index) => (index % 5 ? undefined : `group ${index}`)), opens: many.map(() => true) }],
-  ];
-  for (const rows of [20, 24, 30, 40, 80]) for (const width of [60, 80, 120]) {
-    const seen = new Set();
-    for (const [items, actions, options] of pages) {
-      const list = open(items, actions, { tabs: TABS, tab: "files", ...options }, rows);
-      for (const key of [undefined, TAB, DOWN, TAB, TAB]) {
-        if (key) list.press(key);
-        const lines = list.lines(width).map((line) => line.trim().replace("→ ", ""));
-        const stays = rows >= 24 && width >= 80 ? [...fixed.map((row) => lines.indexOf(row)), lines.findIndex((line) => line.startsWith("↑↓"))] : [];
-        seen.add([lines.length, ...stays].join());
-      }
-    }
-    assert.equal(seen.size, 1, `${rows} rows, ${width} wide: ${[...seen].join(" | ")}`);
-    assert.equal(Number([...seen][0].split(",")[0]), Math.min(36, roomOf({ terminal: { rows } })));
-  }
-  // Text alone, short and longer than the page, has that height too.
-  for (const text of ["Page\n\nShort", `Page\n\n${"line\n".repeat(60)}`]) {
-    let view;
-    void showList({ custom: (factory) => new Promise(() => { view = factory({ requestRender() {}, terminal: { rows: 40 } }, plain, {}, () => undefined); }) }, text, [], [], { tabs: TABS, tab: "files" });
-    assert.equal(view.render(80).length, 35);
-  }
-  // Without tabs a page is as tall as what it holds.
-  assert.ok(open(["a"], ["b"]).lines().length < 15);
-});
-
-test("tabs: a page in full: blank lines around its parts where the screen has room, the spare ones above the actions, none on a lower one", () => {
-  const list = (rows) => open(["a"], ["Act", "Sync now"], { tabs: TABS, tab: "branch", actionApart: [, true] }, rows).lines().map((line) => line.trimEnd());
+test("tabs: a page is as tall as the tab shown, with no spare lines, and never taller than the screen has room for", () => {
+  const list = (items, rows = 60) => open(items, ["Act", "Sync now"], { tabs: TABS, tab: "branch", actionApart: [, true] }, rows).lines().map((line) => line.trimEnd());
   const border = "─".repeat(80);
-  const keys = [" ↑↓ move  tab go to Act  ` switch tabs  enter choose  escape/ctrl+c close", ""];
-  assert.deepEqual(list(40), [border, "", " Page", "", " [ Branch ]   Configurations     Sessions", "", " → a", "", ...Array(17).fill(""), "   Act", "", "   Sync now", "", ...keys, "", border].flatMap((line, at, all) => (at === 8 ? [...Array(35 - all.length).fill(""), line] : [line])));
-  assert.deepEqual(list(35).slice(0, 5), [border, "", " Page", "", " [ Branch ]   Configurations     Sessions"], "thirty lines of room have them");
-  assert.deepEqual(list(34).slice(0, 4), [border, " Page", " [ Branch ]   Configurations     Sessions", " → a"], "twenty-nine do not");
+  assert.deepEqual(list(["a"]), [border, "", " Page", "", " [ Branch ]   Configurations     Sessions", "", " → a", "", "   Act", "", "   Sync now", "", " ↑↓ move  tab go to Act  ` switch tabs  enter choose  escape/ctrl+c close", "", border]);
+  assert.equal(list(["a", "b", "c"]).length, list(["a"]).length + 2);
+  const many = Array.from({ length: 30 }, (_, index) => `row ${index}`);
+  for (let rows = 12; rows <= 60; rows++) for (const items of [["a"], many]) assert.ok(list(items, rows).length <= roomOf({ terminal: { rows } }), `${rows} rows`);
 });
 
-test("tabs: the one shown stands out by color too; a page of text keeps its keys at the bottom and says that it scrolls", () => {
+test("tabs: the one shown stands out by color too; a page of text has its keys under it and says that it scrolls", () => {
   const view = (title, theme) => { let made; void showList({ custom: (factory) => { made = factory({ requestRender() {}, terminal: { rows: 40 } }, theme, {}, () => undefined); return new Promise(() => undefined); } }, title, [], [], { tabs: TABS, tab: "files" }); return made.render(160); };
   const colored = view("Page", { fg: (name, text) => `<${name}>${text}</>`, bold: (text) => `*${text}*` }).find((line) => line.includes("Branch"));
   assert.equal(colored, " <muted>  Branch  </> <accent>*[ Configurations ]*</> <muted>  Sessions  </>");
   const short = view("Page\n\nShort", plain).map((line) => strip(line).trim());
-  assert.equal(short.findIndex((line) => line.includes("switch tabs")), 31);
   assert.equal(short.indexOf("Page"), 2);
-  assert.deepEqual(short.slice(short.indexOf("Short") + 1, 31), Array(30 - short.indexOf("Short")).fill(""));
+  assert.equal(short.findIndex((line) => line.includes("switch tabs")), short.indexOf("Short") + 2);
   assert.doesNotMatch(short.join(" "), /scroll/);
   assert.match(flat(view(`Page\n\n${"line\n".repeat(60)}`, plain).map(strip)), /↑↓ scroll ` switch tabs/);
 });
@@ -186,7 +153,6 @@ test("blocks: on a short screen blank lines, help and rows give way before the t
       assert.ok(lines.length <= roomOf({ terminal: { rows } }), said);
       assert.equal(lines.filter((line) => line.startsWith(" → ")).length, 1, said);
       assert.match(flat(lines), /first page/, said);
-      assert.equal(lines.length, Math.min(36, roomOf({ terminal: { rows } })), said);
       // Title, tabs, three rows, the line under them, five actions and two lines of keys are thirteen.
       if (roomOf({ terminal: { rows } }) >= 13) {
         assert.match(flat(lines), /Page/, said);
@@ -479,7 +445,7 @@ test("without the terminal view a page with one tab names none, and Back leaves 
   assert.deepEqual(asked, [["Page", ["a", "Back"]]]);
 });
 
-test("an action waits on its page: said under the text with a turning mark, nothing chosen meanwhile, the tabs still go round; Esc stops it and the page stays", async () => {
+test("an action waits on its page: said in place of its row with a turning mark, nothing chosen meanwhile, the tabs still go round; Esc stops it and the page stays", async () => {
   const terminal = piScreen();
   const ui = Object.create(terminal.ui, { notify: { value: () => undefined } });
   const d = dialogs({ mode: "tui", ui }, { fresh: async () => undefined, seen: () => undefined });
@@ -498,7 +464,7 @@ test("an action waits on its page: said under the text with a turning mark, noth
   await until(() => shown().includes("row of branch"), "the page");
   await press(DOWN, ENTER);
   await until(() => /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Working on it…/.test(shown()), shown);
-  assert.match(flat(shown().split("\n")), /\[ Branch \].*Working on it….*row of branch.*Go.*` switch tabs .*stop/);
+  assert.match(flat(shown().split("\n")), /\[ Branch \].*row of branch.*→ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Working on it….*` switch tabs .*stop/);
   await press(UP, ENTER, " ");
   assert.equal(chosen, 0, "nothing is chosen while it waits");
   await press("`");
@@ -518,6 +484,83 @@ test("an action waits on its page: said under the text with a turning mark, noth
   await visit;
   // With no list in the terminal's own view, it waits as the caller says.
   assert.equal(await d.wait("Working on it…", async () => "here", async () => "elsewhere"), "elsewhere");
+});
+
+test("what waits is said in place of its row's words, which come back after it; an action that this tab does not have, or no row, leaves it under the title", async () => {
+  const wait = (options, items = ["a", "b"], width = 80) => {
+    const controller = new AbortController();
+    const list = open(items, ["Sync now", `Delete ${"long-".repeat(30)}…`], { tabs: TABS, tab: "branch", busy: true, waiting: "Working…", signal: controller.signal, ...options });
+    const lines = list.lines(width);
+    controller.abort();
+    assert.equal(lines.filter((line) => line.includes("Working…")).length, 1, lines.join("\n"));
+    for (const line of lines) assert.ok(visibleWidth(line) <= width, line);
+    return { at: lines.findIndex((line) => line.includes("Working…")), said: lines.find((line) => line.includes("Working…")).trimEnd(), lines };
+  };
+  const turning = "[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Working…";
+  const action = wait({ waitingOn: { action: 0 }, selected: { action: 0 } });
+  assert.match(action.said, new RegExp(`^ → ${turning}$`));
+  assert.ok(!action.lines.some((line) => line.includes("Sync now")));
+  // The page has the same lines as before it waited: nothing moved.
+  const before = open(["a", "b"], ["Sync now", "Other"], { tabs: TABS, tab: "branch", selected: { action: 0 } }).lines();
+  assert.equal(action.at, before.findIndex((line) => line.includes("Sync now")));
+  for (const width of [40, 80]) assert.match(wait({ waitingOn: { action: 1 }, selected: { action: 1 } }, ["a"], width).said, new RegExp(`^ → ${turning}$`));
+  assert.match(wait({ waitingOn: { key: "1" }, selected: { key: "1" } }).said, new RegExp(`^ → ${turning}$`));
+  assert.match(wait({ waitingOn: { batch: 0 }, selected: { batch: 0 }, batch: () => [{ label: "Take" }] }).said, new RegExp(`^ → ${turning}$`));
+  for (const options of [{}, { waitingOn: { key: "gone" } }, { waitingOn: { key: "1" }, selected: { key: "0" } }]) {
+    const under = wait(options);
+    assert.match(under.said, new RegExp(`^ ${turning}$`));
+    assert.ok(under.at < under.lines.findIndex((line) => line.includes("→ a")), "under the title");
+  }
+});
+
+test("what waits is seen on every height, on its row or under the title, wherever the cursor is", () => {
+  const items = Array.from({ length: 12 }, (_, index) => `row ${index}`);
+  const actions = ["All", "Selected", "Sync now", "Preview", "Sign in", "Remove"];
+  // Its row is on this tab, or only on the one it was chosen from; the cursor is on the first row, or on the last.
+  for (const waitingOn of [{ action: 2 }, undefined]) for (const selected of [{ key: "0" }, { action: 5 }]) for (const title of ["Page", `Page\n\n${"Some text of the page. ".repeat(12)}`]) for (let rows = 12; rows <= 40; rows++) {
+    const controller = new AbortController();
+    const list = open(items, actions, { tabs: TABS, tab: "branch", search: true, busy: true, waiting: "Working…", ...(waitingOn ? { waitingOn } : {}), selected, actionApart: [, , true], descriptions: items.map(() => "A line of help."), signal: controller.signal }, rows, title);
+    const lines = list.lines();
+    controller.abort();
+    const at = `${rows} rows, ${JSON.stringify({ waitingOn, selected })}, ${title.length}\n${lines.join("\n")}`;
+    assert.equal(lines.filter((line) => line.includes("Working…")).length, 1, at);
+    assert.ok(lines.some((line) => line.includes("switch tabs")) && lines.length <= roomOf({ terminal: { rows } }), at);
+  }
+});
+
+test("what an action says when it is done stays until a key, also when the page waits or is read again after it", async () => {
+  const terminal = piScreen();
+  const held = hold({ mode: "tui", ui: terminal.ui });
+  const d = dialogs(held.context, { fresh: async () => undefined, seen: () => undefined });
+  let finish;
+  let readIn;
+  let reading;
+  const visit = d.list(() => ({
+    title: "Page", items: [{ id: "row", label: "row", act: () => undefined }], ...(reading ? { reading } : {}),
+    actions: [{ id: "go", label: "Go", act: async () => {
+      held.context.ui.notify("It is done.");
+      await d.wait("Reading again…", () => new Promise((done) => { finish = done; }), async () => undefined);
+      reading = new Promise((done) => { readIn = () => { reading = undefined; done(); }; });
+    } }],
+  }));
+  const shown = () => (terminal.frames.at(-1)?.lines ?? []).map(strip).join("\n");
+  const press = async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } };
+  await until(() => shown().includes("row"), "the page");
+  await press(DOWN, ENTER);
+  await until(() => shown().includes("Reading again…") && shown().includes("It is done."), shown);
+  finish();
+  await until(() => !shown().includes("Reading again…"), shown);
+  assert.ok(shown().includes("It is done."), shown());
+  readIn();
+  await settled();
+  assert.ok(shown().includes("It is done."), shown());
+  assert.equal(shown().split("It is done.").length, 2, "said once");
+  await press(UP);
+  assert.ok(!shown().includes("It is done."), shown());
+  await press(ESC);
+  await visit;
+  held.end();
+  assert.deepEqual(terminal.ui.notices, [], "said in the page, not again in the chat");
 });
 
 test("a page that is read again while it waits (what it reads behind itself came in) still waits: the work goes on and its result comes", async () => {

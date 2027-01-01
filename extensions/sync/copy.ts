@@ -1,4 +1,5 @@
 /** Every word of the sync that the user reads. How to write them: Plain words, one word for one thing, and no name of the extension's own that the user would have to learn. */
+import { words as shared } from "../shared/copy.ts";
 import type { SyncErrorCode } from "./driver.ts";
 import type { ItemProblem } from "./manifest.ts";
 import type { Problem } from "./run.ts";
@@ -305,6 +306,20 @@ export const words = {
       all: "all",
       noneHere: "This computer has no Pi sessions yet.",
       secrets: (label: string) => `Anyone who can read ${label} can read these sessions, including any passwords in them.`,
+      /** What is chosen, in one place: a row under the list, and the page that it opens. */
+      selection: {
+        row: (sessions: number, projects: number) => `Selected: ${plural(sessions, "session", "sessions")} in ${plural(projects, "project", "projects")}…`,
+        rowHelp: "Shows the selected sessions of all projects in one list, where you can remove some from the selection.",
+        title: "Selected sessions",
+        help: (label: string) => `These sessions sync with ${label}. Turn off the ones that this computer must stop syncing, then choose Save. The copies on both sides stay.`,
+        save: { label: "Save", help: "Saves the changes. The next sync uses them." },
+        cancel: { label: "Cancel", help: "Goes back without changing the selection." },
+        saved: "Saved.",
+        savedNone: (label: string) => `Saved. Pi sessions no longer sync with ${label}.`,
+        notSaved: "The changes to the selection were not saved.",
+        /** What was to be saved is no longer what the page showed. */
+        changed: shared.page.changed,
+      },
       /** The list of sessions that chooses which sync: projects, then a project's sessions. */
       pick: {
         loading: "Reading the Pi sessions…",

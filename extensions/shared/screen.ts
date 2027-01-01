@@ -382,3 +382,12 @@ export function said(ui: unknown): Said[] {
   const host = held && hosts.get((ui as { [HELD]?: object })[HELD] as object);
   return held && host ? host.take(held.flow) : [];
 }
+
+/**
+ * Gives back what `said` took, for the next list or box of the page: the list that showed it ended without a key of the
+ * user's, such as one that waited or was read again, so nobody is known to have read it.
+ */
+export function unsaid(ui: unknown, given: readonly Said[]): void {
+  const held = (ui as { [TOLD]?: { flow: Flow } } | undefined)?.[TOLD];
+  if (held) held.flow.told.said.unshift(...given);
+}

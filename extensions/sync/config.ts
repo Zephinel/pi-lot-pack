@@ -101,11 +101,13 @@ export function loadConfig(agentDir: string): { config: SyncConfig; unusable?: t
   return { config: data ? fromData(data) : DEFAULTS };
 }
 
-/** Makes `change` on the settings as they are in the file now. Keys the extension does not know stay. */
+/** Makes `change` on the settings as they are in the file now; given back as they were, nothing is written. Keys the extension does not know stay. */
 export function updateConfig(agentDir: string, change: (config: SyncConfig) => SyncConfig): "saved" | "unusable" | "failed" {
   const data = readFile(agentDir);
   if (data === false) return "unusable";
-  const next = change(data ? fromData(data) : DEFAULTS);
+  const config = data ? fromData(data) : DEFAULTS;
+  const next = change(config);
+  if (next === config) return "saved";
   const file = settingsPath(agentDir);
   const unfinished = `${file}.${randomUUID()}.tmp`;
   try {

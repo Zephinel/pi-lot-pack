@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createPermissions } from "../../../extensions/permissions/runtime.ts";
 import { createDiagnosticsState } from "../../../src/permissions/storage/diagnostics.ts";
 import { createToolsets } from "../../../extensions/toolsets/index.ts";
+import { sessionOf } from "./session.mjs";
 import { layoutOf, mergeSettings, readSettings } from "./settings.mjs";
 import { settled, tick, until } from "../../support/time.mjs";
 import { temporary as ownFolder } from "../../support/temporary.mjs";
@@ -117,6 +118,9 @@ export async function startPi(box, { piFolder = join(box.home, ".pi", "agent"), 
   const host = { sent: [], tools, registered: [], inactive: [], loadouts: [], active: new Set(tools.map((tool) => tool.name)), flags: new Map(), flagValues: new Map() };
   // The session's messages and the extensions' entries, newest last, as Pi's session manager gives them.
   const branch = [];
+  const session = sessionOf(branch);
+  /** Adds an entry after the last one, as Pi does. */
+  const append = (entry) => { branch.push({ ...entry, id: `m${branch.length}`, parentId: branch.findLast(({ id }) => id !== undefined)?.id ?? null, timestamp: new Date().toISOString() }); session.keep(); };
   const pi = {
     // As Pi's loader does: a flag's default until the command line's value is applied; a flag not registered reads as undefined.
     registerFlag: (name, options) => { host.flags.set(name, options); if (options.default !== undefined && !host.flagValues.has(name)) host.flagValues.set(name, options.default); },
@@ -146,9 +150,9 @@ export async function startPi(box, { piFolder = join(box.home, ".pi", "agent"), 
       emit: (channel, payload) => { events.push({ channel, payload }); for (const listener of [...(listening.get(channel) ?? [])]) listener(payload); },
       on: (channel, listener) => { listening.set(channel, [...(listening.get(channel) ?? []), listener]); return () => listening.set(channel, (listening.get(channel) ?? []).filter((one) => one !== listener)); },
     },
-    appendEntry: (type, data) => { (host.saved ??= []).push(data); const entry = { type: "custom", customType: type, data }; host.entries = [...(host.entries ?? []), entry]; branch.push(entry); },
+    appendEntry: (type, data) => { (host.saved ??= []).push(data); const entry = { type: "custom", customType: type, data }; host.entries = [...(host.entries ?? []), entry]; append(entry); },
   };
-  const context = { cwd, hasUI, mode, ui, signal: undefined, model, thinkingLevel, modelRegistry, isProjectTrusted: () => true, sessionManager: sessionManager ?? { getSessionId: () => sessionId, getSessionFile: () => (sessionFile ? `/sessions/${sessionId}.jsonl` : undefined), getBranch: () => branch } };
+  const context = { cwd, hasUI, mode, ui, signal: undefined, model, thinkingLevel, modelRegistry, isProjectTrusted: () => true, hasPendingMessages: () => false, sessionManager: sessionManager ?? { getSessionId: () => sessionId, getSessionFile: () => (sessionFile ? `/sessions/${sessionId}.jsonl` : undefined), ...session } };
   // The waiting box shows after 0.3 seconds here, not 2: the tests' models answer when a test says, and two calls
   // waiting 2 seconds each would meet the model's 4-second limit.
   // PLP_DIAGNOSTICS=1 runs any test file with permission diagnostics on: every result must be the one without them.
@@ -238,7 +242,7 @@ export async function startPi(box, { piFolder = join(box.home, ".pi", "agent"), 
     },
     fire: emit,
     /** The user says something: a message in the session, as Pi records it. */
-    say(message) { branch.push({ type: "message", id: `m${branch.length}`, message: { role: "user", content: [{ type: "text", text: message }], timestamp: Date.now() } }); },
+    say(message) { append({ type: "message", message: { role: "user", content: [{ type: "text", text: message }], timestamp: Date.now() } }); },
     calls: 0,
     /** Where the bash Pi had when the session started came from: `builtin`, or `local` for this extension's. */
     bashAtStart: host.tools.find((tool) => tool.name === "bash")?.sourceInfo?.source,

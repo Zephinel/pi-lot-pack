@@ -622,8 +622,10 @@ test("narrowed again: no digit on protected configuration, outside the sandbox, 
   pi.ui.custom = () => undefined;
   await pi.call("edit", { path: join(box.home, ".zshrc"), oldText: "a", newText: "b" });
   const draw = (request) => { let view; void showPrompt({ custom: (factory) => new Promise((resolve) => { view = factory({ requestRender() {}, terminal: { rows: 30 } }, plain, {}, resolve); }) }, request); return view; };
-  const config = draw(asked[0]);
-  assert.doesNotMatch(config.render(80).map(strip).join("\n"), /1 {2}Allow once|1\/2/, "configuration");
+  // The digit at its option, and the keys that name both: whole, as a folder's name may hold "1/2".
+  const digits = [/1 {2}Allow once/, /enter\/1\/2 choose/];
+  const drawn = (request) => draw(request).render(80).map(strip).join("\n");
+  for (const digit of digits) assert.doesNotMatch(drawn(asked[0]), digit, "configuration");
   // A call the model asks to run outside the sandbox, which is on.
   const other = await machine();
   await trusting(other);
@@ -636,9 +638,9 @@ test("narrowed again: no digit on protected configuration, outside the sandbox, 
   await sandboxed.call("bash", { command: "npm test", outsideSandbox: true, outsideReason: "needs the keychain" });
   const outside = asked.at(-1);
   assert.deepEqual([outside.category, outside.title], ["command", sandboxText.sandbox.outsideTitle]);
-  assert.doesNotMatch(draw(outside).render(80).map(strip).join("\n"), /1 {2}Allow once/, "outside the sandbox");
+  for (const digit of digits) assert.doesNotMatch(drawn(outside), digit, "outside the sandbox");
   await pi.bash("npm test");
-  assert.match(draw(asked.at(-1)).render(80).map(strip).join("\n"), /1 {2}Allow once/, "a usual one has its digits");
+  for (const digit of digits) assert.match(drawn(asked.at(-1)), digit, "a usual one has its digits");
   // What the source says, read as text: not in Stryker's runs, whose copy of the source is changed.
   if (underMutation) return;
   const { readFile } = await import("node:fs/promises");

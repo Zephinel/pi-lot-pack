@@ -12,6 +12,7 @@ import { access, lstat, open, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
 import { BATCH } from "../storage/diagnostics.ts";
+import { ORIGINS } from "./origins.ts";
 import { wellFormed } from "./shape.ts";
 import { RECORDS } from "./writer.ts";
 
@@ -58,7 +59,7 @@ export async function savedFiles(folder: string): Promise<Found> {
       if (!folder.isDirectory()) { count(found.left, "link"); continue; }
       found.folders.set(join(root, batch), folder.ino);
       found.batches++;
-      const names = (await readdir(join(root, batch))).flatMap((name) => { const [, day, writer, part] = FILE.exec(name) ?? []; if (!writer) count(found.left, "other-file"); return writer ? [{ name, writer, order: `${writer} ${day} ${part!.padStart(9, "0")}` }] : []; });
+      const names = (await readdir(join(root, batch))).filter((name) => !ORIGINS.test(name)).flatMap((name) => { const [, day, writer, part] = FILE.exec(name) ?? []; if (!writer) count(found.left, "other-file"); return writer ? [{ name, writer, order: `${writer} ${day} ${part!.padStart(9, "0")}` }] : []; });
       const files: SavedFile[] = [];
       for (const { name, writer } of names.sort((a, b) => (a.order < b.order ? 1 : -1))) {
         const path = join(root, batch, name);

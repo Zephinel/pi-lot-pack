@@ -21,6 +21,9 @@ const partsOf = (choice: SessionChoice, listed: Listed): Parts => (choice === tr
 /** All sessions, or none. */
 export const withAll = (on: boolean): SessionChoice => (on ? true : { folders: [], files: [] });
 
+/** Whether it chooses nothing: no session syncs, and none that comes later. */
+export const isNone = (choice: SessionChoice): boolean => choice !== true && !choice.folders.length && !choice.files.length;
+
 /** The projects `folders` chosen whole, or not at all. */
 export function withProjects(choice: SessionChoice, folders: readonly string[], on: boolean, listed: Listed): SessionChoice {
   // What already is so is left as it is: a whole level stays whole.
