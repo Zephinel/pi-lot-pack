@@ -154,4 +154,4 @@ One row, with an extension's item next to the branch:
 
 ## Commands of the user's own
 
-A `custom` command runs as written, with no shell, every `every` seconds (5 to 86400), and shows its first line. Before writing one, tell the user in one sentence: "This command runs every N seconds without a permission check." By default it runs only after the user allows it in `/super-footer` (Commands page): tell them so. Never write `super-footer-allowed.json` yourself because running commands is the user's choice on that page.
+A `custom` command runs as written, with no shell, every `every` seconds (5 to 86400), and shows its first line. Before writing one, tell the user in one sentence: "This command runs every N seconds without a permission check." Tell the user that by default it runs only after they allow it in `/super-footer` (Commands page). Never write `super-footer-allowed.json` yourself because running commands is the user's choice on that page.

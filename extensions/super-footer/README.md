@@ -12,6 +12,8 @@
 pi install npm:pi-lot-pack-super-footer
 ```
 
+Run `/reload` in Pi afterward. Needs Pi 1.11.0 or later and Node.js `>=22.19.0`.
+
 Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Install one or the other: with both, this extension loads twice.
 
 ## What it shows
@@ -67,7 +69,7 @@ only when a row shows them. A provider's prompt cache lifetime is not given to e
 **When a row is too narrow:**
 
 - Every module first takes its short form. After that, from the lowest priority up, each module takes its shortest form and hides before the next one gives up more.
-- The status texts of other extensions do not give way to width and are only truncated. The browser page can hide each one, and `priority` controls which gets room first when they share a row. Because the permission extension's status reports when calls are blocked or unasked, hiding it hides those alerts too.
+- The status texts of other extensions do not give way to width and are only truncated. The browser page can hide each one, and `priority` controls which gets room first when they share a row. Because the status of Permissions reports when calls are blocked or unasked, hiding it hides those alerts too.
 - Items sent through the protocol that do not fit are counted as `+n`.
 
 **When git is read:**
@@ -147,7 +149,7 @@ Each preset keeps its own changes, even while another is in use.
 
 The settings page in the browser, from that row or `/super-footer web`:
 
-![The browser settings page: a preset and how modules meet picked with a click, one color for the fill and its saturation set, how blocks end and a color set picked, a module dragged into a row from the module library, the Effects page](images/web.webp)
+![The browser settings page in use: choosing a preset and how modules meet, giving all blocks one color, shaping their ends, picking a color set, dragging a module from the library into a row, and opening the Effects page](images/web.webp)
 
 | Part | What it is |
 |---|---|
@@ -227,3 +229,5 @@ npm run check
 ```
 
 The pictures on this page are drawn by Super Footer's own code from sample data, in Pi's light theme with Maple Mono NF (`scripts/readme-images.mjs`). The browser page picture uses the real page served with the same sample.
+
+Part of [Pi-lot Pack](../../README.md). The [changelog](https://github.com/Zephinel/pi-lot-pack/blob/main/CHANGELOG.md) lists what changed in each version. Licensed under the [Apache License 2.0](https://github.com/Zephinel/pi-lot-pack/blob/main/LICENSE).

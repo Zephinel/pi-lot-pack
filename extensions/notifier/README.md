@@ -12,6 +12,8 @@ Notifier is a standalone Pi-lot Pack extension with no dependencies on other ext
 pi install npm:pi-lot-pack-notifier
 ```
 
+Run `/reload` in Pi afterward. Needs Pi 1.11.0 or later and Node.js `>=22.19.0`.
+
 Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Install one or the other: with both, this extension loads twice.
 
 ## Events
@@ -128,3 +130,5 @@ npm run check
 ```
 
 How the code is laid out: [the code](../../docs/notifier/reference.md#the-code). The pictures on this page are drawn by the extension's own views in Pi's light theme, with sample data, and the diagrams by `scripts/readme-diagrams.mjs`. `scripts/readme-images.mjs` writes them all.
+
+Part of [Pi-lot Pack](../../README.md). The [changelog](https://github.com/Zephinel/pi-lot-pack/blob/main/CHANGELOG.md) lists what changed in each version. Licensed under the [Apache License 2.0](https://github.com/Zephinel/pi-lot-pack/blob/main/LICENSE).

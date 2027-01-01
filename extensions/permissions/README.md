@@ -14,6 +14,8 @@ The question offers to allow once, for this session, or always (a command in thi
 pi install npm:pi-lot-pack-permissions
 ```
 
+Run `/reload` in Pi afterward. Needs Pi 1.11.0 or later and Node.js `>=22.19.0`. An earlier Pi changes some file names before it opens them, so Permissions can judge a different file from the one that Pi opens. The sandbox needs macOS.
+
 Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Install one or the other: with both, this extension loads twice.
 
 ## How it decides
@@ -36,7 +38,7 @@ In every mode but You Shall Pass:
 - **Files with passwords or keys**, such as `.env` and `~/.ssh`, stay blocked unless you allow one.
 - **A dangerous command**, such as a recursive removal or a force push, needs a confirmation that allows it once only (denied at `strict`).
 - **Protected configuration**, such as `.git/hooks` or Pi's own settings, is asked about before it is written (denied at `strict`). To run such a file, for example a script of a skill, Pi needs your answer or a rule that names the file.
-- **Pi's own files** can be read without asking: its documents, settings, extensions and skills, and earlier sessions in the current folder. It can list the file names in the rest of its folder. A command that runs in their folders and can change them, such as `npm run build`, is asked about, even when one of your rules allows it. Files there that can hold a key, such as `models.json`, are asked about too. Pi's logins stay blocked.
+- **Pi can read its own files** without asking: its documents, settings, extensions, skills, and earlier sessions in the current folder. Pi can also list file names in the rest of its folder. A command that runs in their folders and can change them, such as `npm run build`, is asked about, even when one of your rules allows it. Files there that can hold a key, such as `models.json`, are asked about too. Pi's logins stay blocked.
 
 Always:
 
@@ -48,7 +50,7 @@ Always:
 
 ## Tool sets
 
-Choosing which tools Pi can use is the [Toolsets](../toolsets/README.md) extension, installed with `pi-lot-pack` or on its own. Your permission rules still decide about every call that a tool set lets through. What changes with both installed: [with the permission extension](../toolsets/README.md#with-the-permission-extension).
+Choosing which tools Pi can use is the [Toolsets](../toolsets/README.md) extension, installed with `pi-lot-pack` or on its own. Your permission rules still decide about every call that a tool set lets through. What changes with both installed: [with Permissions](../toolsets/README.md#with-permissions).
 
 ## The status in the footer
 
@@ -87,11 +89,12 @@ Every page, setting and choice: [the settings page in full](../../docs/permissio
 | `/permissions forget` | Remove what you allowed for this session only |
 | `/permissions tools` | Rules for tools that extensions add, and reading a tool's code with a model |
 | `/permissions log` | Recent decisions, and a way to stop being asked about one |
-| `/permissions delegate [off]` | Approve for me (`off` turns it off). `pi --approve-for-me` also lets it answer in print, JSON and RPC mode for that run |
+| `/permissions delegate [off]` | Approve for me (`off` turns it off) |
 | `/permissions diagnostics [on\|off\|status\|export\|clear]` | Permission diagnostics: turn them on (after you confirm) or off, see how much is saved, copy it to a folder, or delete it |
 | `/permissions export [file]` | Save your rules to a file (default: `pi-permissions.json` in the current folder) |
 | `/permissions import <file> [--yes]` | Load rules from an exported file. Looser rules are listed and confirmed first unless `--yes` is given |
 | `/permissions help` | One page of help |
+| `pi --approve-for-me` | When Approve for me is on, it also answers in print, JSON and RPC mode, for this run only |
 
 The options, and the commands that take them:
 
@@ -99,7 +102,7 @@ The options, and the commands that take them:
 - `--read-only` (`trust`): Pi can read the folder, but cannot change anything in it.
 - `--yes` (`level pass`, `import`): The change is made without confirming. Where this session cannot show a question, such as in print or JSON mode, nothing changes without it.
 
-Another option, or one given to another command, changes nothing and says so.
+Unknown options, or options passed to a command that does not accept them, change nothing and show a warning.
 
 ## Files
 
@@ -107,7 +110,7 @@ Under Pi's agent folder (`~/.pi/agent` unless Pi is configured otherwise), in `p
 
 | File | Holds |
 |---|---|
-| `settings.json` | A copy of the saved settings to read. If it is changed, it is put aside and made again |
+| `settings.json` | A copy of the saved settings, for you to read. If you change it, the copy is restored and your version is kept beside it |
 | `state/settings.json` | The saved settings: permission mode, rules, protected files, Approve for me and the sandbox. Every decision reads this file |
 | `state/settings.backup.json` | The saved settings as of the last save, for recovery in `/permissions` |
 | `state/grants.json` | Rules for one project or one session, and which projects were asked about |
@@ -131,3 +134,5 @@ npm run check
 ```
 
 The pictures on this page are drawn by the extension's own views in Pi's light theme, with sample data, and the diagrams by `scripts/readme-diagrams.mjs`. `scripts/readme-images.mjs` writes them all.
+
+Part of [Pi-lot Pack](../../README.md). The [changelog](https://github.com/Zephinel/pi-lot-pack/blob/main/CHANGELOG.md) lists what changed in each version. Licensed under the [Apache License 2.0](https://github.com/Zephinel/pi-lot-pack/blob/main/LICENSE).

@@ -14,6 +14,8 @@
 // The README is the package's own (the public one, or the extension's). Its relative links and those of the changelog are
 // made absolute, as the npm page cannot follow a link inside the repository. In every other document of a package, so are
 // the links to what the package does not hold.
+//
+// Pi shows a package's changelog after an update, so an extension alone has only what is for it: see `changelogFor`.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -142,6 +144,34 @@ export function relativeLinks(text) {
 /** Whether a version is a prerelease: `0.2.0-alpha.0`, not `0.2.0` or `0.2.0+a-b`. */
 export const isPrerelease = (version) => /^\d+\.\d+\.\d+-/.test(version);
 
+/**
+ * The changelog for one extension, named by the title of its README. A `####` heading names the extensions that what is
+ * under it is for (`#### Permissions, Toolsets`), and what is under no such heading is for everyone. A heading that is
+ * left with nothing under it goes too, also that of a version.
+ */
+export function changelogFor(text, title, titles) {
+  const sections = [{ level: 0, lines: [] }];
+  let kept = true;
+  for (const line of text.split("\n")) {
+    const [, marks, heading] = /^(#{1,6}) (.+)$/.exec(line) ?? [];
+    if (marks?.length === 4) {
+      const names = heading.split(", ");
+      const unknown = names.find((name) => !titles.includes(name));
+      if (unknown) throw new Error(`CHANGELOG.md: "${line}" names no extension in "${unknown}". Use ${titles.join(", ")}.`);
+      kept = names.includes(title);
+    } else if (marks?.length < 4) kept = true;
+    if (!kept) continue;
+    if (marks) sections.push({ level: marks.length, lines: [line] });
+    else sections.at(-1).lines.push(line);
+  }
+  const left = [];
+  for (const section of sections.reverse()) {
+    const empty = section.level > 1 && section.lines.slice(1).every((line) => !line.trim());
+    if (!empty || left[0]?.level > section.level) left.unshift(section);
+  }
+  return `${left.flatMap((section) => section.lines).join("\n").trimEnd()}\n`;
+}
+
 /** Builds every package into `out/<name>/`; npm publishes them only with `confirmed`. `root` is the public tree; in the development repository, its `public/` holds the README, licence and changelog. */
 export function buildPackages(root, out, { confirmed = false } = {}) {
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -173,6 +203,8 @@ export function buildPackages(root, out, { confirmed = false } = {}) {
     image: manifest.pi.image?.replace(RAW, ""),
     dependencies: manifest.dependencies,
   };
+  const titleOf = (single) => /^# (.+)$/m.exec(readFileSync(join(root, single.readme), "utf8"))[1];
+  const titles = SINGLES.map(titleOf);
   rmSync(out, { recursive: true, force: true });
   const built = [];
   for (const one of [all, ...SINGLES]) {
@@ -191,7 +223,9 @@ export function buildPackages(root, out, { confirmed = false } = {}) {
     const legal = ["LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md"].filter((file) => existsSync(join(top, file)) || existsSync(join(root, file)));
     for (const file of legal) {
       const from = existsSync(join(top, file)) ? join(top, file) : join(root, file);
-      if (file.endsWith(".md")) writeFileSync(join(folder, file), absoluteLinks(readFileSync(from, "utf8"), file));
+      const text = () => readFileSync(from, "utf8");
+      if (file === "CHANGELOG.md" && one !== all) writeFileSync(join(folder, file), absoluteLinks(changelogFor(text(), titleOf(one), titles), file));
+      else if (file.endsWith(".md")) writeFileSync(join(folder, file), absoluteLinks(text(), file));
       else cpSync(from, join(folder, file));
     }
     const at = one === all ? "README.md" : one.readme;

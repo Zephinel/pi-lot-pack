@@ -4,7 +4,7 @@ What the [Super Footer README](../../extensions/super-footer/README.md#the-setti
 
 [Layout](#layout) · [Module library](#module-library) · [One module's choices](#one-modules-choices) · [Style and effects](#style-and-effects) · [Sample data](#sample-data) · [Undo](#undo) · [Page theme](#page-theme) · [The window](#the-window) · [Where it runs](#where-it-runs)
 
-![The browser settings page: a preset and how modules meet picked with a click, one color for the fill and its saturation set, how blocks end and a color set picked, a module dragged into a row from the module library, the Effects page](../../extensions/super-footer/images/web.webp)
+![The browser settings page in use: choosing a preset and how modules meet, giving all blocks one color, shaping their ends, picking a color set, dragging a module from the library into a row, and opening the Effects page](../../extensions/super-footer/images/web.webp)
 
 Choose **Open settings in browser** on the first page, or run `/super-footer web`, to open the settings page. It renders Pi with its footer using the same code, colors and column width as your terminal. When the window is narrower, the text scales down to 10px before scrolling horizontally. The page draws the footer cell by cell, with each column aligned to whole screen pixels. Block joins, ends, context bar cells and dots are drawn directly on the canvas instead of relying on fonts. Each change saves immediately and updates your terminal footer.
 

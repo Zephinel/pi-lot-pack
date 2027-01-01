@@ -4,7 +4,7 @@ Every extension of Pi-lot Pack keeps its files in one folder under Pi's agent fo
 
 ```text
 ~/.pi/agent/pi-lot-pack/
-├── permissions/                 the permission extension (not for editing by hand)
+├── permissions/                 Permissions (not for editing by hand)
 ├── toolsets.json                tool sets you changed or made
 ├── super-footer.json            Super Footer's settings
 ├── super-footer-allowed.json    the custom commands you allowed, kept apart from the settings

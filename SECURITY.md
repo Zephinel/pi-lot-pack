@@ -1,8 +1,8 @@
 # Security
 
-## What the permission extension is
+## What Permissions is
 
-A guardrail: it shows you what the agent is about to do and lets you decide. It is not a security boundary. Code that already runs inside Pi's process, including another extension, can change what it sees or does. The macOS sandbox limits what `bash` commands can write and reach. It does not cover Pi's own file tools or other extensions' tools.
+Permissions is a guardrail. It shows you what the agent is about to do and lets you decide. It is not a security boundary. Code that already runs inside Pi's process, including another extension, can change what it sees or does. The macOS sandbox limits what `bash` commands can write and reach. It does not cover Pi's own file tools or other extensions' tools.
 
 ## Reporting a problem
 

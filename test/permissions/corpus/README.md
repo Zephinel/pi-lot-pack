@@ -1,6 +1,6 @@
 # Corpus
 
-Calls and what the permission extension must decide about them, one JSON object per line. The tests read every file here. A new bypass or a new wrong refusal starts as a line in one of them.
+Calls and what Permissions must decide about them, one JSON object per line. The tests read every file here. A new bypass or a new wrong refusal starts as a line in one of them.
 
 ## Decision files
 

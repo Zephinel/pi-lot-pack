@@ -4,13 +4,15 @@
 
 [Install](#install) · [What it copies](#what-it-copies) · [Supported shortcuts](#supported-shortcuts) · [Clipboard programs and remote sessions](#clipboard-programs-and-remote-sessions) · [Commands](#commands) · [Files](#files) · [Limits](#limits) · [Development checks](#development-checks)
 
-`copy-shortcut` is a separate extension of Pi-lot Pack, not part of the permission extension. It only registers the shortcut and copies. Turning it off, or a failure in it, never affects permission decisions.
+`copy-shortcut` is a separate extension of Pi-lot Pack, not part of [Permissions](../permissions/README.md). It only registers the shortcut and copies. Turning it off, or a failure in it, never affects permission decisions.
 
 ## Install
 
 ```bash
 pi install npm:pi-lot-pack-copy-shortcut
 ```
+
+Run `/reload` in Pi afterward. Needs Pi 1.11.0 or later and Node.js `>=22.19.0`.
 
 Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Install one or the other: with both, this extension loads twice.
 
@@ -85,3 +87,5 @@ npm run bootstrap
 node --no-warnings --import ./test/support/own-agent-dir.mjs --test extensions/copy-shortcut/test/*.test.mjs test/copy-shortcut-key-contract.test.mjs
 npm run check
 ```
+
+Part of [Pi-lot Pack](../../README.md). The [changelog](https://github.com/Zephinel/pi-lot-pack/blob/main/CHANGELOG.md) lists what changed in each version. Licensed under the [Apache License 2.0](https://github.com/Zephinel/pi-lot-pack/blob/main/LICENSE).

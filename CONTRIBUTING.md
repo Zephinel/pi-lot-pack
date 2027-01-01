@@ -41,7 +41,7 @@ images/            the demo at the top of the README
 
 ## Checks
 
-Use the Node.js version in `.node-version` (`scripts/check_node_version.mjs` checks it before the tests), then:
+Use Node.js `>=22.19.0` (`scripts/check_node_version.mjs` checks this before the tests). Local development uses the version in `.node-version`. CI uses that version and the oldest supported one. Run:
 
 ```bash
 npm run bootstrap         # checks Node, runs npm ci, checks runtime dependencies
@@ -81,9 +81,16 @@ A diagram is a picture that `scripts/readme-diagrams.mjs` draws, not a Mermaid b
 
 All packages have the version of `package.json` and are published together: `pi-lot-pack`, and each extension alone. The maintainer publishes them with the [Release workflow](.github/workflows/release.yml), which npm trusts (OIDC): no npm token is kept anywhere.
 
-1. Set the version in `package.json` and `package-lock.json`, give it its section in `CHANGELOG.md` (`## x.y.z`, which Pi shows after an update), and wait until CI has passed on `main`. When GitHub has no Mac free for a job, the maintainer's Mac runs that job and marks the commit. A mark of success also counts, and a mark of failure stops the release.
+1. Set the version in `package.json` and `package-lock.json`, give it its section in `CHANGELOG.md` (`## x.y.z`, as [The changelog](#the-changelog) says), and wait until CI has passed on `main`. When GitHub has no Mac free for a job, the maintainer's Mac runs that job and marks the commit. A mark of success also counts, and a mark of failure stops the release.
 2. Run the workflow with that version: `gh workflow run release.yml -f version=x.y.z`. It stages the packages at npm without making them public yet.
 3. On npmjs.com, under Staged Packages, look at them and approve them with two-factor authentication.
+
+### The changelog
+
+Pi shows the changelog of a package once after an update, so keep it short. Write one line for each change that a user of the last npm version notices, and link to the details.
+
+- A change to some of the extensions goes under a `####` heading that names them, such as `#### Permissions, Toolsets`. The package of a single extension gets only the parts that name it, and the parts under no such heading. The build stops at a heading that names no extension.
+- What the user must do goes under `### To update from x.y.z`, always under such a `####` heading. A package whose users have nothing to do then has no steps.
 
 ## Pull requests
 

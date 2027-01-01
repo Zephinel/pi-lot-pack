@@ -8,7 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { SOUNDS } from "../extensions/notifier/sounds.ts";
-import { absoluteLinks, buildPackages, isPrerelease, problemsOf, relativeLinks, SINGLES } from "../scripts/packages.mjs";
+import { absoluteLinks, buildPackages, changelogFor, isPrerelease, problemsOf, relativeLinks, SINGLES } from "../scripts/packages.mjs";
 import { publishedFiles } from "../scripts/public-files.mjs";
 import { readsSource } from "./support/mutation.mjs";
 import { temporarySync } from "./support/temporary.mjs";
@@ -150,6 +150,60 @@ test("no document of a package has a link that leads nowhere from where it is re
   writeFileSync(join(first.folder, "README.md"), "[licence](LICENSE)");
   writeFileSync(join(first.folder, "CHANGELOG.md"), "[limits](docs/permissions/limits.md) [licence](LICENSE)");
   assert.deepEqual(problemsOf(first).map((problem) => problem.replace(/^[^:]*: /, "")).sort(), ["CHANGELOG.md links to docs/permissions/limits.md, which is not in the package", "README.md links to LICENSE, which the npm page cannot follow"]);
+});
+
+test("a changelog cut for one extension keeps what is for it and for everyone, and no heading that is left empty", () => {
+  const names = ["Footer", "Sync", "Tools"];
+  const text = ["# Changelog", "", "## 2.0.0", "", "### To do", "", "#### Footer", "", "- rename", "", "### Changes", "", "- for all", "", "#### Footer, Tools", "", "- both", "", "##### More", "", "- of both", "", "#### Sync", "", "- new", "", "## 1.1.0", "", "#### Tools", "", "- faster", "", "## 1.0.0", "", "First.", ""].join("\n");
+  assert.equal(changelogFor(text, "Sync", names), ["# Changelog", "", "## 2.0.0", "", "### Changes", "", "- for all", "", "#### Sync", "", "- new", "", "## 1.0.0", "", "First.", ""].join("\n"));
+  assert.equal(changelogFor(text, "Tools", names), ["# Changelog", "", "## 2.0.0", "", "### Changes", "", "- for all", "", "#### Footer, Tools", "", "- both", "", "##### More", "", "- of both", "", "## 1.1.0", "", "#### Tools", "", "- faster", "", "## 1.0.0", "", "First.", ""].join("\n"));
+  // A heading that names no extension would be left out of every package.
+  for (const wrong of ["Foter", "Footer and Tools", "Footer, Foter"]) assert.throws(() => changelogFor(`## 1.0.0\n\n#### ${wrong}\n\n- a\n`, "Sync", names), /names no extension/, wrong);
+});
+
+test("each package's changelog, which Pi shows after an update, says only what is for its extensions", { skip: readsSource }, () => {
+  const built = buildPackages(root, temporarySync("packages-"));
+  const top = existsSync(join(root, "public", "LICENSE")) ? join(root, "public") : root;
+  const titleOf = (single) => /^# (.+)$/m.exec(readFileSync(join(root, single.readme), "utf8"))[1];
+  const headings = (text) => [...text.matchAll(/^#### (.+)$/gm)].map((match) => match[1].split(", "));
+  const whole = readFileSync(join(top, "CHANGELOG.md"), "utf8");
+  assert.ok(headings(whole).length, "what is for one extension is under a heading with its name");
+  const [all, ...singles] = built.map(({ folder }) => readFileSync(join(folder, "CHANGELOG.md"), "utf8"));
+  assert.equal(all, absoluteLinks(whole, "CHANGELOG.md"), "pi-lot-pack has every extension, so it has the whole changelog");
+  for (const [index, single] of SINGLES.entries()) {
+    const title = titleOf(single);
+    assert.deepEqual(headings(singles[index]), headings(whole).filter((names) => names.includes(title)), single.name);
+  }
+});
+
+test("a package's changelog has steps for an update only where they name its extension", { skip: readsSource }, () => {
+  const built = buildPackages(root, temporarySync("packages-"));
+  const [whole] = built.map(({ folder }) => readFileSync(join(folder, "CHANGELOG.md"), "utf8"));
+  /** Each heading of steps with what is under it before the first heading of an extension. */
+  const steps = (text) => [...text.matchAll(/^### (?:To update from .+|What you need to do.*)$/gm)].map((match) => text.slice(match.index + match[0].length).split(/^#{1,4} /m)[0].trim());
+  assert.ok(steps(whole).length, "the steps are under a heading that this test knows");
+  // Text there goes to every package, also to one whose users have nothing to do.
+  assert.deepEqual(steps(whole).filter(Boolean), []);
+  for (const name of ["pi-lot-pack-copy-shortcut", "pi-lot-pack-sync"]) {
+    const { folder } = built.find((one) => one.name === name);
+    const version = readFileSync(join(folder, "CHANGELOG.md"), "utf8").split(/^## /m).find((part) => part.startsWith("0.2.0\n"));
+    assert.deepEqual(steps(version), [], `${name}: nobody has to do anything for 0.2.0`);
+    assert.doesNotMatch(version, /Close Pi|close Pi|PI_CODING_AGENT_DIR|Permissions/, name);
+  }
+});
+
+test("each package's README, its page on npm, says what it needs, how to load it, and where the rest is", { skip: readsSource }, () => {
+  const blob = "https://github.com/Zephinel/pi-lot-pack/blob/main/";
+  const whole = readFileSync(join(existsSync(join(root, "public", "LICENSE")) ? join(root, "public") : root, "README.md"), "utf8");
+  const pi = /needs (Pi \d+\.\d+\.\d+ or later)/.exec(whole)?.[1];
+  assert.ok(pi, "the public README says which Pi is needed");
+  for (const { name, folder } of buildPackages(root, temporarySync("packages-"))) {
+    const readme = readFileSync(join(folder, "README.md"), "utf8");
+    const install = /^## Install\n([\s\S]*?)^## /m.exec(readme)[1];
+    for (const said of [`pi install npm:${name}`, "`/reload`", pi, `Node.js \`${manifest.engines.node}\``]) assert.ok(install.includes(said), `${name}: Install says ${said}`);
+    // The whole pack's own page is the one the others lead to.
+    for (const file of ["CHANGELOG.md", "LICENSE", ...(name === manifest.name ? [] : ["README.md"])]) assert.ok(readme.includes(`](${blob}${file})`), `${name}: links to ${file}`);
+  }
 });
 
 test("Super Footer is the first extension of pi-lot-pack, so its footer replaces Pi's before the others' session start runs", () => {

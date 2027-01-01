@@ -27,7 +27,7 @@ and limits apply.
 }
 ```
 
-The last two entries match results without `success` by their `state`, while the first two match only when `success` is present. `[null, false]` excludes a child awaited by a workflow, matching pi-subagents. An extension with its own dialogs declares them with its own event. For example, Pi-lot Pack's permission extension emits `permissions:dialog` with `{ "v": 1, "open": true }` and then `false`:
+The last two entries match results without `success` by their `state`, while the first two match only when `success` is present. `[null, false]` excludes a child awaited by a workflow, matching pi-subagents. An extension with its own dialogs declares them with its own event. For example, Permissions of Pi-lot Pack emits `permissions:dialog` with `{ "v": 1, "open": true }` and then `false`:
 
 ```json
 "dialogs": [

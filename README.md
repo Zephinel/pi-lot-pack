@@ -19,7 +19,7 @@ Each name links to the extension's guide, which has every command and setting.
 | [Super Footer](extensions/super-footer/README.md) | Pi's footer becomes rows of modules that you arrange, with color sets and animations, in Pi or in the browser | `/super-footer` |
 | [Notifier](extensions/notifier/README.md) | A desktop notification, a sound or a terminal bell tells you when Pi finishes, stops with an error or asks you something | `/notifier` |
 | [Copy Shortcut](extensions/copy-shortcut/README.md) | One shortcut copies Pi's last answer, including over SSH | `ctrl+alt+y`, `/copy-shortcut` |
-| [Sync](extensions/sync/README.md) | Pi's settings and files stay the same on your computers, through a Git repository or a folder. A session can continue on another computer | `/sync` |
+| [Sync](extensions/sync/README.md) | Pi's settings and files stay the same on your computers, through a Git repository, a folder or a network folder. A session can continue on another computer | `/sync` |
 
 ## Install
 

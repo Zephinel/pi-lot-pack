@@ -12,6 +12,8 @@
 pi install npm:pi-lot-pack-sync
 ```
 
+Run `/reload` in Pi afterward. Needs Pi 1.11.0 or later and Node.js `>=22.19.0`.
+
 Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Install one or the other: with both, this extension loads twice.
 
 ## Start
@@ -79,7 +81,7 @@ A location has its own page, in tabs (`` ` `` goes to the next one). A tab that 
 
 | Tab | What it has |
 |---|---|
-| **Branch** | Git only. Lists repository branches, marking this computer's branch and the default. Press Enter to select one for the actions below: `Sync with` it (this computer only, from next sync), `New branch from` it (`New branch` when empty, created at next sync), or `Delete` it for every computer (except this computer's or the default) |
+| **Branch** | Git only. Lists the repository's branches, and marks this computer's branch and the default. Press Enter to select a branch for the actions below the list. **`Sync with <branch>`** switches only this computer, from the next sync. **`New branch from <branch>…`** creates a branch and switches this computer to it. In an empty repository the row reads **`New branch…`**, and the next sync creates the branch. **`Delete <branch>…`** deletes it for every computer, but never this computer's branch or the default |
 | **Configurations** | Each item (such as **settings.json**) on the location. Turn it on to sync locally, or press `d` to remove it from the location's list for every computer (files stay). Below: **Add from a template** (Pi, agents and extensions, or Pi-lot Pack) and **Add a file or folder** (in your home or Pi folder) |
 | **Sessions** | A Git repository or a network folder. Which of Pi's sessions sync ([Pi sessions](#pi-sessions)) |
 
@@ -146,3 +148,5 @@ npm run check
 ```
 
 The pictures on this page are drawn by the extension's own views in Pi's light theme, with sample data, and the diagrams by `scripts/readme-diagrams.mjs`. `scripts/readme-images.mjs` writes them all.
+
+Part of [Pi-lot Pack](../../README.md). The [changelog](https://github.com/Zephinel/pi-lot-pack/blob/main/CHANGELOG.md) lists what changed in each version. Licensed under the [Apache License 2.0](https://github.com/Zephinel/pi-lot-pack/blob/main/LICENSE).
