@@ -34,7 +34,7 @@ Run `/reload` in Pi afterward. `pi update` brings a newer version, and Pi shows 
 | One extension alone | `pi install npm:pi-lot-pack-<name>`. The names are `permissions`, `toolsets`, `super-footer`, `notifier`, `copy-shortcut` and `sync` |
 | The newest code from GitHub | `pi install git:github.com/Zephinel/pi-lot-pack` |
 
-- This page describes the newest code. The version on npm can be older. The [changelog](CHANGELOG.md) lists the changes of each version, including those that are not on npm yet. When npm does not find a package, it is not released yet. Install the newest code from GitHub instead.
+- This page describes the newest code. The version on npm can be older. The [changelog](CHANGELOG.md) lists the changes of each version, including those that are not on npm yet.
 - Install `pi-lot-pack` or single extensions, not both. With both, an extension loads twice. To switch off one extension of `pi-lot-pack`, use `pi config`.
 - Version 0.2.0 needs Pi 1.11.0 or later and Node.js `>=22.19.0`. It is built and tested with Pi 1.12.0. An earlier Pi changes some file names before it opens them, so Permissions can judge a different file from the one that Pi opens. The sandbox needs macOS.
 
