@@ -126,8 +126,12 @@ const noSuchBranch = (said: string) => /couldn't find remote ref/i.test(said);
 
 /** The commit of `ref` in the copy in `folder`; none when it is not there. */
 async function commitOf(folder: string, ref: string, signal?: AbortSignal): Promise<string | undefined> {
+  if (signal?.aborted) throw new SyncError("CANCELLED");
   if (!existsSync(join(folder, "HEAD"))) return undefined;
-  try { return (await git(["--git-dir", folder, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { signal })).stdout.toString("utf8").trim() || undefined; } catch { return undefined; }
+  try { return (await git(["--git-dir", folder, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { signal })).stdout.toString("utf8").trim() || undefined; } catch (error) {
+    if (signal?.aborted || (error instanceof SyncError && error.code === "CANCELLED")) throw error;
+    return undefined;
+  }
 }
 
 /**
@@ -182,8 +186,9 @@ function make(url: string, branch: string, folder: string): Backend {
   };
 
   /** The environment of a commit: this computer's Git identity, or a plain one where it has none. */
-  const committer = async (): Promise<NodeJS.ProcessEnv> => {
-    try { await git(["var", "GIT_COMMITTER_IDENT"]); return environment(); } catch {
+  const committer = async (signal?: AbortSignal): Promise<NodeJS.ProcessEnv> => {
+    try { await git(["var", "GIT_COMMITTER_IDENT"], { signal }); return environment(); } catch (error) {
+      if (signal?.aborted || (error instanceof SyncError && error.code === "CANCELLED")) throw error;
       return { ...environment(), GIT_AUTHOR_NAME: "pi-lot-pack-sync", GIT_AUTHOR_EMAIL: "sync@pi-lot-pack.invalid", GIT_COMMITTER_NAME: "pi-lot-pack-sync", GIT_COMMITTER_EMAIL: "sync@pi-lot-pack.invalid" };
     }
   };
@@ -197,7 +202,7 @@ function make(url: string, branch: string, folder: string): Backend {
     // A file that runs stays one that runs; a removal names no object, in the length of the repository's object names.
     const none = "0".repeat(head?.length ?? 40);
     const index = join(folder, `sync-index-${randomUUID()}`);
-    const env = { ...(await committer()), GIT_INDEX_FILE: index };
+    const env = { ...(await committer(signal)), GIT_INDEX_FILE: index };
     try {
       await git([...dir, "read-tree", ...(head ? [head] : ["--empty"])], { env, signal });
       const lines = [...changes].map(([key, blob]) => (blob ? `${before.get(key)?.mode === "100755" ? "100755" : "100644"} ${blob.sha}\t${key}` : `0 ${none}\t${key}`));
@@ -305,7 +310,7 @@ export async function listBranches(url: string, folder: string, signal?: AbortSi
 }
 
 /** Whether `branch` was read into the copy in `folder` once: then a repository without it has deleted it. */
-export const knownBranch = async (folder: string, branch: string): Promise<boolean> => (await commitOf(folder, headRef(branch))) !== undefined;
+export const knownBranch = async (folder: string, branch: string, signal?: AbortSignal): Promise<boolean> => (await commitOf(folder, headRef(branch), signal)) !== undefined;
 
 /** Reads `branch` into the copy, as a location about to sync with it does: `missing` when the repository has no such branch. */
 export async function readBranch(url: string, folder: string, branch: string, signal?: AbortSignal): Promise<"read" | "missing"> {

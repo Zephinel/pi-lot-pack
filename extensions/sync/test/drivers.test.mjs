@@ -3,14 +3,15 @@
 // folder of the test, reached by its path, as a remote is).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { temporarySync } from "../../../test/support/temporary.mjs";
+import { atOnce, ends, stays, until } from "../../../test/support/time.mjs";
 import { SyncError, writeAll } from "../driver.ts";
 import { fsDriver } from "../drivers/fs.ts";
-import { gitDriver } from "../drivers/git.ts";
+import { gitDriver, knownBranch } from "../drivers/git.ts";
 
 const bytes = (text) => new TextEncoder().encode(text);
 const text = (data) => new TextDecoder().decode(data);
@@ -240,4 +241,45 @@ test("folder: on a network share that is not connected, nothing is read, written
   assert.equal(await code(target.delete("a.json")), "NETWORK");
   assert.deepEqual(readdirSync(join(point, "pi")), ["a.json"]);
   assert.equal(typeof fsDriver.create({ folder: join(point, "pi"), mount: "relative" }, { folder: root }), "string");
+});
+
+test("knownBranch stops when its AbortSignal is already aborted or aborts while git runs", { skip: process.platform === "win32" }, async (t) => {
+  const root = temporarySync("sync-known-branch-");
+  const remote = join(root, "remote.git");
+  const work = join(root, "work");
+  execFileSync("git", ["init", "--bare", "--quiet", "--initial-branch=main", remote]);
+  const target = gitDriver.create({ url: remote, branch: "main" }, { folder: work });
+  await target.put("a.json", bytes("{}"), { expected: null });
+  assert.equal(await knownBranch(work, "main"), true);
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.equal(await atOnce(code(knownBranch(work, "main", AbortSignal.abort())), "aborted knownBranch"), "CANCELLED");
+  t.mock.timers.reset();
+
+  const bin = join(root, "bin");
+  const pidFile = join(root, "git.pid");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "git"), `#!/bin/sh\necho $$ > "${pidFile}"\nexec tail -f /dev/null\n`);
+  chmodSync(join(bin, "git"), 0o755);
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}:${before}`;
+  let pid;
+  const alive = (id) => { try { process.kill(id, 0); return true; } catch { return false; } };
+  try {
+    const stop = new AbortController();
+    let settled = false;
+    const reading = knownBranch(work, "main", stop.signal).then(
+      () => { settled = true; return "done"; },
+      (error) => { settled = true; return error instanceof SyncError ? error.code : String(error); },
+    );
+    await until(() => existsSync(pidFile) && Number(readFileSync(pidFile, "utf8").trim()) > 0, "fake git started");
+    pid = Number(readFileSync(pidFile, "utf8").trim());
+    await stays(() => !settled, "knownBranch waits while git runs");
+    stop.abort();
+    assert.equal(await ends(reading, "cancelled knownBranch"), "CANCELLED");
+    await until(() => !alive(pid), "fake git exited on abort");
+  } finally {
+    process.env.PATH = before;
+    if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+  }
 });

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { ends, settled, until } from "../../../test/support/time.mjs";
+import { settled } from "../../../test/support/time.mjs";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import { parseColor } from "@earendil-works/pi-tui";
@@ -76,12 +76,11 @@ function harness({ width = 100, rows = 40, statuses = new Map() } = {}) {
     notices: () => terminal.ui.notices,
     saw: (message) => terminal.saw(message),
     async open() {
-      let closed = false;
-      const page = command.handler("", ctx).finally(() => { closed = true; });
+      const page = command.handler("", ctx);
       await settled();
       const shown = () => terminal.shown().map(strip);
       const go = async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } return shown(); };
-      const close = async () => { for (let i = 0; i < 4 && !closed; i++) { terminal.press(ESC); await settled(); } await ends(page, "the page"); await until(() => terminal.editorShown, "the view closed"); };
+      const close = () => terminal.close(page);
       return { go, shown, close };
     },
     // As Pi does on a session's end: the footer goes, and with it what it said.

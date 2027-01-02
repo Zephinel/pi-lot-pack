@@ -508,7 +508,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     const folder = targetFolder(agentDir, id);
     const [list, branches] = await Promise.all([
       fetchList(id, target, signal),
-      url === undefined ? undefined : !usableUrl(url) ? ({ error: "options" } as BranchesRead) : Promise.all([listBranches(url, folder, signal), knownBranch(folder, String(target.options.branch ?? "main"))])
+      url === undefined ? undefined : !usableUrl(url) ? ({ error: "options" } as BranchesRead) : Promise.all([listBranches(url, folder, signal), knownBranch(folder, String(target.options.branch ?? "main"), signal)])
         .then(([read, known]): BranchesRead => ({ read, known }), (error: unknown): BranchesRead => ({ error: asSyncError(error).code })),
     ]);
     return { list, branches };

@@ -236,7 +236,8 @@ export function userOn(host: string, mounts: readonly Mount[]): string | undefin
  * before, if it is one, as the mount table may name its server otherwise (by an address, say); else the one that was.
  */
 export async function connectShare(host: string, share: string, user: string, password: string | undefined, signal?: AbortSignal): Promise<Mount | { failed: NotOpened } | undefined> {
-  const before = new Set((await networkMounts()).map((mount) => mount.point));
+  const before = new Set((await networkMounts(signal)).map((mount) => mount.point));
+  if (signal?.aborted) return undefined;
   const url = `smb://${encodeURIComponent(host)}/${encodeURIComponent(share)}`;
   const ran = await run("osascript", ["-l", "JavaScript", "-e", MOUNT], { input: JSON.stringify({ url, user, password: password ?? "" }), wait: WAIT, ...(signal ? { signal } : {}) });
   if (!ran) return undefined;
@@ -244,7 +245,8 @@ export async function connectShare(host: string, share: string, user: string, pa
   if (ran.code !== 0 || !Number.isInteger(code)) return { failed: ran.code === null ? "network" : "failed" };
   if (REFUSED.has(code)) return { failed: "sign-in" };
   if (!CONNECTED.has(code)) return { failed: UNREACHED.has(code) ? "network" : "failed" };
-  const after = await networkMounts();
+  const after = await networkMounts(signal);
+  if (signal?.aborted) return undefined;
   const added = after.filter((mount) => !before.has(mount.point) && sourceOf(mount.source)?.share.toLowerCase() === share.toLowerCase());
   // Another program may connect a share of the same name meanwhile: one of this server is that, an only one is this.
   return added.find((mount) => isShare(mount, host, share)) ?? (added.length === 1 ? added[0]! : undefined) ?? after.find((mount) => isShare(mount, host, share)) ?? { failed: "failed" };

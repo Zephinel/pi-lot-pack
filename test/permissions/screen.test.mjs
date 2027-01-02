@@ -3,6 +3,7 @@
 // once: Pi never draws its editor, or an empty view, between two things the extension shows. The screen is Pi's as far
 // as the views meet it (support/pi-screen.mjs); the questions are the gate's, with Pi's real components and theme.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { afterEach, beforeEach, mock } from "node:test";
@@ -725,4 +726,38 @@ test("what a flow says waits for its own next list; never drawn, it goes to Pi's
   waiting.end();
   await settled();
   assert.deepEqual(terminal.ui.notices, ["Saved."]);
+});
+
+test("piScreen.close keeps pressing Esc across an async subprocess gap after a wait stops, and surfaces a page error", async () => {
+  mock.timers.reset();
+  const terminal = piScreen();
+  const page = (async () => {
+    const flow = hold({ mode: "tui", ui: terminal.ui });
+    try {
+      await flow.context.ui.custom(view("waiting"));
+      // Subprocess gap (not an FSReq): settled() returns before it exits, while the view stays non-live.
+      await new Promise((done, fail) => execFile(process.execPath, ["-e", ""], (error) => (error ? fail(error) : done())));
+      await flow.context.ui.custom(view("location"));
+      await flow.context.ui.custom(view("main"));
+      return "done";
+    } finally {
+      flow.end();
+    }
+  })();
+  await waitUntil(() => /waiting/.test(text(terminal)), "the wait opened");
+  assert.equal(await terminal.close(page), "done");
+  assert.ok(terminal.editorShown);
+
+  const failing = piScreen();
+  const broken = (async () => {
+    const flow = hold({ mode: "tui", ui: failing.ui });
+    try {
+      await flow.context.ui.custom(view("broken"));
+      throw new Error("boom");
+    } finally {
+      flow.end();
+    }
+  })();
+  await waitUntil(() => /broken/.test(text(failing)), "the broken page opened");
+  await assert.rejects(() => failing.close(broken), /boom/);
 });

@@ -8,7 +8,9 @@
 // (`requestRender`). Each frame is recorded: what was in the editor's place and on top, and the lines drawn. A frame
 // asked for and not drawn yet is drawn when the frames are looked at (`saw`, `frames`), as Pi draws it before anything
 // else can happen on the screen: what a test waited for in what is shown now cannot be ahead of the frames.
-import { nextTurn, tick } from "../../support/time.mjs";
+import { nextTurn, settled, tick, until } from "../../support/time.mjs";
+
+const ESC = "\x1b";
 
 const theme = { fg: (_color, text) => text, bold: (text) => text };
 
@@ -86,12 +88,41 @@ export function piScreen({ rows = 40, width = 100 } = {}) {
     async input(title) { throw new Error(`Pi's own input was used: ${title}`); },
     async confirm(title) { throw new Error(`Pi's own confirm was used: ${title}`); },
   };
+  const press = (...keys) => { for (const key of keys) { screen.focusedComponent.handleInput?.(key); ask((work) => process.nextTick(work)); } };
+  const shown = () => { const top = overlays.at(-1) ?? place; return top === editor ? [] : top.render(width); };
   return {
     ui, screen, editor,
     get frames() { drawAsked(); return frames; },
     get opened() { return opened; },
     /** A key, as Pi hands it to what has the keys, and the frame Pi draws right after. */
-    press(...keys) { for (const key of keys) { screen.focusedComponent.handleInput?.(key); ask((work) => process.nextTick(work)); } },
+    press,
+    /**
+     * Closes an open page with Esc across async transitions and stops until both it and the view end.
+     * Waits on real timers for the view's close delay, so tests that mock timers must reset them first.
+     */
+    async close(page) {
+      let outcome;
+      Promise.resolve(page).then(
+        (value) => { outcome = { ok: true, value }; },
+        (error) => { outcome = { ok: false, error }; },
+      );
+      await until(async () => {
+        await Promise.resolve();
+        if (outcome) return true;
+        // A fixed count of Esc presses with settled() alone can finish while a page is still loading or stopping a
+        // subprocess; keep pressing across polls until the page settles.
+        for (let step = 0; step < 6 && !outcome; step++) {
+          const before = shown().join("\n");
+          press(ESC);
+          await settled();
+          if (outcome || shown().join("\n") === before) break;
+        }
+        return Boolean(outcome);
+      }, () => `the page did not end:\n${shown().join("\n")}`);
+      if (!outcome.ok) throw outcome.error;
+      await until(() => place === editor && !overlays.length, "the view closed");
+      return outcome.value;
+    },
     /** Another extension's dialog in the editor's place, as Pi shows its own; what closes it puts the editor back. */
     other(name = "theirs") {
       const theirs = { name, render: () => [name] };
@@ -112,7 +143,7 @@ export function piScreen({ rows = 40, width = 100 } = {}) {
       return frames.some((frame) => flat(plain(frame.lines)).includes(flat(message)));
     },
     /** What is drawn now. */
-    shown() { const top = overlays.at(-1) ?? place; return top === editor ? [] : top.render(width); },
+    shown,
     get editorShown() { return place === editor && !overlays.length; },
   };
 }

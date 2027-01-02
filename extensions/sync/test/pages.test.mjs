@@ -81,12 +81,11 @@ async function opened(events, { cwd = "/work/project", sessionFile } = {}) {
   try { initTheme(); } catch { /* already */ }
   const { command } = loaded(events);
   const terminal = piScreen({ rows: 40, width: 110 });
-  let closed = false;
-  const page = command.handler("", { mode: "tui", hasUI: true, cwd, sessionManager: { getSessionFile: () => sessionFile }, ui: terminal.ui }).finally(() => { closed = true; });
+  const page = command.handler("", { mode: "tui", hasUI: true, cwd, sessionManager: { getSessionFile: () => sessionFile }, ui: terminal.ui });
   await settled();
   const shown = () => terminal.shown().map(strip);
   const go = async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } return shown(); };
-  const close = async () => { for (let i = 0; i < 6 && !closed; i++) { terminal.press(ESC); await settled(); } await ends(page, "the page"); await until(() => terminal.editorShown, "the view closed"); };
+  const close = () => terminal.close(page);
   return { go, shown, close, terminal };
 }
 
@@ -559,7 +558,7 @@ test("a name of the SSH config, chosen on the sign-in page, is checked and saved
   await view.close();
 }));
 
-for (const busy of [false, true]) test(`Sign in again with a name of the SSH config: ${busy ? "when the new address cannot be saved, the location keeps its address and its sign-in" : "the location gets the new address, keeps the rest, and what it signed in with before goes"}`, { skip: process.platform === "win32" }, () => withSshNames(["right-key"], "right-key", async (remote) => {
+for (const locked of [false, true]) test(`Sign in again with a name of the SSH config: ${locked ? "when the new address cannot be saved, the location keeps its address and its sign-in" : "the location gets the new address, keeps the rest, and what it signed in with before goes"}`, { skip: process.platform === "win32" }, () => withSshNames(["right-key"], "right-key", async (remote) => {
   const file = join(agentDir, "pi-lot-pack/sync.json");
   const token = join(agentDir, "pi-lot-pack/sync/targets/by-name/secrets/token");
   const was = { type: "git", label: "by-name", options: { url: `nas-test:${remote}`, branch: "dev" }, joined: ["pi-settings"] };
@@ -568,23 +567,24 @@ for (const busy of [false, true]) test(`Sign in again with a name of the SSH con
   writeFileSync(file, JSON.stringify({ v: 1, atStart: false, targets: { "by-name": was } }));
   const view = await opened();
   await view.go(DOWN, ENTER);
-  await until(() => row(view.shown(), "Sign in again"), () => view.shown().join("\n"));
+  await until(() => row(view.shown(), "Sign in again") && !busy(view), () => view.shown().join("\n"));
   await to(view, "Sign in again");
   await view.go(ENTER);
   await until(() => text(view.shown()).includes("How should this computer sign in to by-name?"), () => view.shown().join("\n"));
   await view.go(TAB, DOWN, ENTER);
   await until(() => row(view.shown(), "right-key"), () => view.shown().join("\n"));
-  const release = busy ? await holdRunLock(agentDir) : undefined;
+  const release = locked ? await holdRunLock(agentDir) : undefined;
   await view.go(ENTER);
-  await until(() => row(view.shown(), "Sign in again"), () => view.shown().join("\n"));
+  await until(() => row(view.shown(), "Sign in again") && !busy(view), () => view.shown().join("\n"));
   const now = JSON.parse(readFileSync(file, "utf8")).targets["by-name"];
-  if (busy) {
+  if (locked) {
     assert.deepEqual(now, was);
     assert.equal(readFileSync(token, "utf8"), "old");
     await ends(release(), "the other sync");
   } else {
     assert.deepEqual(now, { ...was, options: { url: `right-key:${remote}`, branch: "dev" } });
     assert.equal(existsSync(token), false, "the sign-in before goes");
+    assert.ok(!row(view.shown(), "The branches could not be read."), view.shown().join("\n"));
   }
   await view.close();
 }));
@@ -991,6 +991,41 @@ exec sh -c "$last"
     await view.close();
   } finally {
     if (before === undefined) delete process.env.GIT_SSH_COMMAND; else process.env.GIT_SSH_COMMAND = before;
+  }
+});
+
+test("stopping a location reread with Esc also cancels its local known-branch check", { skip: process.platform === "win32" }, async () => {
+  gitWorld(["main", "dev"]);
+  const view = await branchPage();
+  await until(() => row(view.shown(), " dev") && !busy(view), () => view.shown().join("\n"));
+  await to(view, "Preview changes");
+  await view.go(ENTER);
+  await until(() => text(view.shown()).includes("What a sync changes"), () => view.shown().join("\n"));
+  // Replace git on PATH so only rev-parse (including knownBranch) hangs while ls-remote and fetch succeed.
+  const bin = join(home, "hang-rev-parse-bin");
+  const pidFile = join(home, "rev-parse.pid");
+  rmSync(bin, { recursive: true, force: true });
+  rmSync(pidFile, { force: true });
+  mkdirSync(bin, { recursive: true });
+  const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  writeFileSync(join(bin, "git"), `#!/bin/sh
+case " $* " in *" rev-parse "*) echo $$ >> "${pidFile}"; exec tail -f /dev/null;; esac
+exec "${realGit}" "$@"
+`, { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}:${before}`;
+  const pids = () => (existsSync(pidFile) ? readFileSync(pidFile, "utf8").trim().split(/\s+/).map(Number).filter((id) => id > 0) : []);
+  const alive = (id) => { try { process.kill(id, 0); return true; } catch { return false; } };
+  try {
+    await view.go(LEFT);
+    await until(() => busy(view) && pids().length >= 2, () => view.shown().join("\n"));
+    await view.go(ESC);
+    await until(() => !busy(view), () => view.shown().join("\n"));
+    await until(() => pids().every((id) => !alive(id)), "rev-parse exited on Esc");
+    await view.close();
+  } finally {
+    process.env.PATH = before;
+    for (const id of pids()) if (alive(id)) process.kill(id, "SIGKILL");
   }
 });
 
@@ -1721,8 +1756,7 @@ test("/sync whose round after a question finds another sync running keeps what t
   const { command } = loaded();
   const terminal = piScreen({ rows: 40, width: 110 });
   const statuses = [];
-  let closed = false;
-  const page = command.handler("", { mode: "tui", hasUI: true, cwd: "/work/project", ui: { ...terminal.ui, setStatus: (key, value) => statuses.push([key, value]) } }).finally(() => { closed = true; });
+  const page = command.handler("", { mode: "tui", hasUI: true, cwd: "/work/project", ui: { ...terminal.ui, setStatus: (key, value) => statuses.push([key, value]) } });
   await settled();
   const shown = () => terminal.shown().map(strip);
   const go = async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } };
@@ -1734,8 +1768,7 @@ test("/sync whose round after a question finds another sync running keeps what t
     await go(DOWN, ENTER);
     await until(() => terminal.saw("Another Pi window is syncing now."), () => shown().join("\n"));
   } finally { await release(); }
-  for (let i = 0; i < 6 && !closed; i++) await go(ESC);
-  await ends(page, "the page");
+  await terminal.close(page);
   // The answer was not used: the question waits, which the status line says before the file that changed.
   assert.deepEqual(statuses.filter(([key]) => key === "sync").at(-1), ["sync", "sync: 1 question (/sync)"]);
 });

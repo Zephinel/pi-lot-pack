@@ -54,12 +54,11 @@ async function opened({ declared = [], sent = [], commands = [], pack = true, ro
   for (const declaration of declared) bus.get("notifier:declare")({ v: 1, ...declaration });
   for (const [channel, payload] of sent) bus.get(channel)(payload);
   const terminal = piScreen({ rows, width });
-  let closed = false;
-  const page = command.handler("", { mode: "tui", hasUI: true, ui: terminal.ui }).finally(() => { closed = true; });
+  const page = command.handler("", { mode: "tui", hasUI: true, ui: terminal.ui });
   await settled();
   const shown = () => terminal.shown().map(strip);
   const go = async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } return shown(); };
-  const close = async () => { for (let i = 0; i < 4 && !closed; i++) { terminal.press(ESC); await settled(); } await ends(page, "the page"); await until(() => terminal.editorShown, "the view closed"); };
+  const close = () => terminal.close(page);
   return { go, shown, close, terminal, emitted, page };
 }
 
@@ -311,8 +310,7 @@ test("with all notifications off the rows are dim, and an event's page says noth
   for (const name of ["Connect your extensions", "Desktop notifications"]) assert.ok(!painted.some(([color, text]) => color === "dim" && text.includes(name)), `${name} still works, so it is not dim`);
   for (let i = 0; i < 3; i++) { terminal.press(DOWN); await settled(); } terminal.press(ENTER); await settled();
   assert.ok(terminal.shown().map(strip).some((line) => line.includes("All notifications are off, so this event sends nothing.")));
-  for (let i = 0; i < 3; i++) { terminal.press(ESC); await settled(); }
-  await ends(page, "the page"); await until(() => terminal.editorShown, "the view closed");
+  await terminal.close(page);
 });
 
 test("two processes that save at once leave a file that can be read", async () => {
@@ -1034,12 +1032,11 @@ async function session({ loaded = PACK } = {}) {
   handlers.get("session_start")({}, { hasUI: true, ui: terminal.ui });
   const finish = () => { handlers.get("agent_start")({}); handlers.get("agent_end")({}); handlers.get("agent_settled")({}); };
   const open = async () => {
-    let closed = false;
-    const page = command.handler("", { mode: "tui", hasUI: true, ui: terminal.ui }).finally(() => { closed = true; });
+    const page = command.handler("", { mode: "tui", hasUI: true, ui: terminal.ui });
     await settled();
     const shown = () => terminal.shown().map(strip);
     const go = async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } return shown(); };
-    const close = async () => { for (let i = 0; i < 5 && !closed; i++) { terminal.press(ESC); await settled(); } await ends(page, "the page"); };
+    const close = () => terminal.close(page);
     return { shown, go, close };
   };
   return { bus, finish, open, terminal };

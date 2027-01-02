@@ -199,7 +199,6 @@ test("a computer already signed in to the server lists and connects its shares w
 
 const DOWN = "\x1b[B";
 const ENTER = "\r";
-const ESC = "\x1b";
 const TAB = "\t";
 const strip = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "");
 const row = (lines, text) => lines.find((line) => line.includes(text));
@@ -210,20 +209,11 @@ async function opened() {
   let command;
   extension({ on() {}, events: { on() {}, emit() {} }, registerCommand: (_name, options) => { command = options; } });
   const terminal = piScreen({ rows: 40, width: 110 });
-  let closed = false;
-  const page = command.handler("", { mode: "tui", hasUI: true, cwd: "/work/project", ui: terminal.ui }).finally(() => { closed = true; });
+  const page = command.handler("", { mode: "tui", hasUI: true, cwd: "/work/project", ui: terminal.ui });
   await settled();
   const shown = () => terminal.shown().map(strip);
   const go = async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } return shown(); };
-  // The network page reads the mount table again when it comes back: each Esc waits for the page before it to go.
-  const close = async () => {
-    while (!closed) {
-      const before = shown().join("\n");
-      terminal.press(ESC);
-      await until(() => closed || shown().join("\n") !== before, "the page before");
-    }
-    await ends(page, "the page");
-  };
+  const close = () => terminal.close(page);
   return { go, shown, close, terminal };
 }
 
@@ -350,8 +340,7 @@ test("/sync off a Mac: a server found on the network is a row that says where to
   assert.ok(text(network).includes("Connect to it in your file manager"), network.join("\n"));
   await go(ENTER);
   await until(() => terminal.saw("Connect to Nas.local in your file manager."), "the notice");
-  for (let at = 0; at < 3; at++) await go(ESC);
-  await ends(page, "the page");
+  await terminal.close(page);
 });
 
 test("/sync: a server with no shared folder for this user without a password asks for another user name", { skip: !mac }, async () => {

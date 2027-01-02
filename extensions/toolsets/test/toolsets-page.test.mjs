@@ -2,7 +2,7 @@
 // removing a set.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ends, settled } from "../../../test/support/time.mjs";
+import { settled } from "../../../test/support/time.mjs";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
 
@@ -14,7 +14,6 @@ const strip = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x0
 const DOWN = "\x1b[B";
 const UP = "\x1b[A";
 const ENTER = "\r";
-const ESC = "\x1b";
 const PRESETS = [{ name: "read-only", tools: ["read", "grep", "find", "ls"], bash: "read-only", network: true }, { name: "chat-only", tools: [], bash: "off" }];
 const MINE = { name: "mine", tools: [], bash: "off" };
 
@@ -25,7 +24,6 @@ async function opened(start = [...PRESETS, MINE], { rows = 60, width = 100, sand
   let sets = start;
   const removed = [];
   const saved = [];
-  let closed = false;
   // As the command gives it: not held yet. The screen's own dialogs throw, so this shows that the page stays in one view.
   const page = openToolsets({ mode: "tui", ui: terminal.ui }, {
     sets: () => sets, active: () => "normal", use: () => undefined,
@@ -34,11 +32,11 @@ async function opened(start = [...PRESETS, MINE], { rows = 60, width = 100, sand
     sandboxed: () => sandboxed, hasSandbox: () => hasSandbox, canLook: () => canLook,
     tools: async () => [...tools.map((name) => ({ name, lookable: false })), { name: "write", source: "npm:x", lookable: true }],
     look,
-  }).finally(() => { closed = true; });
+  });
   const shown = () => terminal.shown().map(strip);
   const go = async (...keys) => { for (const key of keys) { terminal.press(key); await settled(); } return shown(); };
   await settled();
-  const close = async () => { for (let i = 0; i < 8 && !closed; i++) { terminal.press(ESC); await settled(); } await ends(page, "the page"); };
+  const close = () => terminal.close(page);
   return { go, shown, removed, saved, close, notices: terminal.ui.notices, saw: (message) => terminal.saw(message), setSets: (next) => { sets = next; } };
 }
 const has = (screen, words) => screen.some((line) => line.includes(words));

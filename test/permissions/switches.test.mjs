@@ -1,7 +1,7 @@
 // Every switch turns with Space, on every page, as a box on the tool sets' page does. Enter still works.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ends, tick, until as waitUntil } from "../support/time.mjs";
+import { tick, until as waitUntil } from "../support/time.mjs";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
 
@@ -40,13 +40,7 @@ async function page({ models = [], answering } = {}) {
     for (let i = 0; i < 30; i++) { if (shown().some((line) => line.includes("→") && line.includes(words))) return shown(); await go(DOWN); }
     assert.fail(`no row ${words}:\n${shown().join("\n")}`);
   };
-  let closed = false;
-  void opening.finally(() => { closed = true; });
-  // Esc until the page is closed: each one once the screen has changed after the one before.
-  const close = async () => {
-    for (let i = 0; i < 6 && !closed; i++) { const before = shown().join("\n"); await go(ESC); await waitUntil(() => closed || shown().join("\n") !== before, "Esc changes the screen"); }
-    await ends(opening, "the page");
-  };
+  const close = () => terminal.close(opening);
   return { box, go, to, shown, until, close };
 }
 const says = (screen, words) => screen.some((line) => line.includes(words));
