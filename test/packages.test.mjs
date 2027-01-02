@@ -22,11 +22,11 @@ test("every package holds what its code imports, declares what it needs, and has
   assert.deepEqual(built.flatMap(problemsOf), []);
   const manifests = built.map(({ folder }) => JSON.parse(readFileSync(join(folder, "package.json"), "utf8")));
   assert.deepEqual(manifests.map((one) => one.name), [manifest.name, ...SINGLES.map((one) => one.name)]);
-  // The notifier's adapters for this pack's extensions go only with the extension each is for.
+  // Each extension that has pages or questions of its own brings its adapter for the notifier, in every package it is in,
+  // and the notifier has none of another's.
   for (const { name, files } of built) {
-    const shipped = files.filter((file) => file.startsWith("extensions/notifier/adapters/"));
-    if (name === "pi-lot-pack") assert.deepEqual(shipped.sort(), ["copy-shortcut", "permissions", "super-footer", "sync", "toolsets"].map((source) => `extensions/notifier/adapters/${source}.json`), name);
-    else assert.deepEqual(shipped, [], name);
+    const entries = files.filter((file) => /^extensions\/[^/]+\/index\.ts$/.test(file) && !file.startsWith("extensions/notifier/"));
+    assert.deepEqual(files.filter((file) => file.endsWith("notifier-adapter.json")).sort(), entries.map((file) => file.replace("index.ts", "notifier-adapter.json")).sort(), name);
   }
   // The notifier's sounds go with every package that has the notifier: its code only names them, so no import check finds them.
   for (const { name, files } of built.filter(({ files }) => files.includes("extensions/notifier/index.ts"))) {

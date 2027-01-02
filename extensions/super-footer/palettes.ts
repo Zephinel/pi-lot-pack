@@ -5,9 +5,9 @@
  *   the others; the lightness of a block for a dark and a light terminal is `view.ts`'s. `studio`, the default, is the
  *   user's own, tuned by eye on a bench of samples; `mist` is the quiet one; `pi` is studio with the hues of Pi's
  *   theme where it has them; `neon` is strong, `ember` warm, `graphite` gray with one accent, `phosphor` one hue.
- * - Published terminal color schemes, used as they are (`SCHEMES`): background, foreground and sixteen ANSI colors, in
- *   the dark and light variant their authors made, each under its own licence, named above it. Most come from the
- *   iTerm2-Color-Schemes collection (https://github.com/mbadolato/iTerm2-Color-Schemes, MIT; the licence from its
+ * - Published terminal color schemes (`SCHEMES`): background, foreground and sixteen ANSI colors, in a dark and a light
+ *   variant, each under its own licence, named above it. They are as their source has them, except four colors of
+ *   `solarized`. Most come from, and have the values of, the iTerm2-Color-Schemes collection (https://github.com/mbadolato/iTerm2-Color-Schemes, MIT; the licence from its
  *   licenses.yml); `dracula`, `solarized` and `kanagawa` from their authors, where the collection names no licence this
  *   package can take.
  *
@@ -16,12 +16,19 @@
 export type PaletteName = RuleName | "catppuccin" | "tokyo-night" | "github" | "one-half" | "gruvbox" | "rose-pine" | "nord" | "dracula" | "solarized" | "kanagawa";
 
 /** What a color says. A module has one role; a part of it that is a state (success, warning, error) keeps that state. */
-/** `spectrum`: a pill with a rainbow on it, deep in every palette so the rainbow letters keep their colors. */
+/**
+ * `spectrum:<role>`: a pill with a rainbow on it. A tint stays the color of its own role; a full block is deep in every
+ * palette, so the rainbow letters keep their colors.
+ */
 /** A hex color the user picked for a module: drawn as that color, its letters made readable on it. */
 /** `pi:<name>`: a color of Pi's theme the user picked, drawn as a hex one is, and changing with Pi's theme. */
 /** `<color>-deep`, `<color>-light`: a tone of one of the nine, so it follows the color set as the color does. */
 /** `shared`: the one color every block is in (`fill-color.ts`). */
-export type Role = MeaningRole | Paint | "neutral" | "spectrum" | "shared" | Hex | PiRole | Toned;
+export type Role = MeaningRole | Paint | "neutral" | Spectrum | "shared" | Hex | PiRole | Toned;
+export type Spectrum = `spectrum:${string}`;
+export const isSpectrum = (role: unknown): role is Spectrum => typeof role === "string" && role.startsWith("spectrum:");
+/** The role a rainbow is drawn over. */
+export const underSpectrum = (role: Spectrum): Role => role.slice("spectrum:".length) as Role;
 /** What a module's color says by default. */
 export type MeaningRole = "path" | "vcs" | "info" | "model" | "money" | "cache" | "ok" | "warn" | "bad";
 
@@ -101,7 +108,7 @@ export const SCHEMES: Readonly<Record<Exclude<PaletteName, RuleName>, { readonly
     dark: { background: "#191724", foreground: "#e0def4", black: "#26233a", red: "#eb6f92", green: "#31748f", yellow: "#f6c177", blue: "#9ccfd8", purple: "#c4a7e7", cyan: "#ebbcba", white: "#e0def4", brightBlack: "#6e6a86", brightRed: "#eb6f92", brightGreen: "#31748f", brightYellow: "#f6c177", brightBlue: "#9ccfd8", brightPurple: "#c4a7e7", brightCyan: "#ebbcba", brightWhite: "#e0def4" },
     light: { background: "#faf4ed", foreground: "#575279", black: "#f2e9e1", red: "#b4637a", green: "#286983", yellow: "#ea9d34", blue: "#56949f", purple: "#907aa9", cyan: "#d7827e", white: "#575279", brightBlack: "#9893a5", brightRed: "#b4637a", brightGreen: "#286983", brightYellow: "#ea9d34", brightBlue: "#56949f", brightPurple: "#907aa9", brightCyan: "#d7827e", brightWhite: "#575279" },
   },
-  // Nord and Nord Light: MIT, https://github.com/nordtheme/iterm2
+  // Nord and Nord Light: MIT, https://github.com/nordtheme/iterm2, https://github.com/brorbw/nord-light-iterm2
   "nord": {
     dark: { background: "#2e3440", foreground: "#d8dee9", black: "#3b4252", red: "#bf616a", green: "#a3be8c", yellow: "#ebcb8b", blue: "#81a1c1", purple: "#b48ead", cyan: "#88c0d0", white: "#e5e9f0", brightBlack: "#596377", brightRed: "#bf616a", brightGreen: "#a3be8c", brightYellow: "#ebcb8b", brightBlue: "#81a1c1", brightPurple: "#b48ead", brightCyan: "#8fbcbb", brightWhite: "#eceff4" },
     light: { background: "#e5e9f0", foreground: "#414858", black: "#3b4252", red: "#bf616a", green: "#96b17f", yellow: "#c5a565", blue: "#81a1c1", purple: "#b48ead", cyan: "#7bb3c3", white: "#a5abb6", brightBlack: "#4c566a", brightRed: "#bf616a", brightGreen: "#96b17f", brightYellow: "#c5a565", brightBlue: "#81a1c1", brightPurple: "#b48ead", brightCyan: "#82afae", brightWhite: "#eceff4" },
@@ -198,7 +205,7 @@ export const isRule = (name: PaletteName): name is RuleName => Object.hasOwn(RUL
  * The ANSI color of each role, and the one used when two pills of that color stand side by side, so that a powerline
  * arrow between them is a change of color too.
  */
-export const SLOTS: Readonly<Record<Exclude<Role, "spectrum" | "shared" | Hex | PiRole | Toned>, readonly [keyof Scheme, keyof Scheme]>> = {
+export const SLOTS: Readonly<Record<Exclude<Role, Spectrum | "shared" | Hex | PiRole | Toned>, readonly [keyof Scheme, keyof Scheme]>> = {
   path: ["brightBlack", "black"], neutral: ["black", "brightBlack"], vcs: ["blue", "brightBlue"], info: ["cyan", "brightCyan"],
   model: ["purple", "brightPurple"], money: ["yellow", "brightYellow"], cache: ["brightCyan", "cyan"],
   ok: ["green", "brightGreen"], warn: ["yellow", "brightYellow"], bad: ["red", "brightRed"],

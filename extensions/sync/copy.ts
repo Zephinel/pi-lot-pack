@@ -115,12 +115,13 @@ export const words = {
     notAdded: (label: string, code: Failure) => `${failure(label, code)} The location was not added.`,
     notWritable: (label: string) => `${label} is not writable. Make sure that this computer can write to the folder. The location was not added.`,
     addedShort: (label: string) => `Added ${label}.`,
-    /** What was turned on of the items already on a location, and what stays off: what runs as code, and what is outside the Pi folder. */
-    joined: (count: number, label: string, code: number, outside: number) => [
+    /** What was turned on of the items already on a location, and what stays off: what runs as code, what decides what Pi may do, and what is outside the Pi folder. */
+    joined: (count: number, label: string, code: number, outside: number, permissions: number) => [
       count ? `Turned on ${plural(count, "item", "items")} already on ${label}.` : "",
       code ? `${plural(code, "item", "items")} on ${label} ${code === 1 ? "runs" : "run"} as code and ${code === 1 ? "stays" : "stay"} off.` : "",
+      permissions ? `${plural(permissions, "item", "items")} on ${label} can change what Pi is allowed to do and ${permissions === 1 ? "stays" : "stay"} off.` : "",
       outside ? `${plural(outside, "item", "items")} on ${label} ${outside === 1 ? "is" : "are"} outside the Pi folder and ${outside === 1 ? "stays" : "stay"} off.` : "",
-      code || outside ? `Turn ${code + outside === 1 ? "it" : "them"} on only if you trust every computer that syncs ${label}.` : "",
+      code || permissions || outside ? `Turn ${code + permissions + outside === 1 ? "it" : "them"} on only if you trust every computer that syncs ${label}.` : "",
     ].filter(Boolean).join(" "),
     iCloud: "iCloud Drive",
     gitTitle: "A Git repository",
@@ -215,8 +216,11 @@ export const words = {
       ? `${label} did not accept this token for reading and writing. Make sure that the token has access to ${label}, with Read and write for Contents, then paste the token again.`
       : `${label} did not accept this token for reading and writing. Make sure that the token has read and write access to ${label}, then paste the token again.`),
     keyTitle: (label: string) => `Add the key to ${label}`,
-    keyCopied: "The key is copied. It is also shown below.",
-    keyNotCopied: "Copy the key below.",
+    keyCopied: {
+      here: "The key is copied. It is also shown below.",
+      "remote-only": "The key was copied on the remote computer only. Copy the key below.",
+      nowhere: "Copy the key below.",
+    },
     keyStepsGitHub: "Paste the key on the page that is open in your browser, select Allow write access, then choose Add key.",
     keyKept: "If you leave this page before the check passes, the key is removed from this computer. Remove it from the repository too if you added it.",
     making: "Creating the key…",
@@ -294,7 +298,10 @@ export const words = {
     signInAgain: { label: "Sign in again…", help: "Changes how this computer signs in, for example when a token expires." },
     itemHelp: (kind: "file" | "folder", include?: readonly string[]) => (kind === "file"
       ? "A file. When this is on, it syncs on this computer."
-      : `A folder${include?.length ? ` (${list(include)})` : ""}. When this is on, it syncs on this computer.`),
+      : `A folder${include?.length && !include.includes("**") ? ` (${list(include)})` : ""}. When this is on, it syncs on this computer.`),
+    permissionsHelp: "This holds the rules and settings of Permissions. When this is on, the rules from your other computers also decide what Pi can do here. To move only the rules, use /permissions export.",
+    /** After such a path is added: what it does on the other computers. */
+    permissionsAdded: "It holds the rules and settings of Permissions: on each computer where it is on, they decide what Pi can do. To move only the rules, use /permissions export.",
     jsonHelp: "Pi's settings, without the settings that belong to this computer. When this is on, they sync.",
     noItems: "This location has no items yet. Add some with the actions below.",
     itemLeftOut: (id: string, why: ItemProblem) => `The item ${named(id) || "with no id"} is not used because ${itemWhy[why]}.`,
@@ -401,7 +408,7 @@ export const words = {
     pageTitle: (name: string) => `${name}: select the items to add`,
     already: "added",
     notHere: "not on this computer",
-    caution: "This runs as code on every computer that syncs it. Add it only if you trust each of them.",
+    caution: "This runs as code on every computer that syncs it. Add it only if you trust each of them. Hidden files and node_modules folders do not sync.",
     add: (count: number) => (count === 1 ? "Add the selected item (1)" : `Add the selected items (${count})`),
     addHelp: "Adds the selected items. The next sync puts them on this location and turns them on for this computer.",
     noneSelected: "Nothing is selected. Press Space on the items that you want.",

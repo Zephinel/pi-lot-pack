@@ -20,7 +20,7 @@ import { FILL_COLORS, fillColorOf, SLIDERS } from "../fill-color.ts";
 import { BLOCK_FILLS, blockOf, CONNECTED_JOINS, DEFAULT_JOIN, END_SIDES, ENDS, endsWith, type Fill, FILLS, SEPARATE_JOINS } from "../skins.ts";
 import { PADDINGS, roomForRow, rowKey } from "./actions.ts";
 import { AUTO_THEMES, PAGE_THEME_CHOICES, PAGE_THEMES } from "./themes.ts";
-import { chipsOf, type Drawing, frameOf, type Frame, lettersOf, paletteSwatches, samplesOf, surroundOf, swatchOf, unreadableIn, variantsOf } from "./render.ts";
+import { changes, chipsOf, type Drawing, frameOf, type Frame, lettersOf, paletteSwatches, samplesOf, surroundOf, swatchOf, unreadableIn, variantsOf } from "./render.ts";
 
 export interface Inputs {
   readonly theme: Theme;
@@ -168,6 +168,7 @@ export function newlyUnreadable(before: Inputs, after: Inputs): Unreadable[] {
 export function stateOf(inputs: Inputs) {
   const { settings } = inputs;
   const still = drawingOf(inputs, 0);
+  const shown = drawingOf(inputs, 0, settings.sampleData);
   const ids = moduleIds(inputs);
   const filled = withSample(inputs.snapshot);
   const sampled = sampledOf(inputs);
@@ -201,6 +202,11 @@ export function stateOf(inputs: Inputs) {
     effects: settings.effects,
     rowGap: settings.rowGap,
     padding: settings.padding,
+    // Which of these settings change the footer the page shows now: mostly they do on blocks only.
+    changes: {
+      padding: changes(shown, PADDINGS.map((padding) => ({ padding }))),
+      ends: changes(shown, ENDS.map((end) => ({ ends: { outer: end, inner: end } }))),
+    },
     roomForRow: roomForRow(settings),
     others: OTHERS,
     // A built-in module's values for a format and the settings only it has.

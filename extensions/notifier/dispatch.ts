@@ -5,7 +5,7 @@ import {
   runCommand,
   soundProgram,
 } from "./delivery-adapters.ts";
-import { channelAvailable, channelOn, debugLog, loadConfigOrDefault, notificationProgram, toneOf } from "./notifier-config.ts";
+import { channelAvailable, channelOn, debugLog, loadConfigOrDefault, notificationProgram } from "./notifier-config.ts";
 import type { Tone } from "./sounds.ts";
 import { words } from "./copy.ts";
 import { isBuiltinEvent, type Delivery, type EventId } from "./events.ts";
@@ -51,7 +51,8 @@ export function dispatch(
     return;
   }
 
-  if ((ctx.durationMs ?? 0) < config.minDuration) {
+  // Only an event of a run is held: one that comes while Pi is idle has no time.
+  if (ctx.durationMs !== undefined && ctx.durationMs < config.minDuration) {
     debugLog(config, "dispatch skipped by minDuration", event, ctx.durationMs);
     return;
   }
@@ -81,11 +82,7 @@ export function dispatch(
     tell("notification", notificationProgram(config), notify(config, title, message));
   }
   if (channelOn(config, event, "sound") && channelAvailable(config, "sound") && !heldBack("sound")) {
-    // The sound as it was when the event came: a change of the settings meanwhile does not change what was heard.
-    const tone = toneOf(config, event);
-    const playing = playSoundInTurn(config, event);
-    tell("sound", soundProgram(config), playing);
-    void playing.then((ok) => { if (ok) played?.(tone); });
+    tell("sound", soundProgram(config), playSoundInTurn(config, event, played));
   }
   if (channelOn(config, event, "bell")) {
     ringBell((...args: unknown[]) => debugLog(config, ...args));

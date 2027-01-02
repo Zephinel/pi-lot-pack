@@ -435,6 +435,22 @@ test("a good change of the settings is said only in the turn that used the skill
   assert.equal(pi.notices.length, 1, "the next turn is quiet again");
 });
 
+test("the skill asked first and wrote once the user agreed: the turn that wrote says so, and the turns after it are quiet", () => {
+  const pi = harness();
+  pi.emit("session_start", { reason: "startup" });
+  const file = join(pi.agentDir, "pi-lot-pack", "super-footer.json");
+  for (const text of ["/skill:super-footer hide the tokens", "the input tokens too?"]) { pi.emit("input", { text }); pi.emit("agent_settled"); }
+  assert.deepEqual(pi.notices, [], "nothing written yet");
+  pi.emit("input", { text: "yes" });
+  pi.writeSettings(settingsText({ hide: ["tokens"] }));
+  pi.emit("agent_settled");
+  assert.deepEqual(pi.notices, [[words.notices.settingsUsed(file), "info"]]);
+  pi.emit("input", { text: "next" });
+  pi.writeSettings(settingsText({ hide: [] }));
+  pi.emit("agent_settled");
+  assert.equal(pi.notices.length, 1, "quiet again");
+});
+
 test("git runs at start and after tools that change files, not after read, and not outside a repository", async () => {
   const time = clock();
   const pi = harness({ time, git: () => ({ stdout: "# branch.ab +1 -0\n1 .M N... 1 1 1 a b f.ts\n", code: 0, killed: false, truncated: false }) });

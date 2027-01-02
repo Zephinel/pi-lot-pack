@@ -36,7 +36,7 @@ The first time you turn it on, a short setup asks only what applies to your proj
 | **Sandbox** | On or off |
 | **Cache folders it can change** | Folders where package tools keep downloaded files, such as `~/.npm`, so that installs can use files that are already downloaded. Besides these, commands can change the folders that you let Pi read and change, and `/tmp` |
 | **Sites it can download from** | Package sites by default, such as npm, PyPI, crates.io and GitHub. Pi asks you about other sites. A site that you allow always is listed here and can be removed. **All recommended sites** adds sites such as cloud providers and Linux package sources, after a question. A command can also send data to a site that it reaches |
-| **Password and key variables it can see** | Environment variables that can hold passwords or keys. Commands in the sandbox cannot see them unless you allow them here |
+| **Password and key variables it can see** | Environment variables that can hold passwords or keys. Commands in the sandbox cannot see them unless you allow them here. A variable that is hidden only because its value looks random is not listed |
 | **Use your SSH agent** | Commands can ask your SSH agent to use its keys, for example to sign a commit. They still cannot read the key files or connect over SSH |
 | **Use it in You Shall Pass** | Commands run in the sandbox in You Shall Pass too, and nothing is asked. Sites that are not on the list are denied. Pi can still run a command outside the sandbox when it needs to |
 | **Commands that run outside the sandbox** | Commands that always run with your full access, such as `docker compose`. Your normal permission settings apply to them |

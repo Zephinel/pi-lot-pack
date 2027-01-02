@@ -2,7 +2,7 @@
 // rings; what a declaration keeps in the settings; and the sounds a user imports.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -24,18 +24,19 @@ const { words } = await import("../copy.ts");
 const { RATE, isNotifierWav, loudness, readWav, wav } = await import("../wave.ts");
 const { importedFolder, importedPath, listImported, nameFromFile, prepareImport, saveImported } = await import("../imported.ts");
 const { pathFromInput } = await import("../../shared/paths.ts");
-const { forgetImportedTone, loadConfigOrDefault, setEventTone, toneOf } = await import("../notifier-config.ts");
+const { channelOn, forgetImportedTone, loadConfigOrDefault, setEventTone, toneOf } = await import("../notifier-config.ts");
 
 const settings = () => JSON.parse(readFileSync(file, "utf8"));
 
 /** Pi as the notifier sees it: its events, and the bus other extensions share. */
-function fakePi() {
+function fakePi(commands = []) {
   const on = new Map();
   const bus = new Map();
   const emitted = [];
   const pi = {
     on: (event, handler) => on.set(event, handler),
     registerCommand: () => undefined,
+    getCommands: () => commands,
     events: {
       on: (channel, handler) => { if (!bus.has(channel)) bus.set(channel, []); bus.get(channel).push(handler); },
       emit: (channel, payload) => { emitted.push({ channel, payload }); for (const handler of bus.get(channel) ?? []) handler(payload); },
@@ -43,6 +44,11 @@ function fakePi() {
   };
   return { pi, on, emitted, fire: (event, payload, ctx) => on.get(event)?.(payload, ctx), send: (channel, payload) => pi.events.emit(channel, payload) };
 }
+
+/** A command of an extension whose entry file is `path`, as Pi lists it. */
+const commandOf = (path) => ({ name: "x", source: "extension", sourceInfo: { path, source: "local", origin: "top-level" } });
+const PACK = ["permissions", "super-footer", "copy-shortcut", "sync", "toolsets"].map((name) => commandOf(fileURLToPath(new URL(`../../${name}/index.ts`, import.meta.url))));
+const [PERMISSIONS] = PACK;
 
 /** The bells rung while `work` runs: an event with only its bell on rings one, at once. */
 function bells(work) {
@@ -58,9 +64,9 @@ function bells(work) {
  * too. No desktop notification can be sent and a sound plays nowhere, also where an event's defaults turn them on.
  * Its session has a UI unless `hasUI` says otherwise.
  */
-function loaded(config = {}, { hasUI = true } = {}) {
+function loaded(config = {}, { hasUI = true, commands = PACK } = {}) {
   writeFileSync(file, JSON.stringify({ sound: false, notification: false, bell: true, notificationSystem: "none", soundCommand: "/usr/bin/true", ...config, events: { permission: { bell: true }, subagent_complete: { bell: true }, ...config.events } }));
-  const pi = fakePi();
+  const pi = fakePi(commands);
   notifier(pi.pi);
   pi.fire("session_start", { reason: "startup" }, { hasUI, isIdle: () => true });
   return pi;
@@ -259,14 +265,14 @@ test("the permissions extension knows no notifier: it says nothing on the notifi
 const userAdapters = join(home, "agent/pi-lot-pack/notifier-adapters");
 
 /** The notifier loaded with these adapters of the user's (file name to what it holds); each message its command is given, in order. */
-function withAdapters(files, config = {}) {
+function withAdapters(files, config = {}, commands = undefined) {
   rmSync(userAdapters, { recursive: true, force: true });
   mkdirSync(userAdapters, { recursive: true });
   for (const [name, text] of Object.entries(files)) writeFileSync(join(userAdapters, name), typeof text === "string" ? text : JSON.stringify(text));
   const out = join(home, `adapter-${Math.random().toString(36).slice(2)}.out`);
   const hook = join(home, "adapter-hook.sh");
   writeFileSync(hook, "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> \"$3\"\n", { mode: 0o755 });
-  const pi = loaded({ command: { enabled: true, path: hook, args: ["{title}", "{message}", out] }, ...config });
+  const pi = loaded({ command: { enabled: true, path: hook, args: ["{title}", "{message}", out] }, ...config }, commands ? { commands } : {});
   const told = (count) => until(() => {
     const lines = existsSync(out) ? readFileSync(out, "utf8").split("\n").filter(Boolean) : [];
     return lines.length >= count ? lines : undefined;
@@ -277,7 +283,7 @@ test.afterEach(() => rmSync(userAdapters, { recursive: true, force: true }));
 
 const told = (event) => ({ [event]: { command: true, message: "{message}" } });
 
-test("through the adapter that comes with the pack, a question of the permissions extension is a permission notification that names the program, the tool or the site, nothing more", async () => {
+test("through the adapter it brings, a question of the permissions extension is a permission notification that names the program, the tool or the site, nothing more", async () => {
   const { pi, told: lines } = withAdapters({}, { events: told("permission") });
   pi.send("permissions:question", { v: 1, kind: "command", program: "npm", command: "npm publish --otp sk-secret-1" });
   pi.send("permissions:question", { v: 1, kind: "command", program: "" });
@@ -378,7 +384,7 @@ test("an adapter file over 64 KB, or a folder of adapters that cannot be read, i
 test("an extension's own dialog, heard through its adapter, is not told as a question while it is open", () => {
   const pi = loaded({ bell: false, events: { question: { bell: true } } });
   const asked = () => bells(() => pi.fire("ui_prompt_start", { kind: "select" }, running));
-  for (const source of ["permissions", "super-footer", "copy-shortcut", "sync"]) {
+  for (const source of ["permissions", "super-footer", "copy-shortcut", "sync", "toolsets"]) {
     pi.send(`${source}:dialog`, { v: 1, open: true });
     assert.equal(asked(), 0, source);
     pi.send(`${source}:dialog`, { v: 1, open: false });
@@ -406,7 +412,7 @@ test("a user's adapter declares its extension's events, sends the one whose fiel
   assert.deepEqual(text.sort(), ["Subagent finished|worker: Reviews code", "Failed|scout 3", "Subagent finished|bg"].sort());
 });
 
-test("a user's adapter takes the place of the one that comes with the pack; a file that is not an adapter is not used, and the log says why", async () => {
+test("a user's adapter takes the place of the one its extension brings; a file that is not an adapter is not used, and the log says why", async () => {
   const log = join(folder, "notifier.debug.log");
   rmSync(log, { force: true });
   const { pi } = withAdapters({
@@ -421,6 +427,83 @@ test("a user's adapter takes the place of the one that comes with the pack; a fi
   assert.match(text, /adapter other not used.*its \\?"source\\?" does not match the file name \(other\)/);
   assert.match(text, /adapter many: dropped.*events\[0\].*events\[1\]/s);
   assert.doesNotMatch(text, /sk-secret/);
+});
+
+test("any extension brings its adapter beside its entry file: heard once however often it is installed, under its own name only, and only where it is loaded", async () => {
+  const log = join(folder, "notifier.debug.log");
+  rmSync(log, { force: true });
+  const installed = (path, source, text = { v: 1, source, events: [{ id: `${source}.done`, name: "Done", when: "done", on: `${source}:done`, message: "{at}" }] }) => {
+    const at = join(temporarySync("brought-"), path);
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, "index.ts"), "");
+    writeFileSync(join(at, "notifier-adapter.json"), typeof text === "string" ? text : JSON.stringify(text));
+    return join(at, "index.ts");
+  };
+  const todo = installed("todo", "todo");
+  // The same extension from its own npm package, which Pi names after the package and loads later: its adapter is not
+  // used. And one reached through a link with another name.
+  const again = installed("extensions/todo", "todo", { v: 1, source: "todo", events: [{ id: "todo.done", name: "Done", when: "done", on: "todo:done", message: "second" }] });
+  const linked = join(temporarySync("linked-"), "my-link.ts");
+  symlinkSync(installed("linked", "linked"), linked);
+  const commands = [
+    commandOf(todo),
+    { name: "y", source: "extension", sourceInfo: { path: again, source: "npm:my-todo", origin: "package", baseDir: join(again, "../../..") } },
+    commandOf(linked), commandOf(installed("thief", "permissions")), commandOf(installed("bad", "bad", "{ not json")),
+  ];
+  const { pi, told: lines } = withAdapters({}, { debug: true, events: { "todo.done": { command: true, message: "{message}" }, "linked.done": { command: true, message: "{message}" } } }, commands);
+  pi.send("todo:done", { at: "1" });
+  pi.send("linked:done", { at: "2" });
+  pi.send("permissions:done", { at: "3" });
+  assert.deepEqual((await lines(2)).map((line) => line.split("|")[1]).sort(), ["1", "2"]);
+  const text = readFileSync(log, "utf8");
+  assert.match(text, /adapter thief not used.*not the name of the extension \(thief\)/);
+  assert.match(text, /adapter bad not used.*it is not valid JSON/);
+  // Not loaded: nothing of it is heard.
+  const alone = loaded({}, { commands: [] });
+  assert.equal(bells(() => alone.send("permissions:question", { v: 1, kind: "tool", tool: "write" })), 0);
+});
+
+test("the user's adapter takes the place of the one an extension brings under any of its names", () => {
+  const entry = PERMISSIONS.sourceInfo.path;
+  const commands = [{ name: "y", source: "extension", sourceInfo: { path: entry, source: "npm:pi-lot-pack-permissions", origin: "package", baseDir: join(entry, "../../..") } }];
+  const question = { v: 1, kind: "tool", tool: "write" };
+  const { pi: brought } = withAdapters({}, {}, commands);
+  assert.equal(bells(() => brought.send("permissions:question", question)), 1);
+  for (const name of ["permissions", "pi-lot-pack-permissions"]) {
+    const { pi } = withAdapters({ [`${name}.json`]: { v: 1, source: name } }, {}, commands);
+    assert.equal(bells(() => pi.send("permissions:question", question)), 0, name);
+  }
+});
+
+test("a least time holds an event of a run that was shorter, and never one that comes while Pi is idle", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_700_000_000_000 });
+  const todo = { v: 1, source: "todo", events: [{ id: "todo.done", name: "Done", when: "done" }] };
+  const ready = (config) => { const pi = loaded(config); pi.send("notifier:declare", todo); return pi; };
+  const sent = (pi, event) => bells(() => pi.send("notifier:notify", { v: 1, event }));
+  const idlePi = ready({ minDuration: 1000 });
+  assert.deepEqual([sent(idlePi, "todo.done"), sent(idlePi, "subagent_complete")], [1, 1], "idle");
+  for (const [ran, rung] of [[0, 0], [999, 0], [1000, 1]]) {
+    const pi = ready({ minDuration: 1000 });
+    pi.fire("agent_start", {});
+    t.mock.timers.tick(ran);
+    assert.equal(sent(pi, "todo.done"), rung, `in a run, after ${ran} ms`);
+  }
+});
+
+test("the command's own least time does the same", async () => {
+  const { runCommand } = await import("../delivery-adapters.ts");
+  const config = { command: { enabled: true, path: "/usr/bin/true", minDuration: 1000 } };
+  const ran = async (durationMs) => await runCommand(config, { event: "complete", durationMs }, "", "");
+  assert.deepEqual([await ran(undefined), await ran(0), await ran(999), await ran(1000)], [true, undefined, undefined, true]);
+});
+
+test("an event of Pi's without its own sound, notification or bell follows the general one; its own wins", () => {
+  for (const event of ["complete", "error", "question", "permission", "subagent_complete"]) for (const channel of ["sound", "notification", "bell"]) {
+    const on = (config) => { writeFileSync(file, JSON.stringify(config)); return channelOn(loadConfigOrDefault(), event, channel); };
+    assert.equal(on({}), channel !== "bell", `${event} ${channel}: nothing set`);
+    assert.deepEqual([on({ [channel]: false }), on({ [channel]: true })], [false, true], `${event} ${channel}: the general one`);
+    assert.deepEqual([on({ [channel]: false, events: { [event]: { [channel]: true } } }), on({ [channel]: true, events: { [event]: { [channel]: false } } })], [true, false], `${event} ${channel}: its own`);
+  }
 });
 
 // Imported sounds.

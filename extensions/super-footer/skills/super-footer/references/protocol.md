@@ -12,7 +12,7 @@ as a small one of the user's own that listens to another extension's events.
 
 | Channel | Who sends it | Data |
 |---|---|---|
-| `super-footer:hello` | Super Footer, at every session start and `/reload` | `{ v: 1 }` |
+| `super-footer:hello` | Super Footer, at every session start and `/reload` in the terminal | `{ v: 1 }` |
 | `super-footer:segment` | the extension, for each item | see below |
 | `super-footer:status` | the extension, for each `setStatus` text that shows only now and then | [see here](#a-status-that-shows-only-now-and-then) |
 

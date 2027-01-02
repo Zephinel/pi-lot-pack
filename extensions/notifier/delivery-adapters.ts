@@ -31,8 +31,8 @@ function expandExecutablePath(command: string): string {
 }
 
 /** A program started and let go: whether it started, and when it has ended. */
-/** A program started, or not; `nothing`: there was no sound to play, so no program was started and none failed. */
-interface Started { delivered: boolean | Promise<boolean>; ended: Promise<void>; nothing?: true }
+/** A program started, or not; `nothing`: there was no sound to play, so no program was started and none failed. `tone`: the sound it was given. */
+interface Started { delivered: boolean | Promise<boolean>; ended: Promise<void>; nothing?: true; tone?: Tone }
 
 function startDetached(
   command: string,
@@ -96,10 +96,10 @@ function startSound(config: NotifierConfig, event: EventId, tone: Tone = toneOf(
     debug("sound file missing", file);
     const own = isBuiltinEvent(event) ? DEFAULT_SOUND[event] : ALL_SOUNDS[0]!;
     if (isSoundName(tone) || !existsSync(soundPath(own)!)) return none;
-    return startDetached(customCommand || "afplay", [soundPath(own)!], debug);
+    return { ...startDetached(customCommand || "afplay", [soundPath(own)!], debug), tone: own };
   }
 
-  return startDetached(customCommand || "afplay", [file], debug);
+  return { ...startDetached(customCommand || "afplay", [file], debug), tone };
 }
 
 /** Plays the event's sound, or `tone` when given, at once: the settings page plays a sound as it is chosen. */
@@ -137,9 +137,15 @@ export function soundQueue(wait: (ms: number) => Promise<void>) {
 
 const eventSounds = soundQueue((ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); }));
 
-/** Plays the event's sound after the event sounds before it, so that sounds close together do not run into each other. */
-export function playSoundInTurn(config: NotifierConfig, event: EventId): Promise<boolean | undefined> {
-  return eventSounds(() => startSound(config, event));
+/**
+ * Plays the event's sound after the event sounds before it, so that sounds close together do not run into each other.
+ * `played` is told the sound that the player was given, once the player started.
+ */
+export function playSoundInTurn(config: NotifierConfig, event: EventId, played?: (tone: Tone) => void): Promise<boolean | undefined> {
+  let tone: Tone | undefined;
+  const playing = eventSounds(() => { const started = startSound(config, event); tone = started.tone; return started; });
+  if (played) void playing.then((ok) => { if (ok && tone) played(tone); });
+  return playing;
 }
 
 export function ringBell(debug?: (...args: unknown[]) => void): boolean {
@@ -235,7 +241,7 @@ export function runCommand(
 ): boolean | Promise<boolean> | undefined {
   const command = config.command;
   if (!command?.enabled || !command.path) return undefined;
-  if ((ctx.durationMs ?? 0) < (command.minDuration ?? 0)) return undefined;
+  if (ctx.durationMs !== undefined && ctx.durationMs < (command.minDuration ?? 0)) return undefined;
 
   const args = (command.args ?? []).map((arg) =>
     renderTemplate(arg, { ...ctx, title, message }, arg),

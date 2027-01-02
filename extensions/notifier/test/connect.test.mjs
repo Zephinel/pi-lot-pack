@@ -17,6 +17,9 @@ const pack = "/h/.pi/agent/git/host/user/pi-lot-pack";
 /** A command or tool as Pi lists it, from the shapes Pi 1.8.0 gives (`SourceInfo`): a package's, by default. */
 const from = (path, source, baseDir, kind = "extension", origin = "package") => ({ source: kind, sourceInfo: { path, source, scope: "user", origin, baseDir } });
 
+/** The loaded extensions without their entry files, by name: they come in the order Pi loaded them. */
+const named = (...listed) => loadedExtensions(...listed).map(({ entry, ...rest }) => rest).sort((a, b) => a.name.localeCompare(b.name));
+
 test("a package with one extension is named after the package; one with several, each after its folder", () => {
   const commands = [
     from(`${npm}/pi-subagents/bundle/index.js`, "npm:pi-subagents", `${npm}/pi-subagents`),
@@ -36,7 +39,8 @@ test("a package with one extension is named after the package; one with several,
     { sourceInfo: { path: "builtin:read", source: "builtin", baseDir: "" } },
     { sourceInfo: { path: "/h/.pi/agent/extensions/My_Tool.ts", source: "auto", origin: "top-level", baseDir: "/h/.pi/agent" } },
   ];
-  assert.deepEqual(loadedExtensions(commands, tools), [
+  assert.equal(loadedExtensions(commands, tools).find(({ name }) => name === "pi-subagents").entry, `${npm}/pi-subagents/bundle/index.js`);
+  assert.deepEqual(named(commands, tools), [
     { name: "my-tool", code: "/h/.pi/agent/extensions/My_Tool.ts" },
     { name: "permissions", code: `${pack}/extensions/permissions` },
     { name: "pi-subagents", code: `${npm}/pi-subagents` },
@@ -44,10 +48,10 @@ test("a package with one extension is named after the package; one with several,
     { name: "rpiv-todo", code: `${npm}/@juicesharp/rpiv-todo` },
     { name: "super-footer", code: `${pack}/extensions/super-footer` },
   ]);
-  assert.deepEqual(loadedExtensions([], []), []);
+  assert.deepEqual(named([], []), []);
   // Not from a package: an extension the settings list (local), one given with -e (cli), or a path, each named after
   // its own file. Only a package's source is a package's name.
-  assert.deepEqual(loadedExtensions([
+  assert.deepEqual(named([
     from("/h/tools/watcher.ts", "local", "/h", "extension", "top-level"),
     from("/tmp/try/index.ts", "cli", "", "extension", "top-level"),
     from("/h/x/my-tool.ts", "./my-tool.ts", "/h/x", "extension", "top-level"),
@@ -58,7 +62,7 @@ test("a package with one extension is named after the package; one with several,
   ]);
   // The notifier alone, from its own package, is itself: left out by its file, whatever the package is called. A
   // version in the source is not part of the name.
-  assert.deepEqual(loadedExtensions([
+  assert.deepEqual(named([
     from(OWN_FILE, "npm:pi-lot-pack-notifier@0.1.1", "/npm/pi-lot-pack-notifier"),
     from(`${npm}/pi-todo/index.ts`, "npm:pi-todo@2.0.0", `${npm}/pi-todo`),
     from(`${npm}/@s/pi-x/index.ts`, "npm:@s/pi-x@1.0.0", `${npm}/@s/pi-x`),
@@ -68,7 +72,7 @@ test("a package with one extension is named after the package; one with several,
     { name: "pi-x", code: `${npm}/@s/pi-x` },
     { name: "repo", code: "/g/repo" },
   ]);
-  assert.deepEqual(loadedExtensions([{ source: "extension" }, { source: "extension", sourceInfo: {} }], [{}]), []);
+  assert.deepEqual(named([{ source: "extension" }, { source: "extension", sourceInfo: {} }], [{}]), []);
 });
 
 test("a name an adapter can have: lowercase words with one - between them, at most 32 characters", () => {

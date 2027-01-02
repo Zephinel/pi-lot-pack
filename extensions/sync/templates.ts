@@ -3,8 +3,9 @@
  * is nothing after that: the items are the user's to change. An item marked `caution` is not chosen for the user,
  * because what it syncs runs as code on the other computers.
  */
+import { PACKAGE_FOLDER } from "../shared/folder.ts";
 import type { Item } from "./manifest.ts";
-import { matches, overlap } from "./paths.ts";
+import { anyCase, matches, overlap } from "./paths.ts";
 
 export type TemplateItem = Omit<Item, "key"> & { readonly caution?: true };
 
@@ -35,7 +36,7 @@ export const TEMPLATES: readonly Template[] = [
     id: "agents-and-extensions",
     items: [
       { id: "pi-agents", path: "agents", kind: "folder", include: ["**/*.md"] },
-      { id: "pi-extensions", path: "extensions", kind: "folder", include: ["*.ts", "*.js", "*/config.json"], caution: true },
+      { id: "pi-extensions", path: "extensions", kind: "folder", include: ["**"], exclude: ["**/node_modules/**"], caution: true },
     ],
   },
   {
@@ -49,6 +50,15 @@ export const TEMPLATES: readonly Template[] = [
     ],
   },
 ];
+
+/**
+ * Places whose files decide what Pi may do on the computer they come to. Such an item can be added and turned on like any
+ * other, after a reminder; it is not turned on for the user.
+ */
+const PERMISSION_PLACES = [`${PACKAGE_FOLDER}/permissions`];
+
+/** Whether `item` holds, or is in, a place whose files decide what Pi may do; in any letter case. */
+export const setsPermissions = (item: Pick<Item, "path">): boolean => PERMISSION_PLACES.some((place) => overlap(place, anyCase(item.path)));
 
 /** A file that a program runs, by its name. */
 const CODE = /\.(?:[cm]?[jt]s|sh|py)$/i;

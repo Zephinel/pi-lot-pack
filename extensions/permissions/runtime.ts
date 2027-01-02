@@ -594,7 +594,8 @@ export function createPermissions(pi: ExtensionAPI, options: PermissionsOptions 
    * a page of theirs shows. Put in place when a session starts.
    */
   const lent = lend({
-    sandboxed: () => sandbox.state().ready && ownBash(),
+    // Where there can be no sandbox, nothing is said of one: a page of another extension offers nothing that needs it.
+    ...(sandbox.available ? { sandboxed: () => sandbox.state().ready && ownBash() } : {}),
     internalTools: () => (approval.own() ? [APPROVAL_TOOL] : []),
     codeReader: {
       all: async () => (await (await investigations()).all()).map((item) => {

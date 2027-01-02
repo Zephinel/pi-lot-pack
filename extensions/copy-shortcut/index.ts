@@ -293,8 +293,10 @@ async function handleCopyShortcut(ctx: ExtensionContext, signal?: AbortSignal): 
   }
 
   try {
-    await copyToClipboard(lastAssistantText, { signal });
-    if (!signal?.aborted) ctx.ui.notify(config.successMessage, "info");
+    const copied = await copyToClipboard(lastAssistantText, { signal });
+    if (signal?.aborted) return;
+    if (copied.where === "here") ctx.ui.notify(config.successMessage, "info");
+    else ctx.ui.notify(words.remoteOnly(copied.why), "warning");
   } catch {
     if (signal?.aborted) return;
     ctx.ui.notify(words.notCopied, "warning");

@@ -111,11 +111,21 @@ export const reservedKey = (key: string): boolean => within(RESERVED, anyCase(ke
 
 /**
  * Whether the file at `rel`, below a folder item, is in it: some include matches it (or there is no include list), and
- * no exclude does. `*` stays within one folder, `**` crosses folders.
+ * no exclude does. `*` stays within one folder, `**` crosses folders; neither stands for a hidden name (`.env`).
  */
 export function matches(rel: string, include: readonly string[] | undefined, exclude: readonly string[] | undefined): boolean {
   if (include && !include.some((pattern) => matchesGlob(rel, pattern))) return false;
   return !exclude?.some((pattern) => matchesGlob(rel, pattern));
+}
+
+/**
+ * Whether `matches` lets in nothing at all below the folder `rel` of a folder item, so that it need not be read. Only
+ * where the include list is `**`: that does not stand for a hidden name, at any depth. Without it an exclude such as
+ * `build/**` leaves the hidden files of `build/` in, and a file that is in and not read would count as deleted.
+ */
+export function leavesOut(rel: string, include: readonly string[] | undefined, exclude: readonly string[] | undefined): boolean {
+  if (!include?.length || include.some((pattern) => pattern !== "**")) return false;
+  return !matchesGlob(rel, "**") || exclude?.some((pattern) => pattern.endsWith("/**") && matchesGlob(rel, pattern.slice(0, -3))) === true;
 }
 
 /** The groups of names that are the same name on a system that ignores case. */

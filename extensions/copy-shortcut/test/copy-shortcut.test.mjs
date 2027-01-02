@@ -84,6 +84,20 @@ test("a clipboard program that fails says the message was not copied, without a 
   }
 });
 
+test("over SSH, a message that only the remote computer's clipboard took is not said to be copied here", async () => {
+  const harness = createCopyHarness();
+  const before = process.env.SSH_CONNECTION;
+  process.env.SSH_CONNECTION = "fixture";
+  try {
+    await harness.copy([{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "x".repeat(80_000) }] } }]);
+    assert.deepEqual(harness.notifications, [{ message: "Copied on the remote computer only. The message is too long for this terminal's clipboard.", type: "warning" }]);
+    assert.equal(harness.readClipboard().length, 80_000);
+  } finally {
+    if (before === undefined) delete process.env.SSH_CONNECTION; else process.env.SSH_CONNECTION = before;
+    harness.cleanup();
+  }
+});
+
 test("copies the latest assistant text before falling back to tool-call content", async () => {
   const harness = createCopyHarness();
   try {
@@ -217,6 +231,21 @@ test("Wayland copy completes when wl-copy hands off clipboard ownership, without
   assert.equal(normal.calls[0].text, "Wayland fixture");
   assert.equal(normal.calls[0].killed, false);
   assert.equal(foreground.calls.length, 0);
+});
+
+test("a copy says where the text is: over SSH, in the terminal the user sits at or only on the remote computer, and why", async () => {
+  const remote = { SSH_CONNECTION: "fixture" };
+  const taken = []; const output = { write(bytes, callback) { taken.push(bytes); nextTurn(() => callback()); return true; } };
+  const refused = { write(_bytes, callback) { nextTurn(() => callback(new Error("EIO"))); return true; } };
+  const copy = (text, env, into, backend = {}) => copyToClipboard(text, { platform: "darwin", env, spawn: clipboardBackend(backend).spawn, output: into });
+  assert.deepEqual(await copy("text", {}, refused), { where: "here" }, "the computer's own clipboard");
+  assert.deepEqual(await copy("text", remote, output), { where: "here" });
+  assert.deepEqual(await copy("text", remote, output, { code: 1 }), { where: "here" }, "no clipboard program there");
+  assert.equal(taken.length, 2);
+  assert.deepEqual(await copy("x".repeat(75_001), remote, output), { where: "remote-only", why: "too-long" });
+  assert.deepEqual(await copy("text", remote, refused), { where: "remote-only", why: "failed" });
+  assert.deepEqual(await copy("x".repeat(75_000), remote, output), { where: "here" }, "the longest that is sent");
+  await assert.rejects(copy("text", remote, refused, { code: 1 }), /failed/);
 });
 
 // The limit is counted by the clock the copy is given, across backends (code that read the real

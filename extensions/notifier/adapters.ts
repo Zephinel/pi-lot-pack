@@ -3,9 +3,9 @@
  * extension: which events of that extension's own on Pi's event bus are which notifications, and which say that a
  * dialog of its own opened or closed. Loaded, an adapter is as if the extension had declared its events and sent
  * `notify` and `dialog` itself (`protocol.ts`): the same rules, the same page, the same sounds. No extension is named in
- * this code: the notifier ships adapters for the extensions of its own pack (`adapters/`), and the user keeps theirs in
- * `pi-lot-pack/notifier-adapters/`, made with the skill `/skill:notifier`. One of the user's takes the place of a
- * shipped one with the same source.
+ * this code: an extension may bring its adapter as `notifier-adapter.json` beside its entry file, and the user keeps
+ * theirs in `pi-lot-pack/notifier-adapters/`, made with the skill `/skill:notifier`. One of the user's takes the place
+ * of the one its extension brings.
  *
  *   { "v": 1, "source": "todo",
  *     "events": [{ "id": "todo.all-done", "name": "All tasks done", "when": "every task is done", "on": "todo:changed", "match": { "left": 0 }, "message": "{count} tasks" }],
@@ -13,15 +13,15 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { packageFolder } from "../shared/folder.ts";
+import { type Loaded, isNamed } from "./connect.ts";
 import { isPart } from "./events.ts";
 import { isRecord } from "./notifier-utils.ts";
 import { TEXT_MAX, VERSION, type DeclareDropKind } from "./protocol.ts";
 
-/** The adapters that come with the notifier. */
-export const SHIPPED_FOLDER = path.join(path.dirname(fileURLToPath(import.meta.url)), "adapters");
+/** The adapter an extension brings, beside its entry file. */
+export const ADAPTER_FILE = "notifier-adapter.json";
 /** The user's adapters. */
 export const userAdaptersFolder = (): string => path.join(packageFolder(), "notifier-adapters");
 
@@ -66,6 +66,7 @@ export type AdapterIssue =
   | { readonly kind: "wrong-version" }
   | { readonly kind: "bad-source" }
   | { readonly kind: "source-mismatch"; readonly name: string }
+  | { readonly kind: "source-of-another"; readonly name: string }
   | { readonly kind: "bad-lists" }
   | { readonly kind: "folder-broken-link" }
   | { readonly kind: "folder-unreadable" }
@@ -85,8 +86,6 @@ export interface Adapter {
   readonly dialogs: readonly AdapterDialog[];
   /** The entries left out, by their place, and why. */
   readonly dropped: readonly DroppedEntry[];
-  /** A file of the user's used in place of the adapter of the same name that comes with the notifier: the events that one sends. */
-  readonly replaces?: readonly string[];
 }
 
 /** A file that is not an adapter: its name, whose it is, and why. */
@@ -95,7 +94,6 @@ export interface AdapterProblem {
   readonly origin: "shipped" | "yours";
   readonly file: string;
   readonly why: AdapterIssue;
-  readonly replaces?: readonly string[];
 }
 
 const isValue = (value: unknown): value is Value => value === null || ["string", "number", "boolean"].includes(typeof value);
@@ -113,13 +111,12 @@ function readMatch(value: unknown): Match | undefined | false {
 const isChannel = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= CHANNEL_MAX && !/\s/.test(value);
 const isTemplate = (value: unknown) => value === undefined || (typeof value === "string" && value.length <= TEXT_MAX * 2);
 
-/** An adapter read from `text`, or why it is not one. */
-export function readAdapter(text: string, name: string, origin: Adapter["origin"], file: string): Adapter | AdapterIssue {
+/** An adapter read from `text`, or why it is not one. Its `source` is for who reads it to check. */
+export function readAdapter(text: string, origin: Adapter["origin"], file: string): Adapter | AdapterIssue {
   let data: unknown;
   try { data = JSON.parse(text); } catch { return { kind: "not-json" }; }
   if (!isRecord(data) || data.v !== VERSION) return { kind: "wrong-version" };
   if (!isPart(data.source)) return { kind: "bad-source" };
-  if (data.source !== name) return { kind: "source-mismatch", name };
   const events: AdapterEvent[] = [];
   const dialogs: AdapterDialog[] = [];
   const dropped: DroppedEntry[] = [];
@@ -151,7 +148,21 @@ function pick(entry: Record<string, unknown>, keys: readonly string[]): Record<s
   return Object.fromEntries(keys.filter((key) => typeof entry[key] === "string").map((key) => [key, entry[key] as string]));
 }
 
-function readFolder(folder: string, origin: Adapter["origin"]): { adapters: Adapter[]; problems: AdapterProblem[] } {
+/** One adapter file, or why it is not one; a `source` that `mismatch` says is not the one wanted is a reason too. */
+function readFile(file: string, origin: Adapter["origin"], mismatch: (source: string) => AdapterIssue | undefined): Adapter | AdapterIssue {
+  try {
+    const text = readSmall(file);
+    if (text === undefined) return { kind: "too-big", kilobytes: FILE_MAX / 1024 };
+    const read = readAdapter(text, origin, file);
+    return "kind" in read ? read : mismatch(read.source) ?? read;
+  } catch {
+    return { kind: "unreadable" };
+  }
+}
+
+/** The user's adapters, and the files in their folder that are not adapters. */
+export function userAdapters(folder = userAdaptersFolder()): { adapters: Adapter[]; problems: AdapterProblem[] } {
+  const origin = "yours" as const;
   const adapters: Adapter[] = [];
   const problems: AdapterProblem[] = [];
   let entries: string[];
@@ -170,15 +181,9 @@ function readFolder(folder: string, origin: Adapter["origin"]): { adapters: Adap
   for (const entry of entries) {
     const name = entry.slice(0, -".json".length);
     const file = path.join(folder, entry);
-    try {
-      const text = readSmall(file);
-      if (text === undefined) { problems.push({ name, origin, file, why: { kind: "too-big", kilobytes: FILE_MAX / 1024 } }); continue; }
-      const read = readAdapter(text, name, origin, file);
-      if ("kind" in read) problems.push({ name, origin, file, why: read });
-      else adapters.push(read);
-    } catch {
-      problems.push({ name, origin, file, why: { kind: "unreadable" } });
-    }
+    const read = readFile(file, origin, (source) => (source === name ? undefined : { kind: "source-mismatch", name }));
+    if ("kind" in read) problems.push({ name, origin, file, why: read });
+    else adapters.push(read);
   }
   return { adapters, problems };
 }
@@ -200,18 +205,25 @@ function readSmall(file: string): string | undefined {
   }
 }
 
-/** The adapters there are: the user's, and those shipped that no adapter of the user's takes the place of. */
-export function loadAdapters(shipped = SHIPPED_FOLDER, yours = userAdaptersFolder()): { adapters: Adapter[]; problems: AdapterProblem[] } {
-  const own = readFolder(yours, "yours");
-  const theirs = readFolder(shipped, "shipped");
-  // A file of the user's takes the place of a shipped one by its name, also when it cannot be read: it was meant to.
-  const taken = new Set([...own.adapters.map((adapter) => adapter.source), ...own.problems.map((problem) => problem.name)]);
-  const fromPack = new Map<string, readonly string[]>([...theirs.problems.map((problem) => [problem.name, []] as const), ...theirs.adapters.map((adapter) => [adapter.source, adapter.events.map((event) => event.id)] as const)]);
-  const replacing = <T,>(item: T, name: string): T => (fromPack.has(name) ? { ...item, replaces: fromPack.get(name)! } : item);
-  return {
-    adapters: [...own.adapters.map((adapter) => replacing(adapter, adapter.source)), ...theirs.adapters.filter((adapter) => !taken.has(adapter.source))],
-    problems: [...own.problems.map((problem) => replacing(problem, problem.name)), ...theirs.problems.filter((problem) => !taken.has(problem.name))],
-  };
+/**
+ * The adapters that the loaded extensions bring: `notifier-adapter.json` in the folder of an extension's entry file.
+ * Its `source` must be a name of an extension in that folder, so that it does not speak for another one. Two
+ * installs of one extension bring one adapter: the first is used, as both send on the same events.
+ */
+export function extensionAdapters(loaded: readonly Loaded[]): { adapters: Adapter[]; problems: AdapterProblem[] } {
+  const adapters: Adapter[] = [];
+  const problems: AdapterProblem[] = [];
+  const folders = new Map<string, Loaded[]>();
+  for (const one of loaded) folders.set(path.dirname(one.entry), [...(folders.get(path.dirname(one.entry)) ?? []), one]);
+  for (const [folder, here] of folders) {
+    const file = path.join(folder, ADAPTER_FILE);
+    if (!fs.existsSync(file)) continue;
+    const { name } = here[0]!;
+    const read = readFile(file, "shipped", (source) => (here.some((one) => isNamed(one, source)) ? undefined : { kind: "source-of-another", name }));
+    if ("kind" in read) problems.push({ name, origin: "shipped", file, why: read });
+    else if (!adapters.some((adapter) => adapter.source === read.source)) adapters.push(read);
+  }
+  return { adapters, problems };
 }
 
 /** The field of `data` at `at` (`a.b`), when there is one. */

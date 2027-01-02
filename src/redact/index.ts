@@ -35,7 +35,7 @@ function running(text: string): { start: number; end: number }[] {
   if (script.errors?.length) return [];
   const found: { start: number; end: number }[] = [];
   const visit = (node: SyntaxNode): void => {
-    if (node.type === "CommandExpansion" || node.type === "ProcessSubstitution") found.push({ start: node.pos, end: node.end });
+    if (RUNS.test(node.type)) found.push({ start: node.pos, end: node.end });
     forEachChild(node, visit);
   };
   visit(script as SyntaxNode);
@@ -45,31 +45,58 @@ function running(text: string): { start: number; end: number }[] {
  * What a hidden value is made from, when it is printed out: what is given to `echo` and `printf` in an expansion. The
  * program is known by its name, whatever path or `command` and `builtin` come before it. In a word only the literal
  * text goes, part by part as the parser reads it: what runs and what expands stays, and so do the quotes, so that the
- * text still reads as a command.
+ * text still reads as a command. With `value`, the text holds a secret's value: only its expansions are read
+ * (`expansionsOf`), and what stands in for an empty variable in them (`${NAME:-…}`), outside what runs, is hidden too.
  */
 interface Part { type: string; pos: number; end: number; parts?: Part[] }
-function printed(text: string, from: number): Edit[] {
+/** What the shell puts something in place of (`$X`, `${X:-…}`, `$(…)`, `<(…)`), and of these, what runs something. */
+const EXPANDS = /(?:Expansion|Substitution)$/;
+const RUNS = /^(?:CommandExpansion|ProcessSubstitution)$/;
+/**
+ * The expansions of a secret's value, as the parser has them: all of the word's when the word is the value. Else the
+ * value begins at `value`, and where it ends is not guessed, as what follows in a script in quotes runs
+ * (`"TOKEN=$X;${CMD:-rm} …"`): only the expansions that stand there one after the other are surely the value's, with
+ * nothing but quotes between them.
+ */
+function expansionsOf(script: SyntaxNode, text: string, value: number | "word"): SyntaxNode[] {
+  const all: SyntaxNode[] = [];
+  const visit = (node: SyntaxNode): void => { if (EXPANDS.test(node.type)) all.push(node); else forEachChild(node, visit); };
+  visit(script);
+  if (value === "word") return all;
+  let next = value;
+  return all.filter((node) => {
+    const { pos, end } = node as unknown as Part;
+    if (pos < next || !/^"*$/.test(text.slice(next, pos))) return false;
+    next = end;
+    return true;
+  });
+}
+function printed(text: string, from: number, value?: number | "word"): Edit[] {
   let script: Script & { errors?: readonly unknown[] };
   try { script = parse(text) as Script & { errors?: readonly unknown[] }; } catch { return []; }
   if (script.errors?.length) return [];
   const edits: Edit[] = [];
   // A value with a backslash keeps none of its ends: an end could be half of an escape, and the quote after it would no longer close.
   const hideRange = (start: number, end: number) => {
-    const value = text.slice(start, end);
-    edits.push(value.includes("\\") ? { start: from + start, end: from + end, text: MASK + "\n".repeat((value.match(/\n/g) ?? []).length) } : hiding(from + start, value));
+    const said = text.slice(start, end);
+    edits.push(said.includes("\\") ? { start: from + start, end: from + end, text: MASK + "\n".repeat((said.match(/\n/g) ?? []).length) } : hiding(from + start, said));
   };
   const hidePart = (part: Part) => {
     if (part.type === "DoubleQuoted") part.parts?.forEach(hidePart);
     else if (part.type === "SingleQuoted") { if (part.end - part.pos > 2) hideRange(part.pos + 1, part.end - 1); }
     else if (part.type === "Literal") hideRange(part.pos, part.end);
-    else if (!/(?:Expansion|Substitution)$/.test(part.type)) edits.push({ start: from + part.pos, end: from + part.end, text: MASK });
+    else if (!EXPANDS.test(part.type)) edits.push({ start: from + part.pos, end: from + part.end, text: MASK });
   };
   const hideWord = (word: Part) => {
     if (/^['"]?%[a-z]['"]?$/.test(text.slice(word.pos, word.end))) return;
     if (word.parts) word.parts.forEach(hidePart);
     else hideRange(word.pos, word.end);
   };
-  const visit = (node: SyntaxNode): void => {
+  const visit = (node: SyntaxNode, runs = false): void => {
+    if (value !== undefined && !runs && node.type === "ParameterExpansion") {
+      const { operator, operand } = (node as unknown as { operation?: { operator?: string; operand?: Part } }).operation ?? {};
+      if (operand && /^:?[-=+]$/.test(operator ?? "")) hideWord(operand);
+    }
     if (node.type === "Command") {
       const { name, suffix = [] } = node as unknown as { name?: Part; suffix?: Part[] };
       const words = [...(name ? [name] : []), ...suffix.filter((word) => word.type === "Word")];
@@ -89,9 +116,10 @@ function printed(text: string, from: number): Edit[] {
         words.slice(at).forEach(hideWord);
       }
     }
-    forEachChild(node, visit);
+    forEachChild(node, (child) => visit(child, runs || RUNS.test(node.type)));
   };
-  visit(script as SyntaxNode);
+  if (value === undefined) visit(script as SyntaxNode);
+  else for (const node of expansionsOf(script as SyntaxNode, text, value)) visit(node);
   return edits;
 }
 /**
@@ -198,11 +226,19 @@ function quotedAfter(word: Parameters<typeof wordEdit>[0], start: number): strin
   return word.plain.text.slice(start, end);
 }
 /**
+ * A value that refers to something (`$NAME`, `$(…)`) is no secret itself and stays. What is written out in it can be:
+ * what it is given to print (`TOKEN=$(echo …)`), or what stands in for an empty variable (`${TOKEN:-…}`). That is
+ * hidden, and what runs stays in view. `start`: where the value begins in the word's plain text, when
+ * the word is not all value.
+ */
+const printedIn = (word: Parameters<typeof wordEdit>[0], start?: number): Edit[] => printed(word.raw, word.pos, start === undefined ? "word" : word.plain.at[start]);
+/**
  * `NAME=value`, `--name=value`, and a pair inside the value of another (`--from-literal=password=…`, `--env=API_KEY=…`).
  * The value of an assignment is the rest of its word (`FOO="a b"`); in any other word it ends at a space, so a quoted
- * script or sentence that starts with a pair is not taken whole.
+ * script or sentence that starts with a pair is not taken whole. `assigned`: the shell itself says that the word is an
+ * assignment; after `env` it can also be a script for the program that `env` starts.
  */
-function pairEdits(word: Parameters<typeof wordEdit>[0], edits: Edit[], whole = false): void {
+function pairEdits(word: Parameters<typeof wordEdit>[0], edits: Edit[], whole = false, assigned = whole): void {
   let offset = 0;
   let rest = word.plain.text;
   for (;;) {
@@ -210,14 +246,18 @@ function pairEdits(word: Parameters<typeof wordEdit>[0], edits: Edit[], whole = 
     if (!found) return;
     const valueStart = offset + found[0].length;
     const value = whole ? word.plain.text.slice(valueStart) : quotedAfter(word, valueStart) ?? /^\S*/.exec(word.plain.text.slice(valueStart))![0];
-    if (secretValue(found[1]!, value)) { const edit = wordEdit(word, valueStart, value); if (edit) edits.push(edit); return; }
+    if (secretValue(found[1]!, value)) { const edit = wordEdit(word, valueStart, value); if (edit) edits.push(edit); edits.push(...printedIn(word, assigned ? undefined : valueStart)); return; }
+    if (reference(value) && secretName(found[1]!)) { edits.push(...printedIn(word, assigned ? undefined : valueStart)); return; }
+    // The assignment is the first pair; one inside its value (`SCRIPT="TOKEN=$X; …"`) is text that can be a script.
+    assigned = false;
     offset = valueStart;
     rest = value;
   }
 }
 const SHELLS = ["bash", "sh", "zsh", "dash", "ksh", "fish"];
-/** Commands whose arguments are assignments. */
-const ASSIGNS = ["export", "env", "declare", "local", "readonly", "typeset"];
+/** The shell's own commands whose arguments are assignments, and with `env`, whose first ones are. */
+const DECLARES = ["export", "declare", "local", "readonly", "typeset"];
+const ASSIGNS = [...DECLARES, "env"];
 
 /** The edits for a command line, from the parser's words; `undefined` when the parser cannot read it. */
 function commandEdits(text: string, from = 0, depth = 0): Edit[] | undefined {
@@ -263,20 +303,24 @@ function commandWords(command: unknown, word: (node: { pos: number; end: number 
     const next = words[index + 1];
     const plain = current.plain.text;
     // What `export`, `env` and their kind are given are assignments too: their value is the whole rest of the word.
-    pairEdits(current, edits, index > 0 && ASSIGNS.includes(program));
+    pairEdits(current, edits, index > 0 && ASSIGNS.includes(program), index > 0 && DECLARES.includes(program));
     // httpie's `Name:value`, no space after the colon (`auth: rotate the keys` is prose).
     const header = /^([\w-]+):(?!\/\/)(\S[\s\S]*)$/.exec(plain);
     if (index > 0 && header && secretName(header[1]!)) { const edit = wordEdit(current, header[1]!.length + 1, header[2]!); if (edit) edits.push(edit); }
     if (!next) return;
     const option = /^--([A-Za-z][\w-]*)$/.exec(plain);
-    if (option && secretOption(option[1]!) && !next.plain.text.startsWith("-") && !reference(next.plain.text)) { const edit = wordEdit(next, 0, next.plain.text); if (edit) edits.push(edit); }
+    if (option && secretOption(option[1]!) && !next.plain.text.startsWith("-")) {
+      const edit = reference(next.plain.text) ? undefined : wordEdit(next, 0, next.plain.text);
+      edits.push(...(edit ? [edit] : printedIn(next)));
+    }
     if (plain === "-H" || plain === "--header") {
       const named = /^([^:]+):[ \t]*([\s\S]+)$/.exec(next.plain.text);
       if (named && (secretName(named[1]!.trim()) || secretValue(named[1]!.trim(), named[2]!))) { const edit = wordEdit(next, next.plain.text.length - named[2]!.length, named[2]!); if (edit) edits.push(edit); }
     }
     if ((plain === "-u" || plain === "--user") && next.plain.text.includes(":")) {
       const password = next.plain.text.slice(next.plain.text.indexOf(":") + 1);
-      if (!reference(password)) { const edit = wordEdit(next, next.plain.text.length - password.length, password); if (edit) edits.push(edit); }
+      const edit = reference(password) ? undefined : wordEdit(next, next.plain.text.length - password.length, password);
+      edits.push(...(edit ? [edit] : printedIn(next)));
     }
   });
   // `--header=Name: value`, `--user=name:password`.

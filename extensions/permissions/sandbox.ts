@@ -739,6 +739,8 @@ export function createSandbox(options: SandboxOptions) {
   }
 
   const api = {
+    /** Whether this computer can have a sandbox at all: it needs macOS. */
+    available: (options.platform ?? process.platform) === "darwin",
     start,
     /**
      * At the very start of session_start, before anything waits: this bash takes the place of Pi's, whatever the switch
@@ -804,7 +806,7 @@ export function createSandbox(options: SandboxOptions) {
     },
     /** Until the user's next message. */
     pause(): void { pausedAt = options.message(); },
-    state: () => ({ enabled: settings.enabled, forSession: session.on, inPass: inPass(), inPassForSession: session.inPass !== undefined, usedInPass: usedInPass(), folders: session.folders, broken: (fresh(), broken), ready: live(), failure, paused: paused(), available: (options.platform ?? process.platform) === "darwin", untranslatable: live() ? notHeld() : [] }),
+    state: () => ({ enabled: settings.enabled, forSession: session.on, inPass: inPass(), inPassForSession: session.inPass !== undefined, usedInPass: usedInPass(), folders: session.folders, broken: (fresh(), broken), ready: live(), failure, paused: paused(), available: api.available, untranslatable: live() ? notHeld() : [] }),
     // The page shows what the file holds now, including what another session changed.
     settings: () => fresh(),
     /** What sandboxed commands can change and reach, for the model; nothing while it is not running. */

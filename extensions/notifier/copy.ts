@@ -217,25 +217,26 @@ export const words = {
     folder: "Your folder",
     folderHelp: (path: string) => `Your adapters go in this folder, one file for each extension: ${path}`,
     yours: "yours",
-    shipped: "comes with the pack",
+    shipped: "comes with the extension",
     unused: "not used",
     notHeard: "nothing heard yet",
     heard: (time: string) => `last heard ${time}`,
     /** Events of the extension came that none of the adapter's entries matched, and none since that did. */
     unmatched: (time: string) => `not recognized since ${time}`,
     notLoaded: "extension not found",
-    /** Where the adapter is, whether it takes the place of the shipped one, and the entries that cannot be used. */
+    /** Where the adapter is, whether it takes the place of the one its extension brings, and the entries that cannot be used. */
     about: (origin: "shipped" | "yours", file: string, dropped: readonly string[], replaces = false) =>
-      `${origin === "yours" ? `Your adapter is ${file}.` : `This adapter comes with the pack (${file}).`}${replaces ? " It is used in place of the adapter that comes with the pack." : ""}${dropped.length ? ` ${dropped.length === 1 ? "1 entry" : `${dropped.length} entries`} cannot be used.\n${dropped.join("\n")}` : ""}`,
+      `${origin === "yours" ? `Your adapter is ${file}.` : `This adapter comes with the extension (${file}).`}${replaces ? " It is used in place of the adapter that comes with the extension." : ""}${dropped.length ? ` ${dropped.length === 1 ? "1 entry" : `${dropped.length} entries`} cannot be used.\n${dropped.join("\n")}` : ""}`,
     unmatchedHelp: (name: string) => `Events from ${name} arrived in this session, but none of them had the fields that this adapter reads. If this continues, the extension possibly changed what it sends. Press Enter to connect it again.`,
     notLoadedHelp: (name: string, origin: "shipped" | "yours") => `No extension with a command or a tool has the name ${name} in this session, and no event from it was heard.${origin === "yours" ? ` If its extension is listed under “Not connected” with another name, choose it there and choose “${words.connect.sameAs(name)}”.` : ""}`,
-    problem: (why: string, file: string, replaces = false) => `${file} cannot be used because ${why}.${replaces ? " The adapter that comes with the pack is not used in its place." : ""}`,
+    problem: (why: string, file: string, replaces = false) => `${file} cannot be used because ${why}.${replaces ? " The adapter that comes with the extension is not used in its place." : ""}`,
     issue: (issue: AdapterIssue): string => {
       switch (issue.kind) {
         case "not-json": return "it is not valid JSON";
         case "wrong-version": return 'it does not have "v": 1';
         case "bad-source": return 'its "source" is not a valid extension name (use lowercase letters, digits and single hyphens)';
         case "source-mismatch": return `its "source" does not match the file name (${issue.name})`;
+        case "source-of-another": return `its "source" is not the name of the extension (${issue.name})`;
         case "bad-lists": return 'its "events" or "dialogs" field is not a list';
         case "folder-broken-link": return "it is a link to a folder that does not exist";
         case "folder-unreadable": return "the folder could not be read";

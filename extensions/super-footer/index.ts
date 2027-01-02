@@ -128,8 +128,10 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
   let active = false;
   /** The session shown, while the footer is in it: where a sync's change of the settings is read. */
   let shownCtx: ExtensionContext | undefined;
-  /** The user asked the skill for a change in this turn. */
+  /** The user asked the skill for a change, in this turn or in one before it (`skillAsked`). */
   let skillTurn = false;
+  /** The skill was asked and no change has come yet: it asks the user first, and writes in a later turn. */
+  let skillAsked = false;
   let changedInTurn = false;
   let gathered: string[] | undefined;
   let gatherTimer: unknown;
@@ -577,7 +579,7 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     sawReplaced(ctx);
     refresh(ctx);
     if (!event.streamingBehavior) {
-      skillTurn = event.text.trimStart().startsWith(SKILL);
+      skillTurn = skillAsked || event.text.trimStart().startsWith(SKILL);
       changedInTurn = false;
     }
   });
@@ -632,6 +634,7 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     resetClock();
     refresh(ctx);
     if (skillTurn) reportSkillTurn(ctx);
+    skillAsked = skillTurn && !changedInTurn && !store.state.problem;
     skillTurn = false;
     changedInTurn = false;
     running.clear();
@@ -669,7 +672,7 @@ export default function superFooter(pi: ExtensionAPI, options: Options = {}): vo
     phase = undefined;
     stopClock();
     resetClock();
-    skillTurn = changedInTurn = false;
+    skillTurn = skillAsked = changedInTurn = false;
     git?.dispose();
     unwatchGit();
     extras?.dispose();

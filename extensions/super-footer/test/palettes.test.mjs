@@ -84,7 +84,7 @@ const snapshot = (over = {}) => ({
   usage: { input: 1_200_000, output: 48_000, cacheRead: 890_000, cacheWrite: 12_000, cost: 1.84 }, cacheHit: 94, subscription: false,
   git: { ahead: 0, behind: 0, staged: 1, modified: 2, untracked: 0, conflicts: 0 },
   activity: { tools: [["bash", 2]] }, busy: false, statuses: [{ key: "toolsets", text: "tool set: read-only" }, { key: "permissions", text: "permissions: sandbox on" }],
-  now: 0, counts: { messages: 0, turns: 0, compactions: 0 }, startedAt: undefined, turn: { startedAt: undefined, lastMs: undefined },
+  now: 0, counts: { messages: 0, turns: 0, compactions: 0 }, sessionMs: undefined, turn: { startedAt: undefined, lastMs: undefined },
   speed: { perSecond: 62, now: false }, compactAt: undefined, sessionId: "x", version: "1.5.0", host: { name: "m", remote: false }, container: undefined,
   runtime: undefined, pr: undefined, repo: { operation: undefined, worktree: undefined }, custom: new Map(),
   ...over,
@@ -356,7 +356,7 @@ test("a shade that leaves letters with no color at all is not taken where anothe
   // kept "half of nothing" when judged by the tint alone; the shade taken leaves one.
   const name = "abcdefghijklmnopqrstuvwxyzabcde";
   const gray = (letters) => letters.filter((letter) => oklch(letter).c < 1e-6).length;
-  const over = { fill: "soft", styles: { session: { effect: "rainbow" }, activity: { color: "gray" } } };
+  const over = { fill: "soft", styles: { session: { effect: "rainbow", color: "purple" }, activity: { color: "gray" } } };
   const alone = rainbowLetters("light.json", "nord", over, "256color", ["session"], undefined, name);
   const beside = rainbowLetters("light.json", "nord", over, "256color", ["activity", "session"], undefined, name);
   assert.ok(gray(alone.letters) >= 10, `alone on ${alone.bg}: ${gray(alone.letters)} letters without color`);

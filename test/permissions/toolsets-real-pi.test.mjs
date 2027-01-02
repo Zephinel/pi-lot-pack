@@ -15,6 +15,8 @@ import { temporarySync } from "../support/temporary.mjs";
 
 import { capability } from "../../extensions/shared/capabilities.ts";
 
+/** Whether commands run in the sandbox is lent only where there can be one. */
+const SANDBOX = process.platform === "darwin" ? ["sandboxed"] : [];
 const PERMISSIONS = new URL("../../extensions/permissions/index.ts", import.meta.url).pathname;
 const TOOLSETS = new URL("../../extensions/toolsets/index.ts", import.meta.url).pathname;
 /** The orders two packages installed apart may load in; the package itself lists the tool sets first. */
@@ -195,7 +197,7 @@ for (const [order, entries] of Object.entries(ORDERS)) {
       const before = pi.sessionManager;
       await pi.reload();
       assert.equal(pi.sessionManager, before, "the session's manager is the same object across /reload");
-      for (const key of ["toolFilter", "readOnly", "sandboxed", "internalTools", "codeReader"]) assert.ok(capability(pi.sessionManager, key), key);
+      for (const key of ["toolFilter", "readOnly", ...SANDBOX, "internalTools", "codeReader"]) assert.ok(capability(pi.sessionManager, key), key);
       assert.deepEqual(capability(pi.sessionManager, "readOnly")(), { network: true });
       assert.equal((await capability(pi.sessionManager, "toolFilter")({ toolName: "write", toolCallId: "w1", input: {} }, { cwd: pi.sessionManager.getCwd() }))?.block, true);
     } finally { await end(); }
@@ -224,7 +226,8 @@ test("the permission extension alone loads with no /toolset, and lends what it h
     assert.equal(pi.extensionRunner.getRegisteredCommands().some((command) => command.name === "toolset"), false);
     await pi.prompt("/permissions status");
     assert.equal(capability(pi.sessionManager, "toolFilter"), undefined);
-    assert.ok(capability(pi.sessionManager, "sandboxed"));
+    assert.ok(capability(pi.sessionManager, "codeReader"));
+    assert.equal(capability(pi.sessionManager, "sandboxed") !== undefined, SANDBOX.length > 0);
   } finally { await end(); }
 });
 

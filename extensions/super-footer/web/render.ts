@@ -179,6 +179,10 @@ export interface Frame {
   readonly rowGap: boolean;
 }
 
+/** Whether the footer would look different with these values of a setting: one that changes nothing in it is not shown. */
+export const changes = (drawing: Drawing, values: readonly Partial<Settings>[]): boolean =>
+  new Set(values.map((value) => JSON.stringify(draw(drawing, { ...drawing.settings, ...value }, drawing.width)))).size > 1;
+
 /** The footer as the terminal draws it now: each row on its own line, without the blank lines between rows. */
 export function frameOf(drawing: Drawing): Frame {
   const { lines, hidden } = draw(drawing, drawing.settings, drawing.width);

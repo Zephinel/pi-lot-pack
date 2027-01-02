@@ -3,7 +3,7 @@
  * arguments.
  */
 import { DEFAULT_ASSIGNABLE, neverAssignable, transparentAssignment } from "./variables.ts";
-import { allowIds, analyzeCommand, changesShell, gitOptions, matchCommandRules, matchingRules, PATH_STATE, strongestRule, runnerOf, rawTextIsDangerous, scriptAtStart, ruledByFolder, suggestPrefix, unknownRunner, unwrapLayers, type CommandAnalysis } from "./commands.ts";
+import { allowIds, analyzeCommand, changesShell, gitOptions, matchCommandRules, matchingRules, PATH_STATE, readings, strongestRule, runnerOf, rawTextIsDangerous, scriptAtStart, ruledByFolder, suggestPrefix, unknownRunner, unwrapLayers, type CommandAnalysis } from "./commands.ts";
 import { PI_FOLDER } from "./defaults.ts";
 import { judgedUse, knownUses, need, onlyUser } from "./need.ts";
 import { absolutize, contains, writtenPath, expandHome, globBase, isSecret, looksLikePath, onlyBaseline, onlyShared, openedByPi, pathFact, protection, resolveAbsolute, resolvePath, zoned, zoneOf } from "./paths.ts";
@@ -469,6 +469,7 @@ function readCommand(line: ShellLine, written: SimpleCommand): void {
   const { paths } = reading;
   const listed = runnerOf(simple.words);
   commandPaths(line, reading, listed);
+  refusedNames(line, reading, listed && "runner" in listed ? listed.runner : simple.words, simple.kinds);
   const first = simple.words[0]?.slice(simple.words[0].lastIndexOf("/") + 1);
   // Only a real assignment counts: `NAME=value` in front, or an argument of export and its kin.
   const declares = first !== undefined && /^(?:export|declare|typeset|local|readonly|unset)$/.test(first);
@@ -663,6 +664,30 @@ function commandPaths(line: ShellLine, reading: CommandReading, listed: ReturnTy
       }
     }
   }
+}
+
+/**
+ * A word that does not look like a path (`tar cf a.tar vault`) can still name a folder the user refused, for a program
+ * that does not say what its words are. A guess: it may as well name something else (`npm run vault`).
+ */
+function refusedNames(line: ShellLine, reading: CommandReading, words: readonly string[], kinds: SimpleCommand["kinds"]): void {
+  const { rules, env } = line;
+  const { kind } = reading.analysis;
+  const git = /^(?:.*\/)?git$/.test(words[0] ?? "");
+  if (line.cwdUnknown || ((kind === "readonly" || kind === "file") && !git) || !rules.directories.some((directory) => directory.access === "blocked")) return;
+  // Of a runner only its own words are given: what it runs is judged as a line of its own.
+  reading.fromOwnWord = true;
+  reading.macos = undefined;
+  for (const cwd of line.cwds) words.forEach((word, index) => {
+    if (index === 0 || kinds[index] === "unfollowed") return;
+    for (const value of readings(word)) {
+      if (looksLikePath(value)) continue;
+      for (const raw of kinds[index] === "glob" ? expand(line, value, cwd) ?? [] : [unmark(value).text]) {
+        const fact = pathFact(raw, "unknown", cwd, rules, env, spelledIn(line, cwd));
+        if (fact.zone === "refused") addPath(line, reading, fact, true, true);
+      }
+    }
+  });
 }
 
 /** What a command leaves for the commands after it: whether the shell may have changed, HOME, and the directory, followed where it can be. */

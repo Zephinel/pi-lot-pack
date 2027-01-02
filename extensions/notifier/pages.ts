@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { copyToClipboard } from "../shared/clipboard.ts";
+import { type Copied, copyToClipboard } from "../shared/clipboard.ts";
 import { dialogs, type Acted, type DialogContext, type Option, type Shown } from "../shared/dialog.ts";
 import { pickPath } from "../shared/path-picker.ts";
 import { showThinking } from "../shared/prompt-view.ts";
@@ -63,11 +63,13 @@ const dimmedWhenOff = (config: NotifierConfig): Pick<Shown, "style"> => (config.
 export interface Connecting {
   /** The extensions this session loaded, as Pi lists them now (`connect.ts`); `undefined` when Pi cannot say. */
   extensions?: () => readonly Loaded[] | undefined;
-  copy?: (text: string) => Promise<void>;
+  copy?: (text: string) => Promise<Copied>;
 }
 
 /** A command put in the editor is put there once the page is closed, as the editor is not shown before. */
-export async function openNotifications(context: DialogContext, registry: Registry = createRegistry(), { extensions = () => [], copy = copyToClipboard }: Connecting = {}): Promise<void> {
+export async function openNotifications(context: DialogContext, registry: Registry = createRegistry(), { extensions = () => [], copy: toClipboard = copyToClipboard }: Connecting = {}): Promise<void> {
+  /** Fails too where only the remote computer's clipboard took it: the user cannot paste it here. */
+  const copy = async (text: string): Promise<void> => { if ((await toClipboard(text)).where !== "here") throw new Error("copied on the remote computer only"); };
   const screen = hold(context as never) as unknown as { context: DialogContext & { ui: UI }; end(): void };
   const { ui: shown } = screen.context;
   /** Text for the editor, given to it once the page is closed: the command for Pi, or a prompt the clipboard did not take. */
@@ -122,7 +124,7 @@ export async function openNotifications(context: DialogContext, registry: Regist
       if (isStandardEvent(event)) {
         const senders = [...(registry.senders.get(event) ?? [])];
         if (!senders.length) {
-          // Only a broken file in place of one that comes with the pack is named: an unrelated file is not why.
+          // Only a broken file in place of one that an extension brings is named: an unrelated file is not why.
           const broken = registry.adapters.filter((adapter) => adapter.problem && adapter.origin === "yours" && adapter.replaces?.includes(event)).map((adapter) => adapter.name);
           return { value: words.noSender, note: broken.length ? words.noSenderBroken(broken) : words.noSenderNote };
         }
@@ -260,7 +262,7 @@ export async function openNotifications(context: DialogContext, registry: Regist
       const fileOf = (name: string) => path.join(userAdaptersFolder(), `${name}.json`);
       const state = local();
       const notNeeded = new Set(state.notNeeded);
-      const all = loaded();
+      const all = [...loaded()].sort((a, b) => a.name.localeCompare(b.name));
       const adapted = (one: Loaded) => [...usable].some((name) => isNamed(one, name));
       const linked = all.filter((one) => !adapted(one) && usable.has(state.sameAs[one.name] ?? ""));
       const pending = all.filter((one) => ![...read].some((name) => isNamed(one, name)) && !linked.includes(one) && existsSync(fileOf(one.name)));

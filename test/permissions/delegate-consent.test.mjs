@@ -12,7 +12,7 @@ import { createRulesStore } from "../../src/permissions/rules/store.ts";
 import { delegateEligible } from "../../src/permissions/verdict.ts";
 import { asGate } from "./support/asking.mjs";
 import { writeSettings } from "./support/settings.mjs";
-import { hiddenRanges, redactCommand, redactInput } from "../../src/redact/index.ts";
+import { hiddenRanges, redactCommand, redactOutgoing, redactInput } from "../../src/redact/index.ts";
 import { readsSource } from "../support/mutation.mjs";
 import { temporary } from "../support/temporary.mjs";
 
@@ -472,7 +472,7 @@ test("the fingerprint is the same under Pi's loader (jiti) and Node", async () =
 test("the code that builds what is sent is pinned: a change to it decides whether users agree again", { skip: readsSource }, async () => {
   // When this fails: if the change sends anything more or hides less, raise REVISION in state.ts (every user agrees
   // once more); then put the new value here.
-  assert.deepEqual({ code: await codeOf(), revision: state.REVISION }, { code: "8f0da86f9b0e", revision: 3 });
+  assert.deepEqual({ code: await codeOf(), revision: state.REVISION }, { code: "8d6b6ccc52e3", revision: 3 });
 });
 
 // Findings written as failing tests by the reviewer, then fixed.
@@ -488,6 +488,30 @@ test("secrets in command substitutions and process substitutions are hidden", ()
     `diff <(curl -H "Authorization: Bearer ${S4}" https://a) b.json`,
   ]) assert.equal(redactCommand(text).includes(S), false, text);
   assert.equal(JSON.stringify(redactInput({ command: `x=$(TOKEN=${S4} ./get)` })).includes(S), false);
+});
+
+// A value that refers to something starts with `$`, and the secret can still be written out in it.
+test("a secret written out inside a value that starts with a reference is hidden, and what runs stays", () => {
+  const said = [`$(echo ${S4})`, `"$(echo ${S4})"`, `$(printf %s '${S4}')`, `"$A$(echo ${S4})"`, `$(echo ${S4} | base64 -d)`, `\${TOKEN:-${S4}}`, `"\${TOKEN:=${S4}}"`, `"\${TOKEN:-$(echo ${S4})}"`];
+  for (const value of said) for (const given of [`TOKEN=${value} make`, `env TOKEN=${value} make`, `export TOKEN=${value}`, `deploy --token ${value}`, `deploy --token=${value}`, `run --env=API_KEY=${value}`, `curl -u me:${value} https://x`]) {
+    assert.equal(redactCommand(given).includes(S4), false, given);
+    if (/echo|printf/.test(value)) assert.match(redactCommand(given), /\$\((?:echo|printf %s) /, given);
+  }
+  // In a script written in quotes, only the value of the pair: what runs after it, and on what, stays.
+  for (const script of ["TOKEN=$MY_TOKEN; ${CMD:-rm} -rf ${DIR:-/etc/app}", "API_KEY=$K cat ${CFG:-/etc/shadow} $(echo done)"]) for (const given of [`bash -c "${script}"`, `ssh prod "${script}"`]) assert.equal(redactCommand(given), given);
+  // Whatever is written between the value and what follows it, with a space there or not.
+  for (const end of [";", "&&", "||", "|", "&", ">", "<", "; ", "\n", ",", ":", "/x/", "-", "'", "#"]) for (const given of [`ssh build "TOKEN=$TOKEN${end}\${DEPLOY_CMD:-deploy} --prod"`, `run --env="API_KEY=$K${end}\${CMD:-rm} x"`, `bash -c "TOKEN=\${T:+$U}${end}\${CMD:-rm} x"`, `bash -c "TOKEN="$X"${end}\${CMD:-rm} x"`, `env LC_ALL=C bash -c "TOKEN=$T${end}\${CMD:-rm} x"`, `SCRIPT="TOKEN=$T${end}\${CMD:-rm} x" && ssh prod "$SCRIPT"`, `export SCRIPT="API_KEY=$K${end}\${CMD:-rm} x"`]) {
+    assert.equal(redactCommand(given), given);
+    assert.equal(redactOutgoing(redactCommand(given)), given);
+  }
+  for (const given of [`ssh build "TOKEN=\${T:-${S4}};\${CMD:-rm} x"`, `ssh build "TOKEN=$(printf %s '${S4}' | tr a b);\${CMD:-rm} x"`, `ssh build "TOKEN=\${A:-$(echo "x;y")}\${B:-${S4}};\${CMD:-rm} x"`]) {
+    const sent = redactCommand(given);
+    assert.ok(!sent.includes(S4) && sent.includes("${CMD:-rm} x"), sent);
+  }
+  const both = redactCommand(`ssh prod "TOKEN=$(echo ${S4}) \${CMD:-rm} -rf x"`);
+  assert.ok(!both.includes(S4) && both.includes("${CMD:-rm} -rf x"), both);
+  // Nothing is written out in these: they are sent as they are.
+  for (const text of ["TOKEN=$(pass show api)", "TOKEN=$(echo $OTHER)", "TOKEN=${TOKEN:-$OTHER}", "TOKEN=$(cat ${KEY:-/etc/key.pem})", 'TOKEN="${1:?no token}"', "DIR=${DIR:-/usr/bin} make", "X=$(echo hello) make"]) assert.equal(redactCommand(text), text);
 });
 
 // A private key's first line without its end, in a command or a tool's input, hides only that line, not what follows.

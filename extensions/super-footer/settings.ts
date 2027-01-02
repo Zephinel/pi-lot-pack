@@ -133,10 +133,10 @@ export function parseSettings(text: string, words: Words): Parsed {
       if (typeof kept !== "object" || kept === null || Array.isArray(kept)) return { ok: false, why: words.settings.inPreset(name, words.settings.start) };
       // A key it does not know came with the preset's changes: told, as there, and kept.
       for (const key of Object.keys(kept)) if (!(PROFILE_KEYS as readonly string[]).includes(key)) unknown.push(`presets.${name}.start.${key}`);
-      const first = readProfile(kept as Record<string, unknown>, startOf(name, start), known, words);
+      const first = readProfile(kept as Record<string, unknown>, startOf(name, start), known, words, (key) => unknown.push(`presets.${name}.start.${key}`));
       if (typeof first === "string") return { ok: false, why: words.settings.inPresetStart(name, first) };
     }
-    const read = readProfile(changed, startOf(name, start), known, words);
+    const read = readProfile(changed, startOf(name, start), known, words, (key) => unknown.push(`presets.${name}.${key}`));
     if (typeof read === "string") return { ok: false, why: words.settings.inPreset(name, read) };
     if (name === use) { profile = read; from = start; }
   }
@@ -147,8 +147,11 @@ export function parseSettings(text: string, words: Words): Parsed {
 /** A key's value, or what it is when the file does not give it: `null` is a value, a wrong one. */
 const given = <T>(value: unknown, otherwise: T): unknown => (value === undefined ? otherwise : value);
 
+/** What a row can have. */
+const ROW_KEYS = ["left", "right", "above"];
+
 /** A preset's entry read over how the preset came: the whole footer, or why it cannot be used. */
-function readProfile(document: Record<string, unknown>, start: Profile, known: (name: string) => boolean, words: Words): Profile | string {
+function readProfile(document: Record<string, unknown>, start: Profile, known: (name: string) => boolean, words: Words, unknown: (key: string) => void): Profile | string {
   let rows = start.rows;
   if (document.rows !== undefined) {
     if (!Array.isArray(document.rows) || document.rows.length < 1 || document.rows.length > MAX_ROWS) return words.settings.rows;
@@ -157,6 +160,7 @@ function readProfile(document: Record<string, unknown>, start: Profile, known: (
     // Each name in one place only: two of one module would show it twice, and move twice.
     const placed = new Set<string>();
     for (const [index, row] of document.rows.entries()) {
+      if (isObject(row)) for (const key of Object.keys(row)) if (!ROW_KEYS.includes(key)) unknown(`rows[${index}].${key}`);
       const { left = [], right = [], above = false } = (typeof row === "object" && row !== null && !Array.isArray(row) ? row : { left: 0 }) as Record<string, unknown>;
       if (typeof above !== "boolean") return words.settings.row(index);
       if (!isList(left) || !isList(right)) return words.settings.row(index);

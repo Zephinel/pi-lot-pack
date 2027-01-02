@@ -45,6 +45,11 @@ export interface Part {
   readonly frame?: true;
   /** A background tinted from this color: an item with a block (`blockOf` in `skins.ts`). */
   readonly fill?: Tone;
+  /**
+   * The state a full block takes in place of `fill`: it has one color, so the cells of `context.bar` cannot show in it
+   * which line the context passed. Only the terminal's colors say which blocks are full (`tinted` in `view.ts`).
+   */
+  readonly state?: Tone;
   /** Drawn in the tint of `tone` with no background: the round ends and arrows of those blocks. */
   readonly edge?: boolean;
   /** Which block this part belongs to: its colors and weight follow it. */
@@ -64,7 +69,7 @@ export interface Part {
   readonly letterRole?: import("../palettes.ts").Role;
   /** That pill's color, filled in when the row is laid out; none: the terminal's background. */
   /** The pill an end or arrow stands on, with that pill's effect: a breathing pill's color breathes under the arrow too. */
-  readonly under?: { readonly tone: Tone; readonly form?: BlockForm; readonly role?: import("../palettes.ts").Role; readonly shade?: Shade; readonly effect?: Effect; readonly chosen?: boolean };
+  readonly under?: { readonly tone: Tone; readonly state?: Tone; readonly form?: BlockForm; readonly role?: import("../palettes.ts").Role; readonly shade?: Shade; readonly effect?: Effect; readonly chosen?: boolean };
   /** 1: the other shade of the role's color, for a pill next to one of the same color (set when the row is laid out). */
   readonly shade?: Shade;
   /**
@@ -121,8 +126,8 @@ export interface Snapshot {
   readonly now: number;
   /** Counted in the session file, every branch: messages of the user and Pi, the user's alone, compactions. */
   readonly counts: { readonly messages: number; readonly turns: number; readonly compactions: number };
-  /** When the session began, from its header. */
-  readonly startedAt: number | undefined;
+  /** The time used in the session up to `now`, in ms, without the breaks between its messages (`BREAK_MS`). */
+  readonly sessionMs: number | undefined;
   /** The turn going on began then; the last one took this long. */
   readonly turn: { readonly startedAt: number | undefined; readonly lastMs: number | undefined };
   /** Tokens a second of Pi's last answer. */

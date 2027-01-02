@@ -33,7 +33,7 @@ The first time a sound plays on a computer when Pi finishes or stops because of 
 
 ## Events of other extensions
 
-Extensions emit events of their own on Pi's event bus. An **adapter**, a JSON file for each extension, says which of them are which notifications. Pi-lot Pack comes with the adapters of its own extensions. Yours are in `~/.pi/agent/pi-lot-pack/notifier-adapters/<extension>.json`.
+Extensions emit events of their own on Pi's event bus. An **adapter**, a JSON file for each extension, says which of them are which notifications. An extension can bring its own adapter, as each extension of Pi-lot Pack does. Notifier uses it once both are installed, from one package or from several. For any other extension, you make the adapter. Your adapters are in `~/.pi/agent/pi-lot-pack/notifier-adapters/<extension>.json`.
 
 ![Pi's own events go straight to Notifier: Pi finishes, stops with an error, or asks you something. An event of another extension goes through an adapter, which says which notification it is. Notifier then follows your settings for the event: a desktop notification, a sound, and, both off by default, the terminal bell or your command.](images/how-an-event-is-sent.webp)
 
@@ -78,7 +78,7 @@ Under Pi's agent folder (`~/.pi/agent` unless Pi is configured otherwise):
 | `pi-lot-pack/notifier-local.json` | What is true of this computer only. Do not sync it |
 | `pi-lot-pack/notifier-adapters/` | Your adapters, one JSON file for each extension |
 | `pi-lot-pack/notifier-sounds/` | The sounds you imported. Import and remove them in `/notifier` |
-| `pi-lot-pack/notifier.debug.log` | The debug log, with `"debug": true` in the settings |
+| `pi-lot-pack/notifier.debug.log` | The debug log, written with `"debug": true` in the settings. Warnings about settings that cannot be used are always written |
 
 A usual `notifier.json` for Ghostty:
 
@@ -101,7 +101,7 @@ A usual `notifier.json` for Ghostty:
 
 Every setting, the template variables of titles and messages, sounds and the command hook: [settings](../../docs/notifier/settings.md).
 
-`notifier-local.json` stores machine-specific state: test notification results, terminal-notification prompt answers, extensions marked as not needed or linked to a renamed adapter, adapters confirmed working, and whether the first sound was explained. Sync's templates exclude it, though a custom sync item covering the whole `pi-lot-pack` folder still copies it.
+`notifier-local.json` stores machine-specific state: test notification results, terminal-notification prompt answers, working adapters, and whether the first sound was explained. It also records extensions marked as not needed or linked to a renamed adapter. Sync's templates exclude it, though a custom sync item covering the whole `pi-lot-pack` folder still copies it.
 
 With `"debug": true`, the log goes only to `~/.pi/agent/pi-lot-pack/notifier.debug.log` (rotating at 5 MB to `.old-<timestamp>-<pid>`, keeping up to about 15 MB of old logs):
 

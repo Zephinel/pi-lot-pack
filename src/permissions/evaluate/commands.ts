@@ -562,7 +562,7 @@ export function unknownRunner(words: readonly string[], asked: readonly (readonl
 // `.` (`-xc~/x`, `-i.env`, `-xf.env`). After letters run together a `/` is not read: `-czf/etc/x` and `-Iinclude/x`
 // look alike, and the second names a folder in the project. A lone `/` is a separator (`awk -F/`, `sort -t/`), not
 // the root: a rule added to this reading, a patch; `-C/` is not read either.
-function readings(word: string): string[] {
+export function readings(word: string): string[] {
   const named = NAMED.exec(word);
   if (named) return [...new Set([word, word.slice(named[0].length), word.slice(NAMES.exec(word)![0].length)])];
   if (!/^-[A-Za-z]/.test(word)) return [word];

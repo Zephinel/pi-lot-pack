@@ -2,7 +2,7 @@
 
 ## Before you start
 
-Open an issue first for anything larger than a fix, so that the change and its cost to users can be agreed before the code. A new check that can block a tool call, or a new step the user must take, needs a reason: what it protects, what the user sees, and how they get past it.
+Open an issue first for anything larger than a fix, so that the change and its cost to users can be agreed before the code. Any new blocking check or extra user step needs a clear reason: what it protects, what the user sees, and how to recover.
 
 ## Run a checkout
 

@@ -640,7 +640,7 @@ function notDrawnWhy(id) {
 let mood = "all";
 
 function drawPanel() {
-  if (unchanged($("panel"), [S.fill, S.join, S.ends, S.fillColor, S.styles, S.palette, S.samples, S.palettes, mood, S.choices, W])) return;
+  if (unchanged($("panel"), [S.fill, S.join, S.ends, S.changes, S.fillColor, S.styles, S.palette, S.samples, S.palettes, mood, S.choices, W])) return;
   say($("fill-label"), W.fill);
   say($("fill-help"), W.fillHelp);
   drawFills([null, ...S.choices.fills].map((fill) => [fill, tile(W.fillNames[fill ?? "default"], S.samples.fills[fill ?? "default"], (S.fill ?? null) === fill, { type: "fill", fill })]));
@@ -653,13 +653,13 @@ function drawPanel() {
     say($(`${group}-label`), W.joinGroups[group]);
     $(`joins-${group}`).replaceChildren(...joins.map((join) => tile(W.joinNames[join], S.samples.joins[join], S.join === join, { type: "join", join })));
   }
-  // Ends are only on blocks: with none in the footer there is nothing to choose.
-  const blocks = footerHasBlocks() || Object.values(S.styles).some((style) => style.block && style.block !== "text");
+  // Where no end changes the footer there is nothing to choose.
+  const ends = S.changes.ends;
   for (const side of S.choices.endSides) {
-    $(`ends-${side}-field`).hidden = !blocks;
+    $(`ends-${side}-field`).hidden = !ends;
     say($(`ends-${side}-label`), W.endsOf[side]);
     say($(`ends-${side}-help`), W.endsHelp[side]);
-    $(`ends-${side}`).replaceChildren(...(blocks ? S.choices.ends.map((end) => tile(W.endNames[end], S.samples.ends[side][end], S.ends[side] === end, { type: "ends", side, end })) : []));
+    $(`ends-${side}`).replaceChildren(...(ends ? S.choices.ends.map((end) => tile(W.endNames[end], S.samples.ends[side][end], S.ends[side] === end, { type: "ends", side, end })) : []));
   }
   say($("colors-label"), W.colors);
   say($("colors-help"), W.colorsHelp);
@@ -738,11 +738,12 @@ function makeColorDrawer(fill) {
 
 /** Effects, the gap between rows and the space around the text: in the side panel, under Effects. */
 function drawSettings() {
-  if (unchanged($("switches"), [S.effects, S.rowGap, S.padding, S.choices, W])) return;
+  if (unchanged($("switches"), [S.effects, S.rowGap, S.padding, S.changes, S.choices, W])) return;
   say($("effects-label"), W.effects);
   say($("effects-help"), W.effectsHelp);
   $("switches").replaceChildren(...S.choices.switches.map((name) => switchRow(W.switches[name].label, S.effects[name], (on) => act({ type: "switch", name, on }), W.switches[name].help)));
   $("gap").replaceChildren(switchRow(W.rowGap, S.rowGap, (on) => act({ type: "rowGap", on }), W.rowGapHelp));
+  $("padding-field").hidden = !S.changes.padding;
   say($("padding-label"), W.padding);
   say($("padding-help"), W.paddingHelp);
   $("paddings").replaceChildren(...S.choices.paddings.map((padding) => segment(String(padding), S.padding === padding, () => act({ type: "padding", padding }))));

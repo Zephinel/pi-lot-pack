@@ -228,6 +228,19 @@ test("Add a file or folder… starts in the Pi folder and goes above it; the Pi 
   await view.close();
 });
 
+test("Add a file or folder… with the rules of Permissions: added, and the notice says what they do on the other computers", async () => {
+  mkdirSync(join(agentDir, "pi-lot-pack/permissions/state"), { recursive: true });
+  const view = await opened();
+  await addFolder(view, target);
+  await until(() => text(view.shown()).includes("This location has no items yet."), "the location's page");
+  await view.go(DOWN, ENTER);
+  await view.go(TAB, ENTER, join(agentDir, "pi-lot-pack/permissions"), ENTER);
+  await until(() => view.terminal.saw("Added pi-lot-pack/permissions. The next sync puts it on this location. It holds the rules and settings of Permissions: on each computer where it is on, they decide what Pi can do."), () => view.shown().join("\n"));
+  const { targets } = JSON.parse(readFileSync(join(agentDir, "pi-lot-pack/sync.json"), "utf8"));
+  assert.deepEqual(Object.values(targets).flatMap((one) => one.pending ?? []).map((item) => item.path), ["pi-lot-pack/permissions"]);
+  await view.close();
+});
+
 test("Add a file or folder… outside the Pi folder adds it as ~/… and syncs it there; not the home folder itself, a path that holds the Pi folder or leads into it, a name not usable everywhere, or a path outside the home folder", async () => {
   mkdirSync(join(home, "notes"), { recursive: true });
   writeFileSync(join(home, "notes", "todo.md"), "t");
@@ -609,6 +622,22 @@ test("a second computer that adds a location with items on it: they are turned o
   assert.match(row(view.shown(), "settings.json"), /settings\.json\s+on/);
   assert.match(row(view.shown(), "extensions"), /extensions\s+off/);
   assert.match(row(view.shown(), "~/.zshrc"), /~\/\.zshrc\s+off/);
+  await view.close();
+});
+
+test("the rules of Permissions on a location: not turned on for a second computer, the row says what they do, and the user can turn them on", async () => {
+  mkdirSync(target, { recursive: true });
+  const backend = fsDriver.create({ folder: target }, { folder: home });
+  assert.equal(await addToList(backend, [settings, { id: "rules", path: "pi-lot-pack/permissions/state/user.json", kind: "file" }]), "done");
+  const view = await opened();
+  await addFolder(view, target);
+  await until(() => view.terminal.saw("Added target. Turned on 1 item already on target. 1 item on target can change what Pi is allowed to do and stays off. Turn it on only if you trust every computer that syncs target."), () => view.shown().join("\n"));
+  await until(() => row(view.shown(), "pi-lot-pack/permissions"), "the location's page");
+  assert.match(row(view.shown(), "pi-lot-pack/permissions"), /\s+off/);
+  await to(view, "pi-lot-pack/permissions");
+  assert.ok(says(view.shown(), "the rules from your other computers also decide what Pi can do here"), view.shown().join("\n"));
+  await view.go(" ");
+  await until(() => /\s+on\s*$/.test(row(view.shown(), "pi-lot-pack/permissions") ?? ""), () => view.shown().join("\n"));
   await view.close();
 });
 
@@ -1031,6 +1060,13 @@ test("one session ticked in a project shows [-] on the list at once; Space then 
   await view.go(ENTER);
   await until(() => row(view.shown(), "All sessions of this project"), () => view.shown().join("\n"));
   assert.match(row(view.shown(), "fix the bug"), /\[ \] .* fix the bug \(this session\)/);
+  // The whole project is ticked as its sessions are, and ticks them.
+  assert.match(row(view.shown(), "All sessions of this project"), /\[ \] All sessions of this project\s*$/);
+  await to(view, "All sessions of this project");
+  await view.go(" ");
+  await until(() => /\[x\] All sessions/.test(row(view.shown(), "All sessions of this project") ?? "") && /\[x\].*fix the bug/.test(row(view.shown(), "fix the bug") ?? ""), () => view.shown().join("\n"));
+  await view.go(" ");
+  await until(() => /\[ \] All sessions/.test(row(view.shown(), "All sessions of this project") ?? ""), () => view.shown().join("\n"));
   await to(view, "fix the bug");
   await view.go(" ");
   await until(() => /\[x\].*fix the bug/.test(row(view.shown(), "fix the bug") ?? ""), () => view.shown().join("\n"));
@@ -1534,7 +1570,7 @@ test("the Sessions tab in Pi's own dialogs: a tab is a row to go to, and a proje
   assert.ok(tab, JSON.stringify(asked, null, 1));
   assert.ok(tab.options.includes("[ ] /work/project (this project): none"), JSON.stringify(tab.options));
   assert.equal(tab.options.some((option) => option.startsWith("Select several")), false);
-  assert.ok(asked.some((one) => one.options.some((option) => option.startsWith("All sessions of this project"))), "the project opened");
+  assert.ok(asked.some((one) => one.options.some((option) => option.startsWith("[ ] All sessions of this project"))), "the project opened");
 });
 
 /** Moves the cursor down to the row with `wanted`, in the list or in the actions below it. */

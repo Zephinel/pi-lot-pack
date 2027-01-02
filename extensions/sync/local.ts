@@ -22,7 +22,7 @@ import { basename, dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 
 import type { Item } from "./manifest.ts";
-import { anyCase, below, cleanPath, diagnosticsPaths, inHome, isOwn, isSystemFile, isUnfinished, joinPath, localPath, matches, ownFolder, sessionsFolder, settingsPath, unfinishedIn } from "./paths.ts";
+import { anyCase, below, cleanPath, diagnosticsPaths, inHome, isOwn, isSystemFile, isUnfinished, joinPath, leavesOut, localPath, matches, ownFolder, sessionsFolder, settingsPath, unfinishedIn } from "./paths.ts";
 import { parseObject, project, viewText, type JsonObject } from "./transform.ts";
 
 /** Pi's own settings, relative to the agent folder: written under Pi's lock. */
@@ -165,7 +165,7 @@ export async function scanItem(agentDir: string, item: Item): Promise<Scanned> {
     }
   };
   const visit = async (raw: string, name: string, path: string, here: string, to: string, folder: boolean, file: boolean, linked = false) => {
-    if (!folder && !(file && matches(name, item.include, item.exclude))) return;
+    if (folder ? leavesOut(name, item.include, item.exclude) : !(file && matches(name, item.include, item.exclude))) return;
     const why = refused(places, path, to);
     if (why) problems.push({ path, why });
     else if (folder) {
@@ -186,6 +186,7 @@ export async function scanItem(agentDir: string, item: Item): Promise<Scanned> {
     let target;
     try { [target, to] = [await stat(here), realpathSync.native(here)]; } catch { problems.push({ path, why: "unreadable" }); continue; }
     const folder = target.isDirectory();
+    if (folder && leavesOut(name, item.include, item.exclude)) continue;
     // What is not synced is said as such first, whatever else leads to it.
     const why = refused(places, path, to);
     if (why) { problems.push({ path, why }); continue; }

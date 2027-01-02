@@ -185,7 +185,7 @@ export const words = {
       speed: "How fast the model writes, in tokens per second. Live while it writes.",
       turn: "How many messages you sent in the session.",
       elapsed: "How long the turn has run, then how long the last turn took.",
-      "session.time": "How long the session has been open.",
+      "session.time": "The time spent in this session. Pauses of more than 30 minutes do not count.",
       time: "The time of day.",
       "session.id": "The shortened session ID.",
       messages: "Count of your messages and Pi's in the session.",

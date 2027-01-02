@@ -150,16 +150,17 @@ export function compose(snapshot: Snapshot, settings: Settings, words: Words, se
   /** The item in the look, with one light or breath in the whole footer. */
   function finish(item: Item, side: Side): Item {
     const forms = item.forms;
-    // A rainbow on a block: the block is the rainbow's, so the letters keep their colors. Asked of
+    // A rainbow on a block: the block says so, so that the letters keep their colors (`spectrum`). Asked of
     // `effectNow`, as drawing does: one the switches turn off has no block of its own.
     const block = blockOf(join, settings.fill, settings.styles[item.id]?.block);
     const rainbow = block !== "none" && forms.full.some((piece) => effectNow(stillOf(piece), { on: settings.effects, motion: false, frame: 0 }, piece.chosen) === "rainbow");
     // The user's color for the module, else what its color says. It is the block's: with no block
     // it is not drawn, and the letters take only the text color.
     const color = block === "none" ? undefined : settings.styles[item.id]?.color;
-    const role: Role = rainbow ? "spectrum" : color ? colorRole(color) : ROLES[item.id] ?? "neutral";
+    const own: Role = color ? colorRole(color) : ROLES[item.id] ?? "neutral";
+    const role: Role = rainbow ? `spectrum:${own}` : own;
     const fix = (parts: readonly Part[] | undefined) => parts?.map((piece) => ({ ...(piece.effect ? { ...piece, effect: stillOf(piece) } : piece), role }));
     const settled = { full: fix(forms.full)!, ...(forms.short ? { short: fix(forms.short)! } : {}), ...(forms.min ? { min: fix(forms.min)! } : {}) };
-    return { ...item, forms: dressForms(settled, how(side), Boolean(color) && !rainbow, block) };
+    return { ...item, forms: dressForms(settled, how(side), Boolean(color), block) };
   }
 }

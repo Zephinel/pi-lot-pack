@@ -61,14 +61,14 @@ export const costRate: FooterModule = {
   group: "context",
   priority: 25,
   forms(snapshot, words) {
-    if (!snapshot.usage.cost || snapshot.startedAt === undefined || snapshot.now - snapshot.startedAt < RATE_AFTER) return undefined;
-    const hours = (snapshot.now - snapshot.startedAt) / 3_600_000;
+    if (!snapshot.usage.cost || snapshot.sessionMs === undefined || snapshot.sessionMs < RATE_AFTER) return undefined;
+    const hours = snapshot.sessionMs / 3_600_000;
     return { full: [part(words.modules.cost.rate(words.units.cost(snapshot.usage.cost / hours)), "dim")] };
   },
   values: {
     rate: (snapshot, words) => {
-      if (!snapshot.usage.cost || snapshot.startedAt === undefined || snapshot.now - snapshot.startedAt < RATE_AFTER) return undefined;
-      return [part(words.units.cost(snapshot.usage.cost / ((snapshot.now - snapshot.startedAt) / 3_600_000)), "dim")];
+      if (!snapshot.usage.cost || snapshot.sessionMs === undefined || snapshot.sessionMs < RATE_AFTER) return undefined;
+      return [part(words.units.cost(snapshot.usage.cost / (snapshot.sessionMs / 3_600_000)), "dim")];
     },
   },
 };
@@ -116,11 +116,11 @@ export const sessionTime: FooterModule = {
   group: "session",
   priority: 8,
   forms(snapshot, words) {
-    if (snapshot.startedAt === undefined) return undefined;
-    const time = words.units.minutes(Math.max(0, snapshot.now - snapshot.startedAt));
+    if (snapshot.sessionMs === undefined) return undefined;
+    const time = words.units.minutes(snapshot.sessionMs);
     return { full: [part(words.modules.sessionTime(time), "dim")], short: [part(time, "dim")] };
   },
-  values: { time: (snapshot, words) => (snapshot.startedAt === undefined ? undefined : [part(words.units.minutes(Math.max(0, snapshot.now - snapshot.startedAt)), "dim")]) },
+  values: { time: (snapshot, words) => (snapshot.sessionMs === undefined ? undefined : [part(words.units.minutes(snapshot.sessionMs), "dim")]) },
 };
 
 export const time: FooterModule = {

@@ -51,6 +51,30 @@ test("a drawn line reads back as runs: true color, one of the 256, bold, and the
   ]);
 });
 
+test("the spaces around the text are a setting of the page only while a module has a block", () => {
+  const blocks = (over) => stateOf(inputs({ ...DEFAULTS, ...over })).changes.padding;
+  assert.deepEqual([blocks({}), blocks({ fill: "soft" }), blocks({ fill: "solid" }), blocks({ join: "slant" })], [false, true, true, true]);
+  assert.deepEqual([blocks({ styles: { cwd: { block: "soft" } } }), blocks({ fill: "text", styles: { cwd: { block: "solid" } } })], [true, true], "one module's own");
+  const row = [{ left: ["cwd"], right: [] }];
+  const hide = ["status.caveman"];
+  assert.deepEqual([blocks({ rows: row, hide, fill: "soft", styles: { cwd: { block: "text" } } }), blocks({ rows: row, styles: { model: { block: "soft" } } })], [false, false], "no module in the rows has one");
+  // What other extensions show has no name in the rows: it goes to `*`, or to the last row without one.
+  const status = { "status.caveman": { block: "solid" } };
+  for (const rows of [[{ left: ["*"], right: [] }], row]) {
+    assert.deepEqual([blocks({ rows, styles: status }), blocks({ rows, hide, styles: status }), blocks({ rows, styles: { "status.gone": { block: "solid" } } })], [true, false, false]);
+  }
+  // A full row: only the count of the items left out has a block.
+  const segments = ["a.one", "a.two"].map((id, at) => ({ id, text: "Running the integration tests", tone: "muted", priority: 10 * (at + 1) }));
+  const full = { ...DEFAULTS, rows: [{ left: ["*"], right: [] }], fill: "soft", styles: { "a.one": { block: "text" }, "a.two": { block: "text" } }, hide };
+  assert.deepEqual([40, 120].map((width) => stateOf({ ...inputs(full), segments, width }).changes.padding), [true, false]);
+  // Connected, a module without a block has an outline, in round ends only: the ends change it, the spaces do not.
+  const outline = (over) => stateOf(inputs({ ...DEFAULTS, rows: row, hide, join: "slant", styles: { cwd: { block: "text" } }, ...over })).changes;
+  assert.deepEqual([outline({}), outline({ ends: { outer: "flat", inner: "flat" } }), outline({ join: undefined })], [{ padding: false, ends: true }, { padding: false, ends: true }, { padding: false, ends: false }]);
+  const page = pageDom({ ...stateOf(inputs(DEFAULTS)), frame: frameNow(inputs(DEFAULTS)) });
+  const hidden = (over) => { page.dispatch("state", stateOf(inputs({ ...DEFAULTS, ...over }))); return page.element("padding-field").hidden; };
+  assert.deepEqual([hidden({}), hidden({ fill: "soft" }), hidden({})], [true, false, true]);
+});
+
 test("each run carries its characters with the columns Pi counts for each, together as many as the run's", () => {
   const texts = ["~/projects 1.0 $", "中文字", "👨‍👩‍👧 🇨🇳 ❤️ ✓", "é e\u0301", "\ue0b6\ue0b0\ue0bc\ue0c0", "██▎░▒▓", " "];
   for (const text of texts) {

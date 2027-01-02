@@ -20,6 +20,7 @@ export interface Ink {
   readonly text: string;
   readonly tone: Tone;
   readonly fill?: Tone;
+  readonly state?: Tone;
   readonly role?: import("./palettes.ts").Role;
   readonly letterRole?: Part["letterRole"];
   readonly under?: Part["under"];
@@ -88,7 +89,7 @@ const breathAt = (moment: Moment) => (1 - Math.cos((moment.frame / 30) * 2 * Mat
 
 export function inks(part: Part, moment: Moment): Ink[] {
   const ground = part.under?.effect && effectNow(part.under.effect, moment, part.under.chosen) === "breath" ? { underBreath: breathAt(moment) } : {};
-  const base = { ...ground, tone: part.tone, ...(part.fill ? { fill: part.fill } : {}), ...(part.edge ? { edge: true } : {}), ...(part.form ? { form: part.form } : {}), ...(part.role ? { role: part.role } : {}), ...(part.letterRole ? { letterRole: part.letterRole } : {}), ...(part.under ? { under: part.under } : {}), ...(part.shade ? { shade: part.shade } : {}), ...(part.letters ? { letters: part.letters } : {}), ...(part.bold ? { bold: part.bold } : {}), ...(part.track ? { track: part.track } : {}), ...(part.offTrack ? { offTrack: part.offTrack } : {}) };
+  const base = { ...ground, tone: part.tone, ...(part.fill ? { fill: part.fill } : {}), ...(part.state ? { state: part.state } : {}), ...(part.edge ? { edge: true } : {}), ...(part.form ? { form: part.form } : {}), ...(part.role ? { role: part.role } : {}), ...(part.letterRole ? { letterRole: part.letterRole } : {}), ...(part.under ? { under: part.under } : {}), ...(part.shade ? { shade: part.shade } : {}), ...(part.letters ? { letters: part.letters } : {}), ...(part.bold ? { bold: part.bold } : {}), ...(part.track ? { track: part.track } : {}), ...(part.offTrack ? { offTrack: part.offTrack } : {}) };
   const effect = effectNow(part.effect, moment, part.chosen);
   if (!effect) return [{ text: part.text, ...base }];
   const characters = [...graphemes.segment(part.text)].map((piece) => piece.segment);

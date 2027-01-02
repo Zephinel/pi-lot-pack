@@ -49,33 +49,8 @@ function defaultConfig(): NotifierConfig {
       permission: "{message}{timestampSuffix}",
       question: "{message}{modelSuffix}{timestampSuffix}",
     },
-    events: {
-      complete: {
-        sound: true,
-        notification: true,
-        bell: false,
-        command: false,
-      },
-      subagent_complete: {
-        sound: true,
-        notification: true,
-        bell: false,
-        command: false,
-      },
-      error: { sound: true, notification: true, bell: false, command: false },
-      permission: {
-        sound: true,
-        notification: true,
-        bell: false,
-        command: false,
-      },
-      question: {
-        sound: true,
-        notification: true,
-        bell: false,
-        command: false,
-      },
-    },
+    // Without a sound, notification or bell of its own, an event follows the general one (`channelOn`).
+    events: Object.fromEntries(BUILTIN_EVENTS.map((event) => [event, { command: false }])),
     debug: false,
   };
 }

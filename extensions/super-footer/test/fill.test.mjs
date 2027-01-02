@@ -17,7 +17,7 @@ import { effectsOf, inBalanced, settingsText } from "./settings-text.mjs";
 const snapshot = {
   cwd: "/w/app", home: "/w", branch: "main", sessionName: undefined, model: { id: "m1", provider: "p", reasoning: true }, thinking: "xhigh",
   context: undefined, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, cacheHit: undefined, subscription: false, git: undefined,
-  activity: { tools: [] }, busy: false, statuses: [], now: 0, counts: { messages: 0, turns: 0, compactions: 0 }, startedAt: undefined,
+  activity: { tools: [] }, busy: false, statuses: [], now: 0, counts: { messages: 0, turns: 0, compactions: 0 }, sessionMs: undefined,
   turn: { startedAt: undefined, lastMs: undefined }, speed: undefined, compactAt: undefined, sessionId: "x", version: "1", host: { name: "m", remote: false },
   container: undefined, runtime: undefined, pr: undefined, repo: undefined, custom: new Map(),
 };
@@ -78,8 +78,8 @@ test("a module's color is its block's: drawn wherever it has one, never without"
 });
 
 test("a rainbow stands on a deep block where there is one, and has none where there is none", () => {
-  for (const [name, look] of Object.entries(LOOKS)) assert.equal(draw({ ...look, fill: "solid" }, "thinking")[0].role, "spectrum", name);
-  for (const [name, look] of Object.entries(LOOKS)) assert.notEqual(draw({ ...look, fill: "text" }, "thinking")[0].role, "spectrum", name);
+  for (const [name, look] of Object.entries(LOOKS)) assert.match(draw({ ...look, fill: "solid" }, "thinking")[0].role, /^spectrum:/, name);
+  for (const [name, look] of Object.entries(LOOKS)) assert.doesNotMatch(draw({ ...look, fill: "text" }, "thinking")[0].role, /^spectrum:/, name);
 });
 
 test("with the rainbow not drawn, its block is the module's own: the footer's switch, the module's own switches and effect", () => {
@@ -87,16 +87,16 @@ test("with the rainbow not drawn, its block is the module's own: the footer's sw
   for (const [skin, look] of Object.entries(LOOKS)) {
     const role = (over) => draw({ ...look, fill: "solid", ...over }, "thinking")[0].role;
     const own = role({ ...off, styles: { thinking: { effect: "none" } } });
-    assert.notEqual(own, "spectrum");
+    assert.doesNotMatch(own, /^spectrum:/);
     assert.equal(role(off), own, `${skin}: the switch is off`);
     assert.equal(role({ ...off, styles: { thinking: { color: "red" } } }), "red", `${skin}: the chosen color is drawn`);
-    assert.equal(role({ styles: { thinking: { color: "red" } } }), "spectrum", `${skin}: on, the rainbow has its own`);
-    assert.equal(role({ ...off, styles: { thinking: { effect: "rainbow", color: "red" } } }), "spectrum", `${skin}: the module's own effect`);
-    assert.equal(role({ ...off, styles: { thinking: { effects: { rainbow: true } } } }), "spectrum", `${skin}: the module's own switch on`);
+    assert.equal(role({ styles: { thinking: { color: "red" } } }), "spectrum:red", `${skin}: on, the rainbow has its own`);
+    assert.equal(role({ ...off, styles: { thinking: { effect: "rainbow", color: "red" } } }), "spectrum:red", `${skin}: the module's own effect`);
+    assert.equal(role({ ...off, styles: { thinking: { effects: { rainbow: true } } } }), `spectrum:${own}`, `${skin}: the module's own switch on`);
     assert.equal(role({ styles: { thinking: { effects: { rainbow: false }, color: "red" } } }), "red", `${skin}: the module's own switch off`);
     // Flow without the rainbow is nothing; alone it stands still as the rainbow.
     assert.equal(role({ effects: { ...effectsOf("off"), flow: true } }), own, `${skin}: flow alone`);
-    assert.equal(role({ effects: { ...effectsOf("off"), rainbow: true } }), "spectrum", `${skin}: still`);
+    assert.equal(role({ effects: { ...effectsOf("off"), rainbow: true } }), `spectrum:${own}`, `${skin}: still`);
   }
 });
 

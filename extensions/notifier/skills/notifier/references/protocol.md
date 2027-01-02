@@ -61,7 +61,8 @@ pi.events.emit("notifier:notify", { v: 1, event: "todo.all-done", title: "All ta
   A session without a UI (`-p`, `--mode json`, or a background extension session) sends nothing.
 - Notifier follows the user's settings for the event: its sound, desktop notification, terminal bell and command,
   whether notifications are on at all, and, in Ghostty, whether a sound or a desktop notification is held back while
-  the Pi window is in front. The extension has no say in them.
+  the Pi window is in front. With `minDuration` above 0, nothing is sent during a run before Pi has run that
+  long. An event sent while Pi is idle is not held back. The extension has no say in them.
 
 ### Dialog
 
@@ -88,8 +89,8 @@ try {
 
 1. Declare in the extension's factory, at load, and listen for the hello there too. Whichever of the two extensions
    loads first, the other hears it.
-2. Keep the extension's state inside the factory, not at the top of the module. Pi loads the extension anew for each
-   session and `/reload` but keeps the module.
+2. Keep the extension's state inside the factory, not at the top of the module. Pi runs the factory again for each
+   new session, and can keep the module and what it holds.
 3. Send `notify` only when the user should look: when something waits for them or is done. Not for every step.
 
 ## Example

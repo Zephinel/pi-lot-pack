@@ -164,11 +164,14 @@ function dress(parts: readonly Part[], { glyphs, side = "left", padding = 1, joi
   const fill: Tone = shared ? "muted" : ownFill;
   const role = shared ? "shared" : parts[0]?.role;
   const letterRole = shared ? { letterRole: roleOf(ownFill, parts[0]?.role) } : {};
-  const of = (text: string): Part => ({ ...part(text, fill), fill, form, frame: true, ...(role ? { role } : {}), ...letterRole });
-  const filled = parts.map((piece) => ({ ...piece, fill, form, ...(shared ? { role } : {}), ...letterRole }));
+  // In a block of its own color, a state that the color of its cells says is the whole block's where it is full.
+  const said = own || shared ? undefined : parts.find((piece) => piece.state)?.state;
+  const state = said ? { state: said } : {};
+  const of = (text: string): Part => ({ ...part(text, fill), fill, ...state, form, frame: true, ...(role ? { role } : {}), ...letterRole });
+  const filled = parts.map(({ state: _state, ...piece }) => ({ ...piece, fill, ...state, form, ...(shared ? { role } : {}), ...letterRole }));
   const pad = " ".repeat(padding);
   const padded = pad ? [of(pad), ...filled, of(pad)] : filled;
-  const edge = (text: string, cap: "start" | "end"): Part => ({ ...part(text, fill), edge: true, form, ...(role ? { role } : {}), ...letterRole, cap });
+  const edge = (text: string, cap: "start" | "end"): Part => ({ ...part(text, fill), ...state, edge: true, form, ...(role ? { role } : {}), ...letterRole, cap });
   // Each end says which end of the block it is: where two blocks join, the ends that face each other go, so joined
   // blocks are one strip with the ends at its outer sides only.
   const { start, end } = endsOf(ends, glyphs, side);

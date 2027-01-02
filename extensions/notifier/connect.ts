@@ -21,9 +21,11 @@ export interface Loaded {
   readonly name: string;
   /** Where its code is: its package's folder, an `index` file's folder, or its own file. */
   readonly code: string;
+  /** Its entry file, links followed. */
+  readonly entry: string;
   /**
-   * Its file's own name, when it is named after its package and the two differ: the package `pi-lot-pack-permissions`
-   * holds `extensions/permissions`, whose adapter comes with the notifier as `permissions`.
+   * The name of its entry file, links followed, when it differs: the package `pi-lot-pack-permissions` and a link
+   * `my-permissions.ts` both lead to `extensions/permissions`, whose adapter is named `permissions`.
    */
   readonly also?: string;
 }
@@ -69,6 +71,8 @@ function fileName(file: string): string {
  * package (`origin: "package"`) that is the package's only one is named after the package; any other, after its own
  * file (`source` is then `auto`, `local`, `cli` or a path, never a package). Pi's built-in tools and commands, skills,
  * prompts and the notifier itself are left out. An extension with neither a command nor a tool is not listed.
+ * In the order Pi lists them, those with a command before those with only a tool, as Pi gives two lists and no order
+ * between them: of two installs, the first in that order counts.
  */
 export function loadedExtensions(commands: readonly Registered[], tools: readonly Registered[], own: string = OWN_FILE): Loaded[] {
   // The same file, also when Pi names it through a link.
@@ -88,10 +92,12 @@ export function loadedExtensions(commands: readonly Registered[], tools: readonl
     const alone = packaged && perPackage.get(source) === 1;
     const name = adapterName(alone ? packageName(source) : fileName(file));
     if (!name || found.has(name)) continue;
-    const own = alone ? adapterName(fileName(file)) : undefined;
-    found.set(name, { name, code: alone && base ? base : isIndex(file) ? path.dirname(file) : file, ...(own && own !== name ? { also: own } : {}) });
+    // The adapter it brings is found beside that file, so that file's name is its name too.
+    const entry = real(file);
+    const own = adapterName(fileName(entry));
+    found.set(name, { name, code: alone && base ? base : isIndex(file) ? path.dirname(file) : file, entry, ...(own && own !== name ? { also: own } : {}) });
   }
-  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return [...found.values()];
 }
 
 /** What an agent is asked: connect the extension, from its code, into the file the user's adapters folder gives it. */

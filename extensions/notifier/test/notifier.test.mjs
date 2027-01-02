@@ -556,6 +556,22 @@ test("a sound that cannot play is not explained, and a computer where one was ex
   });
 });
 
+test("the sound explained is the one that the player was given, when the chosen one is gone", async () => {
+  await withNotifier({ enabled: true, notification: false, bell: false, soundCommand: "$HOME/bin/sound-hook", events: { error: { tone: "imported:gone" } } }, async (_eventHandlers, piHandlers, home) => {
+    mkdirSync(join(home, "bin"), { recursive: true });
+    writeFileSync(join(home, "bin", "sound-hook"), '#!/bin/sh\nprintf "%s\\n" "$1" >> "$HOME/sounds.log"\n', "utf8");
+    chmodSync(join(home, "bin", "sound-hook"), 0o755);
+    const notices = [];
+    piHandlers.get("session_start")({ type: "session_start", reason: "startup" }, { hasUI: true, ui: { notify: (message) => notices.push(message) } });
+    piHandlers.get("agent_start")({});
+    piHandlers.get("agent_end")({ messages: [{ role: "assistant", stopReason: "error", errorMessage: "x" }] });
+    piHandlers.get("agent_settled")({ aborted: false });
+    await until(() => notices.length === 1, "the sound explained");
+    assert.match(notices[0], /^Sad trombone plays when /);
+    await until(() => existsSync(join(home, "sounds.log")) && readFileSync(join(home, "sounds.log"), "utf8").endsWith("/trombone.wav\n"), "the sound");
+  });
+});
+
 // Ghostty says when another app is in front: what Pi sends then is held back as the settings say, and only then.
 test("in Ghostty a sound or a desktop notification is held back while Pi is in front, each as its setting says; the report is not typed", async (t) => {
   const { EventEmitter } = await import("node:events");

@@ -6,13 +6,13 @@ What the [Super Footer README](../../extensions/super-footer/README.md#the-setti
 
 ![The browser settings page in use: choosing a preset and how modules meet, giving all blocks one color, shaping their ends, picking a color set, dragging a module from the library into a row, and opening the Effects page](../../extensions/super-footer/images/web.webp)
 
-Choose **Open settings in browser** on the first page, or run `/super-footer web`, to open the settings page. It renders Pi with its footer using the same code, colors and column width as your terminal. When the window is narrower, the text scales down to 10px before scrolling horizontally. The page draws the footer cell by cell, with each column aligned to whole screen pixels. Block joins, ends, context bar cells and dots are drawn directly on the canvas instead of relying on fonts. Each change saves immediately and updates your terminal footer.
+Choose **Open settings in browser** on the first page, or run `/super-footer web`, to open the settings page. It renders Pi with its footer using the same code, colors and column width as your terminal. The page always uses true color, even when your terminal has 256 colors or `NO_COLOR` is set. When the window is narrower, the text scales down to 10px before scrolling horizontally. The page draws the footer cell by cell, with each column aligned to whole screen pixels. Block joins, ends, context bar cells and dots are drawn directly on the canvas instead of relying on fonts. Each change saves immediately and updates your terminal footer.
 
 ## Layout
 
 ![Layout: the footer as Pi draws it, Show sample data, and the buttons that add a row](../../extensions/super-footer/images/page-layout.png)
 
-Drag a module to another place, or onto the module library to remove it. On a touch screen, hold a module or chip briefly, then drag it. Swiping from one scrolls the page. Any row can be removed when more than one row exists, which removes its modules from the footer. Dropping a module into a row or removing a row is rejected if that row changed in the terminal, another window, or the settings file since the page last drew it. The page notifies you when that happens.
+Drag a module to another place, or onto the module library to remove it. On a touch screen, hold a module or chip briefly, then drag it. Swiping from one scrolls the page. Any row can be removed when more than one row exists, which removes its modules from the footer. The place for other extensions' items (`*`) moves to the last row. Dropping a module or removing a row is rejected if that row changed elsewhere (terminal, another window, or the file) since the page last drew it. The page notifies you when that happens.
 
 Rest the pointer on a module for what it shows. Tab reaches each module, and Enter or Space opens its choices.
 
@@ -54,11 +54,11 @@ Click a module for its choices in the side panel, in place of Style and Effects.
 | **Footer effects for this module** | Each footer effect that the module's states trigger: Same as footer, or on or off for this module |
 | **Restore this module** | Puts its own choices back to the defaults |
 
-A format or a threshold that cannot be used is not saved, and the page says why. When a settings change makes a module's chosen text color hard to read on its background, the page asks whether to choose **Adjust to a readable color** or **Keep my text color**.
+A format or a threshold that cannot be used is not saved, and the page says why. If a settings change makes a chosen text color hard to read, the page asks you to choose **Adjust to a readable color** or **Keep my text color**. Choosing a preset, Restore defaults and Undo do not ask.
 
 ## Style and effects
 
-Style and Effects are at the top of the side panel, and the presets are at the top of the page. What a choice does is said in a box under it.
+Style and Effects are at the top of the side panel, and the presets are at the top of the page. The text under each heading says what its choices do. For a preset or an effect, rest the pointer on it.
 
 ![Style, first part: Fill, and Between modules with its groups Separate and Connected](../../extensions/super-footer/images/page-style.png)
 
@@ -68,13 +68,13 @@ Style and Effects are at the top of the side panel, and the presets are at the t
 
 ![The color of the Soft fill, opened with the button on its tile](../../extensions/super-footer/images/page-fill-color.png)
 
-- The button on the Soft and Solid tiles opens fill color settings below the tile row (or above when space is tight): Each its own, or one of nine colors for all blocks. Opening one closes the other.
+- The button on the Soft and Solid tiles opens fill color settings below the tile row, scrolling them into view when space is tight. Choose Each its own, or one of nine colors for all blocks. Opening one closes the other.
 - Picking one color for all blocks shows sliders for saturation and lightness, plus Restore this color. A slider that causes no visible change is hidden, and tracks stop where further movement changes nothing. Dragging updates the footer live and releasing saves once. Arrow keys move by 1, and Page Up and Page Down move by 10. Picking another color resets both sliders to 0.
 - Choosing a color there also activates that fill, and one Undo reverts both.
 
 ![Outer ends and Inner ends, a tile for each shape](../../extensions/super-footer/images/page-ends.png)
 
-**Outer ends** and **Inner ends** control how blocks end. They appear only while the footer has a block.
+**Outer ends** and **Inner ends** control how blocks end. They appear only while they change something in the footer.
 
 ![Colors: the moods, then a card for each color set](../../extensions/super-footer/images/page-colors.png)
 
@@ -88,11 +88,11 @@ Under **Effects** are a switch for each effect, the blank line between rows and 
 
 While Pi is idle, the page plays a demo turn step by step (running a tool, waiting for the model, thinking, writing, compacting) so every effect is visible. The context fills across the turn and resets after compaction.
 
-Modules in the preview that show sample data (when the session has nothing for them or they do not run in this project) appear faded so you can place them. Their tooltip says why. A status text of another extension with nothing to show is drawn this way only in a row that names it, not where other extensions' items go. **Show sample data**, beside the preview, turns sample data off (`sampleData`, outside presets). With it off, the preview matches your terminal without the demo turn, and animations run only while Pi works or compacts. A placed module hidden this way stays faded in the library, where its tooltip explains why.
+Modules in the preview that show sample data (when the session has nothing for them or they do not run in this project) appear faded so you can place them. Their tooltip says why. A status text of another extension with nothing to show is drawn this way only in a row that names it, not where other extensions' items go. **Show sample data**, beside the preview, turns sample data off (`sampleData`, outside presets). With it off, the preview shows only what your terminal shows now, without the demo turn, and animations run only while Pi works or compacts. A placed module hidden this way stays faded in the library, where its tooltip explains why.
 
 ## Undo
 
-**Undo**, at the top and in the notice after a change, reverts the page's last change if nothing modified the settings in the terminal, another window, or the file since then. **Restore defaults** applies immediately and can be undone.
+**Undo**, at the top and in the notice after a change, reverts the page's last change unless the settings changed elsewhere since then. **Restore defaults** applies immediately and can be undone.
 
 ## Page theme
 

@@ -241,6 +241,21 @@ test("a file that an exclude now leaves out is forgotten, and stays on both side
   assert.deepEqual(result.done.filter((one) => one.key === "agents/private.md").map((one) => one.do), ["forget"]);
 });
 
+// `*` and `**` do not stand for a hidden name, so `build/**` never left out the hidden files of `build/`: they sync.
+test("a hidden file in a folder whose other files an exclude leaves out keeps syncing, and is deleted nowhere", async () => {
+  const { computer, target } = world();
+  const [a, b] = [computer("a"), computer("b")];
+  for (const path of ["agents/a.md", "agents/build/out.js", "agents/build/.env.local"]) a.put(path, path);
+  await a.add({ id: "agents", path: "agents", kind: "folder", exclude: ["build/**"] });
+  b.joined.add("agents");
+  await a.sync();
+  await b.sync();
+  for (const one of [a, b, a]) assert.deepEqual((await one.sync()).done.filter((change) => change.key.startsWith("agents/build/")).map((change) => change.do), []);
+  assert.ok(existsSync(join(target, "agents/build/.env.local")));
+  assert.equal(existsSync(join(target, "agents/build/out.js")), false);
+  assert.ok(existsSync(join(b.dir, "agents/build/.env.local")));
+});
+
 test("a file that is not JSON on one side is not synced, and says so; the others are", async () => {
   const { computer, target } = world();
   const a = computer("a");

@@ -264,7 +264,7 @@ export function layoutRow(row: RowItems, width: number, tools: Tools, hiddenIds?
     });
   }
   // With the pill's effect: a joint's ground is that pill, and breathes with it (a block stayed bright).
-  const colorOf = (piece: Part, shade: Shade) => ({ tone: piece.fill!, ...(piece.form ? { form: piece.form } : {}), ...(piece.role ? { role: piece.role } : {}), ...(shade ? { shade } : {}), ...(piece.effect ? { effect: piece.effect } : {}), ...(piece.chosen ? { chosen: true } : {}) });
+  const colorOf = (piece: Part, shade: Shade) => ({ tone: piece.fill!, ...(piece.state ? { state: piece.state } : {}), ...(piece.form ? { form: piece.form } : {}), ...(piece.role ? { role: piece.role } : {}), ...(shade ? { shade } : {}), ...(piece.effect ? { effect: piece.effect } : {}), ...(piece.chosen ? { chosen: true } : {}) });
   const paintPiece = (item: Item, piece: Part) => {
     const shade = piece.fill || piece.edge ? shadeOf(item) : 0;
     const painted = tools.paint(shade ? { ...piece, shade } : piece);

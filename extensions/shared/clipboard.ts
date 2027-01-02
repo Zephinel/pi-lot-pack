@@ -5,7 +5,7 @@ import { onStop } from "./stop.ts";
 
 /**
  * Copies text to the system clipboard: the platform's own program first (pbcopy, clip, wl-copy, xclip, xsel), then the
- * terminal's clipboard (OSC 52) over SSH or when none of them worked. Used by the copy shortcut and by the notifier.
+ * terminal's clipboard (OSC 52) over SSH or when none of them worked. Used by every extension that copies.
  * The errors it throws are for its callers, which show words of their own.
  */
 const CLIPBOARD_TIMEOUT_MS = 5000;
@@ -19,6 +19,12 @@ function isRemoteSession(env = process.env): boolean {
   return Boolean(env.SSH_CONNECTION || env.SSH_CLIENT || env.MOSH_CONNECTION);
 }
 
+/**
+ * Where the text is now. `here`: in the clipboard of the computer the user sits at, or sent to their terminal, which does
+ * not say whether it took it. `remote-only`: in a remote session, only in the clipboard of the remote computer.
+ */
+export type Copied = { readonly where: "here" } | { readonly where: "remote-only"; readonly why: "too-long" | "failed" };
+
 export async function copyToClipboard(text: string, options: {
   signal?: AbortSignal;
   platform?: string;
@@ -28,7 +34,7 @@ export async function copyToClipboard(text: string, options: {
   timeoutMs?: number;
   /** The clock the time limit is counted by: a test gives its own, as it moves the timers by hand. */
   now?: () => number;
-} = {}): Promise<void> {
+} = {}): Promise<Copied> {
   const signal = options.signal;
   const now = options.now ?? (() => performance.now());
   const deadline = now() + (options.timeoutMs ?? CLIPBOARD_TIMEOUT_MS);
@@ -78,7 +84,8 @@ export async function copyToClipboard(text: string, options: {
     } catch { cancelled(); }
   }
   cancelled();
-  if (isRemoteSession(env) || !copied) {
+  const remote = isRemoteSession(env);
+  if (remote || !copied) {
     const encoded = Buffer.from(text).toString("base64");
     if (encoded.length <= MAX_OSC52_ENCODED_LENGTH && remaining() > 0) {
       try {
@@ -96,9 +103,11 @@ export async function copyToClipboard(text: string, options: {
           try { (options.output ?? process.stdout).write(`\x1b]52;c;${encoded}\x07`, finish); }
           catch (error) { finish(error instanceof Error ? error : new Error(String(error))); }
         });
-        copied = true;
+        return { where: "here" };
       } catch { cancelled(); }
     }
+    if (copied) return { where: "remote-only", why: encoded.length > MAX_OSC52_ENCODED_LENGTH ? "too-long" : "failed" };
   }
   if (!copied) throw new Error("clipboard copy failed");
+  return { where: "here" };
 }

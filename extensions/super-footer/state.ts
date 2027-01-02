@@ -30,6 +30,44 @@ export interface Counts {
   /** Of the latest answer, as Pi's own footer reads it: cache reads over its whole prompt. */
   readonly cacheHit: number | undefined;
   readonly counts: Snapshot["counts"];
+  /** What `timeUsed` counts from. */
+  readonly made: readonly Made[];
+}
+
+/** A longer time without anything new in the session, while Pi does not work, is a break: it is not counted. */
+export const BREAK_MS = 30 * 60_000;
+
+const at = (timestamp: string | undefined): number | undefined => {
+  const ms = Date.parse(timestamp ?? "");
+  return Number.isNaN(ms) ? undefined : ms;
+};
+const counted = (gap: number, worked: boolean): number => (gap > 0 && (worked || gap <= BREAK_MS) ? gap : 0);
+interface Entry { readonly type: string; readonly timestamp?: string; readonly message?: { readonly role?: string } }
+/** When something was written down in the session, and by whom, for a message. */
+interface Made { readonly ms: number; readonly role?: string }
+/** By the entries' times, never by their places in the file: a copied session has its header's time and its labels after the messages it took over. */
+const madeIn = (started: string | undefined, entries: readonly Entry[]): Made[] =>
+  [{ type: "session", timestamp: started }, ...entries]
+    .flatMap((entry: Entry) => { const ms = at(entry.timestamp); return ms === undefined ? [] : [{ ms, ...(entry.type === "message" ? { role: entry.message?.role ?? "" } : {}) }]; })
+    .sort((a, b) => a.ms - b.ms);
+/**
+ * The time used in a session until now. What Pi or a tool answered, and the answer it works on now, was worked on since
+ * the message before it or the start of its turn, however long that took and whatever else was written down meanwhile
+ * (a label): so from now back.
+ */
+function timeUsed(made: readonly Made[], { busy, turn }: Pick<Snapshot, "busy" | "turn">, now: number): number | undefined {
+  if (!made.length) return undefined;
+  const all = busy && turn.startedAt !== undefined ? [...made, { ms: turn.startedAt, role: "user" }].sort((a, b) => a.ms - b.ms) : made;
+  let used = 0;
+  let next = now;
+  let worked = busy;
+  for (let index = all.length - 1; index >= 0; index--) {
+    const { ms, role } = all[index]!;
+    used += counted(next - ms, worked);
+    next = ms;
+    if (role !== undefined) worked = role === "assistant" || role === "toolResult";
+  }
+  return used;
 }
 
 /**
@@ -46,7 +84,8 @@ export function createUsageCache() {
     const sum = { ...NONE };
     let cacheHit: number | undefined;
     let messages = 0, turns = 0, compactions = 0;
-    for (const entry of manager.getEntries() as readonly { type: string; usage?: Counted; message?: { role?: string; usage?: Counted } }[]) {
+    const entries = manager.getEntries() as readonly (Entry & { usage?: Counted; message?: { usage?: Counted } })[];
+    for (const entry of entries) {
       if (entry.type === "message" && (entry.message?.role === "user" || entry.message?.role === "assistant")) messages += 1;
       if (entry.type === "message" && entry.message?.role === "user") turns += 1;
       if (entry.type === "compaction") compactions += 1;
@@ -59,7 +98,7 @@ export function createUsageCache() {
       } else if (entry.type === "message" && entry.message?.role === "toolResult") add(sum, entry.message.usage);
       else if (entry.type === "branch_summary" || entry.type === "compaction") add(sum, entry.usage);
     }
-    const counts = { usage: sum, cacheHit, counts: { messages, turns, compactions } };
+    const counts = { usage: sum, cacheHit, counts: { messages, turns, compactions }, made: madeIn(manager.getHeader()?.timestamp, entries) };
     last = { manager, id, leaf, model, counts };
     return counts;
   };
@@ -97,11 +136,10 @@ export function readSnapshot(ctx: ExtensionContext, data: ReadonlyFooterDataProv
   const contextUsage = ctx.getContextUsage();
   const counts = usage(ctx.sessionManager, model);
   const window = contextUsage?.contextWindow || model?.contextWindow || 0;
-  const started = Date.parse(ctx.sessionManager.getHeader()?.timestamp ?? "");
   return {
     now,
     counts: counts.counts,
-    startedAt: Number.isNaN(started) ? undefined : started,
+    sessionMs: timeUsed(counts.made, live, now),
     turn: live.turn,
     speed: live.speed,
     compactAt: compactAt(live.compaction, model, window),

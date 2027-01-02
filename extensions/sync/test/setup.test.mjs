@@ -12,7 +12,7 @@ import { KEY, secretsIn, signInFor, TOKEN, URL_FILE } from "../drivers/git.ts";
 import { findWay, firstConnect, forgetSignIn, httpsUrlOf, isSshAlias, keepSignIn, keyPage, newKey, readRepository, saveToken, sshAliasesOf, sshHostNames, tokenPage, waysThrough, waysTo } from "../drivers/git-setup.ts";
 import { mounted } from "../drivers/fs.ts";
 import { folderOptions, mountOf, readMounts, unconnected, volumeOf } from "../mounts.ts";
-import { runsAsCode } from "../templates.ts";
+import { runsAsCode, setsPermissions } from "../templates.ts";
 
 test("what is typed is read as a repository: GitHub's short form and web links, SSH, HTTPS on other servers, a folder", () => {
   const home = "/home/me";
@@ -242,6 +242,11 @@ test("an item runs as code by where it is and what it syncs, decided on this com
   assert.equal(runsAsCode({ path: "hooks/start.sh", kind: "file" }), true);
   assert.equal(runsAsCode({ path: "settings.json", kind: "file" }), false);
   assert.equal(runsAsCode({ path: "agents", kind: "folder", include: ["**/*.md"] }), false);
+});
+
+test("an item that holds the rules of Permissions, or is one of them, is known by where it is, in any letter case", () => {
+  for (const path of ["pi-lot-pack/permissions", "pi-lot-pack", "pi-lot-pack/permissions/state/user.json", "Pi-Lot-Pack/Permissions/state"]) assert.equal(setsPermissions({ path }), true, path);
+  for (const path of ["pi-lot-pack/toolsets.json", "pi-lot-pack/permissions-notes.md", "settings.json", "~/pi-lot-pack/permissions"]) assert.equal(setsPermissions({ path }), false, path);
 });
 
 test("a location has one sign-in: a token replaces a key, and a key replaces a token", () => {

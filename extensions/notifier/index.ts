@@ -20,8 +20,8 @@ import { dispatch } from "./dispatch.ts";
 import { watchFocus, type Focus } from "./focus.ts";
 import { createRegistry, isBuiltinEvent, type Delivery, type EventId, type Registry } from "./events.ts";
 import { isRecord } from "./notifier-utils.ts";
-import { fill, loadAdapters, matches, shaped } from "./adapters.ts";
-import { editLocal, loadedExtensions, readLocal } from "./connect.ts";
+import { type Adapter, type AdapterProblem, extensionAdapters, fill, matches, shaped, userAdapters } from "./adapters.ts";
+import { editLocal, isNamed, loadedExtensions, readLocal } from "./connect.ts";
 import { soundLabel, type Tone } from "./sounds.ts";
 import { DECLARE, DIALOG, HELLO, NOTIFY, readDeclare, readDialog, readNotify, VERSION, type Declaration } from "./protocol.ts";
 import { registerCommand as registerOwnCommand } from "../shared/command.ts";
@@ -385,6 +385,7 @@ export default function piNotifier(pi: any, terminal: Terminal = processTerminal
     }
     runtimeContext.agentStartAt = 0;
     dialogsTaken.clear();
+    hearExtensions();
     eventBus?.emit?.(HELLO, { v: VERSION });
   });
 
@@ -451,7 +452,31 @@ export default function piNotifier(pi: any, terminal: Terminal = processTerminal
     if (ok) registry.failed.delete(delivery);
     else registry.failed.set(delivery, { program, at: Date.now() });
   };
-  if (eventBus?.on) listenThroughAdapters(eventBus, registry, { declare, onNotify, onDialog, works });
+  // The user's are read now; those the extensions bring, when the first session starts, as Pi has loaded every extension
+  // by then. What an extension sends before that is not heard through the adapter it brings.
+  const handlers = { declare, onNotify, onDialog, works };
+  if (eventBus?.on) listenThroughAdapters(eventBus, registry, handlers, userAdapters);
+  let extensionsHeard = false;
+  const hearExtensions = () => {
+    if (extensionsHeard || !eventBus?.on) return;
+    extensionsHeard = true;
+    const loaded = extensionsOf(pi) ?? [];
+    const { sameAs } = readLocal();
+    listenThroughAdapters(eventBus, registry, handlers, () => {
+      const brought = extensionAdapters(loaded);
+      // A file of the user's for that extension takes its place, also when it cannot be read: it was meant to.
+      const free = (name: string, events: readonly string[]) => {
+        const own = registry.adapters.findIndex((adapter) => adapter.origin === "yours" && (adapter.name === name || loaded.some((one) => isNamed(one, name) && (isNamed(one, adapter.name) || sameAs[one.name] === adapter.name))));
+        if (own < 0) return true;
+        registry.adapters[own] = { ...registry.adapters[own]!, replaces: events };
+        return false;
+      };
+      return {
+        adapters: brought.adapters.filter((adapter) => free(adapter.source, adapter.events.map((event) => event.id))),
+        problems: brought.problems.filter((problem) => free(problem.name, [])),
+      };
+    });
+  };
 
   /**
    * The first sound that plays on this computer is explained once, so that the user knows what it means. Only when
@@ -493,10 +518,11 @@ function listenThroughAdapters(
   bus: { on(channel: string, handler: (data: unknown) => void): unknown },
   registry: Registry,
   handlers: { declare(payload: unknown): Declaration | undefined; onNotify(payload: unknown): void; onDialog(payload: unknown, sender: string): void; works(source: string, event: EventId): void },
+  read: () => { adapters: Adapter[]; problems: AdapterProblem[] },
 ): void {
-  let loaded: ReturnType<typeof loadAdapters>;
+  let loaded: ReturnType<typeof read>;
   try {
-    loaded = loadAdapters();
+    loaded = read();
   } catch (error) {
     debugLog(loadConfigOrDefault(), "adapters not read", String(error));
     return;
@@ -504,7 +530,7 @@ function listenThroughAdapters(
   // What is written down is fixed text and places, never what a file holds.
   for (const problem of loaded.problems) {
     const why = words.adapters.issue(problem.why);
-    registry.adapters.push({ name: problem.name, origin: problem.origin, file: problem.file, problem: why, dropped: [], ...(problem.replaces ? { replaces: problem.replaces } : {}) });
+    registry.adapters.push({ name: problem.name, origin: problem.origin, file: problem.file, problem: why, dropped: [] });
     debugLog(loadConfigOrDefault(), `adapter ${problem.name} not used`, why);
   }
   for (const adapter of loaded.adapters) {
@@ -516,7 +542,7 @@ function listenThroughAdapters(
     const left = declaration?.dropped.map(({ at, kind, limit }) => ({ section: "events" as const, at: adapter.events[at]!.at, kind, ...(limit === undefined ? {} : { limit }) })) ?? [];
     const kept = adapter.events.filter((event) => !left.some(({ at }) => at === event.at));
     const dropped = [...adapter.dropped, ...left].map((entry) => words.adapters.droppedEntry(entry));
-    registry.adapters.push({ name: adapter.source, origin: adapter.origin, file: adapter.file, dropped, ...(adapter.replaces ? { replaces: adapter.replaces } : {}) });
+    registry.adapters.push({ name: adapter.source, origin: adapter.origin, file: adapter.file, dropped });
     if (dropped.length) debugLog(loadConfigOrDefault(), `adapter ${adapter.source}: dropped`, dropped);
     const channels = new Set([...kept.map((event) => event.on), ...adapter.dialogs.map((dialog) => dialog.on)]);
     for (const channel of channels) {

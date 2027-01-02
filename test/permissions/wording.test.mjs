@@ -816,12 +816,11 @@ test("wording fence: no user-facing copy file introduces banned phrasing", { ski
       if (entry.extra) checkText(candidate, `${entry.path}`, entry.extra);
     }
   }
-  // The notifications of the adapters that come with the pack are copy too, kept as data: their texts, without the fields they show.
-  const adapters = join("extensions", "notifier", "adapters");
-  const adapterTexts = readdirSync(adapters).filter((name) => name.endsWith(".json")).flatMap((name) =>
-    JSON.parse(readFileSync(join(adapters, name), "utf8")).events?.flatMap((event) => ["name", "when", "title", "message"].flatMap((key) => (event[key] ? [[name, event[key]]] : []))) ?? []);
-  assert.ok(adapterTexts.some(([, text]) => text.includes("{program}")), "the fence reads the shipped adapters");
-  for (const [name, text] of adapterTexts) checkText(text.replace(/\{[^}]*\}/g, "it"), `${adapters}/${name}`);
+  // The notifications of the adapters that the extensions bring are copy too, kept as data: their texts, without the fields they show.
+  const adapterTexts = readdirSync("extensions").map((name) => join("extensions", name, "notifier-adapter.json")).filter((file) => existsSync(file)).flatMap((name) =>
+    JSON.parse(readFileSync(name, "utf8")).events?.flatMap((event) => ["name", "when", "title", "message"].flatMap((key) => (event[key] ? [[name, event[key]]] : []))) ?? []);
+  assert.ok(adapterTexts.some(([, text]) => text.includes("{program}")), "the fence reads the adapters");
+  for (const [name, text] of adapterTexts) checkText(text.replace(/\{[^}]*\}/g, "it"), name);
   // Browser page HTML holds no inline UI copy outside <title>.
   const html = await readFile(new URL("../../extensions/super-footer/web/page/index.html", import.meta.url), "utf8");
   const body = html.slice(html.indexOf("<body>"));
@@ -853,6 +852,8 @@ const DOC_BANNED = [
   { name: "jargon 'headless' (use 'sessions without a UI' or 'print and JSON mode')", pattern: /\bheadless\b/i },
   { name: "non-native 'email names' (use 'email user names')", pattern: /\bemail names?\b/i },
   { name: "awkward 'let go on'", pattern: /\blet go on\b/i },
+  { name: "term drift: 'sandbox mode' (use 'the sandbox')", pattern: /\bsandbox mode\b/i },
+  { name: "term drift: 'read only command/set' (use 'read-only')", pattern: /\bread only (?:commands?|tool ?sets?|sets?)\b/i },
   { name: "British spelling (use American English)", pattern: /\b(?:licences?|recognis(?:e[ds]?|ing)|modelled|modelling|behaviours?|neighbours?|neighbouring|cancelling|labelled|colour|grey)\b/i },
   { name: "comma before because", pattern: /, because\b/i },
   { name: "semicolon chain", pattern: /;/ },
@@ -930,6 +931,9 @@ test("wording fence: published docs follow plain wording, American spelling, and
     ["Does not run in headless mode.", /headless/],
     ["Passwords and email names are replaced.", /email names/],
     ["One dragged from the library and let go on it again changes nothing.", /let go on/],
+    ["Turn on the sandbox mode first.", /sandbox mode/],
+    ["In a Read only set, commands fail.", /read only command\/set/],
+    ["read only tool sets cannot write.", /read only command\/set/],
     ["Each palette keeps its licence.", /British spelling/],
     ["It stopped, because of an error.", /comma before because/],
     ["First clause; second clause.", /semicolon chain/],
@@ -941,7 +945,7 @@ test("wording fence: published docs follow plain wording, American spelling, and
     const [cleaned] = stripMarkdownCode(sample);
     assert.ok(DOC_BANNED.some((rule) => rule.pattern.test(cleaned) && expected.test(rule.name)), `seeded fault missed: ${sample}`);
   }
-  for (const allowed of ["Released on 15 May 2026.", "Updated in May 2026.", "Use A &amp; B.", "Pi cannot read files there.", "Pi can read this folder.", "A key that Pi keeps for itself.", "Pi saves its sessions there.", "Pi asks you."]) {
+  for (const allowed of ["Released on 15 May 2026.", "Updated in May 2026.", "Use A &amp; B.", "Pi cannot read files there.", "Pi can read this folder.", "A key that Pi keeps for itself.", "Pi saves its sessions there.", "Pi asks you.", "normal, read only, chat only."]) {
     const [cleaned] = stripMarkdownCode(allowed);
     assert.equal(DOC_BANNED.some((rule) => rule.pattern.test(cleaned)), false, `false positive on: ${allowed}`);
   }

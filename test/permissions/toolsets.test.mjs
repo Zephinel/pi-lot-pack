@@ -818,8 +818,10 @@ test("another extension's tool named as the permission extension's own way to as
 
 test("/reload: the old instances shut down after the new ones loaded, and the session keeps what the new ones lend", async () => {
   const box = await machine();
-  const old = await start(box);
-  const again = await start(box, { sessionManager: old.context.sessionManager, reason: "reload" });
+  // A computer that can have a sandbox, whatever this one is.
+  const sandbox = { platform: "darwin", load: async () => stand(), temporary: box.temporary, run: async () => 0, environment: () => ({ PATH: process.env.PATH ?? "" }) };
+  const old = await start(box, { sandbox });
+  const again = await start(box, { sandbox, sessionManager: old.context.sessionManager, reason: "reload" });
   await toolset(again, "read-only");
   await old.fire("session_shutdown");
   const session = old.context.sessionManager;
@@ -830,4 +832,14 @@ test("/reload: the old instances shut down after the new ones loaded, and the se
   assert.ok((await declared(again)).includes("request_approval"), "the ask-for-approval tool is still the permission extension's own");
   await again.fire("session_shutdown");
   for (const key of ["toolFilter", "readOnly", "sandboxed", "internalTools", "codeReader"]) assert.equal(capability(session, key), undefined, `${key} goes with the last instance`);
+});
+
+test("on a computer that cannot have a sandbox, none is lent: the page of a read-only set offers no internet for its commands", async () => {
+  for (const platform of ["linux", "darwin"]) {
+    const box = await machine();
+    const pi = await start(box, { sandbox: { platform, load: async () => stand(), temporary: box.temporary, run: async () => 0, environment: () => ({ PATH: process.env.PATH ?? "" }) } });
+    assert.equal(capability(pi.context.sessionManager, "sandboxed") !== undefined, platform === "darwin", platform);
+    assert.ok(capability(pi.context.sessionManager, "codeReader"), "the rest is lent as before");
+    await pi.fire("session_shutdown");
+  }
 });

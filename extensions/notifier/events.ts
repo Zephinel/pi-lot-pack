@@ -56,7 +56,7 @@ export interface Registry {
   readonly custom: Map<EventId, Declared>;
   /**
    * The adapters loaded (`adapters.ts`), and the files that are not adapters: for the settings page. `replaces`: a file
-   * of the user's used in place of the adapter of the same name that comes with the notifier.
+   * of the user's used in place of the adapter its extension brings: the events that one sends.
    */
   readonly adapters: { name: string; origin: "shipped" | "yours"; file: string; problem?: string; dropped: readonly string[]; replaces?: readonly string[] }[];
   /** When an event of each adapter's extension last matched one of its entries, by source. */

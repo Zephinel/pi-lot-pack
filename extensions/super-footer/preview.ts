@@ -26,7 +26,7 @@ export const SAMPLE: Snapshot = {
   usage: { input: 1_200_000, output: 48_000, cacheRead: 890_000, cacheWrite: 12_000, cost: 1.84 }, cacheHit: 94, subscription: true,
   git: { ahead: 1, behind: 0, staged: 1, modified: 2, untracked: 0, conflicts: 0, added: 120, removed: 34 },
   activity: { tools: [["bash", 2]] }, busy: true, statuses: [],
-  now: 0, counts: { messages: 24, turns: 6, compactions: 1 }, startedAt: -1_800_000, turn: { startedAt: undefined, lastMs: 42_000 },
+  now: 0, counts: { messages: 24, turns: 6, compactions: 1 }, sessionMs: 1_800_000, turn: { startedAt: undefined, lastMs: 42_000 },
   speed: { perSecond: 62, now: false }, compactAt: 180_000, sessionId: "4f2a9c1e", version: "1.5.0", host: { name: "studio", remote: false },
   container: "docker", runtime: { name: "node", version: "24.19.0" }, pr: { number: 142, draft: false, checks: "passed" },
   repo: { operation: "rebase 2/5", worktree: "footer-look" }, custom: new Map(),

@@ -1,6 +1,6 @@
 # Copy Shortcut
 
-**Copies the last assistant message to the clipboard with a shortcut (`ctrl+alt+y` by default). `/copy-shortcut` changes the shortcut and checks it for conflicts.**
+**Copies the last assistant message to the clipboard with a shortcut (`ctrl+alt+y` by default). `/copy-shortcut` changes the shortcut and refuses one that Pi keeps for itself.**
 
 [Install](#install) · [What it copies](#what-it-copies) · [Supported shortcuts](#supported-shortcuts) · [Clipboard programs and remote sessions](#clipboard-programs-and-remote-sessions) · [Commands](#commands) · [Files](#files) · [Limits](#limits) · [Development checks](#development-checks)
 
@@ -18,17 +18,17 @@ Or every extension of Pi-lot Pack at once with `pi install npm:pi-lot-pack`. Ins
 
 ## What it copies
 
-- **Text first**: like Pi's own `/copy`, it copies the text blocks of the last assistant message on the current branch (`aborted` messages with no content are skipped).
-- **Without text**: when the last assistant message has only thinking or tool calls, it copies `thinking` and `[Tool: <name> <json-args>]` instead.
+- **Text first**: much like Pi's own `/copy`, it copies the text blocks of the latest assistant message on the current branch that has text. Later messages with only thinking or tool calls are passed over.
+- **Without text**: when no assistant message on the branch has text, it copies `thinking` and `[Tool: <name> <json-args>]` of the latest one that has them.
 
 ## Supported shortcuts
 
 - **Form**: one or more modifiers (`ctrl`, `alt`, `shift`, `super`, with aliases `control`, `option`, `cmd`, `command` normalized to `ctrl+alt+shift+super+<key>`) and one key.
-- **Character keys**: letters, digits and ASCII punctuation (such as `ctrl+alt+y`).
+- **Character keys**: letters, digits and ASCII punctuation except `"` and `+` (such as `ctrl+alt+y`).
 - **Special keys**: `enter`, `return`, `space`, `tab`, `backspace`, `delete`, `insert`, `clear` (only `ctrl+clear` or `shift+clear`), `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`.
 - **Refused**:
   - Function keys (`f1`–`f12`), `meta`, and `escape` with modifiers.
-  - A shortcut that Pi keeps for itself (`PI_RESERVED`, such as `app.interrupt`, `app.clear`, `tui.select.confirm`): the notice says it is already one of Pi's keys and nothing changed. Otherwise Pi skips it at load without a word.
+  - A shortcut that Pi keeps for itself (`PI_RESERVED`, such as `app.interrupt`, `app.clear`, `tui.select.confirm`): the notice says it is already one of Pi's keys and nothing changed. Pi does not load such a shortcut.
 
 ## Clipboard programs and remote sessions
 
@@ -74,8 +74,8 @@ When the file has a shortcut that is not supported, the start says `"The saved c
 
 ## Limits
 
-- When neither a clipboard program nor the terminal's own clipboard (OSC 52) can copy, the notice is always `"Pi's last message was not copied to the clipboard."`: no cause is guessed, and no command or system error is shown.
-- Over the terminal's own clipboard (OSC 52), at most 100,000 bytes encoded are copied.
+- When neither a clipboard program nor the terminal's own clipboard (OSC 52) can copy, the notice is always `"Pi's last message was not copied to the clipboard."`: no cause is guessed, and no command or system error is shown. A terminal that does not support OSC 52 does not say so, and the notice then says that the message was copied.
+- The terminal's own clipboard (OSC 52) takes at most 100,000 bytes encoded (about 75,000 bytes of text). A longer text is not sent to it. In a remote session where only a clipboard program of the remote computer took the message, the notice says `"Copied on the remote computer only."` and the reason.
 - Function keys and the keys that Pi keeps for itself cannot be the shortcut ([supported shortcuts](#supported-shortcuts)).
 
 ## Development checks

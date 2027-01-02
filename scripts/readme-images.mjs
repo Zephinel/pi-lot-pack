@@ -269,14 +269,35 @@ async function drawNotifierPage(...rows) {
   try { initTheme("light"); } catch { /* already */ }
   const { piScreen } = await import("../test/permissions/support/pi-screen.mjs");
   const { default: extension } = await import("../extensions/notifier/index.ts");
+  if (rows.length === 1 && rows[0] === "Connect your extensions") {
+    // One user adapter whose extension is absent in this session, so the screenshot shows all three groups.
+    const adapters = join(process.env.PI_CODING_AGENT_DIR, "pi-lot-pack", "notifier-adapters");
+    mkdirSync(adapters, { recursive: true });
+    writeFileSync(join(adapters, "pi-review.json"), JSON.stringify({
+      v: 1,
+      source: "pi-review",
+      events: [{ id: "pi-review.done", name: "Review finished", when: "a review finishes", on: "review:done" }],
+    }));
+  }
   let command;
   const bus = new Map();
-  // Two extensions this session loaded from packages, with no adapter yet: what Connect your extensions counts.
+  const hooks = new Map();
+  // Permissions brings its own adapter; two extensions from packages have no adapter yet.
   const npm = "/home/you/.pi/agent/npm/node_modules";
-  const loaded = ["pi-subagents", "pi-web-access"].map((name) => ({ source: "extension", sourceInfo: { path: `${npm}/${name}/index.ts`, source: `npm:${name}`, scope: "user", origin: "package", baseDir: `${npm}/${name}` } }));
-  extension({ on() {}, events: { on: (channel, handler) => bus.set(channel, handler), emit() {} }, registerCommand: (_name, options) => { command = options; }, getCommands: () => loaded, getAllTools: () => [] });
-  // What other extensions declared: the permission extension sends its questions, and one has an event of its own.
-  bus.get("notifier:declare")({ v: 1, source: "permissions", events: [{ id: "permission" }] });
+  const loaded = [
+    { source: "extension", sourceInfo: { path: join(root, "extensions/permissions/index.ts"), source: "local", scope: "user", origin: "local" } },
+    ...["pi-subagents", "pi-web-access"].map((name) => ({ source: "extension", sourceInfo: { path: `${npm}/${name}/index.ts`, source: `npm:${name}`, scope: "user", origin: "package", baseDir: `${npm}/${name}` } })),
+  ];
+  const silentTerminal = { input: () => ({ on() {}, off() {} }), write() {}, atExit: () => () => {} };
+  extension({
+    on: (name, handler) => hooks.set(name, handler),
+    events: { on: (channel, handler) => bus.set(channel, handler), emit() {} },
+    registerCommand: (_name, options) => { command = options; },
+    getCommands: () => loaded,
+    getAllTools: () => [],
+  }, silentTerminal);
+  hooks.get("session_start")?.({}, { hasUI: true });
+  // What another extension declared directly through the protocol.
   bus.get("notifier:declare")({ v: 1, source: "todo", events: [{ id: "todo.all-done", name: "All tasks done", when: "every task in the list is done" }] });
   if (rows.length) {
     // A sound of the user's, as importing one leaves it.
@@ -880,10 +901,9 @@ async function shoot(pages, folder) {
 const args = process.argv.slice(2);
 const child = args.indexOf("--draw");
 if (child >= 0) {
-  const name = args[child + 1];
+  const [, name, target] = args.slice(child);
   const drawn = await PICTURES[name].draw();
-  // A clip is more than a pipe holds: leave only once all of it is written.
-  await new Promise((done) => process.stdout.write(JSON.stringify(drawn), done));
+  writeFileSync(target, JSON.stringify(drawn));
   process.exit(0);
 }
 
@@ -909,7 +929,13 @@ try {
     }
     const home = join(folder, name);
     mkdirSync(home, { recursive: true });
-    const drawn = JSON.parse(execFileSync(process.execPath, ["--no-warnings", fileURLToPath(import.meta.url), "--draw", name], { cwd: root, env: { ...process.env, HOME: home, PI_CODING_AGENT_DIR: join(home, ".pi", "agent") }, maxBuffer: 1 << 26, encoding: "utf8" }));
+    // Write the rendered frame data to a file so any terminal escape sequences or logs on stdout never corrupt it,
+    // and clear host terminal/session env vars so screenshots stay deterministic across environments.
+    const result = join(folder, `${name}.json`);
+    const childEnv = { ...process.env, HOME: home, PI_CODING_AGENT_DIR: join(home, ".pi", "agent") };
+    for (const key of ["TERM_PROGRAM", "TMUX", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "NO_COLOR", "PI_NOTIFY_SOUND_CMD", "PI_CODING_AGENT_SESSION_DIR"]) delete childEnv[key];
+    execFileSync(process.execPath, ["--no-warnings", fileURLToPath(import.meta.url), "--draw", name, result], { cwd: root, env: childEnv, stdio: ["ignore", "ignore", "inherit"] });
+    const drawn = JSON.parse(readFileSync(result, "utf8"));
     const groups = drawn.groups ?? drawn.frames[0];
     if (args.includes("--text")) {
       const plain = (line) => line.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b[\]_][^\x07]*\x07/g, "");

@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.2.1
+
+### What changed
+
+#### Permissions
+
+- A command that Pi does not know now asks when one of its words is the name of a folder that you refused, such as `tar cf a.tar vault`. This also applies when a rule allows the program.
+- Text for Approve for me now also hides a secret that `echo` or `printf` writes inside `$(…)`, such as `TOKEN=$(echo …)`.
+
+#### Sync
+
+- The template item `extensions/` now syncs all the code of each extension, without hidden files and `node_modules`. An item that you added before keeps its old file list. To change it, remove the item and add it again from the template.
+- When you add the folder of Permissions, Sync says what its rules do on your other computers. A computer that joins the location keeps that item off until you turn it on.
+- `All sessions of this project` now has a checkbox, as the sessions below it do.
+- In a remote session, the page of the public key now says when only the remote computer has the copied key.
+
+#### Notifier
+
+- Each extension now brings its own adapter. Notifier and Permissions installed as single packages work together, and you do not connect them.
+- `sound`, `notification` and `bell` now apply to the five built-in events too. An event with its own value keeps it. If you have `"sound": false` or `"notification": false`, these events follow it now. `"bell": true` now rings for them.
+- `minDuration` does not hold back an event that another extension sends while Pi is idle.
+- When the file of your own sound is missing, the first explanation of a sound now names the sound that played instead.
+
+#### Super Footer
+
+- With `Solid`, `context.bar` now turns to the warning or error color at the same levels as `context`.
+- With `Soft`, a block keeps its own color when its text has the rainbow effect.
+- `session.time` leaves out pauses of more than 30 minutes, and `cost.rate` uses this time.
+- An unknown key in a row of `super-footer.json` is now reported.
+- When `/skill:super-footer` asks first, Pi now says that the settings are in use after it changes them.
+- The browser page shows `Space around the text` only when a block is drawn.
+
+#### Copy Shortcut
+
+- In a remote session, the notice now says when only the remote computer has the copied message, and why.
+
+#### Toolsets
+
+- `Internet for read-only commands` is no longer shown on a computer that has no sandbox.
+
 ## 0.2.0
 
 ### To update from 0.1.0

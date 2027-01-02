@@ -37,7 +37,7 @@ import { report } from "./report.ts";
 import { removeFromManifest, fetchManifest, sameItem, type Answer } from "./run.ts";
 import { changeTarget, removeTarget, type Outcome, type Run } from "./service.ts";
 import { holdsSessions, listSessions, type ListedProject } from "./session-run.ts";
-import { runsAsCode, TEMPLATES, type Template } from "./templates.ts";
+import { runsAsCode, setsPermissions, TEMPLATES, type Template } from "./templates.ts";
 
 type UI = DialogContext["ui"] & {
   input(title: string, placeholder?: string, options?: { secret?: boolean }): Promise<string | undefined>;
@@ -288,7 +288,8 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     return { ...config, targets: { ...config.targets, [id]: { ...target, joined } } };
   });
 
-  const itemHelp = (item: Pick<Item, "kind" | "include" | "json">) => (item.json ? words.location.jsonHelp : words.location.itemHelp(item.kind, item.include));
+  const itemHelp = (item: Pick<Item, "path" | "kind" | "include" | "json">) => (setsPermissions(item) ? words.location.permissionsHelp
+    : item.json ? words.location.jsonHelp : words.location.itemHelp(item.kind, item.include));
 
   /** The items of a template, to add; what is added waits for the next sync. */
   const templatePage = async (id: string, list: { manifest?: Manifest }, template: Template): Promise<void> => {
@@ -363,7 +364,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     let itemId = base;
     for (let count = 2; taken.has(itemId); count++) itemId = `${base}-${count}`;
     if (!addPending(id, list, [{ id: itemId, path, kind }])) return false;
-    notify(words.location.added([path]));
+    notify(setsPermissions({ path }) ? `${words.location.added([path])} ${words.location.permissionsAdded}` : words.location.added([path]), setsPermissions({ path }));
     return true;
   };
 
@@ -414,7 +415,7 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
       return {
         title: projectName(project),
         items: [
-          { id: "project-all", onOff: true, label: p.projectAll.label, value: onOff(whole), description: p.projectAll.help, act: () => { choose(id, (now) => withProjects(now, [project.folder], !whole, listed)); } },
+          { id: "project-all", toggle: whole, label: p.projectAll.label, description: p.projectAll.help, act: () => { choose(id, (now) => withProjects(now, [project.folder], !whole, listed)); } },
           ...project.sessions.map((one): Option => ({
             id: `session:${one.path}`, toggle: chosen(choice, one.path),
             label: p.sessionLabel(one.time, one.title, one.path === current.session),
@@ -589,12 +590,14 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
     if (added) {
       const list = lastRead?.list ?? {};
       const found = list.manifest && !list.manifest.unusable ? list.manifest.items : [];
-      // What another computer added outside the Pi folder, or what runs as code, waits for the user to turn it on.
+      // What another computer added outside the Pi folder, what runs as code, or what decides what Pi may do waits for the
+      // user to turn it on.
       const outside = found.filter((item) => inHome(item.path));
-      const code = found.filter((item) => !inHome(item.path) && runsAsCode(item));
-      const on = found.filter((item) => !outside.includes(item) && !code.includes(item));
+      const permissions = found.filter((item) => !outside.includes(item) && setsPermissions(item));
+      const code = found.filter((item) => !outside.includes(item) && !permissions.includes(item) && runsAsCode(item));
+      const on = found.filter((item) => ![...outside, ...permissions, ...code].includes(item));
       if (on.length) setJoined(id, on, true);
-      notify(found.length ? `${words.addLocation.addedShort(first.label)} ${words.addLocation.joined(on.length, first.label, code.length, outside.length)}` : words.addLocation.addedShort(first.label));
+      notify(found.length ? `${words.addLocation.addedShort(first.label)} ${words.addLocation.joined(on.length, first.label, code.length, outside.length, permissions.length)}` : words.addLocation.addedShort(first.label));
     }
     const t = words.location.tabs;
     const tabs = () => {
@@ -970,14 +973,14 @@ export async function openSync(context: DialogContext, agentDir: string, now: ()
       });
       // No new key (stopped, or no ssh-keygen): the location keeps what it had.
       if (key === undefined) { restore(); if (!kept) notify(s.notSaved(folder), true); else if (tried) notify(s.noKeygen, true); return; }
-      const copy = () => copyToClipboard(key).then(() => true, () => false);
+      const copy = () => copyToClipboard(key).then((made) => made.where, () => "nowhere" as const);
       let copied = await copy();
       const page_ = keyPage(repository);
       if (page_ && !(await openInBrowser(page_))) notify(s.notOpened(page_), true);
       await page.list(() => ({
         title: s.keyTitle(label),
         items: [
-          { id: "copied", label: copied ? s.keyCopied : s.keyNotCopied },
+          { id: "copied", label: s.keyCopied[copied] },
           { id: "key", label: key },
           { id: "steps", label: page_ ? s.keyStepsGitHub : s.keyStepsOther(repository.host ?? label) },
           { id: "kept", label: s.keyKept },

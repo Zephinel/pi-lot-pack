@@ -7,7 +7,13 @@ and limits apply.
 
 - The user's adapters: `<source>.json` in the folder the `/notifier` page shows under `Connect your extensions`, `Your folder`
   (usually `~/.pi/agent/pi-lot-pack/notifier-adapters/`), read at each start and `/reload`.
-- Pi-lot Pack comes with adapters for its own extensions. A user adapter with the same `source` overrides the shipped one, and `{ "v": 1, "source": "<source>" }` turns it off.
+- An extension's own adapter: `notifier-adapter.json` in the folder of its entry file (the file Pi loads, after
+  symbolic links). Its `source` must be the name of that extension: of its package, or of that file (of its folder for an
+  `index` file). Notifier reads it from the extensions that Pi
+  loaded and that have a command or a tool, when the first session starts, so it does not hear an event sent before that.
+  Of two installs of one extension, only one counts: the first that has a command or, when neither has one, the first.
+- A user adapter for the same extension takes the place of the one that the extension brings, and
+  `{ "v": 1, "source": "<source>" }` turns it off.
 
 ## Example
 
@@ -56,6 +62,10 @@ The last two entries match results without `success` by their `state`, while the
 - When the extension's event carries a version, match it (`"v": 1`), so that a later version is not read as this one.
 - Each adapter's dialogs are counted on their own: a close counts only against an open of the same adapter.
 - Only the fields a `title` or `message` names are shown. Nothing else of the event's data reaches the notification.
-- An invalid adapter file (not JSON, missing `"v": 1`, or mismatched `source`) is ignored. Invalid entries are dropped while the rest load. `/notifier` shows how many were dropped, and the debug log lists each position and reason.
-- An adapter depends on the extension's event names and fields. If the extension renames one, its notification
-  stops without an error: the page `Connect your extensions` shows when the extension was last heard.
+- An invalid adapter file (not JSON, missing `"v": 1`, or mismatched `source`) is not used. If it is a user adapter, the one that the extension brings is not used in its place either. Invalid entries are dropped while the rest load. `/notifier` shows how many were dropped, with the place and reason of each.
+- `on` has at most 128 characters and no spaces. A field's name in `match` has only letters, digits, `_` and `-`, and a
+  path has at most 128 characters. A list in `match` is not empty. A `title` or `message` has at most 400 characters
+  before its fields are filled in, and a name in `{…}` with other characters stays as written. The file is at most 64 KB.
+- An adapter depends on the extension's event names and fields. If the extension renames an event or a field in
+  `match`, the notification stops without an error. A renamed field in the text is left empty. The page `Connect your
+  extensions` shows when the extension was last heard, or since when its events are not recognized.

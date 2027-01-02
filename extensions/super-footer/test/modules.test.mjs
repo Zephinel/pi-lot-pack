@@ -30,7 +30,7 @@ const snapshot = (over = {}) => ({
   statuses: [],
   now: Date.parse("2026-11-08T14:32:10"),
   counts: { messages: 0, turns: 0, compactions: 0 },
-  startedAt: undefined,
+  sessionMs: undefined,
   turn: { startedAt: undefined, lastMs: undefined },
   speed: undefined,
   compactAt: undefined,
@@ -297,13 +297,13 @@ test("what Pi and the session give, nothing when there is nothing, one and sever
   assert.deepEqual([forms("messages"), text(forms("messages", { counts: { messages: 1, turns: 1, compactions: 0 } })), text(forms("messages", { counts: { messages: 86, turns: 14, compactions: 0 } }))], [undefined, "1 message", "86 messages"]);
   assert.equal(text(forms("turn", { counts: { messages: 86, turns: 14, compactions: 0 } })), "turn 14");
   assert.equal(forms("turn"), undefined);
-  assert.equal(forms("cost.rate", { startedAt: now - 4 * 60_000 }), undefined, "too soon to mean anything");
-  assert.equal(text(forms("cost.rate", { startedAt: now - 3_600_000 })), "$1.84/h");
-  assert.equal(forms("cost.rate", { startedAt: now - 3_600_000, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 } }), undefined);
+  assert.equal(forms("cost.rate", { sessionMs: 4 * 60_000 }), undefined, "too soon to mean anything");
+  assert.equal(text(forms("cost.rate", { sessionMs: 3_600_000 })), "$1.84/h");
+  assert.equal(forms("cost.rate", { sessionMs: 3_600_000, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 } }), undefined);
   assert.deepEqual([forms("speed"), text(forms("speed", { speed: { perSecond: 61.6, now: false } })), text(forms("speed", { speed: { perSecond: 61.6, now: true } }))], [undefined, "62 tok/s", "~62 tok/s"]);
   assert.equal(forms("elapsed"), undefined);
   assert.deepEqual([text(forms("elapsed", { turn: { startedAt: now - 42_000, lastMs: undefined } })), text(forms("elapsed", { turn: { startedAt: undefined, lastMs: 725_000 } }), "short")], ["this turn 0:42", "12:05"]);
-  assert.deepEqual([text(forms("session.time", { startedAt: now - 12 * 60_000 })), text(forms("session.time", { startedAt: now - 86 * 60_000 }))], ["session 12m", "session 1h 26m"]);
+  assert.deepEqual([text(forms("session.time", { sessionMs: 12 * 60_000 })), text(forms("session.time", { sessionMs: 86 * 60_000 }))], ["session 12m", "session 1h 26m"]);
   assert.equal(text(forms("time")), "14:32");
   assert.equal(text(forms("session.id")), "6f39…b208");
   assert.equal(text(forms("version")), "pi 1.5.0");

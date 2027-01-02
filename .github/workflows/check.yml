@@ -28,8 +28,8 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      # The repository's objects are SHA-256. actions/checkout fetches into a SHA-1 repository it made itself and finds
-      # no such commit; a plain clone takes the format from the remote. A pull request's GITHUB_REF is its merge ref.
+      # A plain clone takes the object format from the remote, so it works with SHA-1 and SHA-256 alike. A pull
+      # request's GITHUB_REF is its merge ref.
       - name: Check out
         run: |
           git clone --quiet --no-checkout --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" .

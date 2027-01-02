@@ -1,6 +1,5 @@
 // Investigation corpus: labelled tools exported from the old src/core before it was deleted.
 // Data for the phase 6 evaluation script; here only its shape is checked, so it cannot rot unnoticed.
-// The words are explained in corpus/README.md ("调查语料").
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";

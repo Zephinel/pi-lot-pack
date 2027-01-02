@@ -15,7 +15,7 @@ This folder is a copy of the permission diagnostics that Pi-lot Pack saved on on
 
 A folder whose name ends in `-incomplete`, or one without `manifest.json`, is an export that did not finish. Delete it and export again.
 
-`complete` in `manifest.json` is `true` only when every saved record is here, as it was saved, together with everything that it needs. Otherwise `incomplete_because` has the reasons:
+`complete` in `manifest.json` is `true` only when no saved record was left out or had changed on the disk, and everything that the records need is here. It can be `true` when the export replaced a secret: `hidden_again` has the number of those records. Otherwise `incomplete_because` has the reasons:
 
 | Reason | What it means | Where the numbers are |
 |---|---|---|
@@ -35,7 +35,7 @@ Every record has `v` (the version of its form), `kind`, `event`, `n`, `time`, `s
 | `context` | Something that other records name by its `id`: rules, a tool, a message |
 | `request` | A call as it was when it was checked, and what the check found |
 | `delegate` | One step of Approve for me. Only `state: "sent"` means that something was sent to its model |
-| `rejudged` | The call was checked again, with another result |
+| `rejudged` | The call was checked again, with another result or after the rules changed |
 | `decision` | Who allowed or blocked the call, and how |
 | `outcome` | How the call ended |
 | `grant` | A change of the permission rules |

@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/pi-lot-pack?label=npm)](https://www.npmjs.com/package/pi-lot-pack) [![CI](https://github.com/Zephinel/pi-lot-pack/actions/workflows/ci.yml/badge.svg)](https://github.com/Zephinel/pi-lot-pack/actions/workflows/ci.yml) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) [![Node >=22.19.0](https://img.shields.io/badge/node-%3E%3D22.19.0-339933.svg)](package.json)
 
-**Six extensions for [Pi](https://github.com/earendil-works/pi), the coding agent for your terminal: permission questions that remember your answer, tool sets, a footer of your own, notifications, a copy shortcut, and sync between your computers.**
+**Six extensions for [Pi](https://github.com/earendil-works/pi), the terminal coding agent: permission questions that remember your answers, tool sets, a custom footer, notifications, a copy shortcut, and cross-computer sync.**
 
 [Extensions](#extensions) · [Install](#install) · [How it works](#how-it-works) · [Configuration](#configuration) · [More](#more) · [License](#license)
 
@@ -27,7 +27,7 @@ Each name links to the extension's guide, which has every command and setting.
 pi install npm:pi-lot-pack
 ```
 
-Run `/reload` in Pi afterward. `pi update` brings a newer version, and Pi shows what changed.
+Run `/reload` in Pi afterward. `pi update --extensions` brings newer versions of your packages, and Pi shows what changed.
 
 | To install | Run |
 |---|---|
@@ -36,7 +36,7 @@ Run `/reload` in Pi afterward. `pi update` brings a newer version, and Pi shows 
 
 - This page describes the newest code. The version on npm can be older. The [changelog](CHANGELOG.md) lists the changes of each version, including those that are not on npm yet.
 - Install `pi-lot-pack` or single extensions, not both. With both, an extension loads twice. To switch off one extension of `pi-lot-pack`, use `pi config`.
-- Version 0.2.0 needs Pi 1.11.0 or later and Node.js `>=22.19.0`. It is built and tested with Pi 1.12.0. An earlier Pi changes some file names before it opens them, so Permissions can judge a different file from the one that Pi opens. The sandbox needs macOS.
+- Version 0.2.1 needs Pi 1.11.0 or later and Node.js `>=22.19.0`. It is built and tested with Pi 1.12.0. An earlier Pi changes some file names before it opens them, so Permissions can judge a different file from the one that Pi opens. The sandbox needs macOS.
 
 ## How it works
 
@@ -64,7 +64,7 @@ When you choose **Always allow in this project**, Pi does not ask about that com
 
 ![The first time, Pi wants to run npm test and no rule covers it. Permissions asks you, and Notifier, if installed, sends a notification. You choose Always allow in this project, Permissions saves it as a rule, and npm test runs. Later in the same project, your rule allows npm test, and it runs without a question.](images/asked-once.webp)
 
-The extensions do not depend on each other. Permissions says on Pi's event bus that a question waits. Notifier has a small file for each extension, an **adapter**, that says which of its events are which notifications. `/skill:notifier` writes an adapter for any other extension. In the same way, Super Footer shows the status of other extensions, and reads its settings again after Sync changed them.
+The extensions do not depend on each other. Permissions says on Pi's event bus that a question waits. A small file for each extension, an **adapter**, tells Notifier which of its events are which notifications. The extensions here bring their own. `/skill:notifier` writes an adapter for any other extension. In the same way, Super Footer shows the status of other extensions, and reads its settings again after Sync changed them.
 
 ### Between your computers
 
@@ -84,4 +84,4 @@ In print and JSON mode (`pi -p`, `pi --mode json`), a command writes what it say
 
 ## License
 
-Copyright 2026 Zephinel. Licensed under the [Apache License 2.0](LICENSE). The color schemes of Super Footer have their own licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Copyright 2026–2027 Zephinel. Licensed under the [Apache License 2.0](LICENSE). The color schemes of Super Footer have their own licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

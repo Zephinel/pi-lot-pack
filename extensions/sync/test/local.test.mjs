@@ -11,6 +11,7 @@ import lockfile from "proper-lockfile";
 
 import { temporarySync } from "../../../test/support/temporary.mjs";
 import { removeLocal, scanItem, writeLocal } from "../local.ts";
+import { TEMPLATES } from "../templates.ts";
 import { pruneTrash, trashFolder } from "../trash.ts";
 
 const bytes = (text) => new TextEncoder().encode(text);
@@ -27,6 +28,23 @@ test("a folder item lists the files it includes, with a hash of each", async () 
   const scanned = await scanItem(dir, agentsItem);
   assert.deepEqual([...scanned.files.keys()].sort(), ["agents/a.md", "agents/sub/b.md"]);
   assert.match(scanned.files.get("agents/a.md").hash, /^[0-9a-f]{64}$/);
+  assert.deepEqual(scanned.problems, []);
+});
+
+test("extensions from the template: the code in their own folders and their settings sync, hidden files and node_modules do not and are not read", async () => {
+  const { dir, put } = agent();
+  const { caution: _caution, ...extensions } = TEMPLATES.flatMap((one) => one.items).find((item) => item.path === "extensions");
+  for (const path of ["one.ts", "two/index.ts", "two/src/deep/a.js", "two/package.json", "two/config.json", "two/page.html"]) put(`extensions/${path}`, path);
+  for (const path of ["two/.env", ".hidden.ts", "two/.git/config", "two/.cache/.state/session", "two/node_modules/.package-lock.json", "two/node_modules/x/index.js", "node_modules/y.js"]) put(`extensions/${path}`, "no");
+  // Links to folders and to nothing, as package managers make them: no problem is said for what does not sync.
+  symlinkSync(join(dir, "extensions/two/src"), join(dir, "extensions/two/node_modules/linked"));
+  symlinkSync(join(dir, "gone"), join(dir, "extensions/two/node_modules/broken"));
+  mkdirSync(join(dir, "elsewhere"));
+  writeFileSync(join(dir, "elsewhere", "z.js"), "z");
+  mkdirSync(join(dir, "extensions/three"));
+  symlinkSync(join(dir, "elsewhere"), join(dir, "extensions/three/node_modules"));
+  const scanned = await scanItem(dir, { ...extensions, key: extensions.path });
+  assert.deepEqual([...scanned.files.keys()].sort(), ["one.ts", "two/config.json", "two/index.ts", "two/package.json", "two/page.html", "two/src/deep/a.js"].map((path) => `extensions/${path}`));
   assert.deepEqual(scanned.problems, []);
 });
 

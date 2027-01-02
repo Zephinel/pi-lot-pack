@@ -6,7 +6,7 @@
 
 ![A permission question for git push](images/question.png)
 
-The question offers to allow once, for this session, or always (a command in this project, any other call everywhere), or to deny. A dangerous command can be allowed once only, and a change to protected configuration once or for this session. `tab` on **Allow once** or **Deny** lets you add a note for Pi. With **Allow once**, the call runs unchanged and Pi reads the note afterward. With **Deny**, the note is the reason. When the sandbox asks about a site, `tab` works the same on **Allow until no sandbox commands are running** and **Deny**. Pi reads the note after the command ends. `escape` denies and stops the turn.
+The question offers to allow once, for this session, or always (a command in this project, any other call everywhere), or to deny. A dangerous command can be allowed once only, and a change to protected configuration once or for this session. `tab` on **Allow once** or **Deny** lets you add a note for Pi. With **Allow once**, the call runs unchanged and Pi reads the note afterward. With **Deny**, the note is the reason. When the sandbox asks about a site, `tab` works the same on **Allow until no sandbox commands are running** and **Deny**. Pi reads the note after the command ends. `escape` denies and stops the turn. In a question about a site, it denies and pauses the sandbox until your next message.
 
 ## Install
 
@@ -54,7 +54,7 @@ Choosing which tools Pi can use is the [Toolsets](../toolsets/README.md) extensi
 
 ## The status in the footer
 
-Pi's footer shows one line: the permission mode, then items needing attention such as `sandbox on`. With [Super Footer](../super-footer/README.md), each part is its own module that you can place and style: `status.permissions` (mode), `status.permissions-delegate`, `status.permissions-problems`, `status.permissions-reading` and `status.permissions-sandbox`. `status.permissions-deciding` appears while Approve for me takes over 2 seconds without a dialog. Empty parts stay hidden. The browser page of Super Footer lists `-delegate`, `-problems`, `-reading` and `-sandbox` with an example before they show, so you can place them in advance.
+Pi's footer shows one line: the permission mode, then items needing attention such as `sandbox on`. With [Super Footer](../super-footer/README.md), each part is its own module that you can place and style: `status.permissions` (mode), `status.permissions-delegate`, `status.permissions-problems`, `status.permissions-reading` and `status.permissions-sandbox`. Where Pi cannot show a dialog, such as in RPC mode, `status.permissions-deciding` says that Approve for me is deciding. Empty parts stay hidden. The browser page of Super Footer lists `-delegate`, `-problems`, `-reading` and `-sandbox` with an example before they show, so you can place them in advance.
 
 ## The settings page
 
@@ -71,7 +71,7 @@ Pi's footer shows one line: the permission mode, then items needing attention su
 | **Rules for commands** | Rules that allow, ask about or deny commands, by how a command starts or for one exact command |
 | **Tools from extensions** | Tools that other extensions add to Pi |
 | **Passwords and keys** | Files such as `.env` and SSH keys. Built-in rules block them |
-| **Recent decisions** | What was allowed or blocked in the last 7 days, and why |
+| **Recent decisions** | What was allowed or blocked, and why: the latest 30 decisions |
 | **Allowed for this session only** | What you allowed for this session only. A new session starts without these |
 | **Permission diagnostics** | Saves details of permission decisions on this computer, so that you can find out why Pi asked. Off by default |
 
@@ -98,9 +98,9 @@ Every page, setting and choice: [the settings page in full](../../docs/permissio
 
 The options, and the commands that take them:
 
-- `--session` (`level`, `pass-sandbox`): The change holds only for this session and is not saved. Without it, the change is saved for every session.
+- `--session` (`level`, `pass-sandbox`): the change holds only for this session and is not saved. Without it, the change is saved for every session.
 - `--read-only` (`trust`): Pi can read the folder, but cannot change anything in it.
-- `--yes` (`level pass`, `import`): The change is made without confirming. Where this session cannot show a question, such as in print or JSON mode, nothing changes without it.
+- `--yes` (`level pass`, `import`): the change is made without confirming. Where this session cannot show a question, such as in print or JSON mode, nothing changes without it.
 
 Unknown options, or options passed to a command that does not accept them, change nothing and show a warning.
 
@@ -118,6 +118,8 @@ Under Pi's agent folder (`~/.pi/agent` unless Pi is configured otherwise), in `p
 | `state/variables.json` | How often a command was allowed that was asked about only because of a variable |
 | `logs/log.<date>.jsonl` | One line per decision, one file per day |
 | `diagnostics/`, `state/diagnostics.json` | [Permission diagnostics](../../docs/permissions/settings-page.md#permission-diagnostics), and whether they are on. Only there once you turned them on |
+
+<!-- pin: src/permissions/storage/layout.ts#L36-L46@e7c13d8d6f1a -->
 
 ## Limits
 

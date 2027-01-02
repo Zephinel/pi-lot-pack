@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { ends, settled, stays, until } from "../../../test/support/time.mjs";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
@@ -37,8 +38,8 @@ const row = (lines, name) => lines.find((line) => line.includes(name));
  * extensions declare to the notifier first, through its protocol.
  */
 /** A command of an extension of this pack, as Pi lists one loaded from its folder. */
-const ofPack = (name) => ({ name: `${name}-command`, source: "extension", sourceInfo: { path: `/pack/extensions/${name}/index.ts`, source: "local", origin: "top-level" } });
-/** The extensions of this pack, loaded as in a real session: their adapters come with the notifier. */
+const ofPack = (name) => ({ name: `${name}-command`, source: "extension", sourceInfo: { path: fileURLToPath(new URL(`../../${name}/index.ts`, import.meta.url)), source: "local", origin: "top-level" } });
+/** The extensions of this pack, loaded as in a real session: each brings its adapter. */
 const PACK = ["copy-shortcut", "permissions", "super-footer", "sync", "toolsets"].map(ofPack);
 
 async function opened({ declared = [], sent = [], commands = [], pack = true, rows = 40, width = 100 } = {}) {
@@ -46,7 +47,10 @@ async function opened({ declared = [], sent = [], commands = [], pack = true, ro
   let command;
   const bus = new Map();
   const emitted = [];
-  extension({ on() {}, getCommands: () => [...(pack ? PACK : []), ...commands], getAllTools: () => [], events: { on: (channel, handler) => bus.set(channel, handler), emit: (channel, payload) => emitted.push({ channel, payload }) }, registerCommand: (_name, options) => { command = options; } });
+  const handlers = new Map();
+  extension({ on: (name, handler) => handlers.set(name, handler), getCommands: () => [...(pack ? PACK : []), ...commands], getAllTools: () => [], events: { on: (channel, handler) => bus.set(channel, handler), emit: (channel, payload) => emitted.push({ channel, payload }) }, registerCommand: (_name, options) => { command = options; } });
+  // The adapters are read when a session starts. Without a UI, as nothing here ends the session: it would listen to the terminal on.
+  handlers.get("session_start")({}, { hasUI: false });
   for (const declaration of declared) bus.get("notifier:declare")({ v: 1, ...declaration });
   for (const [channel, payload] of sent) bus.get(channel)(payload);
   const terminal = piScreen({ rows, width });
@@ -61,8 +65,8 @@ async function opened({ declared = [], sent = [], commands = [], pack = true, ro
 
 /** A command of an extension in an npm package, as Pi lists it. */
 const fromPackage = (name) => ({ name, source: "extension", sourceInfo: { path: `/npm/${name}/index.ts`, source: `npm:${name}`, scope: "user", origin: "package", baseDir: `/npm/${name}` } });
-/** In Connect your extensions: the rows of the adapters that come with the pack, before the extensions. */
-const SHIPPED = readdirSync(new URL("../adapters", import.meta.url)).filter((name) => name.endsWith(".json")).length;
+/** In Connect your extensions: the rows of the adapters that the extensions of this pack bring, before the extensions. */
+const SHIPPED = PACK.length;
 const adaptersFolder = join(home, "agent/pi-lot-pack/notifier-adapters");
 const readLocalFile = () => JSON.parse(readFileSync(local, "utf8"));
 
@@ -342,8 +346,8 @@ test("Connect your extensions lists each adapter under Connected: whose it is an
   const view = await opened({ sent: [["permissions:dialog", { v: 1, open: false }]] });
   const page = await view.go(DOWN, ENTER);
   assert.ok(row(page, "Connected"), page.join("\n"));
-  assert.match(row(page, "permissions"), /permissions\s+comes with the pack, last heard \d/);
-  assert.match(row(page, "super-footer"), /super-footer\s+comes with the pack, nothing heard yet/);
+  assert.match(row(page, "permissions"), /permissions\s+comes with the extension, last heard \d/);
+  assert.match(row(page, "super-footer"), /super-footer\s+comes with the extension, nothing heard yet/);
   assert.ok(row(page, "copy-shortcut"));
   // The folder this Pi reads the user's adapters from: the skill asks the user for it.
   assert.ok(row(page, "Your folder"), page.join("\n"));
@@ -630,7 +634,7 @@ test("Another extension takes a folder typed or dragged by hand, and asks how to
 });
 
 /** The page opened by itself, with the extensions, registry and clipboard a test gives, and text already in the editor. */
-async function openedWith({ extensions = [], registry, copy = async () => {}, draft = "", listings = { count: 0 } } = {}) {
+async function openedWith({ extensions = [], registry, copy = async () => ({ where: "here" }), draft = "", listings = { count: 0 } } = {}) {
   const { openNotifications } = await import("../pages.ts");
   const { createRegistry } = await import("../events.ts");
   try { initTheme(); } catch { /* already */ }
@@ -648,19 +652,22 @@ test("the prompt for another agent is copied; when the clipboard fails, it goes 
   const prompt = `Read ${SKILL_FILE} and follow it. Connect the extension pi-todo. Its code is in /npm/pi-todo. Save the adapter as ${join(adaptersFolder, "pi-todo.json")}.`;
   // Copied: the page stays.
   const copied = [];
-  let view = await openedWith({ extensions: [todo], copy: async (text) => { copied.push(text); } });
+  let view = await openedWith({ extensions: [todo], copy: async (text) => { copied.push(text); return { where: "here" }; } });
   // No adapter in this registry: the cursor starts on the extension.
   await view.go(DOWN, ENTER, ENTER, DOWN, ENTER);
   assert.deepEqual(copied, [prompt]);
   assert.ok(view.terminal.saw("The prompt is copied. Paste it into your agent."), "said in the page");
   await view.go(ESC, ESC, ESC);
   await ends(view.page, "the page");
-  // Not copied: the page closes, and the editor holds the prompt.
+  // Not copied, or copied on the remote computer only, where the user cannot paste it from: the page closes, and the
+  // editor holds the prompt.
   const fails = async () => { throw new Error("no clipboard"); };
-  view = await openedWith({ extensions: [todo], copy: fails });
-  await view.go(DOWN, ENTER, ENTER, DOWN, ENTER);
-  await ends(view.page, "the page");
-  assert.equal(view.terminal.editor.text, prompt);
+  for (const copy of [async () => ({ where: "remote-only", why: "failed" }), fails]) {
+    view = await openedWith({ extensions: [todo], copy });
+    await view.go(DOWN, ENTER, ENTER, DOWN, ENTER);
+    await ends(view.page, "the page");
+    assert.equal(view.terminal.editor.text, prompt);
+  }
   assert.deepEqual(view.terminal.ui.notices, ["The prompt was not copied. It is in the editor, so that you can copy it from there."]);
   // Not copied, and the editor holds the user's text: it stays, and the prompt is shown.
   view = await openedWith({ extensions: [todo], copy: fails, draft: "half a thought" });
@@ -672,7 +679,7 @@ test("the prompt for another agent is copied; when the clipboard fails, it goes 
 
 test("the command for Pi never replaces text the user wrote in the editor: it is copied instead", async () => {
   const copied = [];
-  const view = await openedWith({ extensions: [{ name: "pi-todo", code: "/npm/pi-todo" }], copy: async (text) => { copied.push(text); }, draft: "my draft" });
+  const view = await openedWith({ extensions: [{ name: "pi-todo", code: "/npm/pi-todo" }], copy: async (text) => { copied.push(text); return { where: "here" }; }, draft: "my draft" });
   await view.go(DOWN, ENTER, ENTER, ENTER);
   await ends(view.page, "the page");
   assert.equal(view.terminal.editor.text, "my draft");
@@ -955,7 +962,7 @@ test("set to one terminal and used in the other, Desktop notifications asks noth
   } finally { delete process.env.TERM_PROGRAM; }
 });
 
-test("the first time an adapter of yours matches an event, a notice says it works; once on this computer, and not for one that comes with the pack", async () => {
+test("the first time an adapter of yours matches an event, a notice says it works; once on this computer, and not for one that comes with the extension", async () => {
   mkdirSync(adaptersFolder, { recursive: true });
   writeFileSync(join(adaptersFolder, "todo.json"), JSON.stringify({ v: 1, source: "todo", events: [{ id: "todo.done", name: "Tasks done", when: "the tasks are done", on: "todo:done" }] }));
   // Nothing is sent: the notice does not depend on it.
@@ -965,7 +972,7 @@ test("the first time an adapter of yours matches an event, a notice says it work
       const handlers = new Map();
       const bus = new Map();
       const notices = [];
-      extension({ on: (name, handler) => handlers.set(name, handler), getCommands: () => [], events: { on: (channel, handler) => bus.set(channel, handler), emit() {} }, registerCommand() {} });
+      extension({ on: (name, handler) => handlers.set(name, handler), getCommands: () => [ofPack("permissions")], events: { on: (channel, handler) => bus.set(channel, handler), emit() {} }, registerCommand() {} });
       handlers.get("session_start")({}, { hasUI: true, ui: { notify: (message) => notices.push(message) } });
       return { bus, notices };
     };
@@ -1115,14 +1122,19 @@ test("an adapter whose extension sends events without the fields it reads says t
   } finally { rmSync(adaptersFolder, { recursive: true, force: true }); }
 });
 
-test("an extension of the pack installed alone, named after its package, is the one its shipped adapter is for; Pi that cannot list extensions calls none missing", async () => {
+test("an extension of the pack installed alone, named after its package, is the one its adapter is for; Pi that cannot list extensions calls none missing", async () => {
   // npm:pi-lot-pack-permissions holds extensions/permissions: Pi names it after the package.
-  const alone = { name: "permissions-command", source: "extension", sourceInfo: { path: "/npm/pi-lot-pack-permissions/extensions/permissions/index.ts", source: "npm:pi-lot-pack-permissions", origin: "package", baseDir: "/npm/pi-lot-pack-permissions" } };
+  const base = join(home, "npm/pi-lot-pack-permissions");
+  const entry = join(base, "extensions/permissions/index.ts");
+  mkdirSync(join(entry, ".."), { recursive: true });
+  writeFileSync(entry, "");
+  writeFileSync(join(entry, "../notifier-adapter.json"), readFileSync(new URL("../../permissions/notifier-adapter.json", import.meta.url)));
+  const alone = { name: "permissions-command", source: "extension", sourceInfo: { path: entry, source: "npm:pi-lot-pack-permissions", origin: "package", baseDir: base } };
   let view = await opened({ commands: [alone], pack: false });
   assert.doesNotMatch(row(view.shown(), "Permission question"), /not found/, view.shown().join("\n"));
   const page = await view.go(DOWN, ENTER);
-  assert.match(page.find((line) => /^\s*(→\s*)?permissions\s/.test(line)) ?? "", /comes with the pack, nothing heard yet/, page.join("\n"));
-  assert.equal(row(page, "pi-lot-pack-permissions"), undefined, "not listed again as not connected");
+  assert.match(page.find((line) => /^\s*(→\s*)?permissions\s/.test(line)) ?? "", /comes with the extension, nothing heard yet/, page.join("\n"));
+  assert.equal(page.find((line) => /^\s*(→\s*)?pi-lot-pack-permissions\s/.test(line)), undefined, "not listed again as not connected");
   await view.close();
   const { openNotifications } = await import("../pages.ts");
   const { createRegistry } = await import("../events.ts");
@@ -1151,6 +1163,31 @@ test("a channel that cannot send here is said above the switch too; one that no 
     assert.ok(!text.includes("No program to play sounds") && !text.includes("Desktop notifications are"), text);
   } finally { Object.defineProperty(process, "platform", platform); }
 });
+
+test("an event of Pi's follows the general sound, notification and bell until it has its own, on the page too", async () => {
+  const error = async (settings) => { writeFileSync(file, JSON.stringify(settings)); const view = await opened(); const said = row(view.shown(), "Error · Pi"); await view.close(); return said; };
+  const here = { notificationSystem: "rex", soundCommand: "/usr/bin/true" };
+  assert.match(await error(here), /Sad trombone, desktop notification/);
+  assert.doesNotMatch(await error({ ...here, sound: false }), /Sad trombone/);
+  assert.doesNotMatch(await error({ ...here, notification: false }), /desktop notification/);
+  assert.match(await error({ ...here, sound: false, events: { error: { sound: true } } }), /Sad trombone/);
+  // Changed on its page: the event's own value, and only that.
+  writeFileSync(file, JSON.stringify({ ...here, sound: false }));
+  const view = await opened();
+  await view.go(DOWN, DOWN, DOWN, ENTER, SPACE);
+  await view.close();
+  assert.deepEqual(saved(), { ...here, sound: false, events: { complete: { sound: true } } });
+  // With every sound off, a missing player is no trouble.
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux" });
+  try {
+    writeFileSync(file, JSON.stringify({ sound: false, notification: false }));
+    const quiet = await opened();
+    assert.doesNotMatch(quiet.shown().join(" "), /No program to play sounds|No app for desktop/);
+    await quiet.close();
+  } finally { Object.defineProperty(process, "platform", platform); }
+});
+
 test("a standard event no extension sends while your adapter cannot be used points at it", async () => {
   mkdirSync(adaptersFolder, { recursive: true });
   writeFileSync(join(adaptersFolder, "permissions.json"), "{");
@@ -1191,14 +1228,14 @@ test("an imported sound removed outside the page: its event's row says so, and t
   await until(() => existsSync(played) && readFileSync(played, "utf8").endsWith("/kalimba.wav"), "Kalimba played");
 });
 
-test("a user adapter used in place of the one that comes with the pack says so; a link to a folder that is not there is said, not taken for no adapters", async () => {
+test("a user adapter used in place of the one that comes with the extension says so; a link to a folder that is not there is said, not taken for no adapters", async () => {
   mkdirSync(adaptersFolder, { recursive: true });
   writeFileSync(join(adaptersFolder, "sync.json"), JSON.stringify({ v: 1, source: "sync", events: [] }));
   try {
     const view = await opened();
     const seen = [...await view.go(DOWN, ENTER)];
     for (let i = 0; i < 10; i++) seen.push(...await view.go(DOWN));
-    assert.ok(seen.join(" ").replace(/\s+/g, " ").includes("It is used in place of the adapter that comes with the pack."), seen.join("\n"));
+    assert.ok(seen.join(" ").replace(/\s+/g, " ").includes("It is used in place of the adapter that comes with the extension."), seen.join("\n"));
     await view.close();
   } finally { rmSync(adaptersFolder, { recursive: true, force: true }); }
   symlinkSync(join(home, "moved-away"), adaptersFolder);
@@ -1245,13 +1282,14 @@ test("a custom event of an adapter whose extension was not found says so; one it
     // Only the adapter declared it: the extension is not here.
     let view = await opened({ pack: false });
     assert.match(row(view.shown(), "todo") ?? "", /todo\s+its extension was not found/, view.shown().join("\n"));
-    const inside = await view.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
+    assert.equal(row(view.shown(), "permissions"), undefined, "an extension that is not here brings nothing to the page");
+    const inside = await view.go(...Array(8).fill(DOWN), ENTER);
     assert.match(row(inside, "Tasks done") ?? "", /its extension was not found/, inside.join("\n"));
     await view.close();
     // The extension itself declared through the protocol: it ran, so it is here, even though Pi does not list it.
     view = await opened({ declared: [{ source: "todo", events: [{ id: "todo.started", name: "Tasks started", when: "the tasks start" }] }], pack: false });
     assert.doesNotMatch(row(view.shown(), "todo") ?? "", /not found|not loaded/, view.shown().join("\n"));
-    const events = await view.go(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
+    const events = await view.go(...Array(8).fill(DOWN), ENTER);
     assert.match(row(events, "Tasks done") ?? "", /Tasks done\s+\S/, events.join("\n"));
     assert.doesNotMatch(row(events, "Tasks done") ?? "", /not found|not loaded/, events.join("\n"));
     assert.doesNotMatch(row(events, "Tasks started") ?? "", /not found|not loaded/, events.join("\n"));

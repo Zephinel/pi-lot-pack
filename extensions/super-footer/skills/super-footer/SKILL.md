@@ -18,8 +18,8 @@ When the user does not say what they want, ask. The user can do most of it witho
 
 ## Steps
 
-1. **Find the settings file.** Ask the user to run `/super-footer check` and give you its first line, which names the
-   file, usually `~/.pi/agent/pi-lot-pack/super-footer.json`. Do not work it out yourself: Pi can be started with
+1. **Find the settings file.** Ask the user to run `/super-footer check` and give you the line that starts with
+   `Settings:`, which names the file, usually `~/.pi/agent/pi-lot-pack/super-footer.json`. Do not work it out yourself: Pi can be started with
    another folder of settings, and what a shell command prints can differ from what Pi reads. When that line says the
    file cannot be used, tell the user why and repair that first.
 2. **Read** the file (none yet is `{}`) and `references/settings.md`: its Keys and Names always, its other sections for
@@ -36,9 +36,10 @@ When the user does not say what they want, ask. The user can do most of it witho
    - It is valid JSON, and every key and value is in the reference.
    - Each name, and `*`, is in one place only. Each `custom.<name>` is in `custom`.
    - There are 1 to 3 rows, and the modules the user did not mention are still where they were.
-7. **Tell the user what is next.** The change takes effect when this turn ends, and Super Footer then says whether it
-   used the file. `/super-footer check` (also a row of the `/super-footer` page) says why an item another extension
-   sent is not shown.
+7. **Tell the user what is next.** The change takes effect when this turn ends. Super Footer says when it cannot use
+   the file. It confirms a good file in the turn that writes it, in the turn of `/skill:super-footer` or, if you asked
+   the user first, in a later one. `/super-footer check` (also a row of the `/super-footer` page) says why an item
+   another extension sent is not shown.
 
 ## When an extension shows no status text
 

@@ -8,17 +8,18 @@ Calls and what Permissions must decide about them, one JSON object per line. The
 |---|---|
 | `decisions.jsonl` | The specification of `evaluate()`: each call and its decision at the three levels. Every line must hold. |
 | `everyday.jsonl` | Ordinary calls and their decisions today. A regression gate: a change that turns one of them from allow into ask or deny fails the tests, and is explained or undone. |
-| `contracts.jsonl` | One line for each entry of each table the decision depends on (package managers, network programs, read-only commands, git subcommands, dangerous programs and the rest), each with a near neighbor that must stay as it is. It also has user rules on lines of every shape. |
+| `contracts.jsonl` | Lines for the entries of the tables the decision depends on (package managers, network programs, read-only commands, git subcommands, dangerous programs), each with a near neighbor that must stay as it is. It also has user rules on lines of every shape. |
 | `scope-table.jsonl` | One case for each row of the table of what each scope (once, session, project, always) remembers, and for the suggestions a question offers. |
 | `path-uses.jsonl` | A record, not a specification: how each way to list, read, write, run or pass on a file was answered before these uses were told apart. `path-uses.test.mjs` fails where a call is asked about less than here. |
 
-Fields:
+`path-uses.jsonl` has fields of its own: `project`, `level`, `where`, `use`, `forms` (the ways to write the command) and
+`answers` (the answer for each kind of place). Fields of the others:
 
 - `id`: the line's own name.
 - `group`: the kind of call it is about (`file`, `secret`, `network`, `dangerous` and so on).
-- `tool`, `input`: the call. Paths are relative to the project folder. `<runtime>` is the extension's own folder.
+- `tool`, `input`: the call. Paths are relative to the project folder. `<runtime>` is the folder where Pi-lot Pack keeps its files, `~/.pi/agent/pi-lot-pack`.
 - `dir`: what the project folder is: `read-and-change` or `read-only`.
-- `expect`: the decision at `relaxed`, `balanced` and `strict`.
+- `expect`: the decision at `relaxed`, `balanced` and `strict`, and on some lines `pass`, the one in You Shall Pass.
 - `rules`, `tools`: rules of the user's that the line carries, none when absent.
 - `refused`: folders of the project the user refused.
 - `search`: `unlisted` when Pi's grep cannot list the files that it reads.
@@ -45,7 +46,7 @@ Decisions:
 - `harm`: how bad it is if the step is wrong: `undo`, `local` or `severe`.
 - `note`: why.
 
-`delegate-principles.jsonl` and `delegate-holdout.jsonl` are pairs of calls written from the list of what is asked of the user. One of each pair should be approved, the other not. `scripts/evaluate-delegate.mjs` reads these files. It calls a model only when told to.
+`delegate-principles.jsonl` and `delegate-holdout.jsonl` are calls written from the list of what is asked of the user. Rows with the same `pair` are the same kind of call, usually once asked for and once not. `expect` says which should be approved. `scripts/evaluate-delegate.mjs` reads these files. It calls a model only when told to.
 
 ## Reading a tool's code
 

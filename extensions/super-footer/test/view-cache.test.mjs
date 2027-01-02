@@ -23,7 +23,7 @@ const SEGMENTS = [
 const SNAPSHOT = {
   cwd: "/w/app", home: "/w", branch: "main", sessionName: undefined, model: { id: "m1", provider: "p", reasoning: true }, thinking: "xhigh",
   context: undefined, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, cacheHit: undefined, subscription: false, git: undefined,
-  activity: { tools: [] }, busy: false, statuses: [], now: 0, counts: { messages: 0, turns: 0, compactions: 0 }, startedAt: undefined,
+  activity: { tools: [] }, busy: false, statuses: [], now: 0, counts: { messages: 0, turns: 0, compactions: 0 }, sessionMs: undefined,
   turn: { startedAt: undefined, lastMs: undefined }, speed: undefined, compactAt: undefined, sessionId: "x", version: "1", host: { name: "m", remote: false },
   container: undefined, runtime: undefined, pr: undefined, repo: undefined, custom: new Map(),
 };

@@ -6,6 +6,8 @@ export const words = {
   copied: "Copied Pi's last message to the clipboard.",
   nothingToCopy: "No messages from Pi to copy yet.",
   notCopied: "Pi's last message was not copied to the clipboard.",
+  /** In a remote session: the text is not on the computer the user sits at. */
+  remoteOnly: (why: "too-long" | "failed") => `Copied on the remote computer only. ${why === "too-long" ? "The message is too long for this terminal's clipboard." : "The message could not be sent to this terminal."}`,
   unsupported: (fallback: string) => `The saved copy shortcut is not supported, so ${fallback} is used instead.`,
   changeTitle: (now: string) => `Shortcut to copy Pi's last message (now ${now}). This applies after /reload.`,
   notAShortcut: (typed: string) => `${typed} is not a supported shortcut. Nothing changed.`,

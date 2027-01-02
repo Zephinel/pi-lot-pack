@@ -97,6 +97,13 @@ test("stores of the same file in one process share the last good settings and th
   assert.equal(second.firstTime("notice"), false, "said once in this process");
 });
 
+test("a key that a row cannot have is told with its place, as one of a preset is, and the rest is used", () => {
+  const parsed = parseSettings(settingsText({ rows: [{ left: ["cwd"] }, { lefft: ["model"], right: ["cost"] }] }), words);
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.unknown, ["presets.balanced.rows[1].lefft"]);
+  assert.deepEqual(parsed.settings.rows, [{ left: ["cwd"], right: [] }, { left: [], right: ["cost"] }]);
+});
+
 test("a name with a dot that is not built in is another extension's item; a bare unknown name is an error", () => {
   const parsed = parseSettings(settingsText({ rows: [{ left: ["todo.progress"], right: ["*"] }], hide: ["build.time"], priority: { "todo.progress": 90 } }), words);
   assert.equal(parsed.ok, true);

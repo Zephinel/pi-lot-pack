@@ -64,7 +64,7 @@ A tool set has its own page:
 |---|---|
 | Each tool, grouped by where it comes from | A selected tool is in the set. Beside it, with Permissions: what reading its code found, such as `only reads`, `makes changes, sends data to the network` or `code not read` |
 | **Commands Pi can run** | `all`, `read-only` or `none`. Enter goes to the next |
-| **Internet for read-only commands** | Shown for read-only commands where Permissions has its sandbox (macOS). When on, commands can download from the sandbox's list of sites, and Pi asks about other sites. Uploads and git pushes are blocked. It works only while the sandbox is on |
+| **Internet for read-only commands** | Shown for read-only commands on macOS when Permissions is installed. When on, commands can download from the sandbox's list of sites, and Pi asks about other sites. Uploads and git pushes are blocked. It works only while the sandbox is on |
 | **All tools** | Every tool, including tools added later. Commands have their own row |
 | **Read the code of a tool** | With Permissions: a model reads a tool's code and says whether it makes changes or sends data to the network |
 | **Shortcut** | A key combination, such as `ctrl+alt+r`, that switches to the set. It applies after `/reload` |

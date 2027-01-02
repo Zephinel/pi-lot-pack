@@ -209,10 +209,7 @@ export function buildPackages(root, out, { confirmed = false } = {}) {
   const built = [];
   for (const one of [all, ...SINGLES]) {
     const folder = join(out, one.name);
-    // The notifier's adapter for an extension of this pack goes only with that extension: without it, the adapter would
-    // say an extension sends what none does.
-    const carries = (file) => { const source = /^extensions\/notifier\/adapters\/([^/]+)\.json$/.exec(file)?.[1]; return !source || one.extensions.includes(`./extensions/${source}/index.ts`); };
-    const files = [...new Set(one.folders.flatMap((entry) => walk(root, entry)))].filter(kept).filter(carries);
+    const files = [...new Set(one.folders.flatMap((entry) => walk(root, entry)))].filter(kept);
     const holds = (path) => files.some((file) => file === path || file.startsWith(`${path.replace(/\/$/, "")}/`));
     for (const file of files) {
       mkdirSync(dirname(join(folder, file)), { recursive: true });

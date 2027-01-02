@@ -43,13 +43,13 @@ Not in the default rows (add them to a row to use them):
 |---|---|
 | `provider` | The model's provider |
 | `subscription` | `sub` when the provider signs in with OAuth |
-| `context.bar` | The context fill as a bar of 10 cells, each filled in eighths, green to yellow to red |
+| `context.bar` | The context fill as a bar of 10 cells, each filled in eighths, green to yellow to red. In a solid block, the whole block turns |
 | `context.left` | Tokens left before Pi compacts by itself, from Pi's compaction settings |
 | `compactions` | How many times the session was compacted |
-| `cost.rate` | The session's cost per hour, after its first 5 minutes |
+| `cost.rate` | The session's cost per hour of `session.time`, after its first 5 minutes |
 | `turn` | How many messages you sent in the session |
 | `elapsed` | The time of the turn going on, then of the last one |
-| `session.time` | How long the session has been open |
+| `session.time` | The time spent in the session. A pause of more than 30 minutes without a new message does not count, unless Pi works |
 | `time` | The time of day |
 | `session.id` | The session's id, shortened |
 | `messages` | Your messages and Pi's in the session |
@@ -69,7 +69,7 @@ only when a row shows them. A provider's prompt cache lifetime is not given to e
 **When a row is too narrow:**
 
 - Every module first takes its short form. After that, from the lowest priority up, each module takes its shortest form and hides before the next one gives up more.
-- The status texts of other extensions do not give way to width and are only truncated. The browser page can hide each one, and `priority` controls which gets room first when they share a row. Because the status of Permissions reports when calls are blocked or unasked, hiding it hides those alerts too.
+- The status texts of other extensions are truncated after the other modules give way. Texts with no room left are not drawn, and `/super-footer check` says so. The browser page can hide each one, and `priority` controls which gets room first when they share a row. Because the status of Permissions reports when calls are blocked or unasked, hiding it hides those alerts too.
 - Items sent through the protocol that do not fit are counted as `+n`.
 
 **When git is read:**
@@ -102,6 +102,7 @@ only when a row shows them. A provider's prompt cache lifetime is not given to e
 - It runs without a permission check, so a new command runs only after you allow it in `/super-footer` (Commands page). Until then it shows `not allowed` and sends one notice with the command. Your choices live in `super-footer-allowed.json` next to the settings, so editing the settings file alone cannot allow a command.
 - On the same page, `Ask before a new command runs` off makes a new command run at once with the notice instead. Such a
   command is only noted as seen, so when you turn asking back on, it waits again.
+- A command that fails or takes more than 3 seconds shows nothing.
 - When a command times out or Pi stops, the command is stopped, but programs it started itself can keep running.
 
 ## Looks and effects
@@ -118,14 +119,14 @@ These are a preset's: each preset, and Custom, has its own.
 | `ends` | The shape of each block's two ends, each set alone: `outer`, toward the screen's edge, and `inner`, toward the middle. `flat`, `round` (default), `arrow`, `slant-up`, `slant-down` or `fade` (`░▒▓`) |
 | `palette` | 17 color sets: seven of Super Footer's own and ten published terminal schemes, each dark and light |
 | `effects` | `rainbow`, `flow`, `shimmer`, `breath` and `border`, each on or off. Moving effects run only while Pi works |
-| `rowGap`, `padding` | A blank line between rows, and spaces around each item's text |
+| `rowGap`, `padding` | A blank line between rows, and spaces around the text of each block |
 | `styles` | One module's own block, colors, bold, effect, format and thresholds |
 
 The shapes of `join` and `ends` need a Nerd Font, controlled by `glyphs`. We recommend [Maple Mono NF](https://github.com/subframe7536/maple-font) as your terminal font because it includes the Nerd Font characters for round ends and arrows (used in the pictures on this page).
 
 ![The moving effects: a light over a running tool, the thinking level and the line under the input box flowing, a breath while Pi waits or compacts](images/effects.webp)
 
-Every text reads at 4.5:1 at least on what it is drawn on. How each one works, and every value: [looks and effects](../../docs/super-footer/looks.md).
+Text reads at 4.5:1 or higher at rest and 3:1 or higher while an effect moves, except in a text color that you choose yourself. How each one works, and every value: [looks and effects](../../docs/super-footer/looks.md).
 
 ## The settings page
 
@@ -142,7 +143,7 @@ Every text reads at 4.5:1 at least on what it is drawn on. How each one works, a
 | **Custom** | Your own footer. The first time, it starts from a preset as it is then, or empty with only the items of other extensions (`*`) |
 | **Open settings in browser** | Everything else: layout, modules, looks, colors, effects and formats. Not offered over SSH |
 | **Nerd Font** | Whether your terminal has the characters for round ends and arrows: `auto`, `on` or `off` |
-| **Commands** | Shown when you have [modules of your own](#modules-of-your-own): which of their commands can run |
+| **Commands** | Shown when a [module of your own](#modules-of-your-own) runs a command: which of these commands can run |
 | **Check** | What the footer reads and shows, and why an item is not shown |
 
 Each preset keeps its own changes, even while another is in use.
@@ -193,7 +194,7 @@ An example of `super-footer.json`:
 }
 ```
 
-The file is read again when you send a message, when Pi finishes a turn, and at once when Sync changes it. An invalid file is reported once, and the last good settings stay in use, including across `/reload` and new sessions.
+The file is read again when you send a message, when Pi finishes a turn, and at once when Sync changes it. An invalid file is reported once, and the last good settings stay in use, including across `/reload` and new sessions. After Pi restarts, the default settings are used until the file is valid.
 
 ## For other extensions
 
@@ -214,6 +215,8 @@ that Sync does not ask for `/reload` for it. Nothing watches the file.
   package with Super Footer before that package in `packages` in Pi's settings.
 - Pi does not give extensions the routed model, the `(auto)` compaction mark or its own subscription check, so these
   differ from Pi's own footer.
+- Pi's session file says when a compaction or a command you ran with `!` ended, not when it started. After a pause, the
+  time they took counts as part of the pause, so `session.time` leaves it out when the two are more than 30 minutes together.
 - The footer exists in the terminal view only.
 - The footer does not say when Pi waits for your answer. Pi tells extensions that a view opened, but not whether it
   asks a question or is a page you opened, so the footer could not say it truly.

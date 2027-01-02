@@ -61,13 +61,14 @@ const cellsOf = (snapshot: Snapshot, words: Parameters<FooterModule["forms"]>[1]
   if (!usage || usage.window <= 0 || usage.percent === null) return undefined;
   const { warn, error } = linesOf(options);
   const glyphs = words.modules.contextBar;
+  const state = shownTone(usage.percent, options);
   const filled = Math.max(0, Math.min(CELLS * STEPS, Math.round((usage.percent / 100) * CELLS * STEPS)));
   return Array.from({ length: CELLS }, (_, index) => {
     const end = ((index + 1) * 100) / CELLS;
     const tone: Tone = end >= error ? "error" : end >= warn ? "warning" : "success";
     const eighths = filled - index * STEPS;
     const text = eighths >= STEPS ? glyphs.full : eighths > 0 ? glyphs.eighths[eighths - 1]! : glyphs.empty;
-    return { ...part(text, eighths > 0 ? tone : "dim"), track: true, ...(eighths > 0 ? {} : { offTrack: glyphs.offTrack }) };
+    return { ...part(text, eighths > 0 ? tone : "dim"), track: true, ...(state === "text" ? {} : { state }), ...(eighths > 0 ? {} : { offTrack: glyphs.offTrack }) };
   });
 };
 

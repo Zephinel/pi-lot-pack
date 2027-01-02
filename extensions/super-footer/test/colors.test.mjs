@@ -89,7 +89,7 @@ const snapshot = (over = {}) => ({
   usage: { input: 1_200_000, output: 48_000, cacheRead: 890_000, cacheWrite: 12_000, cost: 1.84 }, cacheHit: 94, subscription: false,
   git: { ahead: 0, behind: 0, staged: 1, modified: 2, untracked: 0, conflicts: 0 },
   activity: { tools: [["bash", 2]] }, busy: false, statuses: [{ key: "toolsets", text: "tool set: read-only" }, { key: "permissions", text: "permissions: sandbox on" }],
-  now: 0, counts: { messages: 0, turns: 0, compactions: 0 }, startedAt: undefined, turn: { startedAt: undefined, lastMs: undefined },
+  now: 0, counts: { messages: 0, turns: 0, compactions: 0 }, sessionMs: undefined, turn: { startedAt: undefined, lastMs: undefined },
   speed: { perSecond: 62, now: false }, compactAt: undefined, sessionId: "x", version: "1.5.0", host: { name: "m", remote: false }, container: undefined,
   runtime: undefined, pr: undefined, repo: { operation: undefined, worktree: undefined }, custom: new Map(),
   ...over,
@@ -495,14 +495,39 @@ test("in a full block the bar's filled cells are the block's own color a step aw
     const letter = drawn.find((cell) => /[0-9%]/.test(cell.ch));
     if (!block || !letter) continue;
     const [b, f, l] = [block, filled[0].fg, letter.fg].map(([r, g, bl]) => toOklch({ r, g, b: bl }));
-    // Where the block is too near black or white for a step, the cells keep the letters' color off the background.
-    if (contrast(filled[0].fg, block) > 4 || (b.c > 0.03 && Math.abs(((f.h - b.h + 540) % 360) - 180) > 12)) continue;
+    // Always the block's own hue, and never as strong as its letters.
+    assert.ok(contrast(filled[0].fg, block) < 4 && (b.c <= 0.03 || Math.abs(((f.h - b.h + 540) % 360) - 180) <= 12), `${file} ${palette}: the block's hue`);
+    // Where the block is too near black or white for a step away from its letters, the step is toward them.
+    if ((f.l - b.l) * (l.l - b.l) > 0) continue;
     checked += 1;
     const name = `${file} ${palette}`;
     assert.equal(new Set(filled.map((cell) => cell.fg.join())).size, 1, `${name}: one color`);
     assert.ok((f.l - b.l) * (l.l - b.l) < 0, `${name}: on the other side of the block from its letters`);
   }
   assert.ok(checked >= 20, `${checked} color sets drawn with the step`);
+});
+
+test("in a full block the bar past the warning or the error line turns the whole block, its cells too, to that state's color, as `context` does", () => {
+  // Solid by the setting, and the blocks of a connected join, which are full on a light terminal without it.
+  for (const [file, look] of [["dark.json", { fill: "solid" }], ["light.json", { fill: "solid" }], ["light.json", { join: "round" }]]) for (const palette of PALETTE_NAMES) {
+    const at = (id, percent, styles = {}) => drawnOf(file, palette, { rows: [{ left: [id], right: [] }], ...look, styles }, { data: snapshot({ context: { percent, tokens: percent * 2000, window: 200_000 } }) }).filter((cell) => cell.bg);
+    const block = (id, percent, styles) => at(id, percent, styles).find((cell) => cell.ch === "%").bg.join();
+    const name = `${file} ${JSON.stringify(look)} ${palette}`;
+    assert.equal(new Set([40, 80, 95].map((percent) => block("context.bar", percent))).size, 3, name);
+    // At the same percentages as `context`, and not where a cell begins that ends at a line.
+    for (const percent of [71, 80, 85, 90, 91, 95]) assert.equal(block("context.bar", percent), block("context", percent), `${name} ${percent}: as context`);
+    for (const percent of [61, 65, 70]) assert.equal(block("context.bar", percent), block("context.bar", 40), `${name} ${percent}: not yet`);
+    // Also without the number.
+    const bar = at("context.bar", 95, { "context.bar": { format: "{bar}" } });
+    assert.ok(bar.length >= 10 && bar.slice(0, 10).every((cell) => cell.bg.join() === block("context", 95)), `${name}: the bar alone`);
+  }
+});
+
+test("a rainbow on a soft block keeps the module's own tint", () => {
+  for (const file of ["dark.json", "light.json"]) for (const id of ["cwd", "git.branch"]) {
+    const tint = (styles) => drawnOf(file, "studio", { rows: [{ left: [id, "model"], right: [] }], fill: "soft", styles }, { data: snapshot({}) }).filter((cell) => cell.bg).map((cell) => cell.bg.join());
+    assert.deepEqual(tint({ [id]: { effect: "rainbow" } }), tint({}), `${file} ${id}`);
+  }
 });
 
 test("a light over the bar makes its cells stand out more, never less: in a block, at every frame of the sweep", () => {
@@ -598,11 +623,12 @@ test("a rainbow on a tint keeps its hues beside any neighbour, a state and anoth
   }
 });
 
-test("a color chosen for a module takes no state from a soft block under a rainbow", () => {
+test("a soft block under a rainbow is the one it is without it: the module's tint, a state's, or the color chosen for it, which no state changes", () => {
   for (const file of ["dark.json", "light.json"]) {
-    const block = (style, data) => drawnOf(file, "studio", { ...CONTEXT, styles: { context: { effect: "rainbow", ...style } }, fill: "soft" }, { effects: "calm", data })[0].bg;
-    assert.deepEqual(block({ color: "blue" }, alarm), block({}, alarm), file);
-    assert.notDeepEqual(block({ color: "blue" }, alarm), block({ color: "blue" }, snapshot()), file);
+    const block = (style, data) => drawnOf(file, "studio", { ...CONTEXT, styles: { context: style }, fill: "soft" }, { effects: "calm", data })[0].bg;
+    for (const style of [{}, { color: "blue" }]) for (const data of [snapshot(), alarm]) assert.deepEqual(block({ ...style, effect: "rainbow" }, data), block(style, data), `${file} ${JSON.stringify(style)}`);
+    assert.deepEqual(block({ color: "blue", effect: "rainbow" }, alarm), block({ color: "blue", effect: "rainbow" }, snapshot()), file);
+    assert.notDeepEqual(block({ effect: "rainbow" }, alarm), block({ effect: "rainbow" }, snapshot()), file);
   }
 });
 
